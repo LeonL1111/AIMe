@@ -1,0 +1,6 @@
+#pragma once
+#include <string_view>
+namespace aime::project {
+inline constexpr std::string_view version = "@AIME_VERSION@";
+inline constexpr std::string_view runtime = "@AIME_RUNTIME_ID@";
+}

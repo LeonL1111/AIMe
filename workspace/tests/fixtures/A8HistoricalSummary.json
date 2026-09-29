@@ -1,0 +1,19 @@
+{
+  "baseline": {
+    "measurement_rows": 8
+  },
+  "note": "Historical v1.21 diagnostic evidence, not a migration performance result",
+  "measurement": {
+    "baseline": "A7 complete-chain GPU benchmark before A8 preview implementation",
+    "candidate": "A8 complete-chain GPU benchmark with preview disabled",
+    "preview_enabled": false,
+    "metric": "frame_to_publish_ms rolling P95 last window",
+    "threshold_delta_ms": 0.5,
+    "delta_ms": 0.181,
+    "pass": true,
+    "data_sufficiency": "diagnostic_only_no_visible_target"
+  },
+  "candidate": {
+    "measurement_rows": 16
+  }
+}

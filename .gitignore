@@ -1,0 +1,11 @@
+/MISSION_CONTROL.md
+/build/
+/versions/
+/shared/runtime/
+/shared/models/
+__pycache__/
+*.pyc
+*.log
+.env
+.env.*
+!.env.example

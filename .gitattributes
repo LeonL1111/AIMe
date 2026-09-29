@@ -1,0 +1,2 @@
+# Preserve exact bytes: parameter/model contracts and source snapshots use SHA-256.
+* -text

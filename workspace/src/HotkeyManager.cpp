@@ -1,0 +1,320 @@
+/*
+Required Notice: Copyright (c) 2026 AIMe
+Full license: PolyForm Noncommercial License 1.0.0
+Complete license text located at repository root LICENSE file
+https://polyformproject.org/licenses/noncommercial/1.0.0
+*/
+#include "HotkeyManager.hpp"
+
+#include "RuntimeControl.hpp"
+
+#include <Windows.h>
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <chrono>
+#include <optional>
+#include <sstream>
+#include <stdexcept>
+#include <thread>
+#include <unordered_set>
+
+namespace {
+constexpr std::chrono::milliseconds HOTKEY_POLL_INTERVAL{2};
+
+[[nodiscard]] std::string trim(std::string value) {
+    const auto first = std::find_if_not(value.begin(), value.end(), [](const unsigned char ch) {
+        return std::isspace(ch) != 0;
+    });
+    const auto last = std::find_if_not(value.rbegin(), value.rend(), [](const unsigned char ch) {
+        return std::isspace(ch) != 0;
+    }).base();
+    if (first >= last) return {};
+    return std::string(first, last);
+}
+
+[[nodiscard]] std::string upper(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](const unsigned char ch) {
+        return static_cast<char>(std::toupper(ch));
+    });
+    return value;
+}
+
+[[nodiscard]] std::vector<std::string> splitChord(const std::string &value) {
+    std::vector<std::string> parts;
+    std::stringstream stream(value);
+    std::string part;
+    while (std::getline(stream, part, '+')) {
+        part = trim(std::move(part));
+        if (part.empty()) {
+            throw std::runtime_error("hotkey contains an empty key component");
+        }
+        parts.push_back(std::move(part));
+    }
+    return parts;
+}
+
+struct TriggerKey {
+    int virtualKey{0};
+    std::string name;
+    bool standaloneAllowed{false};
+};
+
+[[nodiscard]] std::optional<TriggerKey> parseTrigger(const std::string &raw) {
+    const std::string token = upper(raw);
+    if (token.size() == 1 && token[0] >= 'A' && token[0] <= 'Z') {
+        return TriggerKey{static_cast<int>(token[0]), token, false};
+    }
+    if (token.size() == 1 && token[0] >= '0' && token[0] <= '9') {
+        return TriggerKey{static_cast<int>(token[0]), token, false};
+    }
+    if (token.starts_with('F') && token.size() <= 3) {
+        try {
+            const int index = std::stoi(token.substr(1));
+            if (index >= 1 && index <= 24) {
+                return TriggerKey{VK_F1 + index - 1, "F" + std::to_string(index), true};
+            }
+        } catch (const std::exception &) {
+        }
+    }
+
+    struct NamedKey {
+        const char *token;
+        int virtualKey;
+        const char *canonical;
+        bool standaloneAllowed;
+    };
+    static constexpr std::array NAMED_KEYS{
+        NamedKey{"MOUSE3", VK_MBUTTON, "Mouse3", true},
+        NamedKey{"MBUTTON", VK_MBUTTON, "Mouse3", true},
+        NamedKey{"MOUSE4", VK_XBUTTON1, "Mouse4", true},
+        NamedKey{"XBUTTON1", VK_XBUTTON1, "Mouse4", true},
+        NamedKey{"MOUSE5", VK_XBUTTON2, "Mouse5", true},
+        NamedKey{"XBUTTON2", VK_XBUTTON2, "Mouse5", true},
+        NamedKey{"SPACE", VK_SPACE, "Space", false},
+        NamedKey{"TAB", VK_TAB, "Tab", false},
+        NamedKey{"ENTER", VK_RETURN, "Enter", false},
+        NamedKey{"BACKSPACE", VK_BACK, "Backspace", false},
+        NamedKey{"INSERT", VK_INSERT, "Insert", false},
+        NamedKey{"DELETE", VK_DELETE, "Delete", false},
+        NamedKey{"HOME", VK_HOME, "Home", false},
+        NamedKey{"END", VK_END, "End", false},
+        NamedKey{"PAGEUP", VK_PRIOR, "PageUp", false},
+        NamedKey{"PAGEDOWN", VK_NEXT, "PageDown", false},
+        NamedKey{"UP", VK_UP, "Up", false},
+        NamedKey{"DOWN", VK_DOWN, "Down", false},
+        NamedKey{"LEFT", VK_LEFT, "Left", false},
+        NamedKey{"RIGHT", VK_RIGHT, "Right", false},
+        NamedKey{"CAPSLOCK", VK_CAPITAL, "CapsLock", false},
+        NamedKey{"NUMPAD0", VK_NUMPAD0, "Numpad0", true},
+        NamedKey{"NUMPAD1", VK_NUMPAD1, "Numpad1", true},
+        NamedKey{"NUMPAD2", VK_NUMPAD2, "Numpad2", true},
+        NamedKey{"NUMPAD3", VK_NUMPAD3, "Numpad3", true},
+        NamedKey{"NUMPAD4", VK_NUMPAD4, "Numpad4", true},
+        NamedKey{"NUMPAD5", VK_NUMPAD5, "Numpad5", true},
+        NamedKey{"NUMPAD6", VK_NUMPAD6, "Numpad6", true},
+        NamedKey{"NUMPAD7", VK_NUMPAD7, "Numpad7", true},
+        NamedKey{"NUMPAD8", VK_NUMPAD8, "Numpad8", true},
+        NamedKey{"NUMPAD9", VK_NUMPAD9, "Numpad9", true},
+        NamedKey{"NUMPADADD", VK_ADD, "NumpadAdd", true},
+        NamedKey{"NUMPADSUBTRACT", VK_SUBTRACT, "NumpadSubtract", true},
+        NamedKey{"NUMPADMULTIPLY", VK_MULTIPLY, "NumpadMultiply", true},
+        NamedKey{"NUMPADDIVIDE", VK_DIVIDE, "NumpadDivide", true},
+        NamedKey{"NUMPADDECIMAL", VK_DECIMAL, "NumpadDecimal", true},
+    };
+    for (const NamedKey &key : NAMED_KEYS) {
+        if (token == key.token) {
+            return TriggerKey{key.virtualKey, key.canonical, key.standaloneAllowed};
+        }
+    }
+    return std::nullopt;
+}
+
+[[nodiscard]] HotkeyChord parseChord(const std::string &raw) {
+    const std::string value = trim(raw);
+    if (value.empty() || upper(value) == "NONE" || value == "未设置") {
+        return {};
+    }
+
+    bool ctrl = false;
+    bool alt = false;
+    bool shift = false;
+    std::optional<TriggerKey> trigger;
+    std::unordered_set<std::string> seen;
+    for (const std::string &part : splitChord(value)) {
+        const std::string token = upper(part);
+        if (!seen.insert(token).second) {
+            throw std::runtime_error("hotkey contains a duplicate key component");
+        }
+        if (token == "CTRL" || token == "CONTROL") {
+            ctrl = true;
+            continue;
+        }
+        if (token == "ALT") {
+            alt = true;
+            continue;
+        }
+        if (token == "SHIFT") {
+            shift = true;
+            continue;
+        }
+        if (token == "WIN" || token == "WINDOWS" || token == "META") {
+            throw std::runtime_error("Windows-key combinations are reserved and not supported");
+        }
+        if (token == "MOUSE1" || token == "LBUTTON" ||
+            token == "MOUSE2" || token == "RBUTTON") {
+            throw std::runtime_error("mouse left/right buttons cannot be used as AIMe hotkeys");
+        }
+        if (token == "ESC" || token == "ESCAPE") {
+            throw std::runtime_error("Escape is reserved for canceling hotkey capture");
+        }
+        if (trigger.has_value()) {
+            throw std::runtime_error("a hotkey must contain exactly one non-modifier key");
+        }
+        trigger = parseTrigger(part);
+        if (!trigger.has_value()) {
+            throw std::runtime_error("unsupported hotkey key: " + part);
+        }
+    }
+    if (!trigger.has_value()) {
+        throw std::runtime_error("a hotkey requires one non-modifier key");
+    }
+    if (!trigger->standaloneAllowed && !ctrl && !alt && !shift) {
+        throw std::runtime_error(
+            "letters, digits and navigation keys require Ctrl, Alt or Shift");
+    }
+
+    if ((alt && trigger->virtualKey == VK_TAB) ||
+        (alt && trigger->virtualKey == VK_F4) ||
+        (ctrl && trigger->virtualKey == VK_ESCAPE) ||
+        (ctrl && shift && trigger->virtualKey == VK_ESCAPE) ||
+        (ctrl && alt && trigger->virtualKey == VK_DELETE)) {
+        throw std::runtime_error("the selected combination is reserved by Windows");
+    }
+
+    HotkeyChord chord;
+    if (ctrl) chord.modifiers.push_back(VK_CONTROL);
+    if (alt) chord.modifiers.push_back(VK_MENU);
+    if (shift) chord.modifiers.push_back(VK_SHIFT);
+    chord.triggerVirtualKey = trigger->virtualKey;
+    chord.normalized.clear();
+    if (ctrl) chord.normalized += "Ctrl+";
+    if (alt) chord.normalized += "Alt+";
+    if (shift) chord.normalized += "Shift+";
+    chord.normalized += trigger->name;
+    return chord;
+}
+
+[[nodiscard]] bool isDown(const int virtualKey) {
+    return (GetAsyncKeyState(virtualKey) & 0x8000) != 0;
+}
+
+[[nodiscard]] bool isChordDown(const HotkeyChord &chord) {
+    if (!chord.enabled() || !isDown(chord.triggerVirtualKey)) return false;
+    return std::all_of(chord.modifiers.begin(), chord.modifiers.end(), isDown);
+}
+
+void executeAction(RuntimeState &runtimeState, const HotkeyAction action) {
+    switch (action) {
+    case HotkeyAction::Pause:
+        runtimeState.setPaused(true);
+        return;
+    case HotkeyAction::Resume:
+        runtimeState.setPaused(false);
+        return;
+    case HotkeyAction::SelectCtHead:
+        if (!runtimeState.setTarget("ct_head")) {
+            runtimeState.setLastError("ct_head is unavailable for the current game");
+        }
+        return;
+    case HotkeyAction::SelectTHead:
+        if (!runtimeState.setTarget("t_head")) {
+            runtimeState.setLastError("t_head is unavailable for the current game");
+        }
+        return;
+    }
+}
+} // namespace
+
+HotkeyValidationResult validateHotkeyBindings(const HotkeyBindings &bindings) {
+    HotkeyValidationResult result;
+    try {
+        result.chords = {
+            parseChord(bindings.pause),
+            parseChord(bindings.resume),
+            parseChord(bindings.ctHead),
+            parseChord(bindings.tHead),
+        };
+        result.normalized.pause = result.chords[0].normalized;
+        result.normalized.resume = result.chords[1].normalized;
+        result.normalized.ctHead = result.chords[2].normalized;
+        result.normalized.tHead = result.chords[3].normalized;
+
+        for (std::size_t left = 0; left < result.chords.size(); ++left) {
+            if (!result.chords[left].enabled()) continue;
+            for (std::size_t right = left + 1; right < result.chords.size(); ++right) {
+                if (!result.chords[right].enabled()) continue;
+                if (result.chords[left].triggerVirtualKey ==
+                    result.chords[right].triggerVirtualKey) {
+                    throw std::runtime_error(
+                        "each AIMe action must use a different main key");
+                }
+            }
+        }
+        result.valid = true;
+    } catch (const std::exception &ex) {
+        result.error = ex.what();
+    }
+    return result;
+}
+
+HotkeyManager::HotkeyManager(RuntimeState &runtimeState)
+    : m_runtimeState(runtimeState) {
+}
+
+void HotkeyManager::run(const std::stop_token stopToken) {
+    std::uint64_t loadedGeneration = 0;
+    std::array<HotkeyChord, 4> chords{};
+    std::array<bool, 4> armed{};
+    static constexpr std::array ACTIONS{
+        HotkeyAction::Pause,
+        HotkeyAction::Resume,
+        HotkeyAction::SelectCtHead,
+        HotkeyAction::SelectTHead,
+    };
+
+    while (!stopToken.stop_requested() && !m_runtimeState.isShutdownRequested()) {
+        const std::uint64_t generation = m_runtimeState.getHotkeyGeneration();
+        if (generation != loadedGeneration) {
+            const HotkeyValidationResult validation =
+                validateHotkeyBindings(m_runtimeState.getHotkeyBindings());
+            if (!validation.valid) {
+                m_runtimeState.setLastError("invalid hotkey configuration: " + validation.error);
+                chords = {};
+            } else {
+                chords = validation.chords;
+            }
+            for (std::size_t index = 0; index < chords.size(); ++index) {
+                armed[index] = !chords[index].enabled() ||
+                               !isDown(chords[index].triggerVirtualKey);
+            }
+            loadedGeneration = generation;
+        }
+
+        for (std::size_t index = 0; index < chords.size(); ++index) {
+            const HotkeyChord &chord = chords[index];
+            if (!chord.enabled()) continue;
+            const bool triggerDown = isDown(chord.triggerVirtualKey);
+            if (!triggerDown) {
+                armed[index] = true;
+                continue;
+            }
+            if (armed[index] && isChordDown(chord)) {
+                armed[index] = false;
+                executeAction(m_runtimeState, ACTIONS[index]);
+            }
+        }
+        std::this_thread::sleep_for(HOTKEY_POLL_INTERVAL);
+    }
+}

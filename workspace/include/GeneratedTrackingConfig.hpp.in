@@ -1,0 +1,47 @@
+#pragma once
+
+#include <array>
+#include <string_view>
+
+namespace aimer::generated_tracking_config {
+
+struct RawParameterDefinition {
+    std::string_view name;
+    std::string_view labelZh;
+    std::string_view module;
+    std::string_view type;
+    std::string_view defaultValue;
+    std::string_view minimum;
+    std::string_view maximum;
+    std::string_view step;
+    std::string_view unit;
+    bool hotReload;
+    std::string_view resetScope;
+    std::string_view coordinateSpace;
+    std::string_view constraints;
+    bool readOnly;
+    std::string_view source;
+    std::string_view conversionReason;
+    std::string_view auditStatus;
+};
+
+struct RawConstraintDefinition {
+    std::string_view id;
+    std::string_view type;
+    std::string_view parameters;
+    std::string_view expectedValue;
+    std::string_view rule;
+};
+
+inline constexpr std::string_view manifestSha256{
+    "@TRACKING_PARAMETERS_SHA256@"};
+inline constexpr std::string_view defaultProfileSha256{
+    "@DEFAULT_PROFILE_SHA256@"};
+inline constexpr std::array<RawParameterDefinition, @PARAMETER_COUNT@>
+    parameterDefinitions{{
+@PARAMETER_DEFINITION_ROWS@}};
+inline constexpr std::array<RawConstraintDefinition, @CONSTRAINT_COUNT@>
+    constraintDefinitions{{
+@CONSTRAINT_DEFINITION_ROWS@}};
+
+} // namespace aimer::generated_tracking_config

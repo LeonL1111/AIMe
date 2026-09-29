@@ -1,0 +1,24 @@
+{
+  "target": "ct_head",
+  "game_sensitivity": 1.0,
+  "tracking_strength": 1.0,
+  "hotkey_pause": "Mouse4",
+  "hotkey_resume": "Mouse5",
+  "hotkey_ct_head": "Alt+X",
+  "hotkey_t_head": "Alt+C",
+  "tracking_profile_path": "AIMeTrackingProfile.json",
+  "tracking_profile_sha256": "DB5D52EAF50B537E95C42EBC4FE9396EF4918B2C12D12D9C435DBFD4AA2928C6",
+  "tracking_profile_name": "AImer-v1.22-22analysis",
+  "benchmark_draft": {
+    "scenario": "实战观察",
+    "target": "CT Head",
+    "duration_minutes": "30",
+    "map_name": "",
+    "weapon": "",
+    "distance_m": "",
+    "game_fps_cap": "100",
+    "resolution": "2048x1536",
+    "msaa": "4x",
+    "fsr_profile": "关闭"
+  }
+}

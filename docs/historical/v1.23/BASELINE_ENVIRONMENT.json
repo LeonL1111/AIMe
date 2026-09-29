@@ -1,0 +1,17 @@
+{
+  "date": "2026/08/09",
+  "timezone": "Asia/Shanghai",
+  "version": "v1.23",
+  "base_version": "v1.22",
+  "target_version": "v1.23",
+  "base_source": "D:\\almer-versions\\v1.22\\source\\AIMe",
+  "target_source": "D:\\almer-versions\\v1.23\\source\\AIMe",
+  "base_source_manifest_sha256": "E662212226D676AA4287D68C5D43FE31C96511FD0164199C2A5F24F2FE511D9C",
+  "base_source_file_count": 112,
+  "target_source_file_count_at_initial_copy": 112,
+  "source_hash_differences_at_initial_copy": 0,
+  "build_root": "D:\\build\\AIMe-v1.23",
+  "runtime_data_root": "D:\\almer-control-panel-data\\v1.23",
+  "benchmark_root": "D:\\almer-benchmark\\v1.23",
+  "current_version_pointer": null
+}

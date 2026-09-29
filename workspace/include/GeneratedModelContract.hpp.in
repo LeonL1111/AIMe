@@ -1,0 +1,29 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <string_view>
+
+namespace aimer::generated_model_contract {
+
+inline constexpr std::string_view modelId{"@MODEL_ID@"};
+inline constexpr std::string_view adapter{"@ADAPTER@"};
+inline constexpr std::string_view modelPath{"@NORMALIZED_MODEL_PATH@"};
+inline constexpr std::string_view modelSha256{"@MODEL_SHA256@"};
+inline constexpr std::string_view contractSha256{"@CONTRACT_SHA256@"};
+inline constexpr std::string_view trackingParametersSha256{"@TRACKING_PARAMETERS_SHA256@"};
+inline constexpr std::string_view inputName{"@INPUT_NAME@"};
+inline constexpr std::string_view inputDtype{"@INPUT_DTYPE@"};
+inline constexpr std::array<std::int64_t, 4> inputShape{1, 3, 320, 320};
+inline constexpr std::string_view outputName{"@OUTPUT_NAME@"};
+inline constexpr std::string_view outputDtype{"@OUTPUT_DTYPE@"};
+inline constexpr std::array<std::int64_t, 3> outputShape{1, 300, 6};
+inline constexpr std::array<std::string_view, 6> outputFields{
+    "x1", "y1", "x2", "y2", "confidence", "class_id"};
+inline constexpr std::array<int, 4> classRemapToAimer{1, 0, 3, 2};
+inline constexpr std::string_view coordinateSpace{"@COORDINATE_SPACE@"};
+inline constexpr bool endToEnd = true;
+inline constexpr bool externalNms = false;
+inline constexpr bool legacy8400Decoder = false;
+
+} // namespace aimer::generated_model_contract
