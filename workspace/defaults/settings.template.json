@@ -1,0 +1,34 @@
+{
+  "schema": "aime.v2.defaults.v1",
+  "settings_schema": "aime.v2.desktop-settings.v1",
+  "profile_template": "profile.template.json",
+  "profile_document_sha256": "8aed44ba6b68b9d721cf20c3ed109a853a7e211ebd5b23efc8003d16281b91cc",
+  "profile_sha256": "916FBB4BFEE8D67D4E8200EC69919D447938B25C344977B61C602A132DB7F65A",
+  "manifest_sha256": "5F9DFC1FDAE53F8DA073ED9B4B7656CA457BE9BCDA08DD12BDE97BEC802794CC",
+  "values": {
+    "target": "ct_head",
+    "game_sensitivity": 1,
+    "tracking_strength": 1,
+    "hotkey_pause": "none",
+    "hotkey_resume": "none",
+    "hotkey_ct_head": "none",
+    "hotkey_t_head": "none",
+    "tracking_profile_name": "默认参数",
+    "benchmark_draft": {
+      "scenario": "实战观察",
+      "target": "CT Head",
+      "duration_minutes": "30",
+      "map_name": "",
+      "weapon": "",
+      "distance_m": "",
+      "game_fps_cap": "100",
+      "resolution": "2048x1536",
+      "msaa": "4x",
+      "fsr_profile": "关闭"
+    },
+    "window": {
+      "width": 1120,
+      "height": 860
+    }
+  }
+}

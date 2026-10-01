@@ -46,11 +46,20 @@ def verify(candidate):
             record = read(exe.parent / (target + '.build.json'))
             raw = (tree / 'metadata' / (component + '.inputs.json')).read_text(encoding='utf-8')
             inputs = json.loads(raw)
+            assert all(p in inputs['files'] for p in [
+                'workspace/common/RuntimeContext.cpp', 'workspace/common/RuntimeContext.hpp',
+                'workspace/contracts/RuntimeContext.schema.json',
+                'workspace/contracts/MODEL_CONTRACT.json', 'workspace/contracts/TRACKING_PARAMETERS.json',
+                'workspace/defaults/settings.template.json', 'workspace/defaults/profile.template.json'])
+            for folder in ('contracts', 'defaults'):
+                for asset in (ROOT / 'workspace' / folder).glob('*.json'):
+                    assert sha(tree / folder / asset.name) == sha(asset)
             if component == 'desktop':
                 assert all(p in inputs['files'] for p in [
                     'workspace/desktop/app/main.cpp', 'workspace/desktop/app/MainWindow.cpp',
                     'workspace/desktop/ui/Pages.cpp', 'workspace/desktop/ui/Theme.cpp',
                     'workspace/desktop/resources/theme.qss'])
+                assert 'workspace/desktop/services/PathService.cpp' in inputs['files']
             assert record['component_id'] == hashlib.sha256(raw.encode()).hexdigest()
             assert record['artifact_sha256'] == sha(exe)
             assert (record['app_version'], record['runtime'], record['component']) == ('v2.0', 'r2', component)

@@ -69,8 +69,16 @@ add_custom_command(OUTPUT "${AIME_GENERATED_TRACKING_CONFIG}"
 add_library(aime_config STATIC src/TrackingConfig.cpp "${AIME_GENERATED_TRACKING_CONFIG}")
 target_include_directories(aime_config PUBLIC include "${AIME_GENERATED_INCLUDE_DIR}")
 target_link_libraries(aime_config PUBLIC Bcrypt)
-add_library(aime_runtime STATIC common/BuildInfo.cpp)
+add_library(aime_runtime STATIC common/BuildInfo.cpp common/RuntimeContext.cpp common/RuntimeContext.hpp)
 target_include_directories(aime_runtime PUBLIC common PRIVATE "${AIME_GENERATED_INCLUDE_DIR}")
+target_include_directories(aime_runtime PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
+target_link_libraries(aime_runtime PUBLIC Bcrypt Shell32 Ole32)
+foreach(contract IN ITEMS RuntimeContext.schema.json MODEL_CONTRACT.json TRACKING_PARAMETERS.json)
+    configure_file("contracts/${contract}" "${CMAKE_BINARY_DIR}/contracts/${contract}" COPYONLY)
+endforeach()
+foreach(template IN ITEMS settings.template.json profile.template.json)
+    configure_file("defaults/${template}" "${CMAKE_BINARY_DIR}/defaults/${template}" COPYONLY)
+endforeach()
 function(aime_compile_options target)
     target_compile_definitions(${target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_compile_options(${target} PRIVATE
@@ -79,6 +87,23 @@ function(aime_compile_options target)
 endfunction()
 aime_compile_options(aime_config)
 aime_compile_options(aime_runtime)
+if(BUILD_TESTING)
+    add_executable(RuntimeContextTests tests/RuntimeContextTests.cpp)
+    target_link_libraries(RuntimeContextTests PRIVATE aime_runtime)
+    target_include_directories(RuntimeContextTests PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
+    target_compile_definitions(RuntimeContextTests PRIVATE
+        "AIME_CONTEXT_FIXTURE_ROOT=\"${CMAKE_BINARY_DIR}/context-fixtures\"")
+    set_target_properties(RuntimeContextTests PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    aime_compile_options(RuntimeContextTests)
+    add_test(NAME RuntimeContextTests COMMAND RuntimeContextTests)
+    set_tests_properties(RuntimeContextTests PROPERTIES FIXTURES_SETUP RuntimeContextFixtures)
+    add_test(NAME RuntimeContextPythonTests
+        COMMAND "${AIME_RUNTIME_ROOT}/python/python.exe" -I -B -X utf8
+            "${PROJECT_SOURCE_DIR}/tests/RuntimeContextTests.py"
+            --cases "${CMAKE_BINARY_DIR}/context-fixtures/cases.json")
+    set_tests_properties(RuntimeContextPythonTests PROPERTIES FIXTURES_REQUIRED RuntimeContextFixtures)
+endif()
 include(cmake/ComponentMetadata.cmake)
 
 if(AIME_BUILD_DESKTOP)

@@ -10,6 +10,9 @@ function(aime_component_metadata target component)
     endforeach()
     file(GLOB headers CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/include/*.hpp")
     set(inputs ${source_inputs} ${headers} src/TrackingConfig.cpp common/BuildInfo.cpp common/BuildInfo.hpp
+        common/RuntimeContext.cpp common/RuntimeContext.hpp
+        contracts/RuntimeContext.schema.json contracts/MODEL_CONTRACT.json contracts/TRACKING_PARAMETERS.json
+        defaults/settings.template.json defaults/profile.template.json
         CMakeLists.txt include/GeneratedProjectConfig.hpp.in include/GeneratedTrackingConfig.hpp.in
         cmake/GenerateTrackingConfig.cmake cmake/ComponentMetadata.cmake cmake/WriteComponentMetadata.cmake)
     if(component STREQUAL "desktop")

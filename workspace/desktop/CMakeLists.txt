@@ -4,7 +4,9 @@ set(AIME_DESKTOP_UI_SOURCES
     ui/Pages.cpp
     ui/Pages.hpp
     ui/Theme.cpp
-    ui/Theme.hpp)
+    ui/Theme.hpp
+    services/PathService.cpp
+    services/PathService.hpp)
 
 function(aime_desktop_resources target)
     qt_add_resources(${target} "${target}_resources"
@@ -29,6 +31,8 @@ if(BUILD_TESTING)
     target_link_libraries(AIMeDesktopTests PRIVATE Qt6::Widgets Qt6::Test aime_runtime)
     target_compile_definitions(AIMeDesktopTests PRIVATE
         "AIME_GUI_TEST_ARTIFACT_DIR=\"${CMAKE_BINARY_DIR}/tests\"")
+    target_compile_definitions(AIMeDesktopTests PRIVATE
+        "AIME_CONTEXT_FIXTURE_ROOT=\"${CMAKE_BINARY_DIR}/context-fixtures\"")
     set_target_properties(AIMeDesktopTests PROPERTIES
         WIN32_EXECUTABLE FALSE
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
@@ -36,4 +40,5 @@ if(BUILD_TESTING)
     aime_desktop_resources(AIMeDesktopTests)
     qt_finalize_executable(AIMeDesktopTests)
     add_test(NAME AIMeDesktopTests COMMAND AIMeDesktopTests -platform windows)
+    set_tests_properties(AIMeDesktopTests PROPERTIES FIXTURES_REQUIRED RuntimeContextFixtures)
 endif()

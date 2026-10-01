@@ -6,11 +6,16 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "../../desktop/app/MainWindow.hpp"
 #include "../../desktop/ui/Theme.hpp"
+#include "../../desktop/services/PathService.hpp"
 #include <QAccessible>
 #include <QApplication>
 #include <QCheckBox>
 #include <QFile>
 #include <QLabel>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonParseError>
 #include <QPushButton>
 #include <QPixmap>
 #include <QScreen>
@@ -19,10 +24,33 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QTabWidget>
 #include <QTableView>
 #include <QtTest>
+#include <stdexcept>
 
 class GuiShellTests final : public QObject {
     Q_OBJECT
 private slots:
+    void contextPathAdapter() {
+        QFile file(QString::fromUtf8(AIME_CONTEXT_FIXTURE_ROOT) + QStringLiteral("/cases.json"));
+        const bool opened = file.open(QIODevice::ReadOnly);
+        QVERIFY(opened);
+        QJsonParseError error;
+        const auto document = QJsonDocument::fromJson(file.readAll(), &error);
+        QCOMPARE(error.error, QJsonParseError::NoError);
+        QVERIFY(document.isArray());
+        QCOMPARE(document.array().size(), 4);
+        for (const auto &entry : document.array()) {
+            const auto row = entry.toObject();
+            aime::runtime::LoadOptions options;
+            options.consumer_file = std::filesystem::path(row.value(QStringLiteral("consumer_file")).toString().toStdWString());
+            options.developer_root = std::filesystem::path(row.value(QStringLiteral("developer_root")).toString().toStdWString());
+            options.local_app_data_override = std::filesystem::path(row.value(QStringLiteral("local_app_data_override")).toString().toStdWString());
+            const auto service = aime::desktop::PathService::load(row.value(QStringLiteral("file")).toString(), options);
+            QCOMPARE(service.dataRoot(), row.value(QStringLiteral("expected_data_root")).toString());
+            QCOMPARE(service.stateRoot(), row.value(QStringLiteral("expected_state_root")).toString());
+            QVERIFY_EXCEPTION_THROWN(service.checkedWritePath(QStringLiteral("D:/AIMe/forbidden.json")), std::runtime_error);
+            QVERIFY_EXCEPTION_THROWN(service.checkedWritePath(service.dataRoot() + QStringLiteral("/COM¹.txt")), std::runtime_error);
+        }
+    }
     void initTestCase() {
         auto *nativeStyle = qApp->style();
         const auto nativePalette = qApp->palette();

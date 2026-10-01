@@ -133,6 +133,11 @@ void MainWindow::resizeEvent(QResizeEvent *event) {
     updateSummary();
 }
 
+void MainWindow::setDataLocation(const QString &path) {
+    dataLocation_->setText(tr("数据位置：%1").arg(path));
+    dataLocation_->setToolTip(path);
+}
+
 void MainWindow::showEvent(QShowEvent *event) {
     QMainWindow::showEvent(event);
     if (!initialPlacement_)
