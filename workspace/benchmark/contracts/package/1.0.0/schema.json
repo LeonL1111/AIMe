@@ -1,0 +1,902 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aime.invalid/benchmark/package/1.0.0/schema.json",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "aime.benchmark.analysis-package"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "benchmark_versions": {
+      "$ref": "../../common/1.0.0.json#/$defs/versions"
+    },
+    "source": {
+      "$ref": "../../common/1.0.0.json#/$defs/source"
+    },
+    "state": {
+      "enum": [
+        "complete",
+        "interrupted",
+        "failed"
+      ]
+    },
+    "members": {
+      "type": "array",
+      "minItems": 19,
+      "maxItems": 19,
+      "uniqueItems": true,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "run.json"
+              },
+              "role": {
+                "const": "result"
+              },
+              "schema": {
+                "const": "aime.benchmark.result"
+              },
+              "sha256": {
+                "$ref": "../../common/1.0.0.json#/$defs/hash"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483648
+              }
+            },
+            "required": [
+              "path",
+              "role",
+              "schema",
+              "sha256",
+              "size"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "parameter_profile.json"
+              },
+              "role": {
+                "const": "profile"
+              },
+              "schema": {
+                "const": "aimer.v1.23.tracking-profile.v1"
+              },
+              "sha256": {
+                "$ref": "../../common/1.0.0.json#/$defs/hash"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483648
+              }
+            },
+            "required": [
+              "path",
+              "role",
+              "schema",
+              "sha256",
+              "size"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "parameter_snapshot.json"
+              },
+              "role": {
+                "const": "parameter-snapshot"
+              },
+              "schema": {
+                "const": "original"
+              },
+              "sha256": {
+                "$ref": "../../common/1.0.0.json#/$defs/hash"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483648
+              }
+            },
+            "required": [
+              "path",
+              "role",
+              "schema",
+              "sha256",
+              "size"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "samples_spec.json"
+              },
+              "role": {
+                "const": "samples-definition"
+              },
+              "schema": {
+                "const": "aime.benchmark.samples"
+              },
+              "sha256": {
+                "$ref": "../../common/1.0.0.json#/$defs/hash"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483648
+              }
+            },
+            "required": [
+              "path",
+              "role",
+              "schema",
+              "sha256",
+              "size"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "metrics_spec.json"
+              },
+              "role": {
+                "const": "metrics-definition"
+              },
+              "schema": {
+                "const": "aime.benchmark.metrics"
+              },
+              "sha256": {
+                "$ref": "../../common/1.0.0.json#/$defs/hash"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483648
+              }
+            },
+            "required": [
+              "path",
+              "role",
+              "schema",
+              "sha256",
+              "size"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "performance_telemetry.json"
+              },
+              "role": {
+                "const": "performance"
+              },
+              "schema": {
+                "const": "aimer.v1.16.performance.v1"
+              },
+              "sha256": {
+                "$ref": "../../common/1.0.0.json#/$defs/hash"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483648
+              }
+            },
+            "required": [
+              "path",
+              "role",
+              "schema",
+              "sha256",
+              "size"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "summary.md"
+              },
+              "role": {
+                "const": "derived-summary"
+              },
+              "schema": {
+                "const": null
+              },
+              "sha256": {
+                "$ref": "../../common/1.0.0.json#/$defs/hash"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483648
+              }
+            },
+            "required": [
+              "path",
+              "role",
+              "schema",
+              "sha256",
+              "size"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "metrics.csv"
+              },
+              "role": {
+                "const": "csv"
+              },
+              "schema": {
+                "const": null
+              },
+              "sha256": {
+                "$ref": "../../common/1.0.0.json#/$defs/hash"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483648
+              }
+            },
+            "required": [
+              "path",
+              "role",
+              "schema",
+              "sha256",
+              "size"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "metrics.csv.meta.json"
+              },
+              "role": {
+                "const": "csv-meta"
+              },
+              "schema": {
+                "const": "aime.benchmark.samples"
+              },
+              "sha256": {
+                "$ref": "../../common/1.0.0.json#/$defs/hash"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483648
+              }
+            },
+            "required": [
+              "path",
+              "role",
+              "schema",
+              "sha256",
+              "size"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "tracking_trace.csv"
+              },
+              "role": {
+                "const": "csv"
+              },
+              "schema": {
+                "const": null
+              },
+              "sha256": {
+                "$ref": "../../common/1.0.0.json#/$defs/hash"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483648
+              }
+            },
+            "required": [
+              "path",
+              "role",
+              "schema",
+              "sha256",
+              "size"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "tracking_trace.csv.meta.json"
+              },
+              "role": {
+                "const": "csv-meta"
+              },
+              "schema": {
+                "const": "aime.benchmark.samples"
+              },
+              "sha256": {
+                "$ref": "../../common/1.0.0.json#/$defs/hash"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483648
+              }
+            },
+            "required": [
+              "path",
+              "role",
+              "schema",
+              "sha256",
+              "size"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "tracking_episodes.csv"
+              },
+              "role": {
+                "const": "csv"
+              },
+              "schema": {
+                "const": null
+              },
+              "sha256": {
+                "$ref": "../../common/1.0.0.json#/$defs/hash"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483648
+              }
+            },
+            "required": [
+              "path",
+              "role",
+              "schema",
+              "sha256",
+              "size"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "tracking_episodes.csv.meta.json"
+              },
+              "role": {
+                "const": "csv-meta"
+              },
+              "schema": {
+                "const": "aime.benchmark.samples"
+              },
+              "sha256": {
+                "$ref": "../../common/1.0.0.json#/$defs/hash"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483648
+              }
+            },
+            "required": [
+              "path",
+              "role",
+              "schema",
+              "sha256",
+              "size"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "selection_candidates.csv"
+              },
+              "role": {
+                "const": "csv"
+              },
+              "schema": {
+                "const": null
+              },
+              "sha256": {
+                "$ref": "../../common/1.0.0.json#/$defs/hash"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483648
+              }
+            },
+            "required": [
+              "path",
+              "role",
+              "schema",
+              "sha256",
+              "size"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "selection_candidates.csv.meta.json"
+              },
+              "role": {
+                "const": "csv-meta"
+              },
+              "schema": {
+                "const": "aime.benchmark.samples"
+              },
+              "sha256": {
+                "$ref": "../../common/1.0.0.json#/$defs/hash"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483648
+              }
+            },
+            "required": [
+              "path",
+              "role",
+              "schema",
+              "sha256",
+              "size"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "acquisition_trace.csv"
+              },
+              "role": {
+                "const": "csv"
+              },
+              "schema": {
+                "const": null
+              },
+              "sha256": {
+                "$ref": "../../common/1.0.0.json#/$defs/hash"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483648
+              }
+            },
+            "required": [
+              "path",
+              "role",
+              "schema",
+              "sha256",
+              "size"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "acquisition_trace.csv.meta.json"
+              },
+              "role": {
+                "const": "csv-meta"
+              },
+              "schema": {
+                "const": "aime.benchmark.samples"
+              },
+              "sha256": {
+                "$ref": "../../common/1.0.0.json#/$defs/hash"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483648
+              }
+            },
+            "required": [
+              "path",
+              "role",
+              "schema",
+              "sha256",
+              "size"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "raw_input_trace.csv"
+              },
+              "role": {
+                "const": "csv"
+              },
+              "schema": {
+                "const": null
+              },
+              "sha256": {
+                "$ref": "../../common/1.0.0.json#/$defs/hash"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483648
+              }
+            },
+            "required": [
+              "path",
+              "role",
+              "schema",
+              "sha256",
+              "size"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "raw_input_trace.csv.meta.json"
+              },
+              "role": {
+                "const": "csv-meta"
+              },
+              "schema": {
+                "const": "aime.benchmark.samples"
+              },
+              "sha256": {
+                "$ref": "../../common/1.0.0.json#/$defs/hash"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483648
+              }
+            },
+            "required": [
+              "path",
+              "role",
+              "schema",
+              "sha256",
+              "size"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "allOf": [
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "run.json"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "parameter_profile.json"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "parameter_snapshot.json"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "samples_spec.json"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "metrics_spec.json"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "performance_telemetry.json"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "summary.md"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "metrics.csv"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "metrics.csv.meta.json"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "tracking_trace.csv"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "tracking_trace.csv.meta.json"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "tracking_episodes.csv"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "tracking_episodes.csv.meta.json"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "selection_candidates.csv"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "selection_candidates.csv.meta.json"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "acquisition_trace.csv"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "acquisition_trace.csv.meta.json"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "raw_input_trace.csv"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "const": "raw_input_trace.csv.meta.json"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          "minContains": 1,
+          "maxContains": 1
+        }
+      ]
+    }
+  },
+  "required": [
+    "schema",
+    "schema_version",
+    "benchmark_versions",
+    "source",
+    "state",
+    "members"
+  ],
+  "additionalProperties": false
+}

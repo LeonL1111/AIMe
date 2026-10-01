@@ -1,0 +1,584 @@
+{
+  "schema": "aime.benchmark.result",
+  "schema_version": "1.0.0",
+  "benchmark_versions": {
+    "samples": {
+      "schema": "aime.benchmark.samples",
+      "schema_version": "1.0.0",
+      "definition_sha256": "6b9c3f14b803dafadd39fe5bf9aa2ab1b175835cc7a5b3f30f15261759ccc4fc"
+    },
+    "result": {
+      "schema": "aime.benchmark.result",
+      "schema_version": "1.0.0",
+      "definition_sha256": "168dd2c55a2439d159da2c290dbb50cb4ff91627594136d205770605114d61b2"
+    },
+    "metrics_spec": {
+      "schema": "aime.benchmark.metrics",
+      "schema_version": "1.0.0",
+      "definition_sha256": "8951254eec7b874085a2373ac7bee68bd18b32bcb6c7294c14a2d77dd90c5a12"
+    },
+    "package": {
+      "schema": "aime.benchmark.analysis-package",
+      "schema_version": "1.0.0",
+      "definition_sha256": "28efb5984f36429a5be21fc8d2e2a90bf0ac2d694f25b80de5343690b257a24f"
+    }
+  },
+  "source": {
+    "application_id": "AIMe2",
+    "app_version": "v2.0",
+    "mode": "test",
+    "artifact_origin": "dev",
+    "workspace_id": "525b0007-4d61-4d41-a1be-debb1493699c",
+    "release_id": null,
+    "build_id": "395aa0b0e625728f6ee72ac23c267dbd4a7b95f469b82c2a950e14f0603526c5",
+    "components": {
+      "desktop": "68693d02ab4fbb2331b8cc39915322e48e61f06d4d1b31e7d19913202857bc8a",
+      "core": "0d45f5fd462b8c70bffb10021ac1bcff3f58f29b1faf7568595095427d42812c",
+      "benchmark": "0e89820860c342f2c7ec694d144023b10301c2accdd078cb5167a06d0c3d5bcc"
+    },
+    "producer_id": "0e89820860c342f2c7ec694d144023b10301c2accdd078cb5167a06d0c3d5bcc",
+    "instance_id": "664f3615-3589-4b6c-9a17-8369ffba7d36",
+    "session_id": "41c80631-f05d-47c6-b650-9b88533b52a8",
+    "algorithm_revision": "synthetic-a01-reference",
+    "model_sha256": "7ffcbb6137ad9993832c58a58046ed32949ee3beb1e29f5d48ba8ced11d593ef",
+    "model_contract_sha256": "256b07b084cef4d56cc20e35624e4dddcca18f45176ca07bd7938a090b42299b",
+    "parameter_manifest_sha256": "5f9dfc1fdae53f8da073ed9b4b7656ca457be9bcda08dd12bde97bec802794cc",
+    "profile_document_sha256": "8aed44ba6b68b9d721cf20c3ed109a853a7e211ebd5b23efc8003d16281b91cc",
+    "profile_canonical_sha256": "916fbb4bfee8d67d4e8200ec69919d447938b25c344977b61c602a132db7f65a",
+    "tracking_config_revision": 18446744073709551615
+  },
+  "evaluation_config": {
+    "values": {
+      "thresholds": {
+        "infer_total_ms_p95_max": 12.5,
+        "infer_capture_ratio_min": 0.98,
+        "mailbox_overwrite_rate_max": 0.01,
+        "frame_to_publish_ms_p95_max": 36.0,
+        "control_hz_p5_min": 400.0,
+        "target_age_ms_p95_max": 80.0,
+        "near_target_jitter_rms_px_max": 2.5,
+        "overshoot_per_min_max": 3.0,
+        "sign_flip_per_min_max": 10.0,
+        "lost_events_per_min_max": 5.0,
+        "memory_growth_mb_max": 150.0,
+        "locked_sample_ratio_min": 0.1,
+        "control_reachable_ratio_min": 0.99,
+        "frame_to_publish_ms_p99_peak_max": 37.5
+      },
+      "scenario": "synthetic-empty",
+      "poll_sec": 1.0
+    },
+    "canonical_json": "{\"poll_sec\":1.0,\"scenario\":\"synthetic-empty\",\"thresholds\":{\"control_hz_p5_min\":400.0,\"control_reachable_ratio_min\":0.99,\"frame_to_publish_ms_p95_max\":36.0,\"frame_to_publish_ms_p99_peak_max\":37.5,\"infer_capture_ratio_min\":0.98,\"infer_total_ms_p95_max\":12.5,\"locked_sample_ratio_min\":0.1,\"lost_events_per_min_max\":5.0,\"mailbox_overwrite_rate_max\":0.01,\"memory_growth_mb_max\":150.0,\"near_target_jitter_rms_px_max\":2.5,\"overshoot_per_min_max\":3.0,\"sign_flip_per_min_max\":10.0,\"target_age_ms_p95_max\":80.0}}",
+    "sha256": "9f6bbbf6298a12ae4db504636aa503fe79f59e5e338d7afa1f5887f3174a404a"
+  },
+  "collection": {
+    "samples_schema_version": "1.0.0",
+    "stream_ids": [
+      "metrics",
+      "tracking_trace"
+    ],
+    "fields": {}
+  },
+  "state": "complete",
+  "metrics": {
+    "capture_fps_avg": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "frames/s",
+      "valid_sample_count": 0
+    },
+    "infer_fps_avg": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "frames/s",
+      "valid_sample_count": 0
+    },
+    "infer_capacity_fps_avg": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "frames/s",
+      "valid_sample_count": 0
+    },
+    "infer_capture_ratio": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "dimensionless",
+      "valid_sample_count": 0
+    },
+    "mailbox_overwrite_rate": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "dimensionless",
+      "valid_sample_count": 0
+    },
+    "infer_total_ms_p95": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "infer_total_ms_p99": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "infer_total_ms_p99_peak": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "infer_fps_p1": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "frames/s",
+      "valid_sample_count": 0
+    },
+    "infer_fps_p50": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "frames/s",
+      "valid_sample_count": 0
+    },
+    "infer_fps_p95": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "frames/s",
+      "valid_sample_count": 0
+    },
+    "control_hz_p5": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "Hz",
+      "valid_sample_count": 0
+    },
+    "control_hz_p95": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "Hz",
+      "valid_sample_count": 0
+    },
+    "target_age_ms_p95": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "target_error_px_median": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "px",
+      "valid_sample_count": 0
+    },
+    "near_target_jitter_rms_px": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "px",
+      "valid_sample_count": 0
+    },
+    "detect_loop_ms_p95": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "detect_loop_ms_p99": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "detect_loop_ms_p99_peak": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "frame_to_publish_ms_p95": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "frame_to_publish_ms_p99": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "frame_to_publish_ms_p99_peak": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "infer_pipeline_ms_p95": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "infer_pipeline_ms_p99": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "infer_pipeline_ms_p99_peak": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "capture_ms_p95": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "preprocess_ms_p95": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "ort_run_ms_p95": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "postprocess_ms_p95": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "h2d_ms_p95": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "cuda_compute_ms_p95": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "d2h_ms_p95": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "track_ms_p95": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "axis_sign_flip_per_tracking_min": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "events/min",
+      "valid_sample_count": 0
+    },
+    "axis_sign_flip_per_wall_min": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "events/min",
+      "valid_sample_count": 0
+    },
+    "overshoot_per_tracking_min": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "events/min",
+      "valid_sample_count": 0
+    },
+    "overshoot_per_wall_min": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "events/min",
+      "valid_sample_count": 0
+    },
+    "lost_events_per_tracking_min": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "events/min",
+      "valid_sample_count": 0
+    },
+    "lost_events_per_wall_min": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "events/min",
+      "valid_sample_count": 0
+    },
+    "track_switch_per_wall_min": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "events/min",
+      "valid_sample_count": 0
+    },
+    "stale_drop_per_wall_min": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "events/min",
+      "valid_sample_count": 0
+    },
+    "unstable_suppressed_per_wall_min": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "events/min",
+      "valid_sample_count": 0
+    },
+    "assist_suppressed_per_wall_min": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "events/min",
+      "valid_sample_count": 0
+    },
+    "memory_growth_mb": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "MiB",
+      "valid_sample_count": 0
+    },
+    "locked_sample_ratio": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "dimensionless",
+      "valid_sample_count": 0
+    },
+    "along_motion_lag_px_p50": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "px",
+      "valid_sample_count": 0
+    },
+    "along_motion_lag_abs_px_p90": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "px",
+      "valid_sample_count": 0
+    },
+    "along_motion_lag_px_p95": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "px",
+      "valid_sample_count": 0
+    },
+    "along_motion_lag_abs_px_p95": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "px",
+      "valid_sample_count": 0
+    },
+    "center_hold_time_ms_p50": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "first_position_command_delay_ms_p90": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "velocity_confidence_025_ms_p50": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "velocity_confidence_050_ms_p50": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "turn_command_response_ms_p50": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "turn_command_response_ms_p90": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "disturbance_recovery_ms_p50": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "disturbance_recovery_ms_p90": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "episode_equal_radial_p95_p50": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "px",
+      "valid_sample_count": 0
+    },
+    "episode_equal_radial_p95_p90": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "px",
+      "valid_sample_count": 0
+    },
+    "episode_recovery_20_to_2_ms_p50": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "episode_recovery_20_to_2_ms_p90": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "episode_max_wrong_way_ms": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "episode_never_controlled_count": {
+      "value": 0,
+      "status": "insufficient",
+      "unit": "count",
+      "valid_sample_count": 0
+    },
+    "center_1_25_5_zero_command_ratio": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "dimensionless",
+      "valid_sample_count": 0
+    },
+    "command_rate_limited_ratio": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "dimensionless",
+      "valid_sample_count": 0
+    },
+    "command_accel_limited_ratio": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "dimensionless",
+      "valid_sample_count": 0
+    },
+    "center_error_rotation_turns_total": {
+      "value": 0,
+      "status": "insufficient",
+      "unit": "turns",
+      "valid_sample_count": 0
+    },
+    "gmc_valid_ratio": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "dimensionless",
+      "valid_sample_count": 0
+    },
+    "gmc_ms_p50": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "gmc_ms_p95": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "ms",
+      "valid_sample_count": 0
+    },
+    "firing_local_speed_px_s_p50": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "px/s",
+      "valid_sample_count": 0
+    },
+    "firing_local_speed_px_s_p95": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "px/s",
+      "valid_sample_count": 0
+    },
+    "firing_mixed_speed_px_s_p50": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "px/s",
+      "valid_sample_count": 0
+    },
+    "firing_mixed_speed_px_s_p95": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "px/s",
+      "valid_sample_count": 0
+    },
+    "control_reachable_ratio": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "dimensionless",
+      "valid_sample_count": 0
+    },
+    "dxgi_drop_delta": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "count",
+      "valid_sample_count": 0
+    },
+    "dxgi_timestamp_error_delta": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "count",
+      "valid_sample_count": 0
+    },
+    "infer_sample_delta": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "count",
+      "valid_sample_count": 0
+    },
+    "pipeline_sample_delta": {
+      "value": 0.0,
+      "status": "insufficient",
+      "unit": "count",
+      "valid_sample_count": 0
+    }
+  },
+  "verdicts": {
+    "CONFIG_VALID": "PASS",
+    "DATA_SUFFICIENT": "FAIL",
+    "PERFORMANCE_PASS": "INCONCLUSIVE",
+    "TRACKING_QUALITY_PASS": "INCONCLUSIVE",
+    "ACQUISITION_DIAGNOSTIC_ONLY": "INCONCLUSIVE"
+  },
+  "data_sufficiency": {
+    "performance": false,
+    "tracking": false,
+    "acquisition_diagnostic": false,
+    "acquisition_record_count": 0,
+    "scenario_samples": false,
+    "scenario_kind": "general",
+    "trace_complete": false,
+    "direction_event_count": 0,
+    "near_center_count": 0,
+    "firing_count": 0
+  },
+  "diagnostics": {},
+  "artifacts": [],
+  "legacy_payload": {
+    "source_kind": "synthetic"
+  },
+  "error": null
+}

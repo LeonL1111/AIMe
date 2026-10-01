@@ -1,0 +1,37 @@
+{
+  "family": "aime.benchmark.result",
+  "schema_version": "1.0.0",
+  "authority": "run.json",
+  "required_groups": [
+    "benchmark_versions",
+    "source",
+    "evaluation_config",
+    "collection",
+    "metrics",
+    "verdicts",
+    "data_sufficiency",
+    "diagnostics",
+    "artifacts",
+    "state"
+  ],
+  "legacy_fields": "Retain original business metadata/diagnostics under legacy_payload; software version never selects metrics_spec.",
+  "terminal_states": [
+    "complete",
+    "interrupted",
+    "failed"
+  ],
+  "in_progress_states": [
+    "collecting",
+    "finalizing"
+  ],
+  "publication_order": [
+    "close CSV files",
+    "CSV hash and sidecars",
+    "final run.json",
+    "summary with run SHA",
+    "member hashes",
+    "atomic package.json/ZIP"
+  ],
+  "acyclic_hashes": "run does not reference summary/package content SHA; package excludes itself; summary is derived and not authoritative.",
+  "missing_metrics": "Keep scalar zeros with explicit sufficiency; unavailable uses null. Unknown sample counts remain null, not invented."
+}

@@ -1,0 +1,1590 @@
+{
+  "schema": "aime.benchmark.samples",
+  "schema_version": "1.0.0",
+  "document_kind": "csv-meta",
+  "benchmark_versions": {
+    "samples": {
+      "schema": "aime.benchmark.samples",
+      "schema_version": "1.0.0",
+      "definition_sha256": "6b9c3f14b803dafadd39fe5bf9aa2ab1b175835cc7a5b3f30f15261759ccc4fc"
+    },
+    "result": {
+      "schema": "aime.benchmark.result",
+      "schema_version": "1.0.0",
+      "definition_sha256": "168dd2c55a2439d159da2c290dbb50cb4ff91627594136d205770605114d61b2"
+    },
+    "metrics_spec": {
+      "schema": "aime.benchmark.metrics",
+      "schema_version": "1.0.0",
+      "definition_sha256": "8951254eec7b874085a2373ac7bee68bd18b32bcb6c7294c14a2d77dd90c5a12"
+    },
+    "package": {
+      "schema": "aime.benchmark.analysis-package",
+      "schema_version": "1.0.0",
+      "definition_sha256": "28efb5984f36429a5be21fc8d2e2a90bf0ac2d694f25b80de5343690b257a24f"
+    }
+  },
+  "source": {
+    "application_id": "AIMe2",
+    "app_version": "v2.0",
+    "mode": "test",
+    "artifact_origin": "dev",
+    "workspace_id": "525b0007-4d61-4d41-a1be-debb1493699c",
+    "release_id": null,
+    "build_id": "395aa0b0e625728f6ee72ac23c267dbd4a7b95f469b82c2a950e14f0603526c5",
+    "components": {
+      "desktop": "68693d02ab4fbb2331b8cc39915322e48e61f06d4d1b31e7d19913202857bc8a",
+      "core": "0d45f5fd462b8c70bffb10021ac1bcff3f58f29b1faf7568595095427d42812c",
+      "benchmark": "0e89820860c342f2c7ec694d144023b10301c2accdd078cb5167a06d0c3d5bcc"
+    },
+    "producer_id": "0e89820860c342f2c7ec694d144023b10301c2accdd078cb5167a06d0c3d5bcc",
+    "instance_id": "664f3615-3589-4b6c-9a17-8369ffba7d36",
+    "session_id": "41c80631-f05d-47c6-b650-9b88533b52a8",
+    "algorithm_revision": "synthetic-a01-reference",
+    "model_sha256": "7ffcbb6137ad9993832c58a58046ed32949ee3beb1e29f5d48ba8ced11d593ef",
+    "model_contract_sha256": "256b07b084cef4d56cc20e35624e4dddcca18f45176ca07bd7938a090b42299b",
+    "parameter_manifest_sha256": "5f9dfc1fdae53f8da073ed9b4b7656ca457be9bcda08dd12bde97bec802794cc",
+    "profile_document_sha256": "8aed44ba6b68b9d721cf20c3ed109a853a7e211ebd5b23efc8003d16281b91cc",
+    "profile_canonical_sha256": "916fbb4bfee8d67d4e8200ec69919d447938b25c344977b61c602a132db7f65a",
+    "tracking_config_revision": 18446744073709551615
+  },
+  "stream_id": "metrics",
+  "file": "metrics.csv",
+  "fields": [
+    "timestamp",
+    "elapsed_sec",
+    "version",
+    "pid",
+    "attached_existing",
+    "cs2_running",
+    "control_reachable",
+    "process_alive",
+    "process_cpu_percent",
+    "process_ram_mb",
+    "gpu_util_percent",
+    "gpu_memory_mb",
+    "resource_sample_time",
+    "resource_sample_age_ms",
+    "resource_sample_error",
+    "running",
+    "paused",
+    "backend",
+    "driver",
+    "target",
+    "game_sensitivity",
+    "target_name",
+    "algorithm_revision",
+    "requested_target_class_id",
+    "effective_target_family",
+    "head_body_adaptive_enabled",
+    "body_aim_top_ratio",
+    "allowed_class_mask",
+    "body_class_id",
+    "head_class_id",
+    "selected_class_id",
+    "active_aim_region",
+    "aim_region_switch_reason",
+    "aim_anchor_revision",
+    "aim_region_switch_count",
+    "body_candidate_count",
+    "head_candidate_count",
+    "paired_person_count",
+    "ambiguous_pair_count",
+    "tracking_config_revision",
+    "tracking_profile_sha256",
+    "tracking_strength",
+    "conf_threshold",
+    "nms_threshold",
+    "fps_1s",
+    "fps_5s",
+    "capture_fps",
+    "infer_fps",
+    "infer_capacity_fps",
+    "infer_fps_p1",
+    "infer_fps_p50",
+    "infer_fps_p95",
+    "infer_total_sample_count",
+    "pipeline_sample_count",
+    "performance_sample_limit",
+    "infer_total_ms_avg",
+    "infer_total_ms_p50",
+    "infer_total_ms_p95",
+    "infer_total_ms_p99",
+    "capture_published_count",
+    "mailbox_overwrite_count",
+    "dxgi_accumulated_drop_count",
+    "dxgi_timestamp_error_count",
+    "capture_ms_avg",
+    "capture_ms_p95",
+    "capture_ms_p99",
+    "preprocess_ms_avg",
+    "preprocess_ms_p95",
+    "preprocess_ms_p99",
+    "ort_run_ms_avg",
+    "ort_run_ms_p95",
+    "ort_run_ms_p99",
+    "postprocess_ms_avg",
+    "postprocess_ms_p95",
+    "postprocess_ms_p99",
+    "h2d_ms_avg",
+    "h2d_ms_p95",
+    "h2d_ms_p99",
+    "cuda_compute_ms_avg",
+    "cuda_compute_ms_p95",
+    "cuda_compute_ms_p99",
+    "d2h_ms_avg",
+    "d2h_ms_p95",
+    "d2h_ms_p99",
+    "track_ms_avg",
+    "track_ms_p95",
+    "track_ms_p99",
+    "detect_loop_ms_avg",
+    "detect_loop_ms_p95",
+    "detect_loop_ms_p99",
+    "frame_to_publish_ms_avg",
+    "frame_to_publish_ms_p95",
+    "frame_to_publish_ms_p99",
+    "infer_pipeline_ms_avg",
+    "infer_pipeline_ms_p95",
+    "infer_pipeline_ms_p99",
+    "io_binding_enabled",
+    "cuda_graph_enabled",
+    "cuda_graph_fallback_reason",
+    "requested_gpu_mode",
+    "active_gpu_mode",
+    "gpu_mode_self_test_passed",
+    "gpu_mode_fallback_reason",
+    "model_id",
+    "model_path",
+    "model_sha256",
+    "model_adapter",
+    "model_contract_sha256",
+    "tracking_parameters_sha256",
+    "model_runtime_cache_path",
+    "model_input_name",
+    "model_input_dtype",
+    "model_input_shape",
+    "model_output_name",
+    "model_output_dtype",
+    "model_output_shape",
+    "model_output_fields",
+    "model_class_remap",
+    "model_coordinate_space",
+    "model_end_to_end",
+    "model_external_nms",
+    "model_legacy_8400_decoder",
+    "control_hz",
+    "lock_state",
+    "missed_frames",
+    "output_index",
+    "capture_requested_mode",
+    "capture_effective_mode",
+    "capture_window_found",
+    "capture_window_pid",
+    "capture_output_match",
+    "capture_fallback_reason",
+    "capture_config_valid",
+    "capture_mode",
+    "capture_left",
+    "capture_top",
+    "capture_width",
+    "capture_height",
+    "capture_crop_width",
+    "capture_crop_height",
+    "track_id",
+    "candidate_count",
+    "crowd_mode",
+    "track_switch_count",
+    "settings_source",
+    "target_error_px",
+    "target_age_ms",
+    "mouse_speed",
+    "mouse_accel",
+    "assist_state",
+    "target_speed_px_s",
+    "prediction_lead_ms",
+    "stale_drop_count",
+    "unstable_suppressed_count",
+    "assist_suppressed_count",
+    "near_target_jitter_rms_px",
+    "telemetry_samples",
+    "locked_samples",
+    "near_target_samples",
+    "sign_flip_count",
+    "overshoot_count",
+    "uptime",
+    "tracking_trace_session_id",
+    "tracking_trace_recording",
+    "tracking_trace_dropped_count",
+    "acquisition_trace_dropped_count",
+    "raw_input_trace_dropped_count",
+    "raw_input_registered",
+    "raw_input_error",
+    "last_error"
+  ],
+  "state": "collecting",
+  "csv_sha256": null,
+  "csv_size": null,
+  "field_descriptions": {
+    "timestamp": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "utc_wall_clock",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "timestamp",
+      "description": "timestamp"
+    },
+    "elapsed_sec": {
+      "type": "number",
+      "unit": "s",
+      "time_base": "measurement_elapsed_monotonic",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "elapsed_sec",
+      "description": "elapsed sec"
+    },
+    "version": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "version",
+      "description": "version"
+    },
+    "pid": {
+      "type": "integer",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "pid",
+      "description": "pid"
+    },
+    "attached_existing": {
+      "type": "boolean",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "attached_existing",
+      "description": "attached existing"
+    },
+    "cs2_running": {
+      "type": "boolean",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "cs2_running",
+      "description": "cs2 running"
+    },
+    "control_reachable": {
+      "type": "boolean",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "control_reachable",
+      "description": "control reachable"
+    },
+    "process_alive": {
+      "type": "boolean",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "process_alive",
+      "description": "process alive"
+    },
+    "process_cpu_percent": {
+      "type": "number",
+      "unit": "%",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "process_cpu_percent",
+      "description": "process cpu percent"
+    },
+    "process_ram_mb": {
+      "type": "number",
+      "unit": "MiB",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "process_ram_mb",
+      "description": "process ram mb"
+    },
+    "gpu_util_percent": {
+      "type": "number",
+      "unit": "%",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "gpu_util_percent",
+      "description": "gpu util percent"
+    },
+    "gpu_memory_mb": {
+      "type": "number",
+      "unit": "MiB",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "gpu_memory_mb",
+      "description": "gpu memory mb"
+    },
+    "resource_sample_time": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "utc_wall_clock",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "resource_sample_time",
+      "description": "resource sample time"
+    },
+    "resource_sample_age_ms": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "resource_sample_age_ms",
+      "description": "resource sample age ms"
+    },
+    "resource_sample_error": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "resource_sample_error",
+      "description": "resource sample error"
+    },
+    "running": {
+      "type": "boolean",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "running",
+      "description": "running"
+    },
+    "paused": {
+      "type": "boolean",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "paused",
+      "description": "paused"
+    },
+    "backend": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "backend",
+      "description": "backend"
+    },
+    "driver": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "driver",
+      "description": "driver"
+    },
+    "target": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "target",
+      "description": "target"
+    },
+    "game_sensitivity": {
+      "type": "number",
+      "unit": "dimensionless",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "game_sensitivity",
+      "description": "game sensitivity"
+    },
+    "target_name": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "target_name",
+      "description": "target name"
+    },
+    "algorithm_revision": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "algorithm_revision",
+      "description": "algorithm revision"
+    },
+    "requested_target_class_id": {
+      "type": "integer",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing; -1 is the original unavailable class sentinel",
+      "source_field": "requested_target_class_id",
+      "description": "requested target class id"
+    },
+    "effective_target_family": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "effective_target_family",
+      "description": "effective target family"
+    },
+    "head_body_adaptive_enabled": {
+      "type": "boolean",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "head_body_adaptive_enabled",
+      "description": "head body adaptive enabled"
+    },
+    "body_aim_top_ratio": {
+      "type": "number",
+      "unit": "dimensionless",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "body_aim_top_ratio",
+      "description": "body aim top ratio"
+    },
+    "allowed_class_mask": {
+      "type": "integer",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "allowed_class_mask",
+      "description": "allowed class mask"
+    },
+    "body_class_id": {
+      "type": "integer",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing; -1 is the original unavailable class sentinel",
+      "source_field": "body_class_id",
+      "description": "body class id"
+    },
+    "head_class_id": {
+      "type": "integer",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing; -1 is the original unavailable class sentinel",
+      "source_field": "head_class_id",
+      "description": "head class id"
+    },
+    "selected_class_id": {
+      "type": "integer",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing; -1 is the original unavailable class sentinel",
+      "source_field": "selected_class_id",
+      "description": "selected class id"
+    },
+    "active_aim_region": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "active_aim_region",
+      "description": "active aim region"
+    },
+    "aim_region_switch_reason": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "aim_region_switch_reason",
+      "description": "aim region switch reason"
+    },
+    "aim_anchor_revision": {
+      "type": "integer",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "aim_anchor_revision",
+      "description": "aim anchor revision"
+    },
+    "aim_region_switch_count": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "aim_region_switch_count",
+      "description": "aim region switch count"
+    },
+    "body_candidate_count": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "body_candidate_count",
+      "description": "body candidate count"
+    },
+    "head_candidate_count": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "head_candidate_count",
+      "description": "head candidate count"
+    },
+    "paired_person_count": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "paired_person_count",
+      "description": "paired person count"
+    },
+    "ambiguous_pair_count": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "ambiguous_pair_count",
+      "description": "ambiguous pair count"
+    },
+    "tracking_config_revision": {
+      "type": "integer",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "tracking_config_revision",
+      "description": "tracking config revision"
+    },
+    "tracking_profile_sha256": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "tracking_profile_sha256",
+      "description": "tracking profile sha256"
+    },
+    "tracking_strength": {
+      "type": "number",
+      "unit": "dimensionless",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "tracking_strength",
+      "description": "tracking strength"
+    },
+    "conf_threshold": {
+      "type": "number",
+      "unit": "dimensionless",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "conf_threshold",
+      "description": "conf threshold"
+    },
+    "nms_threshold": {
+      "type": "number",
+      "unit": "dimensionless",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "nms_threshold",
+      "description": "nms threshold"
+    },
+    "fps_1s": {
+      "type": "number",
+      "unit": "frames/s",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "fps_1s",
+      "description": "fps 1s"
+    },
+    "fps_5s": {
+      "type": "number",
+      "unit": "frames/s",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "fps_5s",
+      "description": "fps 5s"
+    },
+    "capture_fps": {
+      "type": "number",
+      "unit": "frames/s",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "capture_fps",
+      "description": "capture fps"
+    },
+    "infer_fps": {
+      "type": "number",
+      "unit": "frames/s",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "infer_fps",
+      "description": "infer fps"
+    },
+    "infer_capacity_fps": {
+      "type": "number",
+      "unit": "frames/s",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "infer_capacity_fps",
+      "description": "infer capacity fps"
+    },
+    "infer_fps_p1": {
+      "type": "number",
+      "unit": "frames/s",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "infer_fps_p1",
+      "description": "infer fps p1"
+    },
+    "infer_fps_p50": {
+      "type": "number",
+      "unit": "frames/s",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "infer_fps_p50",
+      "description": "infer fps p50"
+    },
+    "infer_fps_p95": {
+      "type": "number",
+      "unit": "frames/s",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "infer_fps_p95",
+      "description": "infer fps p95"
+    },
+    "infer_total_sample_count": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "infer_total_sample_count",
+      "description": "infer total sample count"
+    },
+    "pipeline_sample_count": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "pipeline_sample_count",
+      "description": "pipeline sample count"
+    },
+    "performance_sample_limit": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "performance_sample_limit",
+      "description": "performance sample limit"
+    },
+    "infer_total_ms_avg": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "infer_total_ms_avg",
+      "description": "infer total ms avg"
+    },
+    "infer_total_ms_p50": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "infer_total_ms_p50",
+      "description": "infer total ms p50"
+    },
+    "infer_total_ms_p95": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "infer_total_ms_p95",
+      "description": "infer total ms p95"
+    },
+    "infer_total_ms_p99": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "infer_total_ms_p99",
+      "description": "infer total ms p99"
+    },
+    "capture_published_count": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "capture_published_count",
+      "description": "capture published count"
+    },
+    "mailbox_overwrite_count": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "mailbox_overwrite_count",
+      "description": "mailbox overwrite count"
+    },
+    "dxgi_accumulated_drop_count": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "dxgi_accumulated_drop_count",
+      "description": "dxgi accumulated drop count"
+    },
+    "dxgi_timestamp_error_count": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "dxgi_timestamp_error_count",
+      "description": "dxgi timestamp error count"
+    },
+    "capture_ms_avg": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "capture_ms_avg",
+      "description": "capture ms avg"
+    },
+    "capture_ms_p95": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "capture_ms_p95",
+      "description": "capture ms p95"
+    },
+    "capture_ms_p99": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "capture_ms_p99",
+      "description": "capture ms p99"
+    },
+    "preprocess_ms_avg": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "preprocess_ms_avg",
+      "description": "preprocess ms avg"
+    },
+    "preprocess_ms_p95": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "preprocess_ms_p95",
+      "description": "preprocess ms p95"
+    },
+    "preprocess_ms_p99": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "preprocess_ms_p99",
+      "description": "preprocess ms p99"
+    },
+    "ort_run_ms_avg": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "ort_run_ms_avg",
+      "description": "ort run ms avg"
+    },
+    "ort_run_ms_p95": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "ort_run_ms_p95",
+      "description": "ort run ms p95"
+    },
+    "ort_run_ms_p99": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "ort_run_ms_p99",
+      "description": "ort run ms p99"
+    },
+    "postprocess_ms_avg": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "postprocess_ms_avg",
+      "description": "postprocess ms avg"
+    },
+    "postprocess_ms_p95": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "postprocess_ms_p95",
+      "description": "postprocess ms p95"
+    },
+    "postprocess_ms_p99": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "postprocess_ms_p99",
+      "description": "postprocess ms p99"
+    },
+    "h2d_ms_avg": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "h2d_ms_avg",
+      "description": "h2d ms avg"
+    },
+    "h2d_ms_p95": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "h2d_ms_p95",
+      "description": "h2d ms p95"
+    },
+    "h2d_ms_p99": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "h2d_ms_p99",
+      "description": "h2d ms p99"
+    },
+    "cuda_compute_ms_avg": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "cuda_compute_ms_avg",
+      "description": "cuda compute ms avg"
+    },
+    "cuda_compute_ms_p95": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "cuda_compute_ms_p95",
+      "description": "cuda compute ms p95"
+    },
+    "cuda_compute_ms_p99": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "cuda_compute_ms_p99",
+      "description": "cuda compute ms p99"
+    },
+    "d2h_ms_avg": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "d2h_ms_avg",
+      "description": "d2h ms avg"
+    },
+    "d2h_ms_p95": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "d2h_ms_p95",
+      "description": "d2h ms p95"
+    },
+    "d2h_ms_p99": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "d2h_ms_p99",
+      "description": "d2h ms p99"
+    },
+    "track_ms_avg": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "track_ms_avg",
+      "description": "track ms avg"
+    },
+    "track_ms_p95": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "track_ms_p95",
+      "description": "track ms p95"
+    },
+    "track_ms_p99": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "track_ms_p99",
+      "description": "track ms p99"
+    },
+    "detect_loop_ms_avg": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "detect_loop_ms_avg",
+      "description": "detect loop ms avg"
+    },
+    "detect_loop_ms_p95": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "detect_loop_ms_p95",
+      "description": "detect loop ms p95"
+    },
+    "detect_loop_ms_p99": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "detect_loop_ms_p99",
+      "description": "detect loop ms p99"
+    },
+    "frame_to_publish_ms_avg": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "frame_to_publish_ms_avg",
+      "description": "frame to publish ms avg"
+    },
+    "frame_to_publish_ms_p95": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "frame_to_publish_ms_p95",
+      "description": "frame to publish ms p95"
+    },
+    "frame_to_publish_ms_p99": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "frame_to_publish_ms_p99",
+      "description": "frame to publish ms p99"
+    },
+    "infer_pipeline_ms_avg": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "infer_pipeline_ms_avg",
+      "description": "infer pipeline ms avg"
+    },
+    "infer_pipeline_ms_p95": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "infer_pipeline_ms_p95",
+      "description": "infer pipeline ms p95"
+    },
+    "infer_pipeline_ms_p99": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "infer_pipeline_ms_p99",
+      "description": "infer pipeline ms p99"
+    },
+    "io_binding_enabled": {
+      "type": "boolean",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "io_binding_enabled",
+      "description": "io binding enabled"
+    },
+    "cuda_graph_enabled": {
+      "type": "boolean",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "cuda_graph_enabled",
+      "description": "cuda graph enabled"
+    },
+    "cuda_graph_fallback_reason": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "cuda_graph_fallback_reason",
+      "description": "cuda graph fallback reason"
+    },
+    "requested_gpu_mode": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "requested_gpu_mode",
+      "description": "requested gpu mode"
+    },
+    "active_gpu_mode": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "active_gpu_mode",
+      "description": "active gpu mode"
+    },
+    "gpu_mode_self_test_passed": {
+      "type": "boolean",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "gpu_mode_self_test_passed",
+      "description": "gpu mode self test passed"
+    },
+    "gpu_mode_fallback_reason": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "gpu_mode_fallback_reason",
+      "description": "gpu mode fallback reason"
+    },
+    "model_id": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "model_id",
+      "description": "model id"
+    },
+    "model_path": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "model_path",
+      "description": "model path"
+    },
+    "model_sha256": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "model_sha256",
+      "description": "model sha256"
+    },
+    "model_adapter": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "model_adapter",
+      "description": "model adapter"
+    },
+    "model_contract_sha256": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "model_contract_sha256",
+      "description": "model contract sha256"
+    },
+    "tracking_parameters_sha256": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "tracking_parameters_sha256",
+      "description": "tracking parameters sha256"
+    },
+    "model_runtime_cache_path": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "model_runtime_cache_path",
+      "description": "model runtime cache path"
+    },
+    "model_input_name": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "model_input_name",
+      "description": "model input name"
+    },
+    "model_input_dtype": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "model_input_dtype",
+      "description": "model input dtype"
+    },
+    "model_input_shape": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "model_input_shape",
+      "description": "model input shape"
+    },
+    "model_output_name": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "model_output_name",
+      "description": "model output name"
+    },
+    "model_output_dtype": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "model_output_dtype",
+      "description": "model output dtype"
+    },
+    "model_output_shape": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "model_output_shape",
+      "description": "model output shape"
+    },
+    "model_output_fields": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "model_output_fields",
+      "description": "model output fields"
+    },
+    "model_class_remap": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "model_class_remap",
+      "description": "model class remap"
+    },
+    "model_coordinate_space": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "model_coordinate_space",
+      "description": "model coordinate space"
+    },
+    "model_end_to_end": {
+      "type": "boolean",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "model_end_to_end",
+      "description": "model end to end"
+    },
+    "model_external_nms": {
+      "type": "boolean",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "model_external_nms",
+      "description": "model external nms"
+    },
+    "model_legacy_8400_decoder": {
+      "type": "boolean",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "model_legacy_8400_decoder",
+      "description": "model legacy 8400 decoder"
+    },
+    "control_hz": {
+      "type": "number",
+      "unit": "Hz",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "control_hz",
+      "description": "control hz"
+    },
+    "lock_state": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "lock_state",
+      "description": "lock state"
+    },
+    "missed_frames": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "missed_frames",
+      "description": "missed frames"
+    },
+    "output_index": {
+      "type": "integer",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "output_index",
+      "description": "output index"
+    },
+    "capture_requested_mode": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "capture_requested_mode",
+      "description": "capture requested mode"
+    },
+    "capture_effective_mode": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "capture_effective_mode",
+      "description": "capture effective mode"
+    },
+    "capture_window_found": {
+      "type": "boolean",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "capture_window_found",
+      "description": "capture window found"
+    },
+    "capture_window_pid": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "capture_window_pid",
+      "description": "capture window pid"
+    },
+    "capture_output_match": {
+      "type": "boolean",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "capture_output_match",
+      "description": "capture output match"
+    },
+    "capture_fallback_reason": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "capture_fallback_reason",
+      "description": "capture fallback reason"
+    },
+    "capture_config_valid": {
+      "type": "boolean",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "capture_config_valid",
+      "description": "capture config valid"
+    },
+    "capture_mode": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "capture_mode",
+      "description": "capture mode"
+    },
+    "capture_left": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "capture_left",
+      "description": "capture left"
+    },
+    "capture_top": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "capture_top",
+      "description": "capture top"
+    },
+    "capture_width": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "capture_width",
+      "description": "capture width"
+    },
+    "capture_height": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "capture_height",
+      "description": "capture height"
+    },
+    "capture_crop_width": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "capture_crop_width",
+      "description": "capture crop width"
+    },
+    "capture_crop_height": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "capture_crop_height",
+      "description": "capture crop height"
+    },
+    "track_id": {
+      "type": "integer",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "track_id",
+      "description": "track id"
+    },
+    "candidate_count": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "candidate_count",
+      "description": "candidate count"
+    },
+    "crowd_mode": {
+      "type": "boolean",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "crowd_mode",
+      "description": "crowd mode"
+    },
+    "track_switch_count": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "track_switch_count",
+      "description": "track switch count"
+    },
+    "settings_source": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "settings_source",
+      "description": "settings source"
+    },
+    "target_error_px": {
+      "type": "number",
+      "unit": "px",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "target_error_px",
+      "description": "target error px"
+    },
+    "target_age_ms": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "target_age_ms",
+      "description": "target age ms"
+    },
+    "mouse_speed": {
+      "type": "number",
+      "unit": "input counts/s",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "mouse_speed",
+      "description": "mouse speed"
+    },
+    "mouse_accel": {
+      "type": "number",
+      "unit": "input counts/s^2",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "mouse_accel",
+      "description": "mouse accel"
+    },
+    "assist_state": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "assist_state",
+      "description": "assist state"
+    },
+    "target_speed_px_s": {
+      "type": "number",
+      "unit": "px/s",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "target_speed_px_s",
+      "description": "target speed px s"
+    },
+    "prediction_lead_ms": {
+      "type": "number",
+      "unit": "ms",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "prediction_lead_ms",
+      "description": "prediction lead ms"
+    },
+    "stale_drop_count": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "stale_drop_count",
+      "description": "stale drop count"
+    },
+    "unstable_suppressed_count": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "unstable_suppressed_count",
+      "description": "unstable suppressed count"
+    },
+    "assist_suppressed_count": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "assist_suppressed_count",
+      "description": "assist suppressed count"
+    },
+    "near_target_jitter_rms_px": {
+      "type": "number",
+      "unit": "px",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "near_target_jitter_rms_px",
+      "description": "near target jitter rms px"
+    },
+    "telemetry_samples": {
+      "type": "number",
+      "unit": "dimensionless",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "telemetry_samples",
+      "description": "telemetry samples"
+    },
+    "locked_samples": {
+      "type": "number",
+      "unit": "dimensionless",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "locked_samples",
+      "description": "locked samples"
+    },
+    "near_target_samples": {
+      "type": "number",
+      "unit": "dimensionless",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "near_target_samples",
+      "description": "near target samples"
+    },
+    "sign_flip_count": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "sign_flip_count",
+      "description": "sign flip count"
+    },
+    "overshoot_count": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "overshoot_count",
+      "description": "overshoot count"
+    },
+    "uptime": {
+      "type": "number",
+      "unit": "s",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "uptime",
+      "description": "uptime"
+    },
+    "tracking_trace_session_id": {
+      "type": "integer",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "tracking_trace_session_id",
+      "description": "tracking trace session id"
+    },
+    "tracking_trace_recording": {
+      "type": "boolean",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "tracking_trace_recording",
+      "description": "tracking trace recording"
+    },
+    "tracking_trace_dropped_count": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "tracking_trace_dropped_count",
+      "description": "tracking trace dropped count"
+    },
+    "acquisition_trace_dropped_count": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "acquisition_trace_dropped_count",
+      "description": "acquisition trace dropped count"
+    },
+    "raw_input_trace_dropped_count": {
+      "type": "integer",
+      "unit": "count",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "raw_input_trace_dropped_count",
+      "description": "raw input trace dropped count"
+    },
+    "raw_input_registered": {
+      "type": "boolean",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "raw_input_registered",
+      "description": "raw input registered"
+    },
+    "raw_input_error": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "raw_input_error",
+      "description": "raw input error"
+    },
+    "last_error": {
+      "type": "string",
+      "unit": "none",
+      "time_base": "none",
+      "missing": "empty CSV cell represents missing; zero and false are retained values, not aliases for missing",
+      "source_field": "last_error",
+      "description": "last error"
+    }
+  }
+}

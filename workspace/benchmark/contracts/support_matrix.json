@@ -1,0 +1,18 @@
+{
+  "schema": "aime.benchmark.support-matrix.v1",
+  "contract_validation": [
+    {"family": "samples", "version": "1.0.0", "bundle_identity": true, "offline_schema": true, "python_writer": false, "qt_reader": false},
+    {"family": "result", "version": "1.0.0", "bundle_identity": true, "offline_schema": true, "python_writer": false, "qt_reader": false},
+    {"family": "metrics_spec", "version": "1.0.0", "bundle_identity": true, "offline_schema": true, "python_writer": false, "qt_reader": false},
+    {"family": "package", "version": "1.0.0", "bundle_identity": true, "offline_schema": true, "python_writer": false, "qt_reader": false}
+  ],
+  "legacy_recognition": [
+    {"schema": "aimer.v1.23.analysis-package.v1", "read_only_recognition": true, "schema_alone_proves_definition": false, "v2_archive_reader": false},
+    {"schema": "aimer.v1.16.performance.v1", "read_only_recognition": true, "schema_alone_proves_definition": false, "exact_a01_synthetic_digest_mapping": true},
+    {"schema": null, "read_only_recognition": true, "schema_alone_proves_definition": false, "mapping": "definition_unverified unless exact trusted artifact evidence exists"}
+  ],
+  "implemented_adapters": ["legacy-a01-digest-recognition"],
+  "migrate_results": false,
+  "reanalyze_results": false,
+  "feature_dependencies": {"versioned_writer": "B02", "typed_qt_reader": "B03", "conversion_and_reanalysis": "B04", "worker_runtime": "A24", "zip_reader_integration": "A26"}
+}

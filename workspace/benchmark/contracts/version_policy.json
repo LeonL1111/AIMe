@@ -1,0 +1,19 @@
+{
+  "schema": "aime.benchmark.version-policy.v1",
+  "version_syntax": "SemVer MAJOR.MINOR.PATCH with valid prerelease/build metadata; app/build/control/session/Profile versions are independent",
+  "immutable": "A published family/version retains its original schema/definition files and content digest. Changed bytes require a new version and a new directory.",
+  "prepublication": "Experimental definitions use explicit prerelease versions, such as 1.1.0-dev.1.",
+  "rules": [
+    {"change": "optional format field/stream added without changing existing types, units or missing rules", "families": ["samples", "result", "package"], "bump": "MINOR"},
+    {"change": "required format field removed/renamed, type/unit/time-base/missing meaning changed, incompatible member layout", "families": ["samples", "result", "package"], "bump": "MAJOR"},
+    {"change": "format description/validator correction that does not change accepted data or meaning", "families": ["samples", "result", "package"], "bump": "PATCH"},
+    {"change": "new metric with all existing metric definitions/values unchanged", "families": ["metrics_spec"], "bump": "MINOR"},
+    {"change": "existing formula/filter/window/aggregation/judgment meaning changed, including numeric bug fixes", "families": ["metrics_spec"], "bump": "MAJOR"},
+    {"change": "metric wording/spelling correction with unchanged values/judgments", "families": ["metrics_spec"], "bump": "PATCH"},
+    {"change": "algorithm/component/UI/path/process changes without contract or metric meaning changes", "families": [], "bump": "NONE; record actual component/producer identity"},
+    {"change": "evaluation input thresholds/options/scenario differ under unchanged metric rules", "families": [], "bump": "NONE; freeze actual evaluation values and SHA; comparability is not implied"}
+  ],
+  "unsupported": "Unknown versions or definition SHA do not dispatch to the latest known implementation. Readability and comparability are separate.",
+  "legacy": "Old payload schema, folder name, app_version and CSV headers cannot imply a new metrics version. Exact trusted local evidence can identify a frozen legacy definition; unverified results retain null metrics_version.",
+  "operations": {"migrate_results": "structure conversion with source SHA and losses; original values retained", "reanalyze_results": "explicit new metrics/evaluation with sufficient raw inputs; new analysis identity; original result retained"}
+}

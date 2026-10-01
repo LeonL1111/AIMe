@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aime.invalid/benchmark/result/1.0.0/schema.json",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "aime.benchmark.result"
+    },
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "benchmark_versions": {
+      "$ref": "../../common/1.0.0.json#/$defs/versions"
+    },
+    "source": {
+      "$ref": "../../common/1.0.0.json#/$defs/source"
+    },
+    "evaluation_config": {
+      "$ref": "../../common/1.0.0.json#/$defs/evaluation_config"
+    },
+    "collection": {
+      "$ref": "../../common/1.0.0.json#/$defs/capabilities"
+    },
+    "state": {
+      "enum": [
+        "collecting",
+        "finalizing",
+        "complete",
+        "interrupted",
+        "failed"
+      ]
+    },
+    "metrics": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "$ref": "../../common/1.0.0.json#/$defs/metric_value"
+      }
+    },
+    "verdicts": {
+      "type": "object",
+      "additionalProperties": {
+        "enum": [
+          "PASS",
+          "FAIL",
+          "INCONCLUSIVE",
+          "AVAILABLE"
+        ]
+      }
+    },
+    "data_sufficiency": {
+      "type": "object"
+    },
+    "diagnostics": {
+      "type": "object"
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role": {
+            "type": "string"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "$ref": "../../common/1.0.0.json#/$defs/hash"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          }
+        },
+        "required": [
+          "path",
+          "role",
+          "sha256",
+          "size"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "legacy_payload": {
+      "type": "object"
+    },
+    "error": {
+      "type": [
+        "object",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "schema",
+    "schema_version",
+    "benchmark_versions",
+    "source",
+    "evaluation_config",
+    "collection",
+    "state",
+    "metrics",
+    "verdicts",
+    "data_sufficiency",
+    "diagnostics",
+    "artifacts",
+    "legacy_payload",
+    "error"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,119 @@
+{
+  "family": "aime.benchmark.analysis-package",
+  "schema_version": "1.0.0",
+  "manifest": "package.json",
+  "archive": "analysis_package.zip",
+  "members": [
+    {
+      "path": "run.json",
+      "role": "result",
+      "schema": "aime.benchmark.result"
+    },
+    {
+      "path": "parameter_profile.json",
+      "role": "profile",
+      "schema": "aimer.v1.23.tracking-profile.v1"
+    },
+    {
+      "path": "parameter_snapshot.json",
+      "role": "parameter-snapshot",
+      "schema": "original"
+    },
+    {
+      "path": "samples_spec.json",
+      "role": "samples-definition",
+      "schema": "aime.benchmark.samples"
+    },
+    {
+      "path": "metrics_spec.json",
+      "role": "metrics-definition",
+      "schema": "aime.benchmark.metrics"
+    },
+    {
+      "path": "performance_telemetry.json",
+      "role": "performance",
+      "schema": "aimer.v1.16.performance.v1"
+    },
+    {
+      "path": "summary.md",
+      "role": "derived-summary",
+      "schema": null
+    },
+    {
+      "path": "metrics.csv",
+      "role": "csv",
+      "schema": null
+    },
+    {
+      "path": "metrics.csv.meta.json",
+      "role": "csv-meta",
+      "schema": "aime.benchmark.samples"
+    },
+    {
+      "path": "tracking_trace.csv",
+      "role": "csv",
+      "schema": null
+    },
+    {
+      "path": "tracking_trace.csv.meta.json",
+      "role": "csv-meta",
+      "schema": "aime.benchmark.samples"
+    },
+    {
+      "path": "tracking_episodes.csv",
+      "role": "csv",
+      "schema": null
+    },
+    {
+      "path": "tracking_episodes.csv.meta.json",
+      "role": "csv-meta",
+      "schema": "aime.benchmark.samples"
+    },
+    {
+      "path": "selection_candidates.csv",
+      "role": "csv",
+      "schema": null
+    },
+    {
+      "path": "selection_candidates.csv.meta.json",
+      "role": "csv-meta",
+      "schema": "aime.benchmark.samples"
+    },
+    {
+      "path": "acquisition_trace.csv",
+      "role": "csv",
+      "schema": null
+    },
+    {
+      "path": "acquisition_trace.csv.meta.json",
+      "role": "csv-meta",
+      "schema": "aime.benchmark.samples"
+    },
+    {
+      "path": "raw_input_trace.csv",
+      "role": "csv",
+      "schema": null
+    },
+    {
+      "path": "raw_input_trace.csv.meta.json",
+      "role": "csv-meta",
+      "schema": "aime.benchmark.samples"
+    }
+  ],
+  "member_equality": "Declared members exactly equal actual ZIP members excluding package.json; no arbitrary extras.",
+  "limits": {
+    "json_bytes": 1048576,
+    "member_count": 128,
+    "member_bytes": 2147483648,
+    "total_bytes": 4294967296,
+    "compression_ratio": 250.0
+  },
+  "path_policy": "Exact supported flat names; reject duplicate/casefold aliases, absolute paths, traversal, links, device names, encrypted archives and undeclared members.",
+  "excluded_content": [
+    "code",
+    "control credentials",
+    "active session state",
+    "process logs"
+  ],
+  "hash_policy": "Lowercase SHA-256 of final member bytes and actual size; manifest does not hash itself."
+}

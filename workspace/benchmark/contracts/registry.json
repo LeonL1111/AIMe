@@ -1,0 +1,159 @@
+{
+  "schema": "aime.benchmark.contract-registry.v1",
+  "entries": [
+    {
+      "family": "samples",
+      "schema": "aime.benchmark.samples",
+      "schema_version": "1.0.0",
+      "files": [
+        {
+          "path": "common/1.0.0.json",
+          "sha256": "e302f50423f660b2764ddb70413c0ae9e9a1b7fd796019c753cd990bc7b22771"
+        },
+        {
+          "path": "samples/1.0.0/definition.json",
+          "sha256": "2ca2ac4c1135c9d131e3230cc1faf786ebdd626926567a76bb98cf6e5e70515c"
+        },
+        {
+          "path": "samples/1.0.0/schema.json",
+          "sha256": "c5a70d347c9ddf3c02db02c2b0b1098c509099eaf38cdf217b84967af7621fb5"
+        }
+      ],
+      "definition_sha256": "6b9c3f14b803dafadd39fe5bf9aa2ab1b175835cc7a5b3f30f15261759ccc4fc",
+      "schema_path": "samples/1.0.0/schema.json",
+      "definition_path": "samples/1.0.0/definition.json",
+      "capabilities": {
+        "offline_contract_validation": true,
+        "writer": false,
+        "qt_reader": false,
+        "migration": false,
+        "reanalysis": false
+      }
+    },
+    {
+      "family": "result",
+      "schema": "aime.benchmark.result",
+      "schema_version": "1.0.0",
+      "files": [
+        {
+          "path": "common/1.0.0.json",
+          "sha256": "e302f50423f660b2764ddb70413c0ae9e9a1b7fd796019c753cd990bc7b22771"
+        },
+        {
+          "path": "result/1.0.0/definition.json",
+          "sha256": "c265bfc97d23990bd9c1303757cff543a32aae5ad05cb940d0f6917ceb757f69"
+        },
+        {
+          "path": "result/1.0.0/schema.json",
+          "sha256": "ff495eb3ae78192d27d48cfba790e0e18a68d5c0015cb7d7cbeadc024a47f8cf"
+        }
+      ],
+      "definition_sha256": "168dd2c55a2439d159da2c290dbb50cb4ff91627594136d205770605114d61b2",
+      "schema_path": "result/1.0.0/schema.json",
+      "definition_path": "result/1.0.0/definition.json",
+      "capabilities": {
+        "offline_contract_validation": true,
+        "writer": false,
+        "qt_reader": false,
+        "migration": false,
+        "reanalysis": false
+      }
+    },
+    {
+      "family": "metrics_spec",
+      "schema": "aime.benchmark.metrics",
+      "schema_version": "1.0.0",
+      "files": [
+        {
+          "path": "common/1.0.0.json",
+          "sha256": "e302f50423f660b2764ddb70413c0ae9e9a1b7fd796019c753cd990bc7b22771"
+        },
+        {
+          "path": "metrics_spec/1.0.0/definition.json",
+          "sha256": "6a82afd21d3084dcf8c681f519c9283f9b450672b5fad5b81c93442e87a83d72"
+        },
+        {
+          "path": "metrics_spec/1.0.0/schema.json",
+          "sha256": "4d5e566511eb4d107ddadac7dcca952ca96271045a653a810d4a2ab0ff3284dd"
+        }
+      ],
+      "definition_sha256": "8951254eec7b874085a2373ac7bee68bd18b32bcb6c7294c14a2d77dd90c5a12",
+      "schema_path": "metrics_spec/1.0.0/schema.json",
+      "definition_path": "metrics_spec/1.0.0/definition.json",
+      "capabilities": {
+        "offline_contract_validation": true,
+        "writer": false,
+        "qt_reader": false,
+        "migration": false,
+        "reanalysis": false
+      }
+    },
+    {
+      "family": "package",
+      "schema": "aime.benchmark.analysis-package",
+      "schema_version": "1.0.0",
+      "files": [
+        {
+          "path": "common/1.0.0.json",
+          "sha256": "e302f50423f660b2764ddb70413c0ae9e9a1b7fd796019c753cd990bc7b22771"
+        },
+        {
+          "path": "package/1.0.0/definition.json",
+          "sha256": "40ca9d8f0d98b989d3dc10f613faaeefefd48d1ef46c904dd07beaec5d2097dc"
+        },
+        {
+          "path": "package/1.0.0/schema.json",
+          "sha256": "db36b4d64d1d5159c0d9b176b7be6f41a221a2ce401474badd658cac8c178949"
+        }
+      ],
+      "definition_sha256": "28efb5984f36429a5be21fc8d2e2a90bf0ac2d694f25b80de5343690b257a24f",
+      "schema_path": "package/1.0.0/schema.json",
+      "definition_path": "package/1.0.0/definition.json",
+      "capabilities": {
+        "offline_contract_validation": true,
+        "writer": false,
+        "qt_reader": false,
+        "migration": false,
+        "reanalysis": false
+      }
+    }
+  ],
+  "hash_algorithm": "sha256 of UTF-8 sorted-key compact JSON of lexicographically path-sorted path/sha256 file records",
+  "source_baseline": {
+    "benchmark_sha256": "ef06b7495483c08b52ff826d768a6ec85056981f72ea0727e9b017e851a3d5fc",
+    "core_control_sha256": "9e3f76e9d8898341c23c2262196724b364e25768ffa06171433d58bb8943b312",
+    "a01_manifest_sha256": "0138aa63496c1d9cae6ada027cad9b8ac27e52bb25f1e4f13b1cf97bff69c27b"
+  },
+  "legacy": {
+    "package_schema": "aimer.v1.23.analysis-package.v1",
+    "performance_schema": "aimer.v1.16.performance.v1",
+    "trusted_definition_id": "aime.legacy.v1.23.benchmark.a01",
+    "definition_path": "legacy/v1.23-a01.json",
+    "definition_sha256": "15974b61c2cb25bb4650e34a70a66b53ae21f77e0d2c3c2a14759c86a1d99312",
+    "trusted_evidence": "exact locally frozen artifact digest mapping; package schema/app_version/column names alone are not evidence",
+    "unknown": {
+      "classification": "unversioned",
+      "verification": "definition_unverified",
+      "metrics_version": null
+    },
+    "trusted_artifacts": [
+      {
+        "sha256": "800a2c199f82cbaca343859c82c8f4b2b71eb5b8fdcf9ce61668c791797abfbb",
+        "fixture": "../fixtures/legacy_performance_verified.json",
+        "source_kind": "synthetic",
+        "evidence": "Exact A01 build_performance_telemetry golden output; not a real hardware session."
+      }
+    ]
+  },
+  "adapters": [
+    {
+      "id": "legacy-a01-digest-recognition",
+      "capability": "read-only definition recognition",
+      "implementation": "BenchmarkContracts.classify_legacy",
+      "source": "exact trusted artifact digest",
+      "target": "aime.legacy.v1.23.benchmark.a01",
+      "converts_structure": false,
+      "recalculates_metrics": false
+    }
+  ]
+}

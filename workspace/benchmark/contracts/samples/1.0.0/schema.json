@@ -1,0 +1,292 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aime.invalid/benchmark/samples/1.0.0/schema.json",
+  "oneOf": [
+    {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "aime.benchmark.samples"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "document_kind": {
+          "const": "definition"
+        },
+        "encoding": {
+          "type": "object"
+        },
+        "fields": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "enum": [
+                  "string",
+                  "boolean",
+                  "integer",
+                  "number"
+                ]
+              },
+              "unit": {
+                "type": "string",
+                "minLength": 1
+              },
+              "time_base": {
+                "type": "string",
+                "minLength": 1
+              },
+              "missing": {
+                "type": "string",
+                "minLength": 1
+              },
+              "source_field": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "type",
+              "unit",
+              "time_base",
+              "missing",
+              "source_field",
+              "description"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "streams": {
+          "type": "array",
+          "minItems": 6,
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "properties": {
+              "stream_id": {
+                "type": "string"
+              },
+              "file": {
+                "type": "string"
+              },
+              "fields": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "string"
+                }
+              },
+              "collection": {
+                "type": "string"
+              },
+              "required_columns": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "stream_id",
+              "file",
+              "fields",
+              "collection",
+              "required_columns"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "performance_payload": {
+          "type": "object"
+        },
+        "time_alignment": {
+          "type": "string"
+        },
+        "trace_session_identity": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema",
+        "schema_version",
+        "document_kind",
+        "encoding",
+        "fields",
+        "streams",
+        "performance_payload",
+        "time_alignment",
+        "trace_session_identity"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "aime.benchmark.samples"
+        },
+        "schema_version": {
+          "const": "1.0.0"
+        },
+        "document_kind": {
+          "const": "csv-meta"
+        },
+        "benchmark_versions": {
+          "$ref": "../../common/1.0.0.json#/$defs/versions"
+        },
+        "source": {
+          "$ref": "../../common/1.0.0.json#/$defs/source"
+        },
+        "stream_id": {
+          "enum": [
+            "metrics",
+            "tracking_trace",
+            "tracking_episodes",
+            "selection_candidates",
+            "acquisition_trace",
+            "raw_input_trace"
+          ]
+        },
+        "file": {
+          "enum": [
+            "metrics.csv",
+            "tracking_trace.csv",
+            "tracking_episodes.csv",
+            "selection_candidates.csv",
+            "acquisition_trace.csv",
+            "raw_input_trace.csv"
+          ]
+        },
+        "fields": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        },
+        "field_descriptions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "enum": [
+                  "string",
+                  "boolean",
+                  "integer",
+                  "number"
+                ]
+              },
+              "unit": {
+                "type": "string",
+                "minLength": 1
+              },
+              "time_base": {
+                "type": "string",
+                "minLength": 1
+              },
+              "missing": {
+                "type": "string",
+                "minLength": 1
+              },
+              "source_field": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "type",
+              "unit",
+              "time_base",
+              "missing",
+              "source_field",
+              "description"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "state": {
+          "enum": [
+            "collecting",
+            "finalizing",
+            "complete",
+            "interrupted",
+            "failed"
+          ]
+        },
+        "csv_sha256": {
+          "anyOf": [
+            {
+              "$ref": "../../common/1.0.0.json#/$defs/hash"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "csv_size": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "required": [
+        "schema",
+        "schema_version",
+        "document_kind",
+        "benchmark_versions",
+        "source",
+        "stream_id",
+        "file",
+        "fields",
+        "field_descriptions",
+        "state",
+        "csv_sha256",
+        "csv_size"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": [
+                  "complete",
+                  "interrupted",
+                  "failed"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "csv_sha256": {
+                "$ref": "../../common/1.0.0.json#/$defs/hash"
+              },
+              "csv_size": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

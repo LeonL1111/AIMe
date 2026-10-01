@@ -79,6 +79,13 @@ endforeach()
 foreach(template IN ITEMS settings.template.json profile.template.json)
     configure_file("defaults/${template}" "${CMAKE_BINARY_DIR}/defaults/${template}" COPYONLY)
 endforeach()
+file(GLOB_RECURSE AIME_BENCHMARK_CONTRACTS CONFIGURE_DEPENDS
+    RELATIVE "${PROJECT_SOURCE_DIR}/benchmark/contracts"
+    "${PROJECT_SOURCE_DIR}/benchmark/contracts/*.json")
+foreach(contract IN LISTS AIME_BENCHMARK_CONTRACTS)
+    configure_file("benchmark/contracts/${contract}"
+        "${CMAKE_BINARY_DIR}/contracts/benchmark/${contract}" COPYONLY)
+endforeach()
 function(aime_compile_options target)
     target_compile_definitions(${target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_compile_options(${target} PRIVATE
@@ -103,6 +110,9 @@ if(BUILD_TESTING)
             "${PROJECT_SOURCE_DIR}/tests/RuntimeContextTests.py"
             --cases "${CMAKE_BINARY_DIR}/context-fixtures/cases.json")
     set_tests_properties(RuntimeContextPythonTests PROPERTIES FIXTURES_REQUIRED RuntimeContextFixtures)
+    add_test(NAME BenchmarkContractsTests
+        COMMAND "${AIME_RUNTIME_ROOT}/python/python.exe" -I -B -X utf8
+            "${PROJECT_SOURCE_DIR}/tests/BenchmarkContractsTests.py")
 endif()
 include(cmake/ComponentMetadata.cmake)
 

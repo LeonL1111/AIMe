@@ -1,0 +1,186 @@
+{
+  "schema": "aime.benchmark.analysis-package",
+  "schema_version": "1.0.0",
+  "benchmark_versions": {
+    "samples": {
+      "schema": "aime.benchmark.samples",
+      "schema_version": "1.0.0",
+      "definition_sha256": "6b9c3f14b803dafadd39fe5bf9aa2ab1b175835cc7a5b3f30f15261759ccc4fc"
+    },
+    "result": {
+      "schema": "aime.benchmark.result",
+      "schema_version": "1.0.0",
+      "definition_sha256": "168dd2c55a2439d159da2c290dbb50cb4ff91627594136d205770605114d61b2"
+    },
+    "metrics_spec": {
+      "schema": "aime.benchmark.metrics",
+      "schema_version": "1.0.0",
+      "definition_sha256": "8951254eec7b874085a2373ac7bee68bd18b32bcb6c7294c14a2d77dd90c5a12"
+    },
+    "package": {
+      "schema": "aime.benchmark.analysis-package",
+      "schema_version": "1.0.0",
+      "definition_sha256": "28efb5984f36429a5be21fc8d2e2a90bf0ac2d694f25b80de5343690b257a24f"
+    }
+  },
+  "source": {
+    "application_id": "AIMe2",
+    "app_version": "v2.0",
+    "mode": "test",
+    "artifact_origin": "dev",
+    "workspace_id": "525b0007-4d61-4d41-a1be-debb1493699c",
+    "release_id": null,
+    "build_id": "395aa0b0e625728f6ee72ac23c267dbd4a7b95f469b82c2a950e14f0603526c5",
+    "components": {
+      "desktop": "68693d02ab4fbb2331b8cc39915322e48e61f06d4d1b31e7d19913202857bc8a",
+      "core": "0d45f5fd462b8c70bffb10021ac1bcff3f58f29b1faf7568595095427d42812c",
+      "benchmark": "0e89820860c342f2c7ec694d144023b10301c2accdd078cb5167a06d0c3d5bcc"
+    },
+    "producer_id": "0e89820860c342f2c7ec694d144023b10301c2accdd078cb5167a06d0c3d5bcc",
+    "instance_id": "664f3615-3589-4b6c-9a17-8369ffba7d36",
+    "session_id": "41c80631-f05d-47c6-b650-9b88533b52a8",
+    "algorithm_revision": "synthetic-a01-reference",
+    "model_sha256": "7ffcbb6137ad9993832c58a58046ed32949ee3beb1e29f5d48ba8ced11d593ef",
+    "model_contract_sha256": "256b07b084cef4d56cc20e35624e4dddcca18f45176ca07bd7938a090b42299b",
+    "parameter_manifest_sha256": "5f9dfc1fdae53f8da073ed9b4b7656ca457be9bcda08dd12bde97bec802794cc",
+    "profile_document_sha256": "8aed44ba6b68b9d721cf20c3ed109a853a7e211ebd5b23efc8003d16281b91cc",
+    "profile_canonical_sha256": "916fbb4bfee8d67d4e8200ec69919d447938b25c344977b61c602a132db7f65a",
+    "tracking_config_revision": 18446744073709551615
+  },
+  "state": "complete",
+  "members": [
+    {
+      "path": "run.json",
+      "role": "result",
+      "schema": "aime.benchmark.result",
+      "sha256": "1e0f3c091c3f16a1bb05f14ddb51ca30c40ce4c85061c1214d445cf8b74c7b81",
+      "size": 1
+    },
+    {
+      "path": "parameter_profile.json",
+      "role": "profile",
+      "schema": "aimer.v1.23.tracking-profile.v1",
+      "sha256": "3b1335782be65bd59ac751e0c903771a1a17dede228a46ddf29a2af9b92d6fb2",
+      "size": 1
+    },
+    {
+      "path": "parameter_snapshot.json",
+      "role": "parameter-snapshot",
+      "schema": "original",
+      "sha256": "ef1968ceb94ea699d4248cd8535466526055ed3a38d7b77fc7481fab2da0ca23",
+      "size": 1
+    },
+    {
+      "path": "samples_spec.json",
+      "role": "samples-definition",
+      "schema": "aime.benchmark.samples",
+      "sha256": "8c8b60673a02d88dc8ecf2bf61fb4b7ee9e97e05f4dfcde8fc37e5d6a182c27f",
+      "size": 1
+    },
+    {
+      "path": "metrics_spec.json",
+      "role": "metrics-definition",
+      "schema": "aime.benchmark.metrics",
+      "sha256": "38ea067afe421da48e2cb3ae7175798f859fc0f0acfccec571a0de486ed1bb74",
+      "size": 1
+    },
+    {
+      "path": "performance_telemetry.json",
+      "role": "performance",
+      "schema": "aimer.v1.16.performance.v1",
+      "sha256": "3ceaf7678bd76c815e0f8cd6f56f35234147eb4c7243a9095131eb106cae8402",
+      "size": 1
+    },
+    {
+      "path": "summary.md",
+      "role": "derived-summary",
+      "schema": null,
+      "sha256": "06cd1926fa2103b4d7b7824b92962dd22e13fc5e73658d6df531c469bd47852f",
+      "size": 1
+    },
+    {
+      "path": "metrics.csv",
+      "role": "csv",
+      "schema": null,
+      "sha256": "3ce585a3b4571898a5a22f8b8a80b7cf753b4c0cbc9cd132837c013c3769aa57",
+      "size": 1
+    },
+    {
+      "path": "metrics.csv.meta.json",
+      "role": "csv-meta",
+      "schema": "aime.benchmark.samples",
+      "sha256": "bcb609c1d1ada62aade274a7ffc55fbd9b56fb76ed59d8e02e2061398c66f028",
+      "size": 1
+    },
+    {
+      "path": "tracking_trace.csv",
+      "role": "csv",
+      "schema": null,
+      "sha256": "c605e0d07784e720cbd20cfb01859bdcf5b332fd0c97156e4c4ad5cd533b1345",
+      "size": 1
+    },
+    {
+      "path": "tracking_trace.csv.meta.json",
+      "role": "csv-meta",
+      "schema": "aime.benchmark.samples",
+      "sha256": "b9649e05af62072dd8ce4bde6b82f9e2af1377905242ce2a8dddfe445c9a8f6f",
+      "size": 1
+    },
+    {
+      "path": "tracking_episodes.csv",
+      "role": "csv",
+      "schema": null,
+      "sha256": "351a12da4265efd03930be406321426ce9b26f8004fa7b3442e13368b48f603c",
+      "size": 1
+    },
+    {
+      "path": "tracking_episodes.csv.meta.json",
+      "role": "csv-meta",
+      "schema": "aime.benchmark.samples",
+      "sha256": "93397ee4de5eb8f7fd7528455d7da24ad75523afacfbfbe13d4c4cdd833b239b",
+      "size": 1
+    },
+    {
+      "path": "selection_candidates.csv",
+      "role": "csv",
+      "schema": null,
+      "sha256": "887c0c827c621176efd9f002e67fff089d28a6db370c1f82dd5199ce30319dfc",
+      "size": 1
+    },
+    {
+      "path": "selection_candidates.csv.meta.json",
+      "role": "csv-meta",
+      "schema": "aime.benchmark.samples",
+      "sha256": "5378c9e96484d463a1c6c32beb760cae143ab8373086dfd4c4faa8096c95d632",
+      "size": 1
+    },
+    {
+      "path": "acquisition_trace.csv",
+      "role": "csv",
+      "schema": null,
+      "sha256": "fd8c5f6a363988443f2a74cdb3beb47dd6f7d687ef84e86ee859ac63a02a6de7",
+      "size": 1
+    },
+    {
+      "path": "acquisition_trace.csv.meta.json",
+      "role": "csv-meta",
+      "schema": "aime.benchmark.samples",
+      "sha256": "d8baf021ef645ba19e140b813812ac958faf16a0a43e181ce43c2ed41c7f628d",
+      "size": 1
+    },
+    {
+      "path": "raw_input_trace.csv",
+      "role": "csv",
+      "schema": null,
+      "sha256": "1d89a35cc6b17b8c67e0ffaf5bda00f7f3d566eeb16d469e83a02c65a77da6fc",
+      "size": 1
+    },
+    {
+      "path": "raw_input_trace.csv.meta.json",
+      "role": "csv-meta",
+      "schema": "aime.benchmark.samples",
+      "sha256": "83d18005df16f5a1e253d1a97e676623f3d3adeeb357b2d046833c00f489e2aa",
+      "size": 1
+    }
+  ]
+}
