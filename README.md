@@ -20,7 +20,7 @@ Windows x64 桌面项目，采用 Qt 6 Widgets + C++ 控制面板、独立 C++/C
 | Plan | 详细设计和用户需求 |
 | build | 四个 preset 的隔离构建目录和本地验证输出 |
 
-当前已建立独立源码根和 `codex/v2.0` 分支，保留 v1.23 Git 历史，冻结独立 r2 和固定模型副本，并锁定 Qt 6.11.3 及构建工具/官方 CRT。来源、许可及验证范围见 [RUNTIME_SOURCES.md](docs/RUNTIME_SOURCES.md) 和 [TOOLCHAIN_SOURCES.md](docs/TOOLCHAIN_SOURCES.md)。四个 preset 支持公共库、Qt 桌面和独立 Core 的选择构建，操作见 [BUILD.md](docs/BUILD.md)。当前桌面是可启动的最小容器；五页界面、业务控制和正式发行按后续任务实现，开发产物同步按 D02 接入。
+当前已建立独立源码根和 `codex/v2.0` 分支，保留 v1.23 Git 历史，冻结独立 r2 和固定模型副本，并锁定 Qt 6.11.3 及构建工具/官方 CRT。来源、许可及验证范围见 [RUNTIME_SOURCES.md](docs/RUNTIME_SOURCES.md) 和 [TOOLCHAIN_SOURCES.md](docs/TOOLCHAIN_SOURCES.md)。四个 preset 支持公共库、Qt 桌面和独立 Core 的选择构建，操作见 [BUILD.md](docs/BUILD.md)。桌面已提供五页导航、Disconnected、紧凑布局和禁用动作说明，使用方式见 [GUI_SHELL.md](docs/GUI_SHELL.md)。业务接入和正式发行按后续任务实现，开发产物同步按 D02 接入。
 
 维护操作默认只在本地执行。GitHub 上传需要用户当次明确授权和专门的仓库配置；当前 `repository` 为 null，Git 没有配置远端。
 

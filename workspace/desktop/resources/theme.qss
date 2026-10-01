@@ -1,0 +1,51 @@
+/*
+Required Notice: Copyright (c) 2026 AIMe
+Full license: PolyForm Noncommercial License 1.0.0
+Complete license text located at workspace/LICENSE
+https://polyformproject.org/licenses/noncommercial/1.0.0
+*/
+QMainWindow#mainWindow { background: #101214; }
+QMainWindow#mainWindow QLabel[role="secondary"] { color: #ABB3BF; }
+QMainWindow#mainWindow QFrame[role="statusCard"] {
+    background: #181B1F;
+    border: 1px solid #424854;
+    border-radius: 8px;
+}
+QMainWindow#mainWindow QGroupBox {
+    background: #181B1F;
+    border: 1px solid #424854;
+    border-radius: 8px;
+    margin-top: 12px;
+}
+QMainWindow#mainWindow QGroupBox::title { subcontrol-origin: margin; left: 16px; padding: 0 4px; }
+QMainWindow#mainWindow QPushButton {
+    background: #20242A;
+    color: #F2F4F7;
+    border: 2px solid #697789;
+    border-radius: 6px;
+    padding: 4px 10px;
+}
+QMainWindow#mainWindow QPushButton:hover { background: #252B33; }
+QMainWindow#mainWindow QPushButton:focus,
+QMainWindow#mainWindow QLineEdit:focus,
+QMainWindow#mainWindow QTableView:focus,
+QMainWindow#mainWindow QListView:focus { border: 2px solid #91B5FF; }
+QMainWindow#mainWindow QPushButton:disabled { color: #7A8492; border-color: #424854; }
+QMainWindow#mainWindow QLineEdit,
+QMainWindow#mainWindow QTableView,
+QMainWindow#mainWindow QListView {
+    background: #20242A;
+    border: 2px solid #697789;
+    border-radius: 6px;
+    padding: 4px;
+}
+QMainWindow#mainWindow QTabWidget::pane { border: 1px solid #424854; background: #181B1F; }
+QMainWindow#mainWindow QTabBar::tab {
+    background: #20242A;
+    color: #ABB3BF;
+    border: 2px solid transparent;
+    padding: 8px 12px;
+}
+QMainWindow#mainWindow QTabBar::tab:selected { color: #F2F4F7; border-bottom-color: #91B5FF; }
+QMainWindow#mainWindow QTabBar::tab:hover { background: #252B33; }
+QMainWindow#mainWindow QTabBar::tab:focus { border-color: #91B5FF; }

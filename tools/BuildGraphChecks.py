@@ -28,7 +28,7 @@ def verify(candidate):
         assert all(str(tree.resolve()).replace('\\', '/') in c['command'].replace('\\', '/')
                    or 'CMakeFiles' in c['command'] for c in commands)
         assert (tree / 'generated/GeneratedTrackingConfig.hpp').is_file()
-        assert (tree / 'AIMeDesktop_autogen').is_dir()
+        assert (tree / 'desktop/AIMeDesktop_autogen').is_dir()
         if name == 'gui-dev':
             assert 'AIME_BUILD_CORE:BOOL=FALSE' in cache
             assert not (tree / 'generated/GeneratedModelContract.hpp').exists()
@@ -46,6 +46,11 @@ def verify(candidate):
             record = read(exe.parent / (target + '.build.json'))
             raw = (tree / 'metadata' / (component + '.inputs.json')).read_text(encoding='utf-8')
             inputs = json.loads(raw)
+            if component == 'desktop':
+                assert all(p in inputs['files'] for p in [
+                    'workspace/desktop/app/main.cpp', 'workspace/desktop/app/MainWindow.cpp',
+                    'workspace/desktop/ui/Pages.cpp', 'workspace/desktop/ui/Theme.cpp',
+                    'workspace/desktop/resources/theme.qss'])
             assert record['component_id'] == hashlib.sha256(raw.encode()).hexdigest()
             assert record['artifact_sha256'] == sha(exe)
             assert (record['app_version'], record['runtime'], record['component']) == ('v2.0', 'r2', component)

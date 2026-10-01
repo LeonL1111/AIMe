@@ -1,11 +1,20 @@
 function(aime_component_metadata target component)
     get_target_property(sources ${target} SOURCES)
+    get_target_property(source_directory ${target} SOURCE_DIR)
+    set(source_inputs)
+    foreach(source IN LISTS sources)
+        if(NOT IS_ABSOLUTE "${source}")
+            set(source "${source_directory}/${source}")
+        endif()
+        list(APPEND source_inputs "${source}")
+    endforeach()
     file(GLOB headers CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/include/*.hpp")
-    set(inputs ${sources} ${headers} src/TrackingConfig.cpp common/BuildInfo.cpp common/BuildInfo.hpp
+    set(inputs ${source_inputs} ${headers} src/TrackingConfig.cpp common/BuildInfo.cpp common/BuildInfo.hpp
         CMakeLists.txt include/GeneratedProjectConfig.hpp.in include/GeneratedTrackingConfig.hpp.in
         cmake/GenerateTrackingConfig.cmake cmake/ComponentMetadata.cmake cmake/WriteComponentMetadata.cmake)
     if(component STREQUAL "desktop")
-        list(APPEND inputs "${AIME_PROJECT_ROOT}/shared/native-dependencies.lock.json")
+        list(APPEND inputs "${AIME_PROJECT_ROOT}/shared/native-dependencies.lock.json"
+            desktop/CMakeLists.txt desktop/resources/theme.qss)
     else()
         list(APPEND inputs "${AIME_PROJECT_ROOT}/shared/r2.lock.json" MODEL_CONTRACT.json
             cmake/ValidateModelContract.cmake include/GeneratedModelContract.hpp.in)
@@ -14,6 +23,10 @@ function(aime_component_metadata target component)
     foreach(input IN LISTS inputs)
         if(NOT IS_ABSOLUTE "${input}")
             set(input "${PROJECT_SOURCE_DIR}/${input}")
+        endif()
+        cmake_path(IS_PREFIX CMAKE_BINARY_DIR "${input}" NORMALIZE generated_input)
+        if(generated_input)
+            continue()
         endif()
         if(EXISTS "${input}" AND NOT IS_DIRECTORY "${input}")
             file(RELATIVE_PATH relative "${AIME_PROJECT_ROOT}" "${input}")
