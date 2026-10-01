@@ -1,0 +1,188 @@
+add_executable(AimRuntimeTests
+        tests/AimRuntimeTests.cpp
+        src/AimRegionPolicy.cpp
+        src/AimRuntime.cpp
+        src/CoordinateTransform.cpp
+        src/DebugPreviewTypes.cpp
+        src/DebugPreviewSlot.cpp
+        src/DebugPreviewRenderer.cpp
+        src/Win32PreviewWindow.cpp
+        src/FramePipeline.cpp
+        src/GlobalMotionEstimator.cpp
+        src/HotkeyManager.cpp
+        src/autoAim.cpp
+        src/detector/Detector.cpp
+        src/ModelContract.cpp
+        src/GameSettings.cpp
+        src/RuntimeControl.cpp
+        src/RawInputMonitor.cpp
+        src/ScreenCapture.cpp
+        src/detector/EndToEndTopK300Adapter.cpp
+)
+
+target_include_directories(AimRuntimeTests PRIVATE
+        ${OpenCV_INCLUDE_DIRS}
+        ${AIME_NLOHMANN_JSON_INCLUDE_DIR}
+        ${PROJECT_SOURCE_DIR}/include
+        ${AIME_GENERATED_INCLUDE_DIR}
+)
+
+target_link_libraries(AimRuntimeTests PRIVATE
+        ${OpenCV_LIBS}
+        d3d11
+        dxgi
+        Ws2_32
+        User32
+        Gdi32
+        Bcrypt
+)
+
+add_test(NAME AimRuntimeTests COMMAND AimRuntimeTests)
+
+add_executable(CoordinateTransformTests
+        tests/CoordinateTransformTests.cpp
+        src/CoordinateTransform.cpp
+        src/FramePipeline.cpp
+)
+target_include_directories(CoordinateTransformTests PRIVATE
+        ${OpenCV_INCLUDE_DIRS}
+        ${PROJECT_SOURCE_DIR}/include
+        ${AIME_GENERATED_INCLUDE_DIR}
+)
+target_link_libraries(CoordinateTransformTests PRIVATE ${OpenCV_LIBS})
+add_test(NAME CoordinateTransformTests COMMAND CoordinateTransformTests)
+
+add_executable(DebugPreviewTests
+        tests/DebugPreviewTests.cpp
+        src/DebugPreviewTypes.cpp
+        src/DebugPreviewSlot.cpp
+        src/DebugPreviewRenderer.cpp
+        src/Win32PreviewWindow.cpp
+)
+target_include_directories(DebugPreviewTests PRIVATE
+        ${OpenCV_INCLUDE_DIRS}
+        ${PROJECT_SOURCE_DIR}/include
+        ${AIME_GENERATED_INCLUDE_DIR}
+)
+target_link_libraries(DebugPreviewTests PRIVATE ${OpenCV_LIBS} User32 Gdi32)
+add_test(NAME DebugPreviewTests COMMAND DebugPreviewTests)
+
+add_executable(ModelContractTests
+        tests/ModelContractTests.cpp
+        src/ModelContract.cpp
+        src/detector/EndToEndTopK300Adapter.cpp
+)
+target_include_directories(ModelContractTests PRIVATE
+        ${PROJECT_SOURCE_DIR}/include
+        ${AIME_GENERATED_INCLUDE_DIR}
+)
+target_link_libraries(ModelContractTests PRIVATE Bcrypt)
+add_test(NAME ModelContractTests COMMAND ModelContractTests)
+
+add_executable(TrackingConfigTests
+        tests/TrackingConfigTests.cpp
+        src/AimRegionPolicy.cpp
+)
+target_include_directories(TrackingConfigTests PRIVATE
+        ${PROJECT_SOURCE_DIR}/include
+        ${AIME_GENERATED_INCLUDE_DIR}
+)
+target_link_libraries(TrackingConfigTests PRIVATE Bcrypt)
+add_test(NAME TrackingConfigTests COMMAND TrackingConfigTests)
+
+set(Python3_EXECUTABLE "${AIME_RUNTIME_ROOT}/python/python.exe")
+set(Python3_Interpreter_FOUND FALSE)
+if(EXISTS "${Python3_EXECUTABLE}")
+    set(Python3_Interpreter_FOUND TRUE)
+endif()
+if(Python3_Interpreter_FOUND)
+    add_test(
+        NAME BenchmarkTests
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/BenchmarkTests.py"
+    )
+    set_tests_properties(BenchmarkTests PROPERTIES
+        ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+    add_test(
+        NAME BenchmarkSessionTests
+        COMMAND "${Python3_EXECUTABLE}"
+                "${PROJECT_SOURCE_DIR}/tests/BenchmarkSessionTests.py"
+    )
+    set_tests_properties(BenchmarkSessionTests PROPERTIES
+        ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+    add_test(
+        NAME ControlPanelTests
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/ControlPanelTests.py"
+    )
+    set_tests_properties(ControlPanelTests PROPERTIES
+        ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+    add_test(
+        NAME TrackingProfileTests
+        COMMAND "${Python3_EXECUTABLE}"
+                "${PROJECT_SOURCE_DIR}/tests/TrackingProfileTests.py"
+    )
+    set_tests_properties(TrackingProfileTests PROPERTIES
+        ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+    add_test(
+        NAME RuntimeCliContractTests
+        COMMAND "${Python3_EXECUTABLE}"
+                "${PROJECT_SOURCE_DIR}/tests/RuntimeCliContractTests.py"
+                --exe "$<TARGET_FILE:AIMeCore>"
+    )
+    set_tests_properties(RuntimeCliContractTests PROPERTIES
+        ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+    add_test(
+        NAME TrackingParameterManifestTests
+        COMMAND "${Python3_EXECUTABLE}"
+                "${PROJECT_SOURCE_DIR}/tests/TrackingParameterManifestTests.py"
+    )
+    set_tests_properties(TrackingParameterManifestTests PROPERTIES
+        ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+    add_test(
+        NAME TrackingParameterDocsTests
+        COMMAND "${Python3_EXECUTABLE}"
+                "${PROJECT_SOURCE_DIR}/tests/TrackingParameterDocsTests.py"
+    )
+    set_tests_properties(TrackingParameterDocsTests PROPERTIES
+        ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+    add_test(
+        NAME ToolchainConsistencyTests
+        COMMAND "${Python3_EXECUTABLE}"
+                "${PROJECT_SOURCE_DIR}/tests/ToolchainConsistencyTests.py"
+    )
+    set_tests_properties(ToolchainConsistencyTests PROPERTIES
+        ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+    add_test(
+        NAME ReleaseCandidateEntrypointTests
+        COMMAND "${Python3_EXECUTABLE}"
+                "${PROJECT_SOURCE_DIR}/tests/ReleaseCandidateEntrypointTests.py"
+    )
+    set_tests_properties(ReleaseCandidateEntrypointTests PROPERTIES
+        ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+    add_test(
+        NAME ReleaseMetadataTests
+        COMMAND "${Python3_EXECUTABLE}"
+                "${PROJECT_SOURCE_DIR}/tests/ReleaseMetadataTests.py"
+    )
+    set_tests_properties(ReleaseMetadataTests PROPERTIES
+        ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+    add_test(
+        NAME A8PerformanceEvidenceTests
+        COMMAND "${Python3_EXECUTABLE}"
+                "${PROJECT_SOURCE_DIR}/tests/A8PerformanceEvidenceTests.py"
+    )
+    set_tests_properties(A8PerformanceEvidenceTests PROPERTIES
+        ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+    add_test(
+        NAME ModelContractCMakeTests
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/ModelContractCMakeTests.py"
+    )
+    set_tests_properties(ModelContractCMakeTests PROPERTIES
+        ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1;AIME_CMAKE_COMMAND=${CMAKE_COMMAND}")
+endif()
+
+
+foreach(test_target IN ITEMS AimRuntimeTests CoordinateTransformTests DebugPreviewTests ModelContractTests TrackingConfigTests)
+    target_link_libraries(${test_target} PRIVATE aime_config aime_runtime)
+    aime_compile_options(${test_target})
+    set_target_properties(${test_target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+endforeach()

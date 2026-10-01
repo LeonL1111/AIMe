@@ -1,0 +1,106 @@
+{
+  "version": 8,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 28,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "locked-msvc",
+      "hidden": true,
+      "generator": "Ninja",
+      "architecture": {
+        "value": "x64",
+        "strategy": "external"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_MAKE_PROGRAM": "D:/VSBuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe",
+        "CMAKE_C_COMPILER": "D:/VSBuildTools/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/cl.exe",
+        "CMAKE_CXX_COMPILER": "D:/VSBuildTools/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/cl.exe",
+        "CMAKE_PREFIX_PATH": "D:/SDKs/Qt/6.11.3/msvc2022_64",
+        "CMAKE_TOOLCHAIN_FILE": "D:/SDKs/Qt/6.11.3/msvc2022_64/lib/cmake/Qt6/qt.toolchain.cmake",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": true
+      },
+      "environment": {
+        "VSLANG": "1033",
+        "PATH": "D:/VSBuildTools/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64;C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64;D:/VSBuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja;D:/VSBuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin;$penv{PATH}",
+        "INCLUDE": "D:/VSBuildTools/VC/Tools/MSVC/14.44.35207/include;C:/Program Files (x86)/Windows Kits/10/include/10.0.26100.0/ucrt;C:/Program Files (x86)/Windows Kits/10/include/10.0.26100.0/shared;C:/Program Files (x86)/Windows Kits/10/include/10.0.26100.0/um;C:/Program Files (x86)/Windows Kits/10/include/10.0.26100.0/winrt;C:/Program Files (x86)/Windows Kits/10/include/10.0.26100.0/cppwinrt",
+        "LIB": "D:/VSBuildTools/VC/Tools/MSVC/14.44.35207/lib/x64;C:/Program Files (x86)/Windows Kits/10/Lib/10.0.26100.0/ucrt/x64;C:/Program Files (x86)/Windows Kits/10/Lib/10.0.26100.0/um/x64"
+      }
+    },
+    {
+      "name": "gui-dev",
+      "inherits": "locked-msvc",
+      "binaryDir": "${sourceDir}/../build/gui-dev",
+      "cacheVariables": {
+        "AIME_BUILD_DESKTOP": true,
+        "AIME_BUILD_CORE": false,
+        "BUILD_TESTING": false
+      }
+    },
+    {
+      "name": "dev",
+      "inherits": "locked-msvc",
+      "binaryDir": "${sourceDir}/../build/dev",
+      "cacheVariables": {
+        "AIME_BUILD_DESKTOP": true,
+        "AIME_BUILD_CORE": true,
+        "BUILD_TESTING": false
+      }
+    },
+    {
+      "name": "full-release",
+      "inherits": "locked-msvc",
+      "binaryDir": "${sourceDir}/../build/full-release/$env{AIME_CANDIDATE_ID}",
+      "cacheVariables": {
+        "AIME_BUILD_DESKTOP": true,
+        "AIME_BUILD_CORE": true,
+        "BUILD_TESTING": false,
+        "AIME_CANDIDATE_ID": "$env{AIME_CANDIDATE_ID}"
+      }
+    },
+    {
+      "name": "test-release",
+      "inherits": "locked-msvc",
+      "binaryDir": "${sourceDir}/../build/test-release",
+      "cacheVariables": {
+        "AIME_BUILD_DESKTOP": true,
+        "AIME_BUILD_CORE": true,
+        "BUILD_TESTING": true
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "gui-dev",
+      "configurePreset": "gui-dev",
+      "jobs": 6
+    },
+    {
+      "name": "dev",
+      "configurePreset": "dev",
+      "jobs": 6
+    },
+    {
+      "name": "full-release",
+      "configurePreset": "full-release",
+      "jobs": 6
+    },
+    {
+      "name": "test-release",
+      "configurePreset": "test-release",
+      "jobs": 6
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "test-release",
+      "configurePreset": "test-release",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

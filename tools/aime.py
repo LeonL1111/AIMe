@@ -66,26 +66,15 @@ def inventory(directory):
 
 
 def build():
-    for path in (CMAKE, NINJA, VCVARS):
+    for path in (CMAKE, NINJA):
         if not path.is_file():
             raise FileNotFoundError(path)
-    environment = dict(os.environ, VSLANG='1033', PYTHONDONTWRITEBYTECODE='1')
-    output = run(['cmd.exe', '/d', '/s', '/c', f'call {VCVARS} -vcvars_ver=14.44 >nul && set'], env=environment)
-    for line in output.splitlines():
-        if '=' in line and not line.startswith('='):
-            key, value = line.split('=', 1)
-            environment[key] = value
-    runtime = read(META)['runtime']
-    args = [CMAKE, '-S', ROOT / 'workspace', '-B', BUILD, '-G', 'Ninja',
-            '-DCMAKE_BUILD_TYPE=Release', f'-DCMAKE_MAKE_PROGRAM={NINJA.as_posix()}',
-            '-DCMAKE_CUDA_COMPILER=D:/deps/TensorRT RTX/CUDA 12.9/bin/nvcc.exe',
-            '-DOpenCV_DIR=D:/deps/opencv/opencv/build',
-            f'-DPython3_EXECUTABLE={(ROOT / "shared/runtime" / runtime / "python/python.exe").as_posix()}']
-    print('Configuring fixed incremental build...', flush=True)
-    run(args, env=environment, log=BUILD / 'migration/configure.log')
-    print('Building AIMe...', flush=True)
-    run([CMAKE, '--build', BUILD, '--target', 'AIMe', '--parallel', '6'],
-        env=environment, log=BUILD / 'migration/build.log')
+    print('Configuring dev preset...', flush=True)
+    run([CMAKE, '--preset', 'dev'], cwd=ROOT / 'workspace',
+        log=BUILD / 'verification/dev-configure.log')
+    print('Building AIMeDesktop and AIMeCore...', flush=True)
+    run([CMAKE, '--build', '--preset', 'dev', '--target', 'AIMeDesktop', 'AIMeCore'],
+        cwd=ROOT / 'workspace', log=BUILD / 'verification/dev-build.log')
 
 
 def inherit_configuration(source, destination, app):
@@ -112,6 +101,8 @@ def inherit_configuration(source, destination, app):
 
 
 def create_version(version, inherit):
+    if read(META).get('application_id') == 'AIMe2':
+        raise RuntimeError('Use the v2 release-candidate workflow after A29; legacy snapshots are incompatible')
     target = ROOT / 'versions' / version
     if target.exists():
         raise FileExistsError(f'{target} exists; use sync to retry its upload')

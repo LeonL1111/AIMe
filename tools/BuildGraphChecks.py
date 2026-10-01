@@ -1,0 +1,72 @@
+"""Check the four configured v2 build trees and their linked component records."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from aime import ROOT, NINJA, read, sha
+
+
+def verify(candidate):
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', candidate):
+        raise ValueError('Invalid candidate identifier')
+    presets = read(ROOT / 'workspace/CMakePresets.json')['configurePresets']
+    assert [p['name'] for p in presets if not p.get('hidden')] == [
+        'gui-dev', 'dev', 'full-release', 'test-release']
+    trees = ['gui-dev', 'dev', f'full-release/{candidate}', 'test-release']
+    result = {}
+    for name in trees:
+        tree = ROOT / 'build' / name
+        cache = (tree / 'CMakeCache.txt').read_text(encoding='utf-8')
+        commands = read(tree / 'compile_commands.json')
+        assert all(Path(c['directory']).resolve() == tree.resolve() for c in commands)
+        assert all(str(tree.resolve()).replace('\\', '/') in c['command'].replace('\\', '/')
+                   or 'CMakeFiles' in c['command'] for c in commands)
+        assert (tree / 'generated/GeneratedTrackingConfig.hpp').is_file()
+        assert (tree / 'AIMeDesktop_autogen').is_dir()
+        if name == 'gui-dev':
+            assert 'AIME_BUILD_CORE:BOOL=FALSE' in cache
+            assert not (tree / 'generated/GeneratedModelContract.hpp').exists()
+            assert not any(s in cache for s in ['CMAKE_CUDA_COMPILER:', 'OpenCV_DIR:', 'Python3_EXECUTABLE:'])
+        else:
+            assert 'CMAKE_CXX_FLAGS_RELEASE:STRING=/O2 /Ob2 /DNDEBUG' in cache
+            assert 'CMAKE_CUDA_FLAGS_RELEASE:STRING=-Xcompiler="-O2 -Ob2" -DNDEBUG' in cache
+            cuda = [c for c in commands if c['file'].endswith('.cu')]
+            assert len(cuda) == 1 and 'compute_89' in cuda[0]['command']
+            assert '-std=c++17' in cuda[0]['command']
+        components = ['desktop'] if name == 'gui-dev' else ['desktop', 'core']
+        for component in components:
+            target = 'AIMeDesktop' if component == 'desktop' else 'AIMeCore'
+            exe = tree / 'bin' / component / ('AIMe.exe' if component == 'desktop' else 'AIMeCore.exe')
+            record = read(exe.parent / (target + '.build.json'))
+            raw = (tree / 'metadata' / (component + '.inputs.json')).read_text(encoding='utf-8')
+            inputs = json.loads(raw)
+            assert record['component_id'] == hashlib.sha256(raw.encode()).hexdigest()
+            assert record['artifact_sha256'] == sha(exe)
+            assert (record['app_version'], record['runtime'], record['component']) == ('v2.0', 'r2', component)
+            assert all(sha(ROOT / p) == digest for p, digest in inputs['files'].items())
+            with exe.open('rb') as handle:
+                handle.seek(0x3c)
+                pe = struct.unpack('<I', handle.read(4))[0]
+                handle.seek(pe)
+                assert handle.read(4) == b'PE\0\0'
+                assert struct.unpack('<H', handle.read(2))[0] == 0x8664
+                handle.seek(pe + 24 + 68)
+                assert struct.unpack('<H', handle.read(2))[0] == (2 if component == 'desktop' else 3)
+        deps = subprocess.check_output([str(NINJA), '-C', str(tree), '-t', 'deps',
+                                        'CMakeFiles/aime_runtime.dir/common/BuildInfo.cpp.obj'])
+        assert b'BuildInfo.hpp' in deps and b'GeneratedProjectConfig.hpp' in deps
+        result[name] = {'components': components, 'header_dependencies': 'passed'}
+    return {'result': 'passed', 'trees': result}
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--candidate-id', required=True)
+    args = parser.parse_args()
+    print(json.dumps(verify(args.candidate_id)))

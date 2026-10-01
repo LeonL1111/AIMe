@@ -4,11 +4,22 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import aime
 
 
 def main():
     aime.BUILD.mkdir(exist_ok=True)
+    with patch.object(aime, 'read', return_value={'application_id': 'AIMe2'}), \
+            patch.object(aime, 'write') as write, patch.object(aime, 'build') as build:
+        try:
+            aime.create_version('v99.0', None)
+        except RuntimeError as error:
+            assert 'release-candidate' in str(error)
+        else:
+            raise AssertionError('v2 must reject legacy snapshots before changing metadata')
+        write.assert_not_called()
+        build.assert_not_called()
     with tempfile.TemporaryDirectory(prefix='aime-workflow-', dir=aime.BUILD) as temporary:
         with patch.object(aime, 'BUILD', Path(temporary)):
             for action in ('version', 'build', 'sync'):
