@@ -1,0 +1,238 @@
+{
+  "schema": "aime.v2.native-dependencies-lock.v1",
+  "task": "A05",
+  "date": "2026/10/01",
+  "status": "complete",
+  "components": [
+    {
+      "name": "minizip-ng",
+      "version": "4.0.10",
+      "path": "shared/third_party/minizip-ng",
+      "url": "https://codeload.github.com/zlib-ng/minizip-ng/zip/refs/tags/4.0.10",
+      "archive": "build/dependency-downloads/A05/minizip-ng-4.0.10.zip",
+      "source_commit": "f3ed731e27a97e30dffe076ed5e0537daae5c1bd",
+      "archive_sha256": "ac021b601fdad87e1031b6c0acb34a9ee9ebd3078552e22323f1db021c739aad",
+      "archive_size": 824138,
+      "source_files": 127,
+      "manifest_sha256": "9d65d082ebedbcfa7ae9c4266b156aab7e2fcc61d5c8da341f114d49428d55d5",
+      "excluded": [
+        "test/test.pem"
+      ],
+      "license_files": [
+        "LICENSE"
+      ]
+    },
+    {
+      "name": "zlib",
+      "version": "1.3.2",
+      "path": "shared/third_party/zlib",
+      "url": "https://codeload.github.com/madler/zlib/zip/refs/tags/v1.3.2",
+      "archive": "build/dependency-downloads/A05/zlib-1.3.2.zip",
+      "source_commit": "da607da739fa6047df13e66a2af6b8bec7c2a498",
+      "archive_sha256": "31fd9fee98812abcf147d0e103bc4d2f983c35a8d7a807a328a299f3a74e0050",
+      "archive_size": 1671101,
+      "source_files": 262,
+      "manifest_sha256": "0eb658e413da5a9f2e03d7d39ecca199e9639c8795088edd6fc2f0d5d39f450e",
+      "excluded": [],
+      "license_files": [
+        "LICENSE"
+      ]
+    },
+    {
+      "name": "bzip2",
+      "version": "1.0.8",
+      "path": "shared/third_party/bzip2",
+      "url": "https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz",
+      "archive": "build/dependency-downloads/A05/bzip2-1.0.8.tar.gz",
+      "source_commit": null,
+      "archive_sha256": "ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269",
+      "archive_size": 810029,
+      "source_files": 56,
+      "manifest_sha256": "6eac998e91114bef6f54c36d42e4e0dbe834e9af4a7a92e2a92ac8218a42e9fb",
+      "excluded": [],
+      "license_files": [
+        "LICENSE"
+      ]
+    },
+    {
+      "name": "xz",
+      "version": "5.8.4",
+      "path": "shared/third_party/xz",
+      "url": "https://codeload.github.com/tukaani-project/xz/zip/refs/tags/v5.8.4",
+      "archive": "build/dependency-downloads/A05/xz-5.8.4.zip",
+      "source_commit": "d3e650e63c110e830fd5391e7f8b45df0b91d3da",
+      "archive_sha256": "e1c49b740ce384d843eaf306c033af2e2d9d372f4ecb44d6307211f159e0c9f3",
+      "archive_size": 1905454,
+      "source_files": 509,
+      "manifest_sha256": "b81f61574f22f9e6e6d7538b5c685b0fdf31f04e5c452e50129670468f9b957c",
+      "excluded": [],
+      "license_files": [
+        "COPYING",
+        "COPYING.0BSD"
+      ]
+    },
+    {
+      "name": "zstd",
+      "version": "1.5.7",
+      "path": "shared/third_party/zstd",
+      "url": "https://codeload.github.com/facebook/zstd/zip/refs/tags/v1.5.7",
+      "archive": "build/dependency-downloads/A05/zstd-1.5.7.zip",
+      "source_commit": "f8745da6ff1ad1e7bab384bd1f9d742439278e99",
+      "archive_sha256": "7897bc5d620580d9b7cd3539c44b59d78f3657d33663fe97a145e07b4ebd69a4",
+      "archive_size": 2753402,
+      "source_files": 637,
+      "manifest_sha256": "39c55ed9c4b20471728f4e2e475926e910077831c9b8646cb477f0cd4d6b22d1",
+      "excluded": [
+        "tests/cli-tests/bin/unzstd",
+        "tests/cli-tests/bin/zstdcat"
+      ],
+      "license_files": [
+        "LICENSE",
+        "COPYING"
+      ]
+    },
+    {
+      "name": "spdlog",
+      "version": "1.17.0",
+      "path": "shared/third_party/spdlog",
+      "url": "https://codeload.github.com/gabime/spdlog/zip/refs/tags/v1.17.0",
+      "archive": "build/dependency-downloads/A05/spdlog-1.17.0.zip",
+      "source_commit": "79524ddd08a4ec981b7fea76afd08ee05f83755d",
+      "archive_sha256": "b11912a82d149792fef33fabd0503b13d54aeac25c1464755461d4108ea71fc2",
+      "archive_size": 364388,
+      "source_files": 177,
+      "manifest_sha256": "738b6bad8414c08b6429fca0b548a58987921cdf0dc69759e6a77c574bea5cd5",
+      "excluded": [],
+      "license_files": [
+        "LICENSE",
+        "include/spdlog/fmt/bundled/format.h"
+      ]
+    }
+  ],
+  "bundled_fmt": {
+    "version": "12.1.0",
+    "path": "shared/third_party/spdlog/include/spdlog/fmt/bundled",
+    "license": "MIT with optional binary embedding exception; original text in format.h"
+  },
+  "configuration": {
+    "linkage": "static",
+    "msvc_runtime": "MultiThreadedDLL for Release",
+    "automatic_download": false,
+    "force_fetch": false,
+    "fetchcontent_disconnected": true,
+    "compiler_and_sdk_lock": "shared/toolchain.lock.json",
+    "upstream_cli_builds": false,
+    "upstream_tests_build": false,
+    "vendor_install_rules_excluded": true,
+    "minizip": {
+      "native_api": true,
+      "decompress_only": true,
+      "zip64": true,
+      "pkcrypt": false,
+      "wzaes": false,
+      "openssl": false,
+      "auto_recover": "caller explicitly sets recover=0; see probe; production Reader enforced in A26",
+      "enabled_backends": [
+        "zlib",
+        "bzip2",
+        "liblzma",
+        "zstd"
+      ],
+      "allowed_application_methods": [
+        0,
+        8,
+        12,
+        14,
+        93
+      ],
+      "other_methods": "production Reader rejects unknown methods before decoding (A26)"
+    },
+    "spdlog": {
+      "bundled_fmt": true,
+      "wchar_filenames": true,
+      "wchar_support": true,
+      "prevent_child_fd": true,
+      "disable_default_logger": true,
+      "rotation_limits": "application sets size/count; probe verifies 256-byte,2-file rotation"
+    }
+  },
+  "source_exclusions": {
+    "private_key_fixture": {
+      "path": "shared/third_party/minizip-ng/test/test.pem",
+      "size": 3663,
+      "sha256": "6eef712c1de4a23a820bf7bce6cd3915f8024c8043f99e3eda4e154ad25e5819",
+      "reason": "unused upstream private-key test fixture; MZ crypto/tests disabled"
+    },
+    "upstream_cli_test_symlinks": [
+      {
+        "archive": "zstd-1.5.7.zip",
+        "path": "zstd-1.5.7/tests/cli-tests/bin/unzstd",
+        "target": "zstd",
+        "sha256": "242daddb4ed79680ac790d9f9c01ca43c8fc3a16f1af137f7cb090c086988782"
+      },
+      {
+        "archive": "zstd-1.5.7.zip",
+        "path": "zstd-1.5.7/tests/cli-tests/bin/zstdcat",
+        "target": "zstd",
+        "sha256": "242daddb4ed79680ac790d9f9c01ca43c8fc3a16f1af137f7cb090c086988782"
+      }
+    ],
+    "reason": "unused upstream test resources; crypto/CLI tests disabled; original source archive provenance preserved"
+  },
+  "source_signature_evidence": {
+    "method": "official HTTPS archive sources plus fixed upstream tag/commit metadata and SHA256; no independent local GPG trust claim",
+    "xz_github_tag_verification": "GitHub API reports valid",
+    "zlib_github_tag_verification": "GitHub API reports bad_email (not a cryptographic failure conclusion)",
+    "zstd_github_tag_verification": "GitHub API reports bad_email (not a cryptographic failure conclusion)"
+  },
+  "project_file_sha256": {
+    "shared/third_party/CMakeLists.txt": "92bbd4e78431e58bdb1f502dfec3a8598f20b53b1fa64efc3a5c3f3a1a22b0a1",
+    "tools/dependency-probe/CMakeLists.txt": "c34df14c760f91b2d7a9aa9da6631649501dfe2b90701cc8ad669cb268d1cb3f",
+    "tools/dependency-probe/main.cpp": "16e997cce8d5e08f53e0e1a90d01e0d49167c4aceefeab49bb4b3043674951e4",
+    "shared/third_party/cmake/BZip2Config.cmake.in": "0c570290b687ca5e24f146ddaeac9de9c0941e254e38b3e45a940d7cfa17f29c",
+    "shared/third_party/cmake/LibLZMAConfig.cmake.in": "fe5ca573e801baf6af0792ada56f57e772a8039a32fbd9e931a2f3cad2a8439b",
+    "shared/third_party/cmake/ZLIBConfig.cmake.in": "a2a1549ae38063a5bed987cca378013657cbe0e180f224334eca917185b629ab",
+    "shared/third_party/cmake/ZSTDConfig.cmake.in": "91333113ad88c1da1953b13f69a844374bf55ebaa370eda34d4061276ea512ee"
+  },
+  "validation": {
+    "source_byte_comparisons": 1766,
+    "independent_files": true,
+    "private_key_blocks": 0,
+    "offline_configure": {
+      "network_proxy": "loopback closed port9 in configure child environment",
+      "executed_network_actions": 0,
+      "trace_file": "build/verification/A05/offline-trace.jsonl"
+    },
+    "compile": "passed",
+    "integration_test": "Python ZIP store/deflate/bzip2/LZMA/Zstandard reading and bounded log rotation passed",
+    "ctest_passed": 1,
+    "ctest_failed": 0,
+    "cmake_warnings": 0,
+    "application_reader_task": "A26; package/member/size/path/schema/hash safety enforcement is a separate consumer contract",
+    "metadata_adaptations": 2
+  },
+  "source_adaptations": [
+    {
+      "component": "spdlog",
+      "path": ".gitattributes",
+      "original": {
+        "size": 13,
+        "sha256": "b7a4124e90b509f1bc8dd160959ecc39fcf725793555b59c27f3dbd6d4fbcd61"
+      },
+      "sha256": "705fd4d6451a31d36b3df7de96f83f30ac976c9b4a6d1e51671d8e2f33e2d0da",
+      "size": 8,
+      "change": "use Git -text attribute to preserve original source bytes across checkout; library source files unchanged"
+    },
+    {
+      "component": "zstd",
+      "path": ".gitattributes",
+      "original": {
+        "size": 348,
+        "sha256": "0ee157945a4a1cc81ac5bd2f9d6a985363516201f50cda9602f4a6a16fb778bb"
+      },
+      "size": 418,
+      "sha256": "240c55f2921e194c34356cf860db518ec5d1c2b1ad2511dfeff72e492dad146b",
+      "change": "append -text to preserve frozen archive CRLF/LF bytes across checkout; library source files unchanged"
+    }
+  ]
+}

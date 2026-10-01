@@ -14,6 +14,7 @@ Windows x64 桌面项目，采用 Qt 6 Widgets + C++ 控制面板、独立 C++/C
 | shared/runtime/r2、shared/models | 独立冻结的 GPU/Input/Python 运行资源与固定模型 |
 | shared/r2.lock.json | 运行资源 SHA、来源、原 PE/签名及许可索引 |
 | shared/toolchain.lock.json | Qt 6.11.3、MSVC/Ninja/SDK/CUDA 与官方 CRT 输入指纹 |
+| shared/native-dependencies.lock.json | 原生 ZIP/压缩/spdlog/bundled fmt 源码与静态构建选项 |
 | shared/third_party/CLI11 | 原已冻结 CLI11 2.4.2 源码和许可 |
 | docs/baseline | 保护输入、原功能矩阵和受控比较向量 |
 | Plan | 详细设计和用户需求 |

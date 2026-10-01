@@ -1,0 +1,3 @@
+set(ZSTD_FOUND TRUE)
+set(ZSTD_VERSION "1.5.7")
+set(ZSTD_INCLUDE_DIRS "@AIME_DEP_SOURCE@/zstd/lib")
