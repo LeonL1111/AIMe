@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "model_id": "cs2-v26m-320-mixed",
+  "adapter": "EndToEndTopK300",
+  "model_path": "shared/models/tensorrt-rtx/CS2_320_v26m_TensorRT_RTX_MIXED_FP16_FP32PP_IO32.onnx",
+  "model_sha256": "7FFCBB6137AD9993832C58A58046ED32949EE3BEB1E29F5D48BA8CED11D593EF",
+  "input": {
+    "name": "images",
+    "dtype": "FLOAT",
+    "shape": [1, 3, 320, 320]
+  },
+  "output": {
+    "name": "output0",
+    "dtype": "FLOAT",
+    "shape": [1, 300, 6],
+    "fields": ["x1", "y1", "x2", "y2", "confidence", "class_id"]
+  },
+  "coordinate_space": "model_320_px_xyxy",
+  "end_to_end": true,
+  "external_nms": false,
+  "legacy_8400_decoder": false,
+  "class_remap_to_aimer": [1, 0, 3, 2]
+}

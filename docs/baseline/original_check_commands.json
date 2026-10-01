@@ -1,0 +1,185 @@
+{
+  "ctest": [
+    {
+      "name": "AimRuntimeTests",
+      "argv": [
+        "D:/AIMe/build/bin/Release/AimRuntimeTests.exe"
+      ],
+      "executed_in_A01": false,
+      "source": "build/CTestTestfile.cmake"
+    },
+    {
+      "name": "CoordinateTransformTests",
+      "argv": [
+        "D:/AIMe/build/bin/Release/CoordinateTransformTests.exe"
+      ],
+      "executed_in_A01": false,
+      "source": "build/CTestTestfile.cmake"
+    },
+    {
+      "name": "DebugPreviewTests",
+      "argv": [
+        "D:/AIMe/build/bin/Release/DebugPreviewTests.exe"
+      ],
+      "executed_in_A01": false,
+      "source": "build/CTestTestfile.cmake"
+    },
+    {
+      "name": "ModelContractTests",
+      "argv": [
+        "D:/AIMe/build/bin/Release/ModelContractTests.exe"
+      ],
+      "executed_in_A01": false,
+      "source": "build/CTestTestfile.cmake"
+    },
+    {
+      "name": "TrackingConfigTests",
+      "argv": [
+        "D:/AIMe/build/bin/Release/TrackingConfigTests.exe"
+      ],
+      "executed_in_A01": false,
+      "source": "build/CTestTestfile.cmake"
+    },
+    {
+      "name": "BenchmarkTests",
+      "argv": [
+        "D:/AIMe/shared/runtime/r1/python/python.exe",
+        "D:/AIMe/workspace/tests/BenchmarkTests.py"
+      ],
+      "executed_in_A01": false,
+      "source": "build/CTestTestfile.cmake"
+    },
+    {
+      "name": "BenchmarkSessionTests",
+      "argv": [
+        "D:/AIMe/shared/runtime/r1/python/python.exe",
+        "D:/AIMe/workspace/tests/BenchmarkSessionTests.py"
+      ],
+      "executed_in_A01": false,
+      "source": "build/CTestTestfile.cmake"
+    },
+    {
+      "name": "ControlPanelTests",
+      "argv": [
+        "D:/AIMe/shared/runtime/r1/python/python.exe",
+        "D:/AIMe/workspace/tests/ControlPanelTests.py"
+      ],
+      "executed_in_A01": false,
+      "source": "build/CTestTestfile.cmake"
+    },
+    {
+      "name": "TrackingProfileTests",
+      "argv": [
+        "D:/AIMe/shared/runtime/r1/python/python.exe",
+        "D:/AIMe/workspace/tests/TrackingProfileTests.py"
+      ],
+      "executed_in_A01": false,
+      "source": "build/CTestTestfile.cmake"
+    },
+    {
+      "name": "RuntimeCliContractTests",
+      "argv": [
+        "D:/AIMe/shared/runtime/r1/python/python.exe",
+        "D:/AIMe/workspace/tests/RuntimeCliContractTests.py",
+        "--exe",
+        "D:/AIMe/build/bin/Release/AIMe.exe"
+      ],
+      "executed_in_A01": false,
+      "source": "build/CTestTestfile.cmake"
+    },
+    {
+      "name": "TrackingParameterManifestTests",
+      "argv": [
+        "D:/AIMe/shared/runtime/r1/python/python.exe",
+        "D:/AIMe/workspace/tests/TrackingParameterManifestTests.py"
+      ],
+      "executed_in_A01": false,
+      "source": "build/CTestTestfile.cmake"
+    },
+    {
+      "name": "TrackingParameterDocsTests",
+      "argv": [
+        "D:/AIMe/shared/runtime/r1/python/python.exe",
+        "D:/AIMe/workspace/tests/TrackingParameterDocsTests.py"
+      ],
+      "executed_in_A01": false,
+      "source": "build/CTestTestfile.cmake"
+    },
+    {
+      "name": "ToolchainConsistencyTests",
+      "argv": [
+        "D:/AIMe/shared/runtime/r1/python/python.exe",
+        "D:/AIMe/workspace/tests/ToolchainConsistencyTests.py"
+      ],
+      "executed_in_A01": false,
+      "source": "build/CTestTestfile.cmake"
+    },
+    {
+      "name": "ReleaseCandidateEntrypointTests",
+      "argv": [
+        "D:/AIMe/shared/runtime/r1/python/python.exe",
+        "D:/AIMe/workspace/tests/ReleaseCandidateEntrypointTests.py"
+      ],
+      "executed_in_A01": false,
+      "source": "build/CTestTestfile.cmake"
+    },
+    {
+      "name": "ReleaseMetadataTests",
+      "argv": [
+        "D:/AIMe/shared/runtime/r1/python/python.exe",
+        "D:/AIMe/workspace/tests/ReleaseMetadataTests.py"
+      ],
+      "executed_in_A01": false,
+      "source": "build/CTestTestfile.cmake"
+    },
+    {
+      "name": "A8PerformanceEvidenceTests",
+      "argv": [
+        "D:/AIMe/shared/runtime/r1/python/python.exe",
+        "D:/AIMe/workspace/tests/A8PerformanceEvidenceTests.py"
+      ],
+      "executed_in_A01": false,
+      "source": "build/CTestTestfile.cmake"
+    },
+    {
+      "name": "ModelContractCMakeTests",
+      "argv": [
+        "D:/AIMe/shared/runtime/r1/python/python.exe",
+        "D:/AIMe/workspace/tests/ModelContractCMakeTests.py"
+      ],
+      "executed_in_A01": false,
+      "source": "build/CTestTestfile.cmake"
+    }
+  ],
+  "ctest_overview": [
+    "D:/VSBuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/ctest.exe",
+    "--test-dir",
+    "D:/AIMe/build",
+    "--output-on-failure"
+  ],
+  "gpu_smoke": {
+    "argv": [
+      "D:/AIMe/shared/runtime/r1/python/python.exe",
+      "-B",
+      "D:/AIMe/workspace/tests/FinalGpuSmoke.py",
+      "--tool-dir",
+      "D:/AIMe/versions/v1.23/app",
+      "--output",
+      "<独立受控输出目录>"
+    ],
+    "executed_in_A01": false,
+    "restriction": "此旧检查可能写入旧版配置/缓存，A01只冻结命令；v2任务先适配独立context。Core GPU self-test在启动链执行，没有虚构--self-test选项。"
+  },
+  "build_reference": {
+    "argv": [
+      "D:/VSBuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe",
+      "--build",
+      "D:/AIMe/build",
+      "--target",
+      "AIMe",
+      "--parallel",
+      "6"
+    ],
+    "executed_in_A01": false
+  }
+}

@@ -1,8 +1,7 @@
 param(
     [ValidateSet('build','version','sync')][string]$Action = 'version',
     [string]$Version,
-    [string]$Inherit,
-    [switch]$LocalOnly
+    [string]$Inherit
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -12,6 +11,5 @@ $python = Join-Path $root "shared\runtime\$($metadata.runtime)\python\python.exe
 $arguments = @('-B', (Join-Path $PSScriptRoot 'aime.py'), $Action)
 if ($Version) { $arguments += @('--version', $Version) }
 if ($Inherit) { $arguments += @('--inherit', $Inherit) }
-if ($LocalOnly) { $arguments += '--local-only' }
 & $python @arguments
 exit $LASTEXITCODE

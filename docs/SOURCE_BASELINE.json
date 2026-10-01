@@ -1,0 +1,1857 @@
+{
+  "schema": "aime.v2.source-baseline.v1",
+  "date": "2026/10/01",
+  "reference_commit": "2392cdce25fa78faecd411d6dcb012a54da9008e",
+  "reference_manifest": "docs/baseline/baseline_manifest.json",
+  "reference_manifest_sha256": "0138aa63496c1d9cae6ada027cad9b8ac27e52bb25f1e4f13b1cf97bff69c27b",
+  "application_id": "AIMe2",
+  "version": "v2.0",
+  "runtime": "r2",
+  "workspace_id": "525b0007-4d61-4d41-a1be-debb1493699c",
+  "source_files": {
+    ".gitattributes": {
+      "reference_sha256": "6248a10bb877f6bd0b94ef89ff6b12fd3f7c48411eacab216f7f177111336e5f",
+      "sha256": "6248a10bb877f6bd0b94ef89ff6b12fd3f7c48411eacab216f7f177111336e5f",
+      "source_group": "identity_or_historical_evidence"
+    },
+    "LICENSE": {
+      "reference_sha256": "b6a186592cfda482c52a0dab14d4fc547c1bef279fcbbb62f0c4617e5862eb1e",
+      "sha256": "b6a186592cfda482c52a0dab14d4fc547c1bef279fcbbb62f0c4617e5862eb1e",
+      "source_group": "identity_or_historical_evidence"
+    },
+    "shared/third_party/CLI11/.all-contributorsrc": {
+      "reference_sha256": "7662b31462d0fb6ea313316c0f5fcda638cfb4ff371435868fa2b159db728f87",
+      "sha256": "7662b31462d0fb6ea313316c0f5fcda638cfb4ff371435868fa2b159db728f87",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/.ci/azure-build.yml": {
+      "reference_sha256": "335d4c9b25d060dd138b96eaafd1f1c92afc886788361ddef346e4b762df45c7",
+      "sha256": "335d4c9b25d060dd138b96eaafd1f1c92afc886788361ddef346e4b762df45c7",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/.ci/azure-cmake-new.yml": {
+      "reference_sha256": "7e0e8791842d7d4e2021070ed8c8b2c92a1ff179b56b5af73bcd39e353ecef53",
+      "sha256": "7e0e8791842d7d4e2021070ed8c8b2c92a1ff179b56b5af73bcd39e353ecef53",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/.ci/azure-cmake.yml": {
+      "reference_sha256": "c4719029b97666847fc1aa2c8db993b7bb81d851fdc1c1b7c4fd07a307838472",
+      "sha256": "c4719029b97666847fc1aa2c8db993b7bb81d851fdc1c1b7c4fd07a307838472",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/.ci/azure-test.yml": {
+      "reference_sha256": "510bb43c0f4196eecd192549ff3f2fcf24a34e775319196192a798ff4c37d877",
+      "sha256": "510bb43c0f4196eecd192549ff3f2fcf24a34e775319196192a798ff4c37d877",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/.clang-format": {
+      "reference_sha256": "dd9c2bf23af372bd89078595c3754e2cc9c59322f8de0f25153b433c102ad028",
+      "sha256": "dd9c2bf23af372bd89078595c3754e2cc9c59322f8de0f25153b433c102ad028",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/.clang-tidy": {
+      "reference_sha256": "cfb4db2009607dbba85155540951f1ec516fd210255c86b26da5d218ca678000",
+      "sha256": "cfb4db2009607dbba85155540951f1ec516fd210255c86b26da5d218ca678000",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/.cmake-format.yaml": {
+      "reference_sha256": "c439a086a029878f46d1945cddca33e8b95c0b4ffef844947f1aec408f7405f7",
+      "sha256": "c439a086a029878f46d1945cddca33e8b95c0b4ffef844947f1aec408f7405f7",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/.codacy.yml": {
+      "reference_sha256": "85b45824518a793fd3a83f20293e75e43c84f448bc74ee7ee9e3c8860871f632",
+      "sha256": "85b45824518a793fd3a83f20293e75e43c84f448bc74ee7ee9e3c8860871f632",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/.codecov.yml": {
+      "reference_sha256": "1f74f96bc8dbd1efbb99bf3067e2034762843c9f6f06931972a5d21c51674a0b",
+      "sha256": "1f74f96bc8dbd1efbb99bf3067e2034762843c9f6f06931972a5d21c51674a0b",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/.editorconfig": {
+      "reference_sha256": "3d91198dbf2a39c20ff4c319b85b390863f367e6b10b0204f4599997b54e1662",
+      "sha256": "3d91198dbf2a39c20ff4c319b85b390863f367e6b10b0204f4599997b54e1662",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/.github/CONTRIBUTING.md": {
+      "reference_sha256": "61506ccb03491c8895db7888d4a66797931d447278786cdcc582cbcff1b0fd8c",
+      "sha256": "61506ccb03491c8895db7888d4a66797931d447278786cdcc582cbcff1b0fd8c",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/.github/actions/quick_cmake/action.yml": {
+      "reference_sha256": "d7a0d496a2777978ec658879392cf14a30c66e39820210e9d232615815ce1a5c",
+      "sha256": "d7a0d496a2777978ec658879392cf14a30c66e39820210e9d232615815ce1a5c",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/.github/codecov.yml": {
+      "reference_sha256": "d73893c2f77cba988da8d9af7565f3dd5eea500513e9cf50f90a37cb2fe9a0d5",
+      "sha256": "d73893c2f77cba988da8d9af7565f3dd5eea500513e9cf50f90a37cb2fe9a0d5",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/.github/dependabot.yml": {
+      "reference_sha256": "1a5974e045c50520c46179f973ac8d90beddab6772859ba891ff17730dacf033",
+      "sha256": "1a5974e045c50520c46179f973ac8d90beddab6772859ba891ff17730dacf033",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/.github/labeler_merged.yml": {
+      "reference_sha256": "083afe62d326300815b0837ea40d10a713cba37c5e282550bedf98b6d08b5c38",
+      "sha256": "083afe62d326300815b0837ea40d10a713cba37c5e282550bedf98b6d08b5c38",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/.github/workflows/build.yml": {
+      "reference_sha256": "29f39b467e59f8797d70072188e8a36f4135439ab01638152b4cba276ceb698d",
+      "sha256": "29f39b467e59f8797d70072188e8a36f4135439ab01638152b4cba276ceb698d",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/.github/workflows/docs.yml": {
+      "reference_sha256": "36f6b7edc14ffb99cd49e4740c695006f4039ed7462dc79b6f0c5ad12b49598a",
+      "sha256": "36f6b7edc14ffb99cd49e4740c695006f4039ed7462dc79b6f0c5ad12b49598a",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/.github/workflows/fuzz.yml": {
+      "reference_sha256": "cbbad460a374f0f8254f6e806068e057aacc96b977fded603aa9bfa688d476e0",
+      "sha256": "cbbad460a374f0f8254f6e806068e057aacc96b977fded603aa9bfa688d476e0",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/.github/workflows/pr_merged.yml": {
+      "reference_sha256": "ebcde2b01b2c8ee7cab6017203a9f9c14248a40056a6a4b2a7146749106a1264",
+      "sha256": "ebcde2b01b2c8ee7cab6017203a9f9c14248a40056a6a4b2a7146749106a1264",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/.github/workflows/tests.yml": {
+      "reference_sha256": "ab8b0baeba9eaaa8c9304dd57c608e00676181e5a033206164b474464f43f4f8",
+      "sha256": "ab8b0baeba9eaaa8c9304dd57c608e00676181e5a033206164b474464f43f4f8",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/.gitignore": {
+      "reference_sha256": "cc01b5a7ebedf4c4e41f8b4bab131db246654d72afe2ba058c50916d84949371",
+      "sha256": "cc01b5a7ebedf4c4e41f8b4bab131db246654d72afe2ba058c50916d84949371",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/.pre-commit-config.yaml": {
+      "reference_sha256": "1e17cf7576b6c5472333850b4a80ae89282165ef93e065c92a7fe8e4c5e070bc",
+      "sha256": "1e17cf7576b6c5472333850b4a80ae89282165ef93e065c92a7fe8e4c5e070bc",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/.remarkrc": {
+      "reference_sha256": "32f6784e6d54fe860f01323bc56b8e836246966c67640fbe841dcda1df84f322",
+      "sha256": "32f6784e6d54fe860f01323bc56b8e836246966c67640fbe841dcda1df84f322",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/BUILD.bazel": {
+      "reference_sha256": "0166a59e1970a4171f505feb06a48d787fa4fe52fc016d5cd7cf6d33b5c6a025",
+      "sha256": "0166a59e1970a4171f505feb06a48d787fa4fe52fc016d5cd7cf6d33b5c6a025",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/CHANGELOG.md": {
+      "reference_sha256": "0150ecdc4daa653bca4ed99be28876d05368929ede1bf199656e029ded5431a2",
+      "sha256": "0150ecdc4daa653bca4ed99be28876d05368929ede1bf199656e029ded5431a2",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/CLI11.CPack.Description.txt": {
+      "reference_sha256": "f7ec5d0cdc0319ec0b52716a380c763207f633f201df0206d763b83214912d9b",
+      "sha256": "f7ec5d0cdc0319ec0b52716a380c763207f633f201df0206d763b83214912d9b",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/CMakeLists.txt": {
+      "reference_sha256": "eaa26d0aa94d00b46c5fd4b27c26d4b1317bf3f9ece46478398cf0fd92c6296b",
+      "sha256": "eaa26d0aa94d00b46c5fd4b27c26d4b1317bf3f9ece46478398cf0fd92c6296b",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/CPPLINT.cfg": {
+      "reference_sha256": "9e6d8724e11ee536e4c162914c7c148c42f57d3371840fda819dab62f1284fee",
+      "sha256": "9e6d8724e11ee536e4c162914c7c148c42f57d3371840fda819dab62f1284fee",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/LICENSE": {
+      "reference_sha256": "fc85b25724444660147265ed3e4df9ba07dbb031fadf62ececd78c234b16dbb8",
+      "sha256": "fc85b25724444660147265ed3e4df9ba07dbb031fadf62ececd78c234b16dbb8",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/MODULE.bazel": {
+      "reference_sha256": "f4cb6af00aa44146c50b879b2f79c3d2f7f7ebedde9d7951062f73814fc101d5",
+      "sha256": "f4cb6af00aa44146c50b879b2f79c3d2f7f7ebedde9d7951062f73814fc101d5",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/README.md": {
+      "reference_sha256": "7968665b14664ec585cf256033236016f2a4f3844546f5eb3d87eacd41069fbd",
+      "sha256": "7968665b14664ec585cf256033236016f2a4f3844546f5eb3d87eacd41069fbd",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/azure-pipelines.yml": {
+      "reference_sha256": "1853cac8d42501ac66ef1011dc311db3f4a9b9c772e03e5254f572fd9565b0dd",
+      "sha256": "1853cac8d42501ac66ef1011dc311db3f4a9b9c772e03e5254f572fd9565b0dd",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/book/.gitignore": {
+      "reference_sha256": "dd6cd3737a54585830ab0793ddc359421a141e22ecccf6cc61a4fc1a94b5bf08",
+      "sha256": "dd6cd3737a54585830ab0793ddc359421a141e22ecccf6cc61a4fc1a94b5bf08",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/book/CMakeLists.txt": {
+      "reference_sha256": "c88cea82d465c60d5bf7b87eba9f1fe0043697a7ceef90753603f7e78962f326",
+      "sha256": "c88cea82d465c60d5bf7b87eba9f1fe0043697a7ceef90753603f7e78962f326",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/book/README.md": {
+      "reference_sha256": "c68828280c64d2e7f41c6e1f0c568c5b11c08084855ca0961136816890a1af51",
+      "sha256": "c68828280c64d2e7f41c6e1f0c568c5b11c08084855ca0961136816890a1af51",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/book/SUMMARY.md": {
+      "reference_sha256": "031343512f793cdf4b14b48d57ae93c2ec57b1ff2128abe2d74806ae9a4008ef",
+      "sha256": "031343512f793cdf4b14b48d57ae93c2ec57b1ff2128abe2d74806ae9a4008ef",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/book/book.json": {
+      "reference_sha256": "490c2b0b84b03dbdccb59f5721044bc3d3e1adfc4f1f0020688d355f5f126825",
+      "sha256": "490c2b0b84b03dbdccb59f5721044bc3d3e1adfc4f1f0020688d355f5f126825",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/book/chapters/advanced-topics.md": {
+      "reference_sha256": "0a421dc1f11b55feac2c2db62448bf08e1f93ae97ec660797be92d943ca6fa8d",
+      "sha256": "0a421dc1f11b55feac2c2db62448bf08e1f93ae97ec660797be92d943ca6fa8d",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/book/chapters/an-advanced-example.md": {
+      "reference_sha256": "ceaf0474365d5b54ce7bb58a1ed3cf7af6c6898010dfd83e6964e08d2ac2978f",
+      "sha256": "ceaf0474365d5b54ce7bb58a1ed3cf7af6c6898010dfd83e6964e08d2ac2978f",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/book/chapters/basics.md": {
+      "reference_sha256": "1512615608821b6d33e54e8cbc24a913b2a726c223e700ed2765d9ee3b551867",
+      "sha256": "1512615608821b6d33e54e8cbc24a913b2a726c223e700ed2765d9ee3b551867",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/book/chapters/config.md": {
+      "reference_sha256": "b60bde2e5be499d0b296b0dcc56908924f79dc6c9afa5faba55de95c05a59554",
+      "sha256": "b60bde2e5be499d0b296b0dcc56908924f79dc6c9afa5faba55de95c05a59554",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/book/chapters/flags.md": {
+      "reference_sha256": "c09618147ac1fe60c9e81cbddb9ff3a7ff3307ae453953430a4d4dab730c562e",
+      "sha256": "c09618147ac1fe60c9e81cbddb9ff3a7ff3307ae453953430a4d4dab730c562e",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/book/chapters/formatting.md": {
+      "reference_sha256": "a07951a69eb51c2db5f55e47bb8b64a6fd92f8cec0b75284f35739856626c690",
+      "sha256": "a07951a69eb51c2db5f55e47bb8b64a6fd92f8cec0b75284f35739856626c690",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/book/chapters/installation.md": {
+      "reference_sha256": "4a60c1dbedcace021d35f43442dfa880c222d84e9918e8d39c2d32fc968435c8",
+      "sha256": "4a60c1dbedcace021d35f43442dfa880c222d84e9918e8d39c2d32fc968435c8",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/book/chapters/internals.md": {
+      "reference_sha256": "5c5a50f76b9f56ef02f148f0357522002cb9ce01a020543e6760bc433d952312",
+      "sha256": "5c5a50f76b9f56ef02f148f0357522002cb9ce01a020543e6760bc433d952312",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/book/chapters/options.md": {
+      "reference_sha256": "02a966e6eab76a3ac89947e625cb97ab70df121da9734cb77323d8b749292082",
+      "sha256": "02a966e6eab76a3ac89947e625cb97ab70df121da9734cb77323d8b749292082",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/book/chapters/subcommands.md": {
+      "reference_sha256": "9dda9196347ddea6e1faf3287fca3e9d77d1884202b88709f13f9711f8f3fcbc",
+      "sha256": "9dda9196347ddea6e1faf3287fca3e9d77d1884202b88709f13f9711f8f3fcbc",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/book/chapters/toolkits.md": {
+      "reference_sha256": "c9e554404b227680824c2b5453fadb2ffd6d2d0d4b6e82784d0aacc5b0e40cbc",
+      "sha256": "c9e554404b227680824c2b5453fadb2ffd6d2d0d4b6e82784d0aacc5b0e40cbc",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/book/chapters/validators.md": {
+      "reference_sha256": "1f9ecb0288531b6f80e17f3f7bc146397a385481c62bd4d2fa375307bfd7b92d",
+      "sha256": "1f9ecb0288531b6f80e17f3f7bc146397a385481c62bd4d2fa375307bfd7b92d",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/book/code/CMakeLists.txt": {
+      "reference_sha256": "ed51f9013ff4306af48f700abbf7480e5b198399a529677fc4774540e98bab25",
+      "sha256": "ed51f9013ff4306af48f700abbf7480e5b198399a529677fc4774540e98bab25",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/book/code/flags.cpp": {
+      "reference_sha256": "f7b83de9c6482d3fe5590db1486fa282382e228ae96f94834e110236e8b4bdda",
+      "sha256": "f7b83de9c6482d3fe5590db1486fa282382e228ae96f94834e110236e8b4bdda",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/book/code/geet.cpp": {
+      "reference_sha256": "2b7e858bef0316d8753630a591bb801a4868af2bff8cc4f2d5b2051467521524",
+      "sha256": "2b7e858bef0316d8753630a591bb801a4868af2bff8cc4f2d5b2051467521524",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/book/code/intro.cpp": {
+      "reference_sha256": "8934a059fe05c5e43e5238c513494523817ba85928db72ff102d03120d783478",
+      "sha256": "8934a059fe05c5e43e5238c513494523817ba85928db72ff102d03120d783478",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/book/code/simplest.cpp": {
+      "reference_sha256": "930d8c1abcbdec84fbe50630723a0d91a0cd5f4363df8ecc980d59dcfe8dc936",
+      "sha256": "930d8c1abcbdec84fbe50630723a0d91a0cd5f4363df8ecc980d59dcfe8dc936",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/book/package.json": {
+      "reference_sha256": "dfc48311aa9c1b680ed68882c9b32bc2233d3797b2397af47a482a579dd7d6bc",
+      "sha256": "dfc48311aa9c1b680ed68882c9b32bc2233d3797b2397af47a482a579dd7d6bc",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/cmake/CLI11.pc.in": {
+      "reference_sha256": "6817a2487d12f25a285f86cd75c8c5b3998c2a2319468b9edd3c70f3b9c105d5",
+      "sha256": "6817a2487d12f25a285f86cd75c8c5b3998c2a2319468b9edd3c70f3b9c105d5",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/cmake/CLI11ConfigVersion.cmake.in": {
+      "reference_sha256": "4b96b714a5562c842ef1e2c78656520356b14c3b58d9c515a4fb1ad1c26139bb",
+      "sha256": "4b96b714a5562c842ef1e2c78656520356b14c3b58d9c515a4fb1ad1c26139bb",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/cmake/CLI11GeneratePkgConfig.cmake": {
+      "reference_sha256": "071f1dc6523d341582bec586c6196117d9927d69e9623a6e8a67b25bade2405f",
+      "sha256": "071f1dc6523d341582bec586c6196117d9927d69e9623a6e8a67b25bade2405f",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/cmake/CLI11Warnings.cmake": {
+      "reference_sha256": "17a4fc24160db6c6286228a8bccc381c60f29d0181db6731de97243788bc6f98",
+      "sha256": "17a4fc24160db6c6286228a8bccc381c60f29d0181db6731de97243788bc6f98",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/cmake/CLI11precompiled.pc.in": {
+      "reference_sha256": "0e9a8d4ca433b61f0187fda422bae00f45a35854be24fd5599220f25e01e045e",
+      "sha256": "0e9a8d4ca433b61f0187fda422bae00f45a35854be24fd5599220f25e01e045e",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/cmake/CodeCoverage.cmake": {
+      "reference_sha256": "7bc6e32a60eee60af925f7d019aa667ee886282193650246e490abd4191a2ba4",
+      "sha256": "7bc6e32a60eee60af925f7d019aa667ee886282193650246e490abd4191a2ba4",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/docs/.gitignore": {
+      "reference_sha256": "0c5e42628e82c0799baf5cf2dde8f5d1d6458f64106b93978c1479093ca9ed60",
+      "sha256": "0c5e42628e82c0799baf5cf2dde8f5d1d6458f64106b93978c1479093ca9ed60",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/docs/CLI11.svg": {
+      "reference_sha256": "af69202b5ff4b74b4ba41b2b5969dd07bd75c42de9cae29b6220a28becd41293",
+      "sha256": "af69202b5ff4b74b4ba41b2b5969dd07bd75c42de9cae29b6220a28becd41293",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/docs/CLI11_100.png": {
+      "reference_sha256": "dcb9449991b4250916d7188f356a3f5415e54dba01bdd3672db5db60e1e1ba2d",
+      "sha256": "dcb9449991b4250916d7188f356a3f5415e54dba01bdd3672db5db60e1e1ba2d",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/docs/CLI11_300.png": {
+      "reference_sha256": "e562ed6f87d513c0c119031ced43648e1a76a98ad692aafa8049eba534b473bd",
+      "sha256": "e562ed6f87d513c0c119031ced43648e1a76a98ad692aafa8049eba534b473bd",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/docs/CMakeLists.txt": {
+      "reference_sha256": "c8da6ee8a6c961086a4a3d1e4dd7b4a35154c63a7f04b5e953e27fdc41357119",
+      "sha256": "c8da6ee8a6c961086a4a3d1e4dd7b4a35154c63a7f04b5e953e27fdc41357119",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/docs/Doxyfile": {
+      "reference_sha256": "58ff905322337b0e42895862b98edd1e8ad7079ab4ed73dc3a8a0eec93f5e559",
+      "sha256": "58ff905322337b0e42895862b98edd1e8ad7079ab4ed73dc3a8a0eec93f5e559",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/docs/mainpage.md": {
+      "reference_sha256": "812b7f36aeaf8a074d18e7ff5d272939a91ed7eab640b16f9ba6731341665be4",
+      "sha256": "812b7f36aeaf8a074d18e7ff5d272939a91ed7eab640b16f9ba6731341665be4",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/CMakeLists.txt": {
+      "reference_sha256": "9c797f8f825eb7a4b1e6e0bed80c1f6be26755710e01833f04e29f5bdc55511e",
+      "sha256": "9c797f8f825eb7a4b1e6e0bed80c1f6be26755710e01833f04e29f5bdc55511e",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/arg_capture.cpp": {
+      "reference_sha256": "d8ce679ac5d85f25f486f4ac5e9fb570e1e2d924c532a61fa5e1e497c3d2bd7b",
+      "sha256": "d8ce679ac5d85f25f486f4ac5e9fb570e1e2d924c532a61fa5e1e497c3d2bd7b",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/callback_passthrough.cpp": {
+      "reference_sha256": "e24b88bc220c671db7fa9dfeff2f877550c565bd061d77cfedc94098f5b31461",
+      "sha256": "e24b88bc220c671db7fa9dfeff2f877550c565bd061d77cfedc94098f5b31461",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/config_app.cpp": {
+      "reference_sha256": "6d2c4a0830180e665341558b2607cd900f213d85153f2e4e77679859a0ae9cf6",
+      "sha256": "6d2c4a0830180e665341558b2607cd900f213d85153f2e4e77679859a0ae9cf6",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/custom_parse.cpp": {
+      "reference_sha256": "522d6845fd70ece9ce19eca57e5b92e2e9c1a6f371ee75ecd3e397fa7f17c988",
+      "sha256": "522d6845fd70ece9ce19eca57e5b92e2e9c1a6f371ee75ecd3e397fa7f17c988",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/digit_args.cpp": {
+      "reference_sha256": "e2bbd90b280286580f797e4f45f8a99bc2968f97249b924e6988e37cf07e22d7",
+      "sha256": "e2bbd90b280286580f797e4f45f8a99bc2968f97249b924e6988e37cf07e22d7",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/enum.cpp": {
+      "reference_sha256": "6c39e3d3e7069dfdc0a12b49c8952d40935328e3904ab10588ea6dfa153be83d",
+      "sha256": "6c39e3d3e7069dfdc0a12b49c8952d40935328e3904ab10588ea6dfa153be83d",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/enum_ostream.cpp": {
+      "reference_sha256": "da21c97d84fd3197c338532eed63656be8da0fbb9cb7f93b7fd26a3f62579040",
+      "sha256": "da21c97d84fd3197c338532eed63656be8da0fbb9cb7f93b7fd26a3f62579040",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/formatter.cpp": {
+      "reference_sha256": "da6c0328b55bf3e3bd253c879f6ddca89dab884435d0e79cfd8b3ba79d663ec2",
+      "sha256": "da6c0328b55bf3e3bd253c879f6ddca89dab884435d0e79cfd8b3ba79d663ec2",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/groups.cpp": {
+      "reference_sha256": "a604c929afd5594f11959d2059e58ac7dafc15319f3817de10aa88313a283ca0",
+      "sha256": "a604c929afd5594f11959d2059e58ac7dafc15319f3817de10aa88313a283ca0",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/inter_argument_order.cpp": {
+      "reference_sha256": "3d806aa67d2f08417c58f1cac06a7534a3f8eeff0e43e866a35d1b6bd235e4da",
+      "sha256": "3d806aa67d2f08417c58f1cac06a7534a3f8eeff0e43e866a35d1b6bd235e4da",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/json.cpp": {
+      "reference_sha256": "59555b628036a68d3969743c00c921b4ef53b04e4dce2e16cf7d6c917888f83d",
+      "sha256": "59555b628036a68d3969743c00c921b4ef53b04e4dce2e16cf7d6c917888f83d",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/modhelp.cpp": {
+      "reference_sha256": "eedc4e05f78d9e32764a5d5787347d3829f9dc95056ce49f9b93aa45765ce0a4",
+      "sha256": "eedc4e05f78d9e32764a5d5787347d3829f9dc95056ce49f9b93aa45765ce0a4",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/nested.cpp": {
+      "reference_sha256": "dc2fbc988bd91781ec434d20bb3710b59f8f4a304bfff42af234a28f51c776ca",
+      "sha256": "dc2fbc988bd91781ec434d20bb3710b59f8f4a304bfff42af234a28f51c776ca",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/option_groups.cpp": {
+      "reference_sha256": "4712ddc20b0a1e70a25f5167747d624a31d906040e20a8db1233c8beaee30d69",
+      "sha256": "4712ddc20b0a1e70a25f5167747d624a31d906040e20a8db1233c8beaee30d69",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/positional_arity.cpp": {
+      "reference_sha256": "dd702ba5dc1467581f8635534b9420de8ff597be8446b1dce5ebbfa76a885e94",
+      "sha256": "dd702ba5dc1467581f8635534b9420de8ff597be8446b1dce5ebbfa76a885e94",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/positional_validation.cpp": {
+      "reference_sha256": "05af9da5247a8e83ac938edbd69c7f65041bc431af60de4857d41038ee5c40ea",
+      "sha256": "05af9da5247a8e83ac938edbd69c7f65041bc431af60de4857d41038ee5c40ea",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/prefix_command.cpp": {
+      "reference_sha256": "ab304b8b30e01978ba991fa74f5ffb745f3c0e3c221fd6e915c9606fa5008827",
+      "sha256": "ab304b8b30e01978ba991fa74f5ffb745f3c0e3c221fd6e915c9606fa5008827",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/ranges.cpp": {
+      "reference_sha256": "5a1ae78ff5272efc9fb8a3120b4ae90b8e36bcf30fb7491fdc21313166cf207a",
+      "sha256": "5a1ae78ff5272efc9fb8a3120b4ae90b8e36bcf30fb7491fdc21313166cf207a",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/retired.cpp": {
+      "reference_sha256": "cf329e934320771a1042ec8e73b040cb934045602a43fd010d09ece870a36520",
+      "sha256": "cf329e934320771a1042ec8e73b040cb934045602a43fd010d09ece870a36520",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/shapes.cpp": {
+      "reference_sha256": "18d764e713cb24801fb8520a641848166f95744d09f038c5af1e8f18efa673f5",
+      "sha256": "18d764e713cb24801fb8520a641848166f95744d09f038c5af1e8f18efa673f5",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/simple.cpp": {
+      "reference_sha256": "7af713307bb2c1a2e336cd54144b443833ffa1d8797365a73249fc6d0de2a6e5",
+      "sha256": "7af713307bb2c1a2e336cd54144b443833ffa1d8797365a73249fc6d0de2a6e5",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/subcom_help.cpp": {
+      "reference_sha256": "a22ddd224e2199e9ee55c0719848d2548ce0fd7a9497f1be4fe2c7ccad36a967",
+      "sha256": "a22ddd224e2199e9ee55c0719848d2548ce0fd7a9497f1be4fe2c7ccad36a967",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/subcom_in_files/CMakeLists.txt": {
+      "reference_sha256": "6607580bae3f4034d660e666038cd9629463a2cebc32896bc93781904dfb33b5",
+      "sha256": "6607580bae3f4034d660e666038cd9629463a2cebc32896bc93781904dfb33b5",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/subcom_in_files/subcommand_a.cpp": {
+      "reference_sha256": "e9b93a0e3b5b51d1ec9c85bc8e073092400a2357b87e6cd1ffbe9b350f3880fa",
+      "sha256": "e9b93a0e3b5b51d1ec9c85bc8e073092400a2357b87e6cd1ffbe9b350f3880fa",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/subcom_in_files/subcommand_a.hpp": {
+      "reference_sha256": "c794365baece30429e26e97ec06dd3152102095797d808d462f7caacc2198a0b",
+      "sha256": "c794365baece30429e26e97ec06dd3152102095797d808d462f7caacc2198a0b",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/subcom_in_files/subcommand_main.cpp": {
+      "reference_sha256": "901acd2efff4c2a0f5df48c9bf161353f21d63ae54b59bea454faf597b2d5504",
+      "sha256": "901acd2efff4c2a0f5df48c9bf161353f21d63ae54b59bea454faf597b2d5504",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/subcom_partitioned.cpp": {
+      "reference_sha256": "9c9f913211441350b64e8a0c37c262898584f047e61dc575116f481ca7af21b3",
+      "sha256": "9c9f913211441350b64e8a0c37c262898584f047e61dc575116f481ca7af21b3",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/subcommands.cpp": {
+      "reference_sha256": "a71120a9bca66e286890a2d078b6667f3361416f4d401538da56ebc180a3790f",
+      "sha256": "a71120a9bca66e286890a2d078b6667f3361416f4d401538da56ebc180a3790f",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/testEXE.cpp": {
+      "reference_sha256": "07dbd176f7211e7026c1c8bc8fd013c045588a9128891ab1b79a4f1c8d635682",
+      "sha256": "07dbd176f7211e7026c1c8bc8fd013c045588a9128891ab1b79a4f1c8d635682",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/examples/validators.cpp": {
+      "reference_sha256": "d14d4ff06f36f5665bd53641e9a97cf51fb5b99e784197b97eb1de0e2106d358",
+      "sha256": "d14d4ff06f36f5665bd53641e9a97cf51fb5b99e784197b97eb1de0e2106d358",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/fuzz/CMakeLists.txt": {
+      "reference_sha256": "08f530fb901d86d9475f7b7aedeac3c6038bccd23125ff01e1bb30d65c5b3b76",
+      "sha256": "08f530fb901d86d9475f7b7aedeac3c6038bccd23125ff01e1bb30d65c5b3b76",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/fuzz/cli11_app_fuzz.cpp": {
+      "reference_sha256": "7ba5f66f2fa5b2c813d53102002fb41e9dcf72c877e40507d970c1780f90c681",
+      "sha256": "7ba5f66f2fa5b2c813d53102002fb41e9dcf72c877e40507d970c1780f90c681",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/fuzz/cli11_file_fuzz.cpp": {
+      "reference_sha256": "039b5ec6cc9355a121b5b75db87485746878ae94f148498c955e1459a1cdb660",
+      "sha256": "039b5ec6cc9355a121b5b75db87485746878ae94f148498c955e1459a1cdb660",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/fuzz/fuzzApp.cpp": {
+      "reference_sha256": "0ae82aac23d4492b5e5332d2e3b9b58dd1efc192954ecc1b70f804f07111b4c6",
+      "sha256": "0ae82aac23d4492b5e5332d2e3b9b58dd1efc192954ecc1b70f804f07111b4c6",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/fuzz/fuzzApp.hpp": {
+      "reference_sha256": "857fe7caf7d6f31b84f690c11fb3f13c5098ffc1037e30a317f9630ce7aa43f7",
+      "sha256": "857fe7caf7d6f31b84f690c11fb3f13c5098ffc1037e30a317f9630ce7aa43f7",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/fuzz/fuzzCommand.cpp": {
+      "reference_sha256": "ef8b8508f4d061b137e4fec899d83565c863564d1d1cdd0ef010f0813967acc8",
+      "sha256": "ef8b8508f4d061b137e4fec899d83565c863564d1d1cdd0ef010f0813967acc8",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/fuzz/fuzz_dictionary1.txt": {
+      "reference_sha256": "dbc77ece9190ea86f33cdd3c62f33180a01f81acbd919388a74553cc6d0af71d",
+      "sha256": "dbc77ece9190ea86f33cdd3c62f33180a01f81acbd919388a74553cc6d0af71d",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/fuzz/fuzz_dictionary2.txt": {
+      "reference_sha256": "48c986fafc3be7c5248043a472484240b813a1155543fbfe1a77c3b710de582e",
+      "sha256": "48c986fafc3be7c5248043a472484240b813a1155543fbfe1a77c3b710de582e",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/App.hpp": {
+      "reference_sha256": "4c0457e303b071b351330831476e94f9d7b23de2b5cecb66623f6d98c595cbca",
+      "sha256": "4c0457e303b071b351330831476e94f9d7b23de2b5cecb66623f6d98c595cbca",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/Argv.hpp": {
+      "reference_sha256": "f3e643aa6463f1d12e597d60172473c00674a2bff09f415b72ce73cb6c644b55",
+      "sha256": "f3e643aa6463f1d12e597d60172473c00674a2bff09f415b72ce73cb6c644b55",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/CLI.hpp": {
+      "reference_sha256": "5fe8d1ccf8f44e739a3f7940c298cc7732a7cae4e064956eb0e476f98afe6542",
+      "sha256": "5fe8d1ccf8f44e739a3f7940c298cc7732a7cae4e064956eb0e476f98afe6542",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/Config.hpp": {
+      "reference_sha256": "9aa9cbec6e2604a472c9807f8b4503f965706442f829c10d4d7cea1a80b4832a",
+      "sha256": "9aa9cbec6e2604a472c9807f8b4503f965706442f829c10d4d7cea1a80b4832a",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/ConfigFwd.hpp": {
+      "reference_sha256": "92f2385a4d2e55fe36d682c5a45f026616409a0d8149ad8aa96e1fc2ade84494",
+      "sha256": "92f2385a4d2e55fe36d682c5a45f026616409a0d8149ad8aa96e1fc2ade84494",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/Encoding.hpp": {
+      "reference_sha256": "f1898f482ebcfb037d3dd2802319ffee22d6642115ccd67ffc70c63eaf9e947d",
+      "sha256": "f1898f482ebcfb037d3dd2802319ffee22d6642115ccd67ffc70c63eaf9e947d",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/Error.hpp": {
+      "reference_sha256": "fbb8b9d528a26c9cea451d8dcff0903684ede11a4034d4704795fea2e900bae8",
+      "sha256": "fbb8b9d528a26c9cea451d8dcff0903684ede11a4034d4704795fea2e900bae8",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/Formatter.hpp": {
+      "reference_sha256": "a3018ec55601dfab40239baa5fd691326e9d247ccef16576387aa581db8929ef",
+      "sha256": "a3018ec55601dfab40239baa5fd691326e9d247ccef16576387aa581db8929ef",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/FormatterFwd.hpp": {
+      "reference_sha256": "802cc5734b6f25bed70f0100517be7bd8c46e560735ae21f99d09cf5dac3e9ba",
+      "sha256": "802cc5734b6f25bed70f0100517be7bd8c46e560735ae21f99d09cf5dac3e9ba",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/Macros.hpp": {
+      "reference_sha256": "53197e37e5cfb42d3b6cf3ae479d72a1a54624667836188d0908cd6871f42bf5",
+      "sha256": "53197e37e5cfb42d3b6cf3ae479d72a1a54624667836188d0908cd6871f42bf5",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/Option.hpp": {
+      "reference_sha256": "6040ffc334d28117c93a3666f53baa79d61a41556f1d6745bc8dc03f633c55a5",
+      "sha256": "6040ffc334d28117c93a3666f53baa79d61a41556f1d6745bc8dc03f633c55a5",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/Split.hpp": {
+      "reference_sha256": "14244a96b6a7556ab961397eef73f02fca7c967abecbe6d4b57617c816993889",
+      "sha256": "14244a96b6a7556ab961397eef73f02fca7c967abecbe6d4b57617c816993889",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/StringTools.hpp": {
+      "reference_sha256": "023b5cd9f74d1abefcbb8e43fde3945ad29549926b2cc2c318267340448402fe",
+      "sha256": "023b5cd9f74d1abefcbb8e43fde3945ad29549926b2cc2c318267340448402fe",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/Timer.hpp": {
+      "reference_sha256": "8ef5aa1e59453dbac09cc598e07732636f560ec6c0dac0aad2f8682a2bde42be",
+      "sha256": "8ef5aa1e59453dbac09cc598e07732636f560ec6c0dac0aad2f8682a2bde42be",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/TypeTools.hpp": {
+      "reference_sha256": "7c4090a17226626b81936cbe9599fffa9d7a0eb9c2f269eafaa9dbd12e493af2",
+      "sha256": "7c4090a17226626b81936cbe9599fffa9d7a0eb9c2f269eafaa9dbd12e493af2",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/Validators.hpp": {
+      "reference_sha256": "3897e5e4aa61fff580751b6bcd358d9f3aa2028aa06b84f2b3bb71a29196ce84",
+      "sha256": "3897e5e4aa61fff580751b6bcd358d9f3aa2028aa06b84f2b3bb71a29196ce84",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/Version.hpp": {
+      "reference_sha256": "fa97636dbe2d5a030e08e65d07a7d1b7b4628440934b3c36559b2e56b8a126d1",
+      "sha256": "fa97636dbe2d5a030e08e65d07a7d1b7b4628440934b3c36559b2e56b8a126d1",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/impl/App_inl.hpp": {
+      "reference_sha256": "bcbe62521a91122671fc9b7e9bcc8e9e9da1b08cd5923c02195dd575326951aa",
+      "sha256": "bcbe62521a91122671fc9b7e9bcc8e9e9da1b08cd5923c02195dd575326951aa",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/impl/Argv_inl.hpp": {
+      "reference_sha256": "778d3f52b389db84ccff11dd406a0817411a22dd96f66c0a9340eca2fc707741",
+      "sha256": "778d3f52b389db84ccff11dd406a0817411a22dd96f66c0a9340eca2fc707741",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/impl/Config_inl.hpp": {
+      "reference_sha256": "798329cea22006e72b6a23cc472230553689d3183557af7e380b408662597f9e",
+      "sha256": "798329cea22006e72b6a23cc472230553689d3183557af7e380b408662597f9e",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/impl/Encoding_inl.hpp": {
+      "reference_sha256": "e25a5a11cc72a8c1550efbd843c562453bbc4c892c2cc2d55624decbfb68e65e",
+      "sha256": "e25a5a11cc72a8c1550efbd843c562453bbc4c892c2cc2d55624decbfb68e65e",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/impl/Formatter_inl.hpp": {
+      "reference_sha256": "0909472727ec4a002cb9747be07a2387c408e3aedf61fdc71bf626916dfd1408",
+      "sha256": "0909472727ec4a002cb9747be07a2387c408e3aedf61fdc71bf626916dfd1408",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/impl/Option_inl.hpp": {
+      "reference_sha256": "25ece47e74fafc2d9eab8699921e466bba625118ff187ed37cb0c1ec036343e4",
+      "sha256": "25ece47e74fafc2d9eab8699921e466bba625118ff187ed37cb0c1ec036343e4",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/impl/Split_inl.hpp": {
+      "reference_sha256": "d1781134a82028bc05ce379234c2673e0fbe300f2c79a2248412335337e4a39d",
+      "sha256": "d1781134a82028bc05ce379234c2673e0fbe300f2c79a2248412335337e4a39d",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/impl/StringTools_inl.hpp": {
+      "reference_sha256": "77dbbaed2bf406a2a0db6a0a2c8237f821ead146837866ecfdba04d30a7cc891",
+      "sha256": "77dbbaed2bf406a2a0db6a0a2c8237f821ead146837866ecfdba04d30a7cc891",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/include/CLI/impl/Validators_inl.hpp": {
+      "reference_sha256": "e321229253921058d97f67545ca177d9e4f3d2bf1da38746734584ae30f42572",
+      "sha256": "e321229253921058d97f67545ca177d9e4f3d2bf1da38746734584ae30f42572",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/meson.build": {
+      "reference_sha256": "98865210e0b5443d0fdd39b630f7ab1979634b34ddc7bdf9b4c5f60051b8b628",
+      "sha256": "98865210e0b5443d0fdd39b630f7ab1979634b34ddc7bdf9b4c5f60051b8b628",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/meson_options.txt": {
+      "reference_sha256": "0c8081d89c83a4006c341e82dd2ff9401915b0c31f8f4da29185802949879d3c",
+      "sha256": "0c8081d89c83a4006c341e82dd2ff9401915b0c31f8f4da29185802949879d3c",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/scripts/ExtractVersion.py": {
+      "reference_sha256": "86435b60fcb713612c6b9eb899d9c2d0bd90f22b096fbbcad1ea61343abd468b",
+      "sha256": "86435b60fcb713612c6b9eb899d9c2d0bd90f22b096fbbcad1ea61343abd468b",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/scripts/MakeSingleHeader.py": {
+      "reference_sha256": "7a2d47d047a5c80d870f3c70c09a3bd2f7d255b43e56a9a6e4d97f9a1fb50776",
+      "sha256": "7a2d47d047a5c80d870f3c70c09a3bd2f7d255b43e56a9a6e4d97f9a1fb50776",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/scripts/check_style.sh": {
+      "reference_sha256": "9990b19d92bd4640bd37c80f1604e1f11227c13ad6b3a3f4dd132066249fae8c",
+      "sha256": "9990b19d92bd4640bd37c80f1604e1f11227c13ad6b3a3f4dd132066249fae8c",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/scripts/check_style_docker.sh": {
+      "reference_sha256": "4d56bc7de7f731a490dc3c3bbb59a4c7f4a961b8edec2d4aed9771fd14c42d90",
+      "sha256": "4d56bc7de7f731a490dc3c3bbb59a4c7f4a961b8edec2d4aed9771fd14c42d90",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/scripts/clang-format-pre-commit": {
+      "reference_sha256": "b11d3a040ff0a19a1e0b5c344f8df18ac82dbaba73ce9fabc820557dddf28bec",
+      "sha256": "b11d3a040ff0a19a1e0b5c344f8df18ac82dbaba73ce9fabc820557dddf28bec",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/scripts/mdlint_style.rb": {
+      "reference_sha256": "0c8879f5a4c5063b6d8364133568c506d6f23f6fdd5b1741bb2af7c303f57c3b",
+      "sha256": "0c8879f5a4c5063b6d8364133568c506d6f23f6fdd5b1741bb2af7c303f57c3b",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/single-include/CLI11.hpp.in": {
+      "reference_sha256": "047b43b1d88f950a9763f03b520e3384cfc97042f6c4059b3a2ebeddf1fcb67f",
+      "sha256": "047b43b1d88f950a9763f03b520e3384cfc97042f6c4059b3a2ebeddf1fcb67f",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/single-include/CMakeLists.txt": {
+      "reference_sha256": "eeb18cc8985da24aea61e6184ae3a255c9ea4f1a8343d20819c80340ecc43549",
+      "sha256": "eeb18cc8985da24aea61e6184ae3a255c9ea4f1a8343d20819c80340ecc43549",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/single-include/meson.build": {
+      "reference_sha256": "beea457a19fc242f4b2d7d543b1d4b4614d41bcce1d1cb38a1c131a426110dad",
+      "sha256": "beea457a19fc242f4b2d7d543b1d4b4614d41bcce1d1cb38a1c131a426110dad",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/src/CMakeLists.txt": {
+      "reference_sha256": "91ba65d8998d1208b124869aa5137e5517271401c5cfba0a5cca32e4dbd3d587",
+      "sha256": "91ba65d8998d1208b124869aa5137e5517271401c5cfba0a5cca32e4dbd3d587",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/src/Precompile.cpp": {
+      "reference_sha256": "601852ba6fb8df08786ed94b1c503e5403b2c3e709f9ef0cf358082d21a3f84e",
+      "sha256": "601852ba6fb8df08786ed94b1c503e5403b2c3e709f9ef0cf358082d21a3f84e",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/subprojects/catch2.wrap": {
+      "reference_sha256": "b2c67ef75ed256c586f6a9054212ac53f3f7502f10babf9bdb83dca8683c9857",
+      "sha256": "b2c67ef75ed256c586f6a9054212ac53f3f7502f10babf9bdb83dca8683c9857",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/.syntastic_cpp_config": {
+      "reference_sha256": "54b6b1ad6d4b896032f6e6f4e03eb52e93f609577ed4edc99bce6754be178993",
+      "sha256": "54b6b1ad6d4b896032f6e6f4e03eb52e93f609577ed4edc99bce6754be178993",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/AppTest.cpp": {
+      "reference_sha256": "bdbe3e57f1a56c4f2029454741ab5a2f50c1a9714c6afd7024eb19b4a13525d0",
+      "sha256": "bdbe3e57f1a56c4f2029454741ab5a2f50c1a9714c6afd7024eb19b4a13525d0",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/BUILD.bazel": {
+      "reference_sha256": "7f34f4a39f70a74f47e10fa4ab0421cb5363de1f1ba69f96e1d6983c3d385150",
+      "sha256": "7f34f4a39f70a74f47e10fa4ab0421cb5363de1f1ba69f96e1d6983c3d385150",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/BoostOptionTypeTest.cpp": {
+      "reference_sha256": "a0e50a503c6e4500654101e5476641285968435c99c453af7fb304769dfcfbc1",
+      "sha256": "a0e50a503c6e4500654101e5476641285968435c99c453af7fb304769dfcfbc1",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/CMakeLists.txt": {
+      "reference_sha256": "b3cf356aeee722b2b9dda39edfb028a1aa656e9a6ca6e765f0ce24b2fcffb558",
+      "sha256": "b3cf356aeee722b2b9dda39edfb028a1aa656e9a6ca6e765f0ce24b2fcffb558",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/ComplexTypeTest.cpp": {
+      "reference_sha256": "179ffe2656b17883efccfc87eee56e03caef4432c39fead16e773e81b95ea88a",
+      "sha256": "179ffe2656b17883efccfc87eee56e03caef4432c39fead16e773e81b95ea88a",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/ConfigFileTest.cpp": {
+      "reference_sha256": "537a14e4043290b17db32579ef54c1651bc55b1ec6c0efe6f254624c467a885a",
+      "sha256": "537a14e4043290b17db32579ef54c1651bc55b1ec6c0efe6f254624c467a885a",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/CreationTest.cpp": {
+      "reference_sha256": "1f96f6a811a8ab32c1f18f2dcfc53de9db35e5ecffb7b581bd428efc12bdc1c1",
+      "sha256": "1f96f6a811a8ab32c1f18f2dcfc53de9db35e5ecffb7b581bd428efc12bdc1c1",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/DeprecatedTest.cpp": {
+      "reference_sha256": "9d0b8582c7edc8a9c9385333d1f77ef3ad47d402c37a45e6d70e04127b301861",
+      "sha256": "9d0b8582c7edc8a9c9385333d1f77ef3ad47d402c37a45e6d70e04127b301861",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/EncodingTest.cpp": {
+      "reference_sha256": "38caf8ba4860e139f28d03260a46e6c34d70d1345b42bb833cf5d72e6b8c6aeb",
+      "sha256": "38caf8ba4860e139f28d03260a46e6c34d70d1345b42bb833cf5d72e6b8c6aeb",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/FormatterTest.cpp": {
+      "reference_sha256": "6dc53049186310e568d7414b749f73ecf72f4169de96218b0e2813a016007bcb",
+      "sha256": "6dc53049186310e568d7414b749f73ecf72f4169de96218b0e2813a016007bcb",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/FuzzFailTest.cpp": {
+      "reference_sha256": "078efafe6bae10ee6dff681ba9760d0d660917cba6b47ea60a8b95d9e6ba0e7e",
+      "sha256": "078efafe6bae10ee6dff681ba9760d0d660917cba6b47ea60a8b95d9e6ba0e7e",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/HelpTest.cpp": {
+      "reference_sha256": "95f24430d22f03df8a47aa61f8e0ab9d9de2d083ccbbb4cd46e713202bc894af",
+      "sha256": "95f24430d22f03df8a47aa61f8e0ab9d9de2d083ccbbb4cd46e713202bc894af",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/HelpersTest.cpp": {
+      "reference_sha256": "2417c134d1d6bbd269a7b5ec1f509deefaddc36fdcfbd055e92c03ff9f6c34b4",
+      "sha256": "2417c134d1d6bbd269a7b5ec1f509deefaddc36fdcfbd055e92c03ff9f6c34b4",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/NewParseTest.cpp": {
+      "reference_sha256": "4498ad80354fcadf57b573d59a94b069c51c68a548b524fabbeefae5008c9291",
+      "sha256": "4498ad80354fcadf57b573d59a94b069c51c68a548b524fabbeefae5008c9291",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/OptionGroupTest.cpp": {
+      "reference_sha256": "15437611bc82d91305c88f337d269284421adaf60b20f409c4a36e8818f8717e",
+      "sha256": "15437611bc82d91305c88f337d269284421adaf60b20f409c4a36e8818f8717e",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/OptionTypeTest.cpp": {
+      "reference_sha256": "37e640d6ada7ce2da93ac7db994cbdbfb6fb165eb91c29ad7d809bda1a804220",
+      "sha256": "37e640d6ada7ce2da93ac7db994cbdbfb6fb165eb91c29ad7d809bda1a804220",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/OptionalTest.cpp": {
+      "reference_sha256": "b005b6653bf23b30dc296693a1d75edb0bb8a03b63c4f14f2942635e96f6e88d",
+      "sha256": "b005b6653bf23b30dc296693a1d75edb0bb8a03b63c4f14f2942635e96f6e88d",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/SetTest.cpp": {
+      "reference_sha256": "ab1c2d23a4bb409a3b69a5f4e0833a5a1543be82882f29da3e4a1ffd650093d0",
+      "sha256": "ab1c2d23a4bb409a3b69a5f4e0833a5a1543be82882f29da3e4a1ffd650093d0",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/SimpleTest.cpp": {
+      "reference_sha256": "b0e10a3e912172f1b66d73b405330109cae82aba8709377d521609103af36cf3",
+      "sha256": "b0e10a3e912172f1b66d73b405330109cae82aba8709377d521609103af36cf3",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/StringParseTest.cpp": {
+      "reference_sha256": "fcb0761cdf664de7c8fedc2f95a4ad1448dd6a831678e84cd9503636a56f05c5",
+      "sha256": "fcb0761cdf664de7c8fedc2f95a4ad1448dd6a831678e84cd9503636a56f05c5",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/SubcommandTest.cpp": {
+      "reference_sha256": "326a6de044d07f35e9caacd497551f49ff92c0e5bc41992052636453000b8e7a",
+      "sha256": "326a6de044d07f35e9caacd497551f49ff92c0e5bc41992052636453000b8e7a",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/TimerTest.cpp": {
+      "reference_sha256": "84eeaae974c48de875ab282d73d8291136fe682a588e8e4796a58bf296906767",
+      "sha256": "84eeaae974c48de875ab282d73d8291136fe682a588e8e4796a58bf296906767",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/TransformTest.cpp": {
+      "reference_sha256": "11567f9fa0ae28b4ce9b550923ed146584de18f0f2932ff636eff272e4f0433b",
+      "sha256": "11567f9fa0ae28b4ce9b550923ed146584de18f0f2932ff636eff272e4f0433b",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/TrueFalseTest.cpp": {
+      "reference_sha256": "bdc009ceadd05b20a1f1e4e1b5014af9f6d4d53fb8364055991171db38356b8a",
+      "sha256": "bdc009ceadd05b20a1f1e4e1b5014af9f6d4d53fb8364055991171db38356b8a",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/WindowsTest.cpp": {
+      "reference_sha256": "52a15505b09eef01cfe267372766f04cdd53732bfcf4e2b31bdee823e0c1eb18",
+      "sha256": "52a15505b09eef01cfe267372766f04cdd53732bfcf4e2b31bdee823e0c1eb18",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/app_helper.hpp": {
+      "reference_sha256": "39f56699c3a6b1e9b10c67275344961fba9947497d5b9be0cd5c22f3df74c67f",
+      "sha256": "39f56699c3a6b1e9b10c67275344961fba9947497d5b9be0cd5c22f3df74c67f",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/applications/ensure_utf8.cpp": {
+      "reference_sha256": "3b1e85c10d5b2a40f3917d773d22d806ddf31116a79e2bc973c9ef8ac04b14b7",
+      "sha256": "3b1e85c10d5b2a40f3917d773d22d806ddf31116a79e2bc973c9ef8ac04b14b7",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/applications/ensure_utf8_twice.cpp": {
+      "reference_sha256": "235301ab6057d705d6e098b79ff085b9bcfabd54d9e98ef15ed7c1f04fed89ac",
+      "sha256": "235301ab6057d705d6e098b79ff085b9bcfabd54d9e98ef15ed7c1f04fed89ac",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/catch.hpp": {
+      "reference_sha256": "6cc91d46714eee5a3c5929c2fd829892c6121ca0d9a1ef4edb4e4f5ebab88ea2",
+      "sha256": "6cc91d46714eee5a3c5929c2fd829892c6121ca0d9a1ef4edb4e4f5ebab88ea2",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/data/unicode.txt": {
+      "reference_sha256": "49fa316b0850f185c1bb99aca14dbabbd376dee1507e5274bedd151f9c7a7944",
+      "sha256": "49fa316b0850f185c1bb99aca14dbabbd376dee1507e5274bedd151f9c7a7944",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/find_package_tests/CMakeLists.txt": {
+      "reference_sha256": "4a808c9b82d4470171b8e71d41c05c3a1e8cbc959b46f0fb459fda24ae5105d5",
+      "sha256": "4a808c9b82d4470171b8e71d41c05c3a1e8cbc959b46f0fb459fda24ae5105d5",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_fail1": {
+      "reference_sha256": "3fe28d93288f22b6a2404c5acf33a54c2ea92a6b38447453c76c276fb4f617a9",
+      "sha256": "3fe28d93288f22b6a2404c5acf33a54c2ea92a6b38447453c76c276fb4f617a9",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_fail2": {
+      "reference_sha256": "19ef93ef32ecfcb07bcde3979657d18d3c0d57dcfe00e8eba689ad24988e85cd",
+      "sha256": "19ef93ef32ecfcb07bcde3979657d18d3c0d57dcfe00e8eba689ad24988e85cd",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_fail3": {
+      "reference_sha256": "3cd90952c35316fbe927884ada5c70a35cab439f1498a05521ac09ddcf0005d4",
+      "sha256": "3cd90952c35316fbe927884ada5c70a35cab439f1498a05521ac09ddcf0005d4",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail1": {
+      "reference_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail10": {
+      "reference_sha256": "cedc0145a47f904f4025615d4e37cb4a265525646732d9ecb8136d552fbb1ee3",
+      "sha256": "cedc0145a47f904f4025615d4e37cb4a265525646732d9ecb8136d552fbb1ee3",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail11": {
+      "reference_sha256": "aa5b706ca5efde3715757df69d9f5e557d5b7a0ee3d5c8cc1af4a2e36a731ad3",
+      "sha256": "aa5b706ca5efde3715757df69d9f5e557d5b7a0ee3d5c8cc1af4a2e36a731ad3",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail12": {
+      "reference_sha256": "dba5a4752685d8a8214a02744d3f307f0fbcf128597ec1cfa2451c88c43847bf",
+      "sha256": "dba5a4752685d8a8214a02744d3f307f0fbcf128597ec1cfa2451c88c43847bf",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail13": {
+      "reference_sha256": "fddfcd309a41b2bd644d345f298f876c043a938545308cc64a498c7d5dabab49",
+      "sha256": "fddfcd309a41b2bd644d345f298f876c043a938545308cc64a498c7d5dabab49",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail14": {
+      "reference_sha256": "9deee2c6fbc8482af22e32be580fba9a193957117daf2bb0f14a8b6c5a59af9b",
+      "sha256": "9deee2c6fbc8482af22e32be580fba9a193957117daf2bb0f14a8b6c5a59af9b",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail15": {
+      "reference_sha256": "8d423f70d0262b3d18b0272153d3693cd6a678dc0cf1c89f85dbc2ba185d2a8a",
+      "sha256": "8d423f70d0262b3d18b0272153d3693cd6a678dc0cf1c89f85dbc2ba185d2a8a",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail16": {
+      "reference_sha256": "1c61c358926bc506136c28f3c13471d6ac0387bc4afd1b847fd87466cdc65a9f",
+      "sha256": "1c61c358926bc506136c28f3c13471d6ac0387bc4afd1b847fd87466cdc65a9f",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail17": {
+      "reference_sha256": "3981ed620d9f72a49c6ac8527cfd7c93aafb16db723b451bda1af1cc3a7646b6",
+      "sha256": "3981ed620d9f72a49c6ac8527cfd7c93aafb16db723b451bda1af1cc3a7646b6",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail18": {
+      "reference_sha256": "de9296748087c808f04dde6eeac367a01c91cad15a17505610a3b92431c98324",
+      "sha256": "de9296748087c808f04dde6eeac367a01c91cad15a17505610a3b92431c98324",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail19": {
+      "reference_sha256": "28cb5ed22c1e8de979ad3e2cd17b8f3aa302b8868527fe376e4b3c036a1ffa41",
+      "sha256": "28cb5ed22c1e8de979ad3e2cd17b8f3aa302b8868527fe376e4b3c036a1ffa41",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail2": {
+      "reference_sha256": "23beb22f8386dd993fd1dd8bdd4100913e185ee85626d5ebb8158f2d26eeac72",
+      "sha256": "23beb22f8386dd993fd1dd8bdd4100913e185ee85626d5ebb8158f2d26eeac72",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail20": {
+      "reference_sha256": "8ae29be77637e08b3011a724e59ee1aef53f45503c37671578187ca9536cb532",
+      "sha256": "8ae29be77637e08b3011a724e59ee1aef53f45503c37671578187ca9536cb532",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail21": {
+      "reference_sha256": "fcb5cdcf94f0c57092baee4e4ab344b08fe273b61fc93b5601507a9548817a18",
+      "sha256": "fcb5cdcf94f0c57092baee4e4ab344b08fe273b61fc93b5601507a9548817a18",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail22": {
+      "reference_sha256": "6f91973c77a34cc8ab736e7f41e8e4abed56c287d4d07f525e63f109985089a5",
+      "sha256": "6f91973c77a34cc8ab736e7f41e8e4abed56c287d4d07f525e63f109985089a5",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail23": {
+      "reference_sha256": "fcaee6ff0942d36dd4093c1b180b90be309e36777aad927805ee1baa4bc47f80",
+      "sha256": "fcaee6ff0942d36dd4093c1b180b90be309e36777aad927805ee1baa4bc47f80",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail24": {
+      "reference_sha256": "28471d7fdc1a4de5b6c4d0bc5bffbd430f73f3811cbdf7eaea2c59d7b55601a7",
+      "sha256": "28471d7fdc1a4de5b6c4d0bc5bffbd430f73f3811cbdf7eaea2c59d7b55601a7",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail25": {
+      "reference_sha256": "0750811135522d579c1bf8da46c0ebe906345edd1e19ef3478206f77deccc822",
+      "sha256": "0750811135522d579c1bf8da46c0ebe906345edd1e19ef3478206f77deccc822",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail26": {
+      "reference_sha256": "4a2a51374db60240df6b802659e44b948cfae419f8865093dba34324616538cb",
+      "sha256": "4a2a51374db60240df6b802659e44b948cfae419f8865093dba34324616538cb",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail27": {
+      "reference_sha256": "064421af0528a25e09bc7dbfe73b5d69e53b1fa5b1c9864af8373cfbc26fc148",
+      "sha256": "064421af0528a25e09bc7dbfe73b5d69e53b1fa5b1c9864af8373cfbc26fc148",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail28": {
+      "reference_sha256": "23376031bf806b935aecffac75b0977749df9804824d719014be2a1fa8d399ce",
+      "sha256": "23376031bf806b935aecffac75b0977749df9804824d719014be2a1fa8d399ce",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail29": {
+      "reference_sha256": "ab9be93e2d8f25d1f8a5539923f56ddf7912a8ebd49bc03a14d8f8cdbb49ab75",
+      "sha256": "ab9be93e2d8f25d1f8a5539923f56ddf7912a8ebd49bc03a14d8f8cdbb49ab75",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail3": {
+      "reference_sha256": "7cd4f7540114ccce19ab2d32b8fcaf323d2e9b5bd8c76c609eafe7b1bd36704d",
+      "sha256": "7cd4f7540114ccce19ab2d32b8fcaf323d2e9b5bd8c76c609eafe7b1bd36704d",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail30": {
+      "reference_sha256": "2875a2aca081b10d00d1ed77e4d6c09ab2165bbb288b8e656b098d53d354fecb",
+      "sha256": "2875a2aca081b10d00d1ed77e4d6c09ab2165bbb288b8e656b098d53d354fecb",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail31": {
+      "reference_sha256": "0a1b9d982ac8ba2f8000e04a69ca679c0745c12edd48130a708db355f717b1a5",
+      "sha256": "0a1b9d982ac8ba2f8000e04a69ca679c0745c12edd48130a708db355f717b1a5",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail32": {
+      "reference_sha256": "1e6705ee86b3cf24af7de15a94c7c0f3c6bb6655d38a31ccffa802c0972c6599",
+      "sha256": "1e6705ee86b3cf24af7de15a94c7c0f3c6bb6655d38a31ccffa802c0972c6599",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail33": {
+      "reference_sha256": "f7892ae6e653acf19c673d6ef741cc7b60721698d8cb6b391b0e155d47f0e750",
+      "sha256": "f7892ae6e653acf19c673d6ef741cc7b60721698d8cb6b391b0e155d47f0e750",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail34": {
+      "reference_sha256": "256e12842c12a037aedea1259239bae23714eb77e88d50010fc6a30f9bdcb8ad",
+      "sha256": "256e12842c12a037aedea1259239bae23714eb77e88d50010fc6a30f9bdcb8ad",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail35": {
+      "reference_sha256": "e7131c9b0f17e67f72a2d45295a12c00310f513f3f22f278805d26042cdc4b2d",
+      "sha256": "e7131c9b0f17e67f72a2d45295a12c00310f513f3f22f278805d26042cdc4b2d",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail36": {
+      "reference_sha256": "3e7ebc3a15afa6942d644f4017953f8e2e0437aafcd01c6c49e804d2fb287270",
+      "sha256": "3e7ebc3a15afa6942d644f4017953f8e2e0437aafcd01c6c49e804d2fb287270",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail37": {
+      "reference_sha256": "2e0890ee9ed80fad4071374f2d2c485ae94bd238369ad0f1ec75ee3b9432e86c",
+      "sha256": "2e0890ee9ed80fad4071374f2d2c485ae94bd238369ad0f1ec75ee3b9432e86c",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail38": {
+      "reference_sha256": "6fd16ff52dc133ec40917807a51b4860fc59e4bfbd5d560f8e82990017d8fbf9",
+      "sha256": "6fd16ff52dc133ec40917807a51b4860fc59e4bfbd5d560f8e82990017d8fbf9",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail39": {
+      "reference_sha256": "8dca581f969446f9f8b408f76183ac0f9ed75b3974d294e8af1d4a19904ffe85",
+      "sha256": "8dca581f969446f9f8b408f76183ac0f9ed75b3974d294e8af1d4a19904ffe85",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail4": {
+      "reference_sha256": "eb488a9e87bb4cf55c6ea2433d253ab6c02238305a37930dd7a30ea2baa7c767",
+      "sha256": "eb488a9e87bb4cf55c6ea2433d253ab6c02238305a37930dd7a30ea2baa7c767",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail5": {
+      "reference_sha256": "86ed7444d51b921ad1696411a53e868285bc47291d56ad7d8394fee0a34cfe02",
+      "sha256": "86ed7444d51b921ad1696411a53e868285bc47291d56ad7d8394fee0a34cfe02",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail6": {
+      "reference_sha256": "b952df79e77c4b9a4a68bae6d4966414898496097eb83c29727e404dbd489cf6",
+      "sha256": "b952df79e77c4b9a4a68bae6d4966414898496097eb83c29727e404dbd489cf6",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail7": {
+      "reference_sha256": "0c18414a56686f013f76ff8de3f9332eeecb741ad203c1bd3f6bb50c037d4df1",
+      "sha256": "0c18414a56686f013f76ff8de3f9332eeecb741ad203c1bd3f6bb50c037d4df1",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail8": {
+      "reference_sha256": "0c2c5717e43511fe14e8a64732b8b78a31cd72e85e39563932a0adde273fe80e",
+      "sha256": "0c2c5717e43511fe14e8a64732b8b78a31cd72e85e39563932a0adde273fe80e",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_app_file_fail9": {
+      "reference_sha256": "1b69aa8b948ecb3c25b6478ff05affda83985c0c27bc5f4099ef2fe5cbad04e6",
+      "sha256": "1b69aa8b948ecb3c25b6478ff05affda83985c0c27bc5f4099ef2fe5cbad04e6",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_file_fail1": {
+      "reference_sha256": "bbeb548a7eedf370a1d74ad31844a97e6dd7117d75fee7e7c9aae38a631adc9b",
+      "sha256": "bbeb548a7eedf370a1d74ad31844a97e6dd7117d75fee7e7c9aae38a631adc9b",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_file_fail2": {
+      "reference_sha256": "5ed0419ed0f0b487349ff82fc515c2ed4b2487c204b612af20def2e8530f3c4f",
+      "sha256": "5ed0419ed0f0b487349ff82fc515c2ed4b2487c204b612af20def2e8530f3c4f",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_file_fail3": {
+      "reference_sha256": "0dd2e03b7a19ac5486ba1b81814b9415dd9e638d40ec01144e35dd824f59d19b",
+      "sha256": "0dd2e03b7a19ac5486ba1b81814b9415dd9e638d40ec01144e35dd824f59d19b",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_file_fail4": {
+      "reference_sha256": "71398a2962e98464bc02c25cf25ae34f5fbeb1235acd6596e0f64ddc2a43e7e5",
+      "sha256": "71398a2962e98464bc02c25cf25ae34f5fbeb1235acd6596e0f64ddc2a43e7e5",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_file_fail5": {
+      "reference_sha256": "6323188b6c53417fecf27149e87b7cfbb329fba5695a848985c8cde95f50f4a3",
+      "sha256": "6323188b6c53417fecf27149e87b7cfbb329fba5695a848985c8cde95f50f4a3",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_file_fail6": {
+      "reference_sha256": "726116d98b3964dde8342cdb9a627d1d606f700a67615f8342a97b2f89b98f2c",
+      "sha256": "726116d98b3964dde8342cdb9a627d1d606f700a67615f8342a97b2f89b98f2c",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_file_fail7": {
+      "reference_sha256": "a7f0058cecc031c4b804eb280d7d161d23a4a1b79642d2fe07434783e4de7512",
+      "sha256": "a7f0058cecc031c4b804eb280d7d161d23a4a1b79642d2fe07434783e4de7512",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/fuzzFail/fuzz_file_fail8": {
+      "reference_sha256": "0559677467085bc227e29bb3d6baf7f911827c0e1efec27f680692d0c377ee84",
+      "sha256": "0559677467085bc227e29bb3d6baf7f911827c0e1efec27f680692d0c377ee84",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/informational.cpp": {
+      "reference_sha256": "0367376aeae8f277d55a521740fb41b39b63a223fdf9cbbe6529a47557a0fdbb",
+      "sha256": "0367376aeae8f277d55a521740fb41b39b63a223fdf9cbbe6529a47557a0fdbb",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/link_test_1.cpp": {
+      "reference_sha256": "b78eed4e3aab8bd647b756bfaefe6b26bef2418e79e366b46999ea0d6ed50b1b",
+      "sha256": "b78eed4e3aab8bd647b756bfaefe6b26bef2418e79e366b46999ea0d6ed50b1b",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/link_test_2.cpp": {
+      "reference_sha256": "0c07cfbcf07fbb2a35bacd0946f3e50d83aa4e00900fcea0271e1dd076e65544",
+      "sha256": "0c07cfbcf07fbb2a35bacd0946f3e50d83aa4e00900fcea0271e1dd076e65544",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/main.cpp": {
+      "reference_sha256": "14b15d0f5e4de94f4ed012c6ea22cc687f66417e0a712186171de7f01381a7a4",
+      "sha256": "14b15d0f5e4de94f4ed012c6ea22cc687f66417e0a712186171de7f01381a7a4",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/meson.build": {
+      "reference_sha256": "680292678043219db97066e8769ee9738382adafef2cd7c58f42dbb4cdfdf295",
+      "sha256": "680292678043219db97066e8769ee9738382adafef2cd7c58f42dbb4cdfdf295",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/mesonTest/README.md": {
+      "reference_sha256": "c660222775bed6ca5a7fe4e87becd83ae2bf0681d77a9b87ea7a5778ade39c07",
+      "sha256": "c660222775bed6ca5a7fe4e87becd83ae2bf0681d77a9b87ea7a5778ade39c07",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/mesonTest/main.cpp": {
+      "reference_sha256": "ef8863faf82a7ba4c0d501f980ca64303033fae8ebc9c9d84893c6085f07bbb6",
+      "sha256": "ef8863faf82a7ba4c0d501f980ca64303033fae8ebc9c9d84893c6085f07bbb6",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/mesonTest/meson.build": {
+      "reference_sha256": "ba2bb85e2a1140a1435416a2bc70cd7bcf3f1924c6ef55561274a281106e29d7",
+      "sha256": "ba2bb85e2a1140a1435416a2bc70cd7bcf3f1924c6ef55561274a281106e29d7",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/package_config_tests/CMakeLists.txt": {
+      "reference_sha256": "dc9c0ee3e398791e38020ae44facf651cbba6761e67e875f41a6dc61d726c2d5",
+      "sha256": "dc9c0ee3e398791e38020ae44facf651cbba6761e67e875f41a6dc61d726c2d5",
+      "source_group": "build_dependency"
+    },
+    "shared/third_party/CLI11/tests/tests/.gitkeep": {
+      "reference_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "source_group": "build_dependency"
+    },
+    "tools/AIMe.ps1": {
+      "reference_sha256": "2288870f42bbb40eae8dbd00c167ab77711d7aa79c8368cc8b04b481019ce719",
+      "sha256": "2288870f42bbb40eae8dbd00c167ab77711d7aa79c8368cc8b04b481019ce719",
+      "source_group": "working_tools"
+    },
+    "tools/WorkflowChecks.py": {
+      "reference_sha256": "71387943e6241d2eee4234430d5239a14ece9eca6948280cc2b10d4b594488a6",
+      "sha256": "5d2be58ba68611faafdf548a491e43f9007c0084f2b25425f1774d0ea6d7130d",
+      "source_group": "working_tools"
+    },
+    "tools/aime.py": {
+      "reference_sha256": "d742f719d12936cdee0cf73dcb0959b5e5fd9d844e96b67cbc1aab3888bbae90",
+      "sha256": "5837f3a1ba99c1a34c3e87bc1c8ad32c2abf53d42d9aaf9499cd272566ee7ba2",
+      "source_group": "working_tools"
+    },
+    "workspace/.gitattributes": {
+      "reference_sha256": "356563e27b58e0c4012261b04e107d330ca791e3296238eb459918532f5315e6",
+      "sha256": "356563e27b58e0c4012261b04e107d330ca791e3296238eb459918532f5315e6",
+      "source_group": "working_source"
+    },
+    "workspace/.gitignore": {
+      "reference_sha256": "ecd5671c4d376b65cc23f09e845acdec03aae73798b989dbf33b792e2cc49fc3",
+      "sha256": "ecd5671c4d376b65cc23f09e845acdec03aae73798b989dbf33b792e2cc49fc3",
+      "source_group": "working_source"
+    },
+    "workspace/AIMeTrackingProfile.json": {
+      "reference_sha256": "599e58ba57e3790e1ddda3cb644d90296e7db5c0c822e634f8ffc2bf79f4465f",
+      "sha256": "599e58ba57e3790e1ddda3cb644d90296e7db5c0c822e634f8ffc2bf79f4465f",
+      "source_group": "working_source"
+    },
+    "workspace/CMakeLists.txt": {
+      "reference_sha256": "7e4baf27eaaf54de5b19c242f05a26388732c1c226fb9b70262b42b0dba7ab51",
+      "sha256": "7e4baf27eaaf54de5b19c242f05a26388732c1c226fb9b70262b42b0dba7ab51",
+      "source_group": "working_source"
+    },
+    "workspace/LICENSE": {
+      "reference_sha256": "75f5f2ae732cdc31adf8ad90a42ed4ed47476b3f27fcdf90de13e79d6788309d",
+      "sha256": "75f5f2ae732cdc31adf8ad90a42ed4ed47476b3f27fcdf90de13e79d6788309d",
+      "source_group": "working_source"
+    },
+    "workspace/MODEL_CONTRACT.json": {
+      "reference_sha256": "256b07b084cef4d56cc20e35624e4dddcca18f45176ca07bd7938a090b42299b",
+      "sha256": "256b07b084cef4d56cc20e35624e4dddcca18f45176ca07bd7938a090b42299b",
+      "source_group": "working_source"
+    },
+    "workspace/TRACKING_PARAMETERS.json": {
+      "reference_sha256": "5f9dfc1fdae53f8da073ed9b4b7656ca457be9bcda08dd12bde97bec802794cc",
+      "sha256": "5f9dfc1fdae53f8da073ed9b4b7656ca457be9bcda08dd12bde97bec802794cc",
+      "source_group": "working_source"
+    },
+    "workspace/cmake/GenerateTrackingConfig.cmake": {
+      "reference_sha256": "8881e125b7cb3eee3d77813ffb172d2892aeae3a6ddf9b08ff1d00e61eda82ce",
+      "sha256": "8881e125b7cb3eee3d77813ffb172d2892aeae3a6ddf9b08ff1d00e61eda82ce",
+      "source_group": "working_source"
+    },
+    "workspace/cmake/ValidateModelContract.cmake": {
+      "reference_sha256": "124cc3853949b00cdf04da6a9edf62560b40a225102fdff9baf3543249bdc673",
+      "sha256": "124cc3853949b00cdf04da6a9edf62560b40a225102fdff9baf3543249bdc673",
+      "source_group": "working_source"
+    },
+    "workspace/deps/IbInputSimulator/InputSimulator.hpp": {
+      "reference_sha256": "4dcedc24b9b3889c35e4045086f35b279abc035ea78f7a6077ad75be912b5dca",
+      "sha256": "4dcedc24b9b3889c35e4045086f35b279abc035ea78f7a6077ad75be912b5dca",
+      "source_group": "working_source"
+    },
+    "workspace/deps/nlohmann_json/LICENSE.MIT": {
+      "reference_sha256": "86b998c792894ccb911a1cb7994f7a9652894e7a094c0b5e45be2f553f45cf14",
+      "sha256": "86b998c792894ccb911a1cb7994f7a9652894e7a094c0b5e45be2f553f45cf14",
+      "source_group": "working_source"
+    },
+    "workspace/deps/nlohmann_json/single_include/nlohmann/json.hpp": {
+      "reference_sha256": "9bea4c8066ef4a1c206b2be5a36302f8926f7fdc6087af5d20b417d0cf103ea6",
+      "sha256": "9bea4c8066ef4a1c206b2be5a36302f8926f7fdc6087af5d20b417d0cf103ea6",
+      "source_group": "working_source"
+    },
+    "workspace/deps/onnxruntime/include/core/providers/cuda/cuda_context.h": {
+      "reference_sha256": "6cfaccc034510e2f32baf56978273d54cb3539789d664db543bb9bfd043aa133",
+      "sha256": "6cfaccc034510e2f32baf56978273d54cb3539789d664db543bb9bfd043aa133",
+      "source_group": "working_source"
+    },
+    "workspace/deps/onnxruntime/include/core/providers/cuda/cuda_resource.h": {
+      "reference_sha256": "31b99cd4235f60d0da282aa467aa84cb3315bd2b6f3c150ace9de4afeba346e0",
+      "sha256": "31b99cd4235f60d0da282aa467aa84cb3315bd2b6f3c150ace9de4afeba346e0",
+      "source_group": "working_source"
+    },
+    "workspace/deps/onnxruntime/include/core/providers/custom_op_context.h": {
+      "reference_sha256": "e662f11091e6b5f81651b6d0ee7be4721f146f171b20aedaa8dcf75547939a4a",
+      "sha256": "e662f11091e6b5f81651b6d0ee7be4721f146f171b20aedaa8dcf75547939a4a",
+      "source_group": "working_source"
+    },
+    "workspace/deps/onnxruntime/include/core/providers/resource.h": {
+      "reference_sha256": "c7745fb500ea28b4ade9683567c4b5f3cf49627d83b77c19e130eb7b947853b5",
+      "sha256": "c7745fb500ea28b4ade9683567c4b5f3cf49627d83b77c19e130eb7b947853b5",
+      "source_group": "working_source"
+    },
+    "workspace/deps/onnxruntime/include/cpu_provider_factory.h": {
+      "reference_sha256": "e2f658eeace78d79a8df82f233dcdeea135db498a77766156054bfc0d1d06c21",
+      "sha256": "e2f658eeace78d79a8df82f233dcdeea135db498a77766156054bfc0d1d06c21",
+      "source_group": "working_source"
+    },
+    "workspace/deps/onnxruntime/include/onnxruntime_c_api.h": {
+      "reference_sha256": "7f03541b0233c53b8c91855910c9382c4fb4a26b8fe099965c7c3cad1af2ced6",
+      "sha256": "7f03541b0233c53b8c91855910c9382c4fb4a26b8fe099965c7c3cad1af2ced6",
+      "source_group": "working_source"
+    },
+    "workspace/deps/onnxruntime/include/onnxruntime_cxx_api.h": {
+      "reference_sha256": "e87667c6b012dbc558d30f9ba20c0c45409115250cf464d239289ffdaad64af2",
+      "sha256": "e87667c6b012dbc558d30f9ba20c0c45409115250cf464d239289ffdaad64af2",
+      "source_group": "working_source"
+    },
+    "workspace/deps/onnxruntime/include/onnxruntime_cxx_inline.h": {
+      "reference_sha256": "4384055d20a0f329e5201c26a3b8cc39961c19aa0816bbe7062de21919261696",
+      "sha256": "4384055d20a0f329e5201c26a3b8cc39961c19aa0816bbe7062de21919261696",
+      "source_group": "working_source"
+    },
+    "workspace/deps/onnxruntime/include/onnxruntime_env_config_keys.h": {
+      "reference_sha256": "e56d37fd1e6497e9c8e8e5bd81732cd5414b4dc0867f3e8badb60101502d0435",
+      "sha256": "e56d37fd1e6497e9c8e8e5bd81732cd5414b4dc0867f3e8badb60101502d0435",
+      "source_group": "working_source"
+    },
+    "workspace/deps/onnxruntime/include/onnxruntime_ep_c_api.h": {
+      "reference_sha256": "7de0ebae527f18b39fbeb3129d5781a995e76f685842c2e16aa0468230e6368b",
+      "sha256": "7de0ebae527f18b39fbeb3129d5781a995e76f685842c2e16aa0468230e6368b",
+      "source_group": "working_source"
+    },
+    "workspace/deps/onnxruntime/include/onnxruntime_ep_device_ep_metadata_keys.h": {
+      "reference_sha256": "1c38be37547202840fa73207b3e572bbb1d40ce676523ff8ae04254226c75f27",
+      "sha256": "1c38be37547202840fa73207b3e572bbb1d40ce676523ff8ae04254226c75f27",
+      "source_group": "working_source"
+    },
+    "workspace/deps/onnxruntime/include/onnxruntime_float16.h": {
+      "reference_sha256": "9b45e1bc0fe19d9d53f272b168f5cab616e26eb00136c3a1b78f394c9b1b6757",
+      "sha256": "9b45e1bc0fe19d9d53f272b168f5cab616e26eb00136c3a1b78f394c9b1b6757",
+      "source_group": "working_source"
+    },
+    "workspace/deps/onnxruntime/include/onnxruntime_lite_custom_op.h": {
+      "reference_sha256": "dc8c07b23fa4f3de619f23e793ea965be922d52add62409866ce7aef03acec01",
+      "sha256": "dc8c07b23fa4f3de619f23e793ea965be922d52add62409866ce7aef03acec01",
+      "source_group": "working_source"
+    },
+    "workspace/deps/onnxruntime/include/onnxruntime_run_options_config_keys.h": {
+      "reference_sha256": "38cfec5817e67990f242bbf7177db730a4d60f5ed256b4832f02ac38c3fd6d06",
+      "sha256": "38cfec5817e67990f242bbf7177db730a4d60f5ed256b4832f02ac38c3fd6d06",
+      "source_group": "working_source"
+    },
+    "workspace/deps/onnxruntime/include/onnxruntime_session_options_config_keys.h": {
+      "reference_sha256": "4a6aaa6cac6574cdb521a111510ec9daf1b761ed6476d413553791af6dc01a4a",
+      "sha256": "4a6aaa6cac6574cdb521a111510ec9daf1b761ed6476d413553791af6dc01a4a",
+      "source_group": "working_source"
+    },
+    "workspace/deps/onnxruntime/include/onnxruntime_training_c_api.h": {
+      "reference_sha256": "f920338841fce3ba9976882a8ec20155462298c12486a4e0bb6af29306d26330",
+      "sha256": "f920338841fce3ba9976882a8ec20155462298c12486a4e0bb6af29306d26330",
+      "source_group": "working_source"
+    },
+    "workspace/deps/onnxruntime/include/onnxruntime_training_cxx_api.h": {
+      "reference_sha256": "c4e31c020e3a087c751b31358bb97891ff1c11c5c6c47565e2fc2c1200ecf844",
+      "sha256": "c4e31c020e3a087c751b31358bb97891ff1c11c5c6c47565e2fc2c1200ecf844",
+      "source_group": "working_source"
+    },
+    "workspace/deps/onnxruntime/include/onnxruntime_training_cxx_inline.h": {
+      "reference_sha256": "0a1b67caad64a7fc5a7aa489c8e4dc57ba11ba2d3c18b398a81ee3d864a50383",
+      "sha256": "0a1b67caad64a7fc5a7aa489c8e4dc57ba11ba2d3c18b398a81ee3d864a50383",
+      "source_group": "working_source"
+    },
+    "workspace/deps/onnxruntime/include/provider_options.h": {
+      "reference_sha256": "74f8accd5b30fbfe8abb24ca279e634657b446bf5b9be520badaaebcea63cade",
+      "sha256": "74f8accd5b30fbfe8abb24ca279e634657b446bf5b9be520badaaebcea63cade",
+      "source_group": "working_source"
+    },
+    "workspace/deps/onnxruntime/lib/onnxruntime.lib": {
+      "reference_sha256": "63780f0670edb3968bdbdfd3ab031a1c9d60bfbce5aa63f6a669fc876af3a970",
+      "sha256": "63780f0670edb3968bdbdfd3ab031a1c9d60bfbce5aa63f6a669fc876af3a970",
+      "source_group": "working_source"
+    },
+    "workspace/deps/onnxruntime/lib/onnxruntime_providers_cuda.lib": {
+      "reference_sha256": "dd4e6359660506f0f898fb66acd040b34163499330516c43f2fc751b487afeab",
+      "sha256": "dd4e6359660506f0f898fb66acd040b34163499330516c43f2fc751b487afeab",
+      "source_group": "working_source"
+    },
+    "workspace/deps/onnxruntime/lib/onnxruntime_providers_shared.lib": {
+      "reference_sha256": "5eb0d652cb9bcb81d11803611108115b23a618f23b40bee1fdf2228060476447",
+      "sha256": "5eb0d652cb9bcb81d11803611108115b23a618f23b40bee1fdf2228060476447",
+      "source_group": "working_source"
+    },
+    "workspace/docs/TRACKING_PARAMETERS.md": {
+      "reference_sha256": "1757ca46a4cbd047aa83c95870b0a757b44b8932bbc635fc53d7b954c3d3129b",
+      "sha256": "1757ca46a4cbd047aa83c95870b0a757b44b8932bbc635fc53d7b954c3d3129b",
+      "source_group": "working_source"
+    },
+    "workspace/include/AimRegionPolicy.hpp": {
+      "reference_sha256": "ea13a9dccdb851d1155ef78a9588d69c31e1dea7d2b5ba5f563b18e05332de7b",
+      "sha256": "ea13a9dccdb851d1155ef78a9588d69c31e1dea7d2b5ba5f563b18e05332de7b",
+      "source_group": "working_source"
+    },
+    "workspace/include/AimRuntime.hpp": {
+      "reference_sha256": "ff46bb127e4049b4d2a37f3b6a07b359e4c5c9eb6d31e62945f5f8d3bf287f78",
+      "sha256": "ff46bb127e4049b4d2a37f3b6a07b359e4c5c9eb6d31e62945f5f8d3bf287f78",
+      "source_group": "working_source"
+    },
+    "workspace/include/AutoAim.h": {
+      "reference_sha256": "c84395403328c65ae4240df624e12b5b89832a8d9dfb0417065b6e2e7b2862ed",
+      "sha256": "c84395403328c65ae4240df624e12b5b89832a8d9dfb0417065b6e2e7b2862ed",
+      "source_group": "working_source"
+    },
+    "workspace/include/CoordinateTransform.hpp": {
+      "reference_sha256": "43bf3ae1388483e95b2a2d7e4eef20fc6d44fc1a5a6b4d6bb5d11e6c2adb56a9",
+      "sha256": "43bf3ae1388483e95b2a2d7e4eef20fc6d44fc1a5a6b4d6bb5d11e6c2adb56a9",
+      "source_group": "working_source"
+    },
+    "workspace/include/DebugPreviewRenderer.hpp": {
+      "reference_sha256": "fde7f94ef6f8ff665cb7eebfb8abd5a2849e731daf87bc484231d73c8db0acc0",
+      "sha256": "fde7f94ef6f8ff665cb7eebfb8abd5a2849e731daf87bc484231d73c8db0acc0",
+      "source_group": "working_source"
+    },
+    "workspace/include/DebugPreviewSlot.hpp": {
+      "reference_sha256": "eda3f96fd8caea342eae6b3dff22b715ff9830a0cb9870c5674f7374879a63e6",
+      "sha256": "eda3f96fd8caea342eae6b3dff22b715ff9830a0cb9870c5674f7374879a63e6",
+      "source_group": "working_source"
+    },
+    "workspace/include/DebugPreviewTypes.hpp": {
+      "reference_sha256": "029b71f56504da96a6f788d956201d51214d1dc7632f9e1a7d5091d9430f604c",
+      "sha256": "029b71f56504da96a6f788d956201d51214d1dc7632f9e1a7d5091d9430f604c",
+      "source_group": "working_source"
+    },
+    "workspace/include/DesktopRect.hpp": {
+      "reference_sha256": "23361de69f893d3c533deaf566c07aac331cf77133b4820fa9b44c327756b431",
+      "sha256": "23361de69f893d3c533deaf566c07aac331cf77133b4820fa9b44c327756b431",
+      "source_group": "working_source"
+    },
+    "workspace/include/FramePipeline.hpp": {
+      "reference_sha256": "d78a7e8ccddb930e0064722416aae2bb4cc7c92ee827c9d236a3098953c3b7ef",
+      "sha256": "d78a7e8ccddb930e0064722416aae2bb4cc7c92ee827c9d236a3098953c3b7ef",
+      "source_group": "working_source"
+    },
+    "workspace/include/GameSettings.hpp": {
+      "reference_sha256": "ba308df03512ac63f962bff23e35669419407a16745d2bce309e12fc379a526c",
+      "sha256": "ba308df03512ac63f962bff23e35669419407a16745d2bce309e12fc379a526c",
+      "source_group": "working_source"
+    },
+    "workspace/include/GeneratedModelContract.hpp.in": {
+      "reference_sha256": "914759bcf968312b61c04c2580512ad583a4733a81cc7ce3487d0d271021d513",
+      "sha256": "914759bcf968312b61c04c2580512ad583a4733a81cc7ce3487d0d271021d513",
+      "source_group": "working_source"
+    },
+    "workspace/include/GeneratedProjectConfig.hpp.in": {
+      "reference_sha256": "937a5cac47acd8b4efbb4c06394346f6e48582006ba7aefc1e15d7dba89a2b6a",
+      "sha256": "937a5cac47acd8b4efbb4c06394346f6e48582006ba7aefc1e15d7dba89a2b6a",
+      "source_group": "working_source"
+    },
+    "workspace/include/GeneratedTrackingConfig.hpp.in": {
+      "reference_sha256": "d6b0c76ff9a19039ab66ad0dcd46c5d308991f67c1f256ec462e2ce8563aea88",
+      "sha256": "d6b0c76ff9a19039ab66ad0dcd46c5d308991f67c1f256ec462e2ce8563aea88",
+      "source_group": "working_source"
+    },
+    "workspace/include/GlobalMotionEstimator.hpp": {
+      "reference_sha256": "530c29c33278c2837885c44cbd7b79d73dbd4f7bd7a16ee9abeb826704a2109d",
+      "sha256": "530c29c33278c2837885c44cbd7b79d73dbd4f7bd7a16ee9abeb826704a2109d",
+      "source_group": "working_source"
+    },
+    "workspace/include/HotkeyManager.hpp": {
+      "reference_sha256": "5f9a4719eb18ba53f5daab432f6046b7a074ca78c75d9932c2363d22dcdeb597",
+      "sha256": "5f9a4719eb18ba53f5daab432f6046b7a074ca78c75d9932c2363d22dcdeb597",
+      "source_group": "working_source"
+    },
+    "workspace/include/ModelContract.hpp": {
+      "reference_sha256": "d16aa749b05d0991dbf91dcdca26e3f4b147977e2ce212b89a3827833ca55a37",
+      "sha256": "d16aa749b05d0991dbf91dcdca26e3f4b147977e2ce212b89a3827833ca55a37",
+      "source_group": "working_source"
+    },
+    "workspace/include/MouseController.hpp": {
+      "reference_sha256": "b1cbcc16d3ab782c04881d559b6cbec76946042f0f6c3fc57394e809ab7a84c4",
+      "sha256": "b1cbcc16d3ab782c04881d559b6cbec76946042f0f6c3fc57394e809ab7a84c4",
+      "source_group": "working_source"
+    },
+    "workspace/include/ProjectPaths.hpp": {
+      "reference_sha256": "1b664bd43519ca989dac1a95e9768e9a0fdcf6ccae47fd4c3526c5deea03b47e",
+      "sha256": "1b664bd43519ca989dac1a95e9768e9a0fdcf6ccae47fd4c3526c5deea03b47e",
+      "source_group": "working_source"
+    },
+    "workspace/include/RawInputMonitor.hpp": {
+      "reference_sha256": "ba54cad031895c83806b6d4e444c6cde5d6530b49cb5e3f72b927061759e14db",
+      "sha256": "ba54cad031895c83806b6d4e444c6cde5d6530b49cb5e3f72b927061759e14db",
+      "source_group": "working_source"
+    },
+    "workspace/include/RuntimeControl.hpp": {
+      "reference_sha256": "6e70d5669a235c73c70b1bfff8a5291f7a316e84cf1cfafc071c9417a5599a5a",
+      "sha256": "6e70d5669a235c73c70b1bfff8a5291f7a316e84cf1cfafc071c9417a5599a5a",
+      "source_group": "working_source"
+    },
+    "workspace/include/ScreenCapture.hpp": {
+      "reference_sha256": "f1e3fce988db4c42d830d7fcf1e3ce46b5981dfc20c2bdb180bfdbde1a4938ff",
+      "sha256": "f1e3fce988db4c42d830d7fcf1e3ce46b5981dfc20c2bdb180bfdbde1a4938ff",
+      "source_group": "working_source"
+    },
+    "workspace/include/TrackingConfig.hpp": {
+      "reference_sha256": "66479aadca6323811a4926f05143eac83e04eaff2fb7bcb7cd644c531683df72",
+      "sha256": "66479aadca6323811a4926f05143eac83e04eaff2fb7bcb7cd644c531683df72",
+      "source_group": "working_source"
+    },
+    "workspace/include/Win32PreviewWindow.hpp": {
+      "reference_sha256": "deb79728d9d86dbfee0a3e3ce4c351fe34c78fc6d135fcaa31c31aedd5274cb9",
+      "sha256": "deb79728d9d86dbfee0a3e3ce4c351fe34c78fc6d135fcaa31c31aedd5274cb9",
+      "source_group": "working_source"
+    },
+    "workspace/include/detector/CudaTensorPipeline.hpp": {
+      "reference_sha256": "9d6587eb5aef0799b14052cf31d70588ff8c994e69155dcdd87aa541d76d8bd3",
+      "sha256": "9d6587eb5aef0799b14052cf31d70588ff8c994e69155dcdd87aa541d76d8bd3",
+      "source_group": "working_source"
+    },
+    "workspace/include/detector/Detector.hpp": {
+      "reference_sha256": "d8fe7c84d41352a81d2fa32bf23b42ca38904612b2c1da1f1bb685681f562f63",
+      "sha256": "d8fe7c84d41352a81d2fa32bf23b42ca38904612b2c1da1f1bb685681f562f63",
+      "source_group": "working_source"
+    },
+    "workspace/include/detector/EndToEndTopK300Adapter.hpp": {
+      "reference_sha256": "c6956637477b681bfa6795ab29e6f31d38d11afec37dd87c0b3b1d3af859c2fe",
+      "sha256": "c6956637477b681bfa6795ab29e6f31d38d11afec37dd87c0b3b1d3af859c2fe",
+      "source_group": "working_source"
+    },
+    "workspace/include/detector/OnnxDetector.hpp": {
+      "reference_sha256": "1c187f2b532315e7ed8a9e2b03d6b0f643ee35a5de4088ffcf76690c9d27c12a",
+      "sha256": "1c187f2b532315e7ed8a9e2b03d6b0f643ee35a5de4088ffcf76690c9d27c12a",
+      "source_group": "working_source"
+    },
+    "workspace/readme-zh.md": {
+      "reference_sha256": "294be2e45a8c4d77e8ad8c9a7e4f279f5d576c97a160d1a2c62104eaa9612daa",
+      "sha256": "294be2e45a8c4d77e8ad8c9a7e4f279f5d576c97a160d1a2c62104eaa9612daa",
+      "source_group": "working_source"
+    },
+    "workspace/readme.md": {
+      "reference_sha256": "daf96ef1ef24b269f3a323efa2fc966e8bfea617d82422e9f3ba61863818f589",
+      "sha256": "daf96ef1ef24b269f3a323efa2fc966e8bfea617d82422e9f3ba61863818f589",
+      "source_group": "working_source"
+    },
+    "workspace/src/AimRegionPolicy.cpp": {
+      "reference_sha256": "aa96b34cdad4b2d53e834db70af359b6c28a4daa6400b840481eb1659020edf4",
+      "sha256": "aa96b34cdad4b2d53e834db70af359b6c28a4daa6400b840481eb1659020edf4",
+      "source_group": "working_source"
+    },
+    "workspace/src/AimRuntime.cpp": {
+      "reference_sha256": "1816eee5f9d907473f9f3a84afeb2f689e9ee0d9a2e048b8c980b8476ff4a092",
+      "sha256": "1816eee5f9d907473f9f3a84afeb2f689e9ee0d9a2e048b8c980b8476ff4a092",
+      "source_group": "working_source"
+    },
+    "workspace/src/CoordinateTransform.cpp": {
+      "reference_sha256": "125efcb4d23e4b7bd3742c3a52e35f6ca0e4940ef9654968be2fb3e7b1a8ac40",
+      "sha256": "125efcb4d23e4b7bd3742c3a52e35f6ca0e4940ef9654968be2fb3e7b1a8ac40",
+      "source_group": "working_source"
+    },
+    "workspace/src/DebugPreviewRenderer.cpp": {
+      "reference_sha256": "c1bf2093eb0cab9b6efcf02c3d8ba20ee7d2e5009c303f4c9b81d76dbfd1d4c7",
+      "sha256": "c1bf2093eb0cab9b6efcf02c3d8ba20ee7d2e5009c303f4c9b81d76dbfd1d4c7",
+      "source_group": "working_source"
+    },
+    "workspace/src/DebugPreviewSlot.cpp": {
+      "reference_sha256": "afeaf9c0e412da13dffa42d380bb2fcaec6dc8defb8e18552025505dbb9606e5",
+      "sha256": "afeaf9c0e412da13dffa42d380bb2fcaec6dc8defb8e18552025505dbb9606e5",
+      "source_group": "working_source"
+    },
+    "workspace/src/DebugPreviewTypes.cpp": {
+      "reference_sha256": "91fca7d11d4b4ef9dca1abb715ecd1f4df0a8a52eb65c649b9a294b45c5c9772",
+      "sha256": "91fca7d11d4b4ef9dca1abb715ecd1f4df0a8a52eb65c649b9a294b45c5c9772",
+      "source_group": "working_source"
+    },
+    "workspace/src/FramePipeline.cpp": {
+      "reference_sha256": "37a501d79895888056969f739a5852699f8f3e7ce4c3ec66d0d16da9ad76e048",
+      "sha256": "37a501d79895888056969f739a5852699f8f3e7ce4c3ec66d0d16da9ad76e048",
+      "source_group": "working_source"
+    },
+    "workspace/src/GameSettings.cpp": {
+      "reference_sha256": "5b6d6bdb2ca7f42099b2ddfa4a08c515e76ad3dd519e0e3d4ba42757ee22f18e",
+      "sha256": "5b6d6bdb2ca7f42099b2ddfa4a08c515e76ad3dd519e0e3d4ba42757ee22f18e",
+      "source_group": "working_source"
+    },
+    "workspace/src/GlobalMotionEstimator.cpp": {
+      "reference_sha256": "18110cf5e5aeb12ab171d888e38d969811b68bb69435e3e8dd1a2f17cc133990",
+      "sha256": "18110cf5e5aeb12ab171d888e38d969811b68bb69435e3e8dd1a2f17cc133990",
+      "source_group": "working_source"
+    },
+    "workspace/src/HotkeyManager.cpp": {
+      "reference_sha256": "c357035c55a10795019e0d36af077c20054e25427f2d6a49d5af7e17e77b3017",
+      "sha256": "c357035c55a10795019e0d36af077c20054e25427f2d6a49d5af7e17e77b3017",
+      "source_group": "working_source"
+    },
+    "workspace/src/ModelContract.cpp": {
+      "reference_sha256": "29491d601372b845a49a75805d35e24513f127cadd61ad4241d6f0b55f9e5500",
+      "sha256": "29491d601372b845a49a75805d35e24513f127cadd61ad4241d6f0b55f9e5500",
+      "source_group": "working_source"
+    },
+    "workspace/src/MouseController.cpp": {
+      "reference_sha256": "57163a2c6aa7472fac868526bf9bfa8e7122cfbff5b91825e0c78f0f978e7156",
+      "sha256": "57163a2c6aa7472fac868526bf9bfa8e7122cfbff5b91825e0c78f0f978e7156",
+      "source_group": "working_source"
+    },
+    "workspace/src/RawInputMonitor.cpp": {
+      "reference_sha256": "4371cb2b206d61f1cd84aa694c5c52495783d59b88ff5a2d571c8f4e2938f87e",
+      "sha256": "4371cb2b206d61f1cd84aa694c5c52495783d59b88ff5a2d571c8f4e2938f87e",
+      "source_group": "working_source"
+    },
+    "workspace/src/RuntimeControl.cpp": {
+      "reference_sha256": "9e3f76e9d8898341c23c2262196724b364e25768ffa06171433d58bb8943b312",
+      "sha256": "9e3f76e9d8898341c23c2262196724b364e25768ffa06171433d58bb8943b312",
+      "source_group": "working_source"
+    },
+    "workspace/src/ScreenCapture.cpp": {
+      "reference_sha256": "b519200be7f3f53b7549a7a0510c8162672e8a54e161e153ea579aa7ce62fd67",
+      "sha256": "b519200be7f3f53b7549a7a0510c8162672e8a54e161e153ea579aa7ce62fd67",
+      "source_group": "working_source"
+    },
+    "workspace/src/TrackingConfig.cpp": {
+      "reference_sha256": "b5e320d9f832264f077fbcb0109cf124086c0d6a9f97e55d23e1a02e911cb1aa",
+      "sha256": "b5e320d9f832264f077fbcb0109cf124086c0d6a9f97e55d23e1a02e911cb1aa",
+      "source_group": "working_source"
+    },
+    "workspace/src/Win32PreviewWindow.cpp": {
+      "reference_sha256": "3b8f0c072019bb5abcac263b0db179c6742cd9609647fced42d45ac787cf44bb",
+      "sha256": "3b8f0c072019bb5abcac263b0db179c6742cd9609647fced42d45ac787cf44bb",
+      "source_group": "working_source"
+    },
+    "workspace/src/autoAim.cpp": {
+      "reference_sha256": "4e808f85d020d5e4a3a01cae7e2d26e73413b4ae38df977fa7127c4689b75962",
+      "sha256": "4e808f85d020d5e4a3a01cae7e2d26e73413b4ae38df977fa7127c4689b75962",
+      "source_group": "working_source"
+    },
+    "workspace/src/detector/CudaTensorPipeline.cu": {
+      "reference_sha256": "8cc5ce61bc9b34ffd16e624aa60eb3394e8b44d23f6c2b98e511a1393897677d",
+      "sha256": "8cc5ce61bc9b34ffd16e624aa60eb3394e8b44d23f6c2b98e511a1393897677d",
+      "source_group": "working_source"
+    },
+    "workspace/src/detector/Detector.cpp": {
+      "reference_sha256": "5bf08c1dce918f06fb0924d974aab1f54958d3fc032b879ed3fa48fac8a3c554",
+      "sha256": "5bf08c1dce918f06fb0924d974aab1f54958d3fc032b879ed3fa48fac8a3c554",
+      "source_group": "working_source"
+    },
+    "workspace/src/detector/EndToEndTopK300Adapter.cpp": {
+      "reference_sha256": "ccb2c4c04b91b7cf44ce5263650c6c8d61d92ca4d42d9bf48ae696ab34ab1b05",
+      "sha256": "ccb2c4c04b91b7cf44ce5263650c6c8d61d92ca4d42d9bf48ae696ab34ab1b05",
+      "source_group": "working_source"
+    },
+    "workspace/src/detector/OnnxDetector.cpp": {
+      "reference_sha256": "2683b7de04f1076c5c26eb5e52eb18cb672a04536f3982a7e48cdfcf29273264",
+      "sha256": "2683b7de04f1076c5c26eb5e52eb18cb672a04536f3982a7e48cdfcf29273264",
+      "source_group": "working_source"
+    },
+    "workspace/src/main.cpp": {
+      "reference_sha256": "fec9f78f164565f97271ccec7a350bbc9d82b77e2dd6490d1c2a607229ff8c5d",
+      "sha256": "fec9f78f164565f97271ccec7a350bbc9d82b77e2dd6490d1c2a607229ff8c5d",
+      "source_group": "working_source"
+    },
+    "workspace/tests/A8PerformanceComparison.py": {
+      "reference_sha256": "b441355c9c36268436f4b46370b11c78adab6f3dff10afdfd53c7a74e1b05f78",
+      "sha256": "b441355c9c36268436f4b46370b11c78adab6f3dff10afdfd53c7a74e1b05f78",
+      "source_group": "working_source"
+    },
+    "workspace/tests/A8PerformanceEvidenceTests.py": {
+      "reference_sha256": "060cfb217435224818da40b35d262bc278d22a17bfe5feff3d12f7e212a76012",
+      "sha256": "060cfb217435224818da40b35d262bc278d22a17bfe5feff3d12f7e212a76012",
+      "source_group": "working_source"
+    },
+    "workspace/tests/AimRuntimeTests.cpp": {
+      "reference_sha256": "8e64215a880c9bd2febc4392abae1a839450f257eb95ed476ceee479b33981b7",
+      "sha256": "8e64215a880c9bd2febc4392abae1a839450f257eb95ed476ceee479b33981b7",
+      "source_group": "working_source"
+    },
+    "workspace/tests/AnalysisPackageFixtures.py": {
+      "reference_sha256": "1e86928c1b7bc164bb628b29c5a924c649c0bcc53991309d2e8f310762db089c",
+      "sha256": "1e86928c1b7bc164bb628b29c5a924c649c0bcc53991309d2e8f310762db089c",
+      "source_group": "working_source"
+    },
+    "workspace/tests/BenchmarkSessionTests.py": {
+      "reference_sha256": "795516969e646371391e14eba1e17d8c2cb30f31275e8fc5546120c44c10894d",
+      "sha256": "795516969e646371391e14eba1e17d8c2cb30f31275e8fc5546120c44c10894d",
+      "source_group": "working_source"
+    },
+    "workspace/tests/BenchmarkTests.py": {
+      "reference_sha256": "9b9f303a8ee1a807f4511b2edf4b9846fd7772a9b49f7abe5e7a4b68ef818bba",
+      "sha256": "9b9f303a8ee1a807f4511b2edf4b9846fd7772a9b49f7abe5e7a4b68ef818bba",
+      "source_group": "working_source"
+    },
+    "workspace/tests/ControlPanelTests.py": {
+      "reference_sha256": "feab60b384ed5321c5de7f7369bf820fe1a1524e9b69f0084a8896bcb31f2645",
+      "sha256": "feab60b384ed5321c5de7f7369bf820fe1a1524e9b69f0084a8896bcb31f2645",
+      "source_group": "working_source"
+    },
+    "workspace/tests/CoordinateTransformTests.cpp": {
+      "reference_sha256": "b4faf704de1a1c5ae606b75da10a32665e152c74a611cf4a4d0a093060aea335",
+      "sha256": "b4faf704de1a1c5ae606b75da10a32665e152c74a611cf4a4d0a093060aea335",
+      "source_group": "working_source"
+    },
+    "workspace/tests/DebugPreviewTests.cpp": {
+      "reference_sha256": "c0a05e235ffa9d5802a5e1325b610ae6f6afe1e6be769ca637e4eca260850e91",
+      "sha256": "c0a05e235ffa9d5802a5e1325b610ae6f6afe1e6be769ca637e4eca260850e91",
+      "source_group": "working_source"
+    },
+    "workspace/tests/FinalGpuSmoke.py": {
+      "reference_sha256": "468396019ad6c8e87d4eef5a9cb3ca659ba6dca0eb048529d4ab9147085bd43b",
+      "sha256": "468396019ad6c8e87d4eef5a9cb3ca659ba6dca0eb048529d4ab9147085bd43b",
+      "source_group": "working_source"
+    },
+    "workspace/tests/ModelContractCMakeTests.py": {
+      "reference_sha256": "eeb4518b3c92063380a86af248e00ac4c01480d090c5330fde9f9c68b7af9294",
+      "sha256": "eeb4518b3c92063380a86af248e00ac4c01480d090c5330fde9f9c68b7af9294",
+      "source_group": "working_source"
+    },
+    "workspace/tests/ModelContractTests.cpp": {
+      "reference_sha256": "04ba83e9bddb58fcc0a2e1a343186762d3b06db8f7f1ab25f47e48ed008e17b7",
+      "sha256": "04ba83e9bddb58fcc0a2e1a343186762d3b06db8f7f1ab25f47e48ed008e17b7",
+      "source_group": "working_source"
+    },
+    "workspace/tests/ReleaseCandidateEntrypointTests.py": {
+      "reference_sha256": "fbcfce891d8dcf1775267604253c4004b528ae1d7437922b9f36806e4866351a",
+      "sha256": "fbcfce891d8dcf1775267604253c4004b528ae1d7437922b9f36806e4866351a",
+      "source_group": "working_source"
+    },
+    "workspace/tests/ReleaseMetadataTests.py": {
+      "reference_sha256": "221f98c0c335c698a38650958ee3fac526fb171b9192cafb58109be8662dec96",
+      "sha256": "221f98c0c335c698a38650958ee3fac526fb171b9192cafb58109be8662dec96",
+      "source_group": "working_source"
+    },
+    "workspace/tests/RuntimeCliContractTests.py": {
+      "reference_sha256": "32da0c36c9a8f733ee8a369c16971c9c62c8f2cff8907294f738ecbb350de5f6",
+      "sha256": "32da0c36c9a8f733ee8a369c16971c9c62c8f2cff8907294f738ecbb350de5f6",
+      "source_group": "working_source"
+    },
+    "workspace/tests/ToolchainConsistencyTests.py": {
+      "reference_sha256": "6a05c230c48c4657dab0e65e762b5abcebafeff48556aeae225a6a6fec89aacf",
+      "sha256": "6a05c230c48c4657dab0e65e762b5abcebafeff48556aeae225a6a6fec89aacf",
+      "source_group": "working_source"
+    },
+    "workspace/tests/TrackingConfigTests.cpp": {
+      "reference_sha256": "4c5f9fc8bfda55316df03e6628e59832f9b2ce7752771629d2833de30cf43693",
+      "sha256": "4c5f9fc8bfda55316df03e6628e59832f9b2ce7752771629d2833de30cf43693",
+      "source_group": "working_source"
+    },
+    "workspace/tests/TrackingParameterDocsTests.py": {
+      "reference_sha256": "c3a4f0956d0d2086e29b59fed3933656e49100711220ab637ad25f222b6c7b16",
+      "sha256": "c3a4f0956d0d2086e29b59fed3933656e49100711220ab637ad25f222b6c7b16",
+      "source_group": "working_source"
+    },
+    "workspace/tests/TrackingParameterManifestTests.py": {
+      "reference_sha256": "5822d9ac7ec09785f009d4600441109a60f6bb4d142c7d261439039600914de0",
+      "sha256": "5822d9ac7ec09785f009d4600441109a60f6bb4d142c7d261439039600914de0",
+      "source_group": "working_source"
+    },
+    "workspace/tests/TrackingProfileTests.py": {
+      "reference_sha256": "dd51134c7ad5f5b2211909c6eb846376be32f931ff53a539123e341496db028d",
+      "sha256": "dd51134c7ad5f5b2211909c6eb846376be32f931ff53a539123e341496db028d",
+      "source_group": "working_source"
+    },
+    "workspace/tests/fixtures/A8HistoricalSummary.json": {
+      "reference_sha256": "bfcd4c580db27161a025aabc269c4a5add4a87bcc9943038ca91ba5e97eb4fc5",
+      "sha256": "bfcd4c580db27161a025aabc269c4a5add4a87bcc9943038ca91ba5e97eb4fc5",
+      "source_group": "working_source"
+    },
+    "workspace/tests/fixtures/v1.22/AIMeTrackingProfile.json": {
+      "reference_sha256": "408236690abd3cf8b698d1de718f5e175d5c0eba62facc1d9cf9f5630716807f",
+      "sha256": "408236690abd3cf8b698d1de718f5e175d5c0eba62facc1d9cf9f5630716807f",
+      "source_group": "working_source"
+    },
+    "workspace/tests/fixtures/v1.22/TRACKING_PARAMETERS.json": {
+      "reference_sha256": "23bca8f40ccac71f1ec61cac53ce8c1c8a01ce70c650097c81b32c64139dc037",
+      "sha256": "23bca8f40ccac71f1ec61cac53ce8c1c8a01ce70c650097c81b32c64139dc037",
+      "source_group": "working_source"
+    },
+    "workspace/tests/fixtures/v1.22/settings.json": {
+      "reference_sha256": "803764f277d362f7b4dae54da3f1c4d844b1095ebd0320fbe04f1d91ec669e8b",
+      "sha256": "803764f277d362f7b4dae54da3f1c4d844b1095ebd0320fbe04f1d91ec669e8b",
+      "source_group": "working_source"
+    },
+    "workspace/tools/AIMeBenchmark.py": {
+      "reference_sha256": "ef06b7495483c08b52ff826d768a6ec85056981f72ea0727e9b017e851a3d5fc",
+      "sha256": "ef06b7495483c08b52ff826d768a6ec85056981f72ea0727e9b017e851a3d5fc",
+      "source_group": "working_source"
+    },
+    "workspace/tools/AIMeControlPanel.pyw": {
+      "reference_sha256": "b7a3f6f8b1626db34708e077166031bfc48d5f59f6a7107669869495fb185024",
+      "sha256": "b7a3f6f8b1626db34708e077166031bfc48d5f59f6a7107669869495fb185024",
+      "source_group": "working_source"
+    },
+    "workspace/tools/AIMePaths.py": {
+      "reference_sha256": "7f388e1c461f703a5447bdad7e62c42451ff1053060ab29fe6e660a3d7d9464e",
+      "sha256": "7f388e1c461f703a5447bdad7e62c42451ff1053060ab29fe6e660a3d7d9464e",
+      "source_group": "working_source"
+    },
+    "workspace/tools/BenchmarkSession.py": {
+      "reference_sha256": "30773172e878e3d324866397cd5c5e0cc0d8930d3e3b7802e82ebffe907373c3",
+      "sha256": "30773172e878e3d324866397cd5c5e0cc0d8930d3e3b7802e82ebffe907373c3",
+      "source_group": "working_source"
+    },
+    "workspace/tools/LaunchAIMeControlPanel.cmd": {
+      "reference_sha256": "254048a2675ba9e89985213f7426cef681a1a927e06aaf9f0ff0d626707430ec",
+      "sha256": "254048a2675ba9e89985213f7426cef681a1a927e06aaf9f0ff0d626707430ec",
+      "source_group": "working_source"
+    },
+    "workspace/tools/PrepareTensorRtxModel.py": {
+      "reference_sha256": "b1f104920f3a3430bc3f90b35eb6bc6f0c983d57d99eca4badcc02209d378fa0",
+      "sha256": "b1f104920f3a3430bc3f90b35eb6bc6f0c983d57d99eca4badcc02209d378fa0",
+      "source_group": "working_source"
+    },
+    "workspace/tools/RepairLGSDriver.cmd": {
+      "reference_sha256": "caac0e3823ef4df4e45949b87f47189cf416016e141c9dfce9da17dec4f4b34f",
+      "sha256": "caac0e3823ef4df4e45949b87f47189cf416016e141c9dfce9da17dec4f4b34f",
+      "source_group": "working_source"
+    },
+    "workspace/tools/RepairLGSDriver.ps1": {
+      "reference_sha256": "d63e8422cde70b13de3e2a7da5d3745d9d9fd12dca5136cfa915dce09b8ec600",
+      "sha256": "d63e8422cde70b13de3e2a7da5d3745d9d9fd12dca5136cfa915dce09b8ec600",
+      "source_group": "working_source"
+    },
+    "workspace/tools/RunAIMeBenchmark.cmd": {
+      "reference_sha256": "5908fe483f5a3d683770b0e41b21578361cae128ad4a40f161c2228a40f25aa7",
+      "sha256": "5908fe483f5a3d683770b0e41b21578361cae128ad4a40f161c2228a40f25aa7",
+      "source_group": "working_source"
+    },
+    "workspace/tools/RunAIMeTool.ps1": {
+      "reference_sha256": "866b4a9e6082c1aa45cf1954e18a6dccff8f200dad59ad5bf9d281e3cb1538de",
+      "sha256": "866b4a9e6082c1aa45cf1954e18a6dccff8f200dad59ad5bf9d281e3cb1538de",
+      "source_group": "working_source"
+    },
+    "workspace/tools/TrackingProfile.py": {
+      "reference_sha256": "9c708a60c9db33a2e1acff922fa7a48d311c31d1bda06d9231063d0af83d440d",
+      "sha256": "9c708a60c9db33a2e1acff922fa7a48d311c31d1bda06d9231063d0af83d440d",
+      "source_group": "working_source"
+    },
+    "workspace/tools/V123RuntimeContract.py": {
+      "reference_sha256": "07c262dd26527a2fc232f21e891b68caef072967a2df55e1fa6ac3436299b171",
+      "sha256": "07c262dd26527a2fc232f21e891b68caef072967a2df55e1fa6ac3436299b171",
+      "source_group": "working_source"
+    }
+  },
+  "maintenance_adaptations": {
+    "tools/aime.py": "Require configured workspace repository and matching version repository before external sync calls.",
+    "tools/WorkflowChecks.py": "Use project build temporary directory; test unconfigured/mismatched repositories reject before remote checks."
+  }
+}

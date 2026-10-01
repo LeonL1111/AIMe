@@ -1,0 +1,121 @@
+{
+  "source_kind": "synthetic",
+  "vectors": [
+    {
+      "operation": "body_anchor_offset_from_height_percent",
+      "input": 10,
+      "expected": 0.4
+    },
+    {
+      "operation": "body_anchor_offset_from_height_percent",
+      "input": 28,
+      "expected": 0.22
+    },
+    {
+      "operation": "body_anchor_offset_from_height_percent",
+      "input": 90,
+      "expected": -0.4
+    },
+    {
+      "operation": "body_anchor_offset_from_height_percent",
+      "input": 9,
+      "expected_error_type": "ValueError",
+      "expected_error": "身体瞄点高度必须在 10%～90% 之间"
+    },
+    {
+      "operation": "body_anchor_offset_from_height_percent",
+      "input": "28.5",
+      "expected_error_type": "ValueError",
+      "expected_error": "身体瞄点高度必须是完整整数"
+    },
+    {
+      "operation": "normalize_hotkey",
+      "input": "",
+      "expected": "none"
+    },
+    {
+      "operation": "normalize_hotkey",
+      "input": "none",
+      "expected": "none"
+    },
+    {
+      "operation": "normalize_hotkey",
+      "input": "Ctrl+F1",
+      "expected": "Ctrl+F1"
+    },
+    {
+      "operation": "normalize_hotkey",
+      "input": "Alt+A",
+      "expected": "Alt+A"
+    },
+    {
+      "operation": "normalize_hotkey",
+      "input": "Ctrl+Ctrl+F1",
+      "expected_error_type": "ValueError",
+      "expected_error": "组合键包含重复按键"
+    },
+    {
+      "operation": "normalize_hotkey",
+      "input": "Ctrl",
+      "expected_error_type": "ValueError",
+      "expected_error": "必须包含一个非修饰主键"
+    },
+    {
+      "operation": "preview_command_for",
+      "input": "enabled",
+      "expected": "set_preview_enabled"
+    },
+    {
+      "operation": "preview_command_for",
+      "input": "show_detections",
+      "expected": "set_preview_show_detections"
+    },
+    {
+      "operation": "preview_command_for",
+      "input": "show_active_track",
+      "expected": "set_preview_show_active_track"
+    },
+    {
+      "operation": "preview_command_for",
+      "input": "show_raw_aim",
+      "expected": "set_preview_show_raw_aim"
+    },
+    {
+      "operation": "preview_command_for",
+      "input": "show_estimated_aim",
+      "expected": "set_preview_show_estimated_aim"
+    },
+    {
+      "operation": "preview_command_for",
+      "input": "show_predicted_aim",
+      "expected": "set_preview_show_predicted_aim"
+    },
+    {
+      "operation": "preview_command_for",
+      "input": "show_acquisition_range",
+      "expected": "set_preview_show_acquisition_range"
+    },
+    {
+      "operation": "preview_command_for",
+      "input": "show_performance",
+      "expected": "set_preview_show_performance"
+    },
+    {
+      "operation": "preview_command_for",
+      "input": "show_benchmark_timestamp",
+      "expected": "set_preview_show_benchmark_timestamp"
+    }
+  ],
+  "default_benchmark_draft": {
+    "scenario": "实战观察",
+    "target": "CT Head",
+    "duration_minutes": "30",
+    "map_name": "",
+    "weapon": "",
+    "distance_m": "",
+    "game_fps_cap": "100",
+    "resolution": "2048x1536",
+    "msaa": "4x",
+    "fsr_profile": "关闭"
+  }
+}

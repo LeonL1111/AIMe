@@ -1,0 +1,586 @@
+{
+  "source_kind": "synthetic",
+  "percentiles": [
+    {
+      "input": [
+        1.0,
+        2.0,
+        3.0,
+        4.0
+      ],
+      "pct": 0.05,
+      "expected": 1.15
+    },
+    {
+      "input": [
+        1.0,
+        2.0,
+        3.0,
+        4.0
+      ],
+      "pct": 0.5,
+      "expected": 2.5
+    },
+    {
+      "input": [
+        1.0,
+        2.0,
+        3.0,
+        4.0
+      ],
+      "pct": 0.95,
+      "expected": 3.8499999999999996
+    },
+    {
+      "input": [
+        1.0,
+        2.0,
+        3.0,
+        4.0
+      ],
+      "pct": 0.99,
+      "expected": 3.9699999999999998
+    }
+  ],
+  "raw_input": {
+    "input": [
+      {
+        "raw_input_device": "synthetic-mouse",
+        "raw_input_time_ms": 100.0,
+        "raw_input_left_down": true
+      },
+      {
+        "raw_input_device": "synthetic-mouse",
+        "raw_input_time_ms": 350.0,
+        "raw_input_left_up": true
+      }
+    ],
+    "expected": {
+      "left_button_down_edge_count": 1,
+      "left_button_up_edge_count": 1,
+      "left_button_paired_hold_count": 1,
+      "left_button_paired_hold_duration_ms": 250.0,
+      "left_button_longest_hold_ms": 250.0,
+      "left_button_unmatched_down_count": 0,
+      "left_button_unmatched_up_count": 0,
+      "semantics": "Windows Raw Input mouse-left edges; not bullets, shots, hits, or pure human input."
+    }
+  },
+  "performance": {
+    "rows": [
+      {
+        "control_reachable": true,
+        "capture_published_count": 110,
+        "mailbox_overwrite_count": 2,
+        "infer_total_ms_avg": 5.0,
+        "infer_total_ms_p95": 7.0
+      },
+      {
+        "control_reachable": true,
+        "capture_published_count": 210,
+        "mailbox_overwrite_count": 3,
+        "infer_total_ms_avg": 6.0,
+        "infer_total_ms_p95": 8.0
+      }
+    ],
+    "metadata": {
+      "requested_backend": "synthetic",
+      "elapsed_sec": 2.0,
+      "arguments": {
+        "poll_sec": 1.0
+      },
+      "counter_baseline": {
+        "capture_published_count": 10,
+        "mailbox_overwrite_count": 1
+      }
+    },
+    "expected": {
+      "schema": "aimer.v1.16.performance.v1",
+      "measurement": {
+        "elapsed_sec": 2.0,
+        "poll_sec": 1.0,
+        "row_count": 2,
+        "control_reachable_count": 2,
+        "control_reachable_ratio": 1.0
+      },
+      "runtime": {
+        "requested_backend": "synthetic",
+        "requested_gpu_modes": [],
+        "active_gpu_modes": [],
+        "gpu_self_test": {
+          "sample_count": 0,
+          "true_count": 0,
+          "false_count": 0,
+          "all_true": false
+        },
+        "io_binding": {
+          "sample_count": 0,
+          "true_count": 0,
+          "false_count": 0,
+          "all_true": false
+        },
+        "cuda_graph": {
+          "sample_count": 0,
+          "true_count": 0,
+          "false_count": 0,
+          "all_true": false
+        },
+        "gpu_fallback_reasons": [],
+        "cuda_graph_fallback_reasons": [],
+        "last_errors": [],
+        "gpu_invariants_passed": true
+      },
+      "counters": {
+        "capture_published_delta": 210.0,
+        "mailbox_overwrite_delta": 3.0,
+        "mailbox_overwrite_rate": 0.014285714285714285,
+        "dxgi_accumulated_drop_delta": 0.0,
+        "dxgi_drop_per_published": 0.0,
+        "dxgi_timestamp_error_delta": 0.0
+      },
+      "runtime_windows": {
+        "infer_total_sample_count": {
+          "count": 0,
+          "mean": 0.0,
+          "min": 0.0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "p99": 0.0,
+          "max": 0.0,
+          "last": 0.0
+        },
+        "pipeline_sample_count": {
+          "count": 0,
+          "mean": 0.0,
+          "min": 0.0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "p99": 0.0,
+          "max": 0.0,
+          "last": 0.0
+        },
+        "performance_sample_limit": 0.0
+      },
+      "resources": {
+        "capture_fps": {
+          "count": 0,
+          "mean": 0.0,
+          "min": 0.0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "p99": 0.0,
+          "max": 0.0,
+          "last": 0.0
+        },
+        "infer_fps": {
+          "count": 0,
+          "mean": 0.0,
+          "min": 0.0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "p99": 0.0,
+          "max": 0.0,
+          "last": 0.0
+        },
+        "infer_capacity_fps": {
+          "count": 0,
+          "mean": 0.0,
+          "min": 0.0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "p99": 0.0,
+          "max": 0.0,
+          "last": 0.0
+        },
+        "control_hz": {
+          "count": 0,
+          "mean": 0.0,
+          "min": 0.0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "p99": 0.0,
+          "max": 0.0,
+          "last": 0.0
+        },
+        "process_cpu_percent": {
+          "count": 0,
+          "mean": 0.0,
+          "min": 0.0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "p99": 0.0,
+          "max": 0.0,
+          "last": 0.0
+        },
+        "process_ram_mb": {
+          "count": 0,
+          "mean": 0.0,
+          "min": 0.0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "p99": 0.0,
+          "max": 0.0,
+          "last": 0.0
+        },
+        "gpu_util_percent": {
+          "count": 0,
+          "mean": 0.0,
+          "min": 0.0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "p99": 0.0,
+          "max": 0.0,
+          "last": 0.0
+        },
+        "gpu_memory_mb": {
+          "count": 0,
+          "mean": 0.0,
+          "min": 0.0,
+          "p50": 0.0,
+          "p95": 0.0,
+          "p99": 0.0,
+          "max": 0.0,
+          "last": 0.0
+        }
+      },
+      "stages": {
+        "detector_infer_total": {
+          "label": "Detector infer total",
+          "rolling_avg_ms": {
+            "count": 2,
+            "mean": 5.5,
+            "min": 5.0,
+            "p50": 5.5,
+            "p95": 5.949999999999999,
+            "p99": 5.989999999999999,
+            "max": 6.0,
+            "last": 6.0
+          },
+          "rolling_p95_ms": {
+            "count": 2,
+            "mean": 7.5,
+            "min": 7.0,
+            "p50": 7.5,
+            "p95": 7.95,
+            "p99": 7.99,
+            "max": 8.0,
+            "last": 8.0
+          },
+          "rolling_p99_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          }
+        },
+        "capture": {
+          "label": "DXGI capture",
+          "rolling_avg_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          },
+          "rolling_p95_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          },
+          "rolling_p99_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          }
+        },
+        "gpu_preprocess": {
+          "label": "GPU upload + preprocess",
+          "rolling_avg_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          },
+          "rolling_p95_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          },
+          "rolling_p99_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          }
+        },
+        "tensorrt_inference": {
+          "label": "TensorRT RTX inference",
+          "rolling_avg_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          },
+          "rolling_p95_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          },
+          "rolling_p99_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          }
+        },
+        "gpu_decode_copy": {
+          "label": "GPU decode + compact copy",
+          "rolling_avg_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          },
+          "rolling_p95_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          },
+          "rolling_p99_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          }
+        },
+        "cpu_topk_decode": {
+          "label": "CPU End-to-End TopK decode",
+          "rolling_avg_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          },
+          "rolling_p95_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          },
+          "rolling_p99_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          }
+        },
+        "tracking": {
+          "label": "Tracking",
+          "rolling_avg_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          },
+          "rolling_p95_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          },
+          "rolling_p99_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          }
+        },
+        "detect_loop": {
+          "label": "Detect loop",
+          "rolling_avg_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          },
+          "rolling_p95_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          },
+          "rolling_p99_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          }
+        },
+        "frame_to_publish": {
+          "label": "Frame to publish",
+          "rolling_avg_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          },
+          "rolling_p95_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          },
+          "rolling_p99_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          }
+        },
+        "infer_pipeline": {
+          "label": "Inference pipeline",
+          "rolling_avg_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          },
+          "rolling_p95_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          },
+          "rolling_p99_ms": {
+            "count": 0,
+            "mean": 0.0,
+            "min": 0.0,
+            "p50": 0.0,
+            "p95": 0.0,
+            "p99": 0.0,
+            "max": 0.0,
+            "last": 0.0
+          }
+        }
+      },
+      "health": {
+        "control_reachable": true,
+        "dxgi_timestamp_clean": true,
+        "runtime_error_free": true,
+        "gpu_invariants_passed": true
+      }
+    }
+  }
+}

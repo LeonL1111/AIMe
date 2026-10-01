@@ -279,9 +279,13 @@ def audit_source():
 
 
 def sync(target):
+    repo = read(META).get('repository')
+    if not isinstance(repo, str) or not repo.strip():
+        raise ValueError('GitHub repository is not configured for this workspace')
     metadata = read(target / 'VERSION.json')
     version = identifier(metadata['version'])
-    repo = metadata['repository']
+    if metadata.get('repository') != repo:
+        raise ValueError('Version repository does not match this workspace')
     require_private(repo)
     origin = run(['git', 'remote', 'get-url', 'origin'])
     if origin not in (f'https://github.com/{repo}.git', f'https://github.com/{repo}', f'git@github.com:{repo}.git'):
@@ -374,7 +378,6 @@ def main():
     parser.add_argument('action', choices=('build', 'version', 'sync'))
     parser.add_argument('--version')
     parser.add_argument('--inherit', type=Path)
-    parser.add_argument('--local-only', action='store_true')
     args = parser.parse_args()
     version = identifier(args.version or read(META)['version'])
     if not re.fullmatch(r'r[0-9]+', read(META)['runtime']):
@@ -392,9 +395,7 @@ def main():
         if args.action == 'build':
             build()
         elif args.action == 'version':
-            target = create_version(version, args.inherit)
-            if not args.local_only:
-                sync(target)
+            create_version(version, args.inherit)
         else:
             sync(ROOT / 'versions' / version)
 

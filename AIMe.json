@@ -1,6 +1,8 @@
 {
   "name": "AIMe",
-  "version": "v1.23",
-  "runtime": "r1",
-  "repository": "LeonL1111/AIMe"
+  "application_id": "AIMe2",
+  "version": "v2.0",
+  "runtime": "r2",
+  "workspace_id": "525b0007-4d61-4d41-a1be-debb1493699c",
+  "repository": null
 }
