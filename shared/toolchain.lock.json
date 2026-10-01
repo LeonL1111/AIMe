@@ -1,0 +1,549 @@
+{
+  "schema": "aime.v2.toolchain-lock.v1",
+  "task": "A04",
+  "date": "2026/10/01",
+  "platform": "Windows x64",
+  "status": "complete",
+  "configuration": {
+    "generator": "Ninja",
+    "build_type": "Release",
+    "cxx_standard": 20,
+    "cuda_standard": 17,
+    "cuda_architectures": [
+      89
+    ],
+    "environment": "vcvars64.bat 10.0.26100.0 -vcvars_ver=14.44; process-local only",
+    "application_presets_task": "A06"
+  },
+  "tools": {
+    "qt": {
+      "version": "6.11.3",
+      "architecture": "msvc2022_64",
+      "root": "D:/SDKs/Qt/6.11.3/msvc2022_64",
+      "modules": [
+        "qtbase",
+        "qttools",
+        "qttranslations",
+        "qtsvg"
+      ],
+      "required_components": [
+        "Core",
+        "Gui",
+        "Widgets",
+        "Network",
+        "Test"
+      ],
+      "repository": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6113/qt6_6113_msvc2022_64/",
+      "package": "qt.qt6.6113.win64_msvc2022_64",
+      "package_version": "6.11.3-0-202609240253",
+      "source_repository": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6113_unix_line_endings_src/",
+      "source_package_version": "6.11.3-0-202609240252",
+      "sdk_configuration": "bin/qt.conf: Prefix=..",
+      "vendor_pe_modified": false,
+      "deploy_options": [
+        "--release",
+        "--no-compiler-runtime",
+        "--no-patchqt",
+        "--translations",
+        "zh_CN"
+      ],
+      "license_materials": [
+        "shared/toolchain-licenses/qt/LGPL-3.0-only.txt",
+        "shared/toolchain-licenses/qt/GPL-3.0-only.txt",
+        "shared/toolchain-licenses/qt/Qt-GPL-exception-1.0.txt"
+      ],
+      "third_party_evidence": "original module SPDX/CycloneDX SBOM files retained in SDK; exact corresponding four module source archives retained in D:/DevTools/downloads/qt/6.11.3/sources",
+      "runtime_license_scope": "app modules dynamic LGPL-3.0; development tools GPL-3.0 with Qt GPL exception; per-file third-party notices remain applicable"
+    },
+    "msvc": {
+      "toolset": "14.44.35207",
+      "compiler": "19.44.35223.0",
+      "linker": "14.44.35223.0",
+      "root": "D:/VSBuildTools/VC/Tools/MSVC/14.44.35207",
+      "vcvars64": "D:/VSBuildTools/VC/Auxiliary/Build/vcvars64.bat",
+      "source": "Microsoft Visual Studio 2022 Build Tools installed distribution",
+      "license_source": "https://visualstudio.microsoft.com/license-terms/vs2022-ga-diagnosticbuildtools/"
+    },
+    "cmake": {
+      "version": "3.31.6-msvc6",
+      "path": "D:/VSBuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe",
+      "source": "bundled Microsoft Build Tools CMake distribution; https://cmake.org/",
+      "license": "BSD-3-Clause; bundled Copyright.txt"
+    },
+    "ninja": {
+      "version": "1.12.1",
+      "path": "D:/VSBuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe",
+      "source": "bundled Microsoft Build Tools distribution; https://github.com/ninja-build/ninja",
+      "license": "Apache-2.0"
+    },
+    "windows_sdk": {
+      "version": "10.0.26100.0",
+      "root": "C:/Program Files (x86)/Windows Kits/10",
+      "source": "installed Microsoft Windows SDK",
+      "signtool": "C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe",
+      "license_source": "https://developer.microsoft.com/en-us/windows/downloads/windows-sdk/"
+    },
+    "cuda": {
+      "version": "12.9",
+      "nvcc": "12.9.86",
+      "root": "D:/deps/TensorRT RTX/CUDA 12.9",
+      "source": "frozen original relocatable NVIDIA toolkit",
+      "license": "D:/deps/TensorRT RTX/CUDA 12.9/LICENSE"
+    },
+    "opencv": {
+      "version": "4.13.0",
+      "root": "D:/deps/opencv/opencv/build",
+      "source": "existing original OpenCV SDK; https://opencv.org/",
+      "licenses": [
+        "D:/deps/opencv/opencv/LICENSE.txt",
+        "D:/deps/opencv/opencv/LICENSE_FFMPEG.txt"
+      ]
+    }
+  },
+  "crt": {
+    "version": "14.44.35211.0",
+    "architecture": "AMD64",
+    "root": "D:/VSBuildTools/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT",
+    "openmp_root": "D:/VSBuildTools/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.OpenMP",
+    "source": "Microsoft Visual Studio 2022 installed official REDIST; directory label 14.44.35112, actual DLL/package version 14.44.35211.0",
+    "installer": "D:/VSBuildTools/VC/Redist/MSVC/v143/vc_redist.x64.exe",
+    "installer_sha256": "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b",
+    "system_install_performed": false,
+    "old_crt_updated": false,
+    "compatibility": {
+      "crt_import_symbols_resolved": 1316,
+      "pe_files_with_crt_imports": 77,
+      "pe_files_inspected": 86,
+      "missing_symbols": 0,
+      "qt_windows_runtime_and_ctest": "passed"
+    },
+    "minimum_basis": "actual REDIST version 14.44.35211 >= toolset 14.44.35207; original GPU/Input/Python and Qt named imports resolved; Windows Qt probe loaded adjacent original CRT",
+    "redistribution_source": "https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution",
+    "license_sources": [
+      "https://visualstudio.microsoft.com/license-terms/vs2022-cruntime/",
+      "https://visualstudio.microsoft.com/license-terms/vs2022-ga-diagnosticbuildtools/"
+    ],
+    "buildtools_license_docx": "D:/DevTools/MSVC/licenses/Visual-Studio-2022-Build-Tools-License.docx",
+    "buildtools_license_text": "shared/toolchain-licenses/msvc/BuildTools-License.txt",
+    "distribution_condition": "subject to applicable Visual Studio license; unmodified formal REDIST release files only, excluding debug_nonredist; release stage checks publisher license eligibility",
+    "deployment_scope": "only actual required x64 release CRT/OpenMP DLLs; no compiler-directory fallback or system DLL copies"
+  },
+  "helper_tools": {
+    "aqt": {
+      "version": "3.3.0",
+      "root": "D:/DevTools/QtInstaller/aqt/.venv",
+      "role": "discovery; current architecture-subdirectory repository fetched using native curl/7-Zip"
+    },
+    "seven_zip": {
+      "path": "D:/7-Zip/7z.exe",
+      "role": "archive verification/extraction; no app runtime"
+    }
+  },
+  "trees": [
+    {
+      "path": "D:/SDKs/Qt/6.11.3/msvc2022_64",
+      "file_count": 5406,
+      "bytes": 413184587,
+      "manifest_algorithm": "sha256(sorted relative path to {size,sha256} JSON; compact UTF-8)",
+      "manifest_sha256": "8a18a1ed08b576bd745bd22f82d950f189140b301f2216bbcb83e8939547ab13"
+    },
+    {
+      "path": "D:/VSBuildTools/VC/Tools/MSVC/14.44.35207",
+      "file_count": 1648,
+      "bytes": 1974061115,
+      "manifest_algorithm": "sha256(sorted relative path to {size,sha256} JSON; compact UTF-8)",
+      "manifest_sha256": "8e9de86f19a2cd8d81d070bfe390a427786206988b97edfbcc81c1712a0f4232"
+    },
+    {
+      "path": "C:/Program Files (x86)/Windows Kits/10/Include/10.0.26100.0",
+      "file_count": 4771,
+      "bytes": 361474762,
+      "manifest_algorithm": "sha256(sorted relative path to {size,sha256} JSON; compact UTF-8)",
+      "manifest_sha256": "3afd088faed0aea0c59f8ad5754c2d4a3b52b37763f1b560efc7f6d621cd3bc5"
+    },
+    {
+      "path": "C:/Program Files (x86)/Windows Kits/10/Lib/10.0.26100.0",
+      "file_count": 1454,
+      "bytes": 804592816,
+      "manifest_algorithm": "sha256(sorted relative path to {size,sha256} JSON; compact UTF-8)",
+      "manifest_sha256": "4a8a5eb6b1720871490d9f109a600baf46282da5b8e3954174d13d3c4090f617"
+    },
+    {
+      "path": "C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64",
+      "file_count": 220,
+      "bytes": 73884717,
+      "manifest_algorithm": "sha256(sorted relative path to {size,sha256} JSON; compact UTF-8)",
+      "manifest_sha256": "7fabdccb69cc37680603efb8c68c780b728b1602fe76d76fb97f4e35aa5d8143"
+    },
+    {
+      "path": "D:/deps/TensorRT RTX/CUDA 12.9",
+      "file_count": 1837,
+      "bytes": 394719739,
+      "manifest_algorithm": "sha256(sorted relative path to {size,sha256} JSON; compact UTF-8)",
+      "manifest_sha256": "3e737c19b88c9b8cee4fcdfd1a9966097e8d82debdc35bf19189214bc8410f97"
+    },
+    {
+      "path": "D:/deps/opencv/opencv/build",
+      "file_count": 458,
+      "bytes": 751861643,
+      "manifest_algorithm": "sha256(sorted relative path to {size,sha256} JSON; compact UTF-8)",
+      "manifest_sha256": "53ec8aeaa414af70bc2836ed5825a3d4c2947c6ed4561e0353b348e6c467d491"
+    },
+    {
+      "path": "D:/VSBuildTools/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT",
+      "file_count": 10,
+      "bytes": 1845512,
+      "manifest_algorithm": "sha256(sorted relative path to {size,sha256} JSON; compact UTF-8)",
+      "manifest_sha256": "0422aae0b7ad2d40355f373770a1559e4f77bf174f32946a68780b0e7a617634"
+    },
+    {
+      "path": "D:/VSBuildTools/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.OpenMP",
+      "file_count": 1,
+      "bytes": 193152,
+      "manifest_algorithm": "sha256(sorted relative path to {size,sha256} JSON; compact UTF-8)",
+      "manifest_sha256": "a66249495b502241c3a54ed006ccb18b922a5d85cd5a15ce53f7defdc9d3866d"
+    }
+  ],
+  "files": {
+    "D:/VSBuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe": {
+      "size": 11307584,
+      "sha256": "6fe2e6431b45cf32b9b2f3e50a8efae046a2366eb34d0fb36da027cf56102aec"
+    },
+    "D:/VSBuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/ctest.exe": {
+      "size": 12292672,
+      "sha256": "e603e19535326eaa213bc9820312d1b7d3a718ae63da3877078d6ecc4d980d91"
+    },
+    "D:/VSBuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe": {
+      "size": 2649032,
+      "sha256": "ff29bcb5f547174bae6b73c84278cce9b674e8ebc2f3c3926ab21030b33f34b8"
+    },
+    "D:/VSBuildTools/VC/Auxiliary/Build/vcvars64.bat": {
+      "size": 39,
+      "sha256": "6b516d8fcf543c14b2d861e1f45661e0029230fe0dc48e86ce78522801822209"
+    },
+    "D:/VSBuildTools/VC/Auxiliary/Build/vcvarsall.bat": {
+      "size": 10524,
+      "sha256": "ee67e4181ae2578b7842f9f1549a7f66e2166638fa544ce6838d9e9033a02275"
+    },
+    "D:/DevTools/downloads/qt/6.11.3/6.11.3-0-202609240253qtbase-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z": {
+      "size": 39643659,
+      "sha256": "3ddf0017b4b67cb56018ed5a6af6a54865a40bdc735111a50e5e169e893558e5"
+    },
+    "D:/DevTools/downloads/qt/6.11.3/6.11.3-0-202609240253qtsvg-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z": {
+      "size": 680797,
+      "sha256": "eca8f4cff2f5ba79808b68335e8799b4b875ad62d415c44ac8218048f1720b10"
+    },
+    "D:/DevTools/downloads/qt/6.11.3/6.11.3-0-202609240253qttools-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z": {
+      "size": 27045836,
+      "sha256": "476f7919617a89cce9823f4a6d85bb2442ce27345d2e3f1d87326eb2724230c8"
+    },
+    "D:/DevTools/downloads/qt/6.11.3/6.11.3-0-202609240253qttranslations-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z": {
+      "size": 2014437,
+      "sha256": "a1433e5396e1544c503cc2cdef3548f5b0dd5f93b6a65e79d17df7be9b11ac21"
+    },
+    "D:/DevTools/downloads/qt/6.11.3/sources/6.11.3-0-202609240252qtbase-everywhere-src-6.11.3.tar.xz": {
+      "size": 50459716,
+      "sha256": "389ca4a93ffd13f6353bb91a255544e3b54abfcf8182039d303ab288b8c41e93"
+    },
+    "D:/DevTools/downloads/qt/6.11.3/sources/6.11.3-0-202609240252qtsvg-everywhere-src-6.11.3.tar.xz": {
+      "size": 2337584,
+      "sha256": "0b6750cf108de51d5d03e8fe0a840fac20bf25bfb7e9eb7a67da812a3589fe7b"
+    },
+    "D:/DevTools/downloads/qt/6.11.3/sources/6.11.3-0-202609240252qttools-everywhere-src-6.11.3.tar.xz": {
+      "size": 10274196,
+      "sha256": "eaf9a070c4e59daca34463580073e61c933268472f597448944d115f198831ca"
+    },
+    "D:/DevTools/downloads/qt/6.11.3/sources/6.11.3-0-202609240252qttranslations-everywhere-src-6.11.3.tar.xz": {
+      "size": 1742588,
+      "sha256": "44d029707a4c6a4ebf733328122c60187ed6d1ed3fbe90ad00f80e9d9674b0a5"
+    },
+    "D:/VSBuildTools/VC/Redist/MSVC/v143/vc_redist.x64.exe": {
+      "size": 25635768,
+      "sha256": "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b"
+    },
+    "D:/DevTools/MSVC/licenses/Visual-Studio-2022-Build-Tools-License.docx": {
+      "size": 34395,
+      "sha256": "2f66b86a00e8d9833789897ce23d05a4a2dbea370cf39c8c1098dbc17d0e7bdc"
+    }
+  },
+  "pe_metadata": [
+    {
+      "signer": "CN=The QT Company Oy, O=The QT Company Oy, L=Espoo, S=Uusimaa, C=FI, SERIALNUMBER=2637805-2, OID.2.5.4.15=Private Organization, OID.1.3.6.1.4.1.311.60.2.1.3=FI",
+      "path": "D:/SDKs/Qt/6.11.3/msvc2022_64/bin/Qt6Core.dll",
+      "signature": "Valid",
+      "version": "6.11.3.0",
+      "size": 10370872,
+      "signer_thumbprint": "3D89F77A33C5AD89F45F681848958E755B727C5A",
+      "machine": "AMD64",
+      "sha256": "b20757be279b4e074c89be1f183a40975bf867b9a2a4e0ca4ea34a95fe2bb39e"
+    },
+    {
+      "signer": "CN=The QT Company Oy, O=The QT Company Oy, L=Espoo, S=Uusimaa, C=FI, SERIALNUMBER=2637805-2, OID.2.5.4.15=Private Organization, OID.1.3.6.1.4.1.311.60.2.1.3=FI",
+      "path": "D:/SDKs/Qt/6.11.3/msvc2022_64/bin/Qt6Gui.dll",
+      "signature": "Valid",
+      "version": "6.11.3.0",
+      "size": 9576248,
+      "signer_thumbprint": "3D89F77A33C5AD89F45F681848958E755B727C5A",
+      "machine": "AMD64",
+      "sha256": "695ee5e5a7ac83b7a1f7d397ccb0dda39b84f8369fd2237d90c1229b78af0cd5"
+    },
+    {
+      "signer": "CN=The QT Company Oy, O=The QT Company Oy, L=Espoo, S=Uusimaa, C=FI, SERIALNUMBER=2637805-2, OID.2.5.4.15=Private Organization, OID.1.3.6.1.4.1.311.60.2.1.3=FI",
+      "path": "D:/SDKs/Qt/6.11.3/msvc2022_64/bin/Qt6Widgets.dll",
+      "signature": "Valid",
+      "version": "6.11.3.0",
+      "size": 6501176,
+      "signer_thumbprint": "3D89F77A33C5AD89F45F681848958E755B727C5A",
+      "machine": "AMD64",
+      "sha256": "16e181e86e4084ca26de4daaf9a32ab61c1eed9c4649e6176dbddc7849ea1e06"
+    },
+    {
+      "signer": "CN=The QT Company Oy, O=The QT Company Oy, L=Espoo, S=Uusimaa, C=FI, SERIALNUMBER=2637805-2, OID.2.5.4.15=Private Organization, OID.1.3.6.1.4.1.311.60.2.1.3=FI",
+      "path": "D:/SDKs/Qt/6.11.3/msvc2022_64/bin/Qt6Network.dll",
+      "signature": "Valid",
+      "version": "6.11.3.0",
+      "size": 1754936,
+      "signer_thumbprint": "3D89F77A33C5AD89F45F681848958E755B727C5A",
+      "machine": "AMD64",
+      "sha256": "ced0ea6ee03079a03ec19d1bdc4da5c1bf607cefa09f4f526768f54a4c0db8af"
+    },
+    {
+      "signer": "CN=The QT Company Oy, O=The QT Company Oy, L=Espoo, S=Uusimaa, C=FI, SERIALNUMBER=2637805-2, OID.2.5.4.15=Private Organization, OID.1.3.6.1.4.1.311.60.2.1.3=FI",
+      "path": "D:/SDKs/Qt/6.11.3/msvc2022_64/plugins/platforms/qwindows.dll",
+      "signature": "Valid",
+      "version": "6.11.3.0",
+      "size": 992056,
+      "signer_thumbprint": "3D89F77A33C5AD89F45F681848958E755B727C5A",
+      "machine": "AMD64",
+      "sha256": "e8c633f1c5054ec2972ea5dd85062d1078a6b1011cbeb3dd1fb6ed954da78765"
+    },
+    {
+      "signer": "CN=The QT Company Oy, O=The QT Company Oy, L=Espoo, S=Uusimaa, C=FI, SERIALNUMBER=2637805-2, OID.2.5.4.15=Private Organization, OID.1.3.6.1.4.1.311.60.2.1.3=FI",
+      "path": "D:/SDKs/Qt/6.11.3/msvc2022_64/bin/windeployqt.exe",
+      "signature": "Valid",
+      "version": "6.11.3.0",
+      "size": 275256,
+      "signer_thumbprint": "3D89F77A33C5AD89F45F681848958E755B727C5A",
+      "machine": "AMD64",
+      "sha256": "a7903493ef37d18a2b71f0a6f643dd3883317910ee923ebccaa3169e90fff2d1"
+    },
+    {
+      "signer": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "path": "D:/VSBuildTools/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/cl.exe",
+      "signature": "Valid",
+      "version": "19.44.35223.0",
+      "size": 677968,
+      "signer_thumbprint": "3F56A45111684D454E231CFDC4DA5C8D370F9816",
+      "machine": "AMD64",
+      "sha256": "e6124b9236513ecd1cd6a16de0cfd8171662d649be9ab92ad007072c2161f004"
+    },
+    {
+      "signer": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "path": "D:/VSBuildTools/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/link.exe",
+      "signature": "Valid",
+      "version": "14.44.35223.0",
+      "size": 3252808,
+      "signer_thumbprint": "3F56A45111684D454E231CFDC4DA5C8D370F9816",
+      "machine": "AMD64",
+      "sha256": "71cbc1f6288ce5acfe62ce5b1bbbfa68009e4fe638f0566bf56ec0260d4c4b12"
+    },
+    {
+      "signer": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "path": "C:/Program Files (x86)/Windows Kits/10/bin/10.0.26100.0/x64/signtool.exe",
+      "signature": "Valid",
+      "version": "4.00 (WinBuild.160101.0800)",
+      "size": 543064,
+      "signer_thumbprint": "6ACE61BAE3F09F4DD2697806D73E022CBFE70EB4",
+      "machine": "AMD64",
+      "sha256": "431ee314c83988cacda86606356fd321b75ae0093481b97e3b738e99c412f2a0"
+    },
+    {
+      "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "path": "D:/VSBuildTools/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT/concrt140.dll",
+      "signature": "Valid",
+      "version": "14.44.35211.0",
+      "size": 324208,
+      "signer_thumbprint": "81915C173D7FFCBF49EAA8CF7594696B29A035E1",
+      "machine": "AMD64",
+      "sha256": "2405355f0a58067b258f8df33c327e3a3d716eaac5a3a5aebb757842d85bd376"
+    },
+    {
+      "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "path": "D:/VSBuildTools/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT/msvcp140_1.dll",
+      "signature": "Valid",
+      "version": "14.44.35211.0",
+      "size": 35952,
+      "signer_thumbprint": "81915C173D7FFCBF49EAA8CF7594696B29A035E1",
+      "machine": "AMD64",
+      "sha256": "bfad5aef4c63a669e3c140655cdfdf395b6c979b400a447bd5dcb65ed8826c3d"
+    },
+    {
+      "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "path": "D:/VSBuildTools/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT/msvcp140_2.dll",
+      "signature": "Valid",
+      "version": "14.44.35211.0",
+      "size": 280200,
+      "signer_thumbprint": "EC5F0D7EE2327688384B4FDF5D7633553A0D055F",
+      "machine": "AMD64",
+      "sha256": "3ea06f0ee098b4823cb79599df3780e7f23cce52c19aac31d2a0d47efe33a5e9"
+    },
+    {
+      "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "path": "D:/VSBuildTools/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT/msvcp140_atomic_wait.dll",
+      "signature": "Valid",
+      "version": "14.44.35211.0",
+      "size": 50304,
+      "signer_thumbprint": "EC5F0D7EE2327688384B4FDF5D7633553A0D055F",
+      "machine": "AMD64",
+      "sha256": "640b2aefced484d0368eea5bdd06addd0658a3a70a49256e560d6923b404a479"
+    },
+    {
+      "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "path": "D:/VSBuildTools/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT/msvcp140_codecvt_ids.dll",
+      "signature": "Valid",
+      "version": "14.44.35211.0",
+      "size": 31872,
+      "signer_thumbprint": "EC5F0D7EE2327688384B4FDF5D7633553A0D055F",
+      "machine": "AMD64",
+      "sha256": "f2069a52880ec885ee7f0511186100eb7fada0411a2b4948fafea7735b878a18"
+    },
+    {
+      "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "path": "D:/VSBuildTools/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT/msvcp140.dll",
+      "signature": "Valid",
+      "version": "14.44.35211.0",
+      "size": 557728,
+      "signer_thumbprint": "81915C173D7FFCBF49EAA8CF7594696B29A035E1",
+      "machine": "AMD64",
+      "sha256": "0f885b509a685d2bbfa652fed26b5fb31d88fbdab0a978c641d1c7b8aa460aa9"
+    },
+    {
+      "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "path": "D:/VSBuildTools/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT/vccorlib140.dll",
+      "signature": "Valid",
+      "version": "14.44.35211.0",
+      "size": 352384,
+      "signer_thumbprint": "EC5F0D7EE2327688384B4FDF5D7633553A0D055F",
+      "machine": "AMD64",
+      "sha256": "19839407c3fdbc824e5bce189bf68ddf8097f12ec28b757797ffa0415c144ddd"
+    },
+    {
+      "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "path": "D:/VSBuildTools/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT/vcruntime140_1.dll",
+      "signature": "Valid",
+      "version": "14.44.35211.0",
+      "size": 49792,
+      "signer_thumbprint": "EC5F0D7EE2327688384B4FDF5D7633553A0D055F",
+      "machine": "AMD64",
+      "sha256": "1f2d41c4aa5db0bc33ebf7b66d72943a817d7ce6cbe880502a9403823633093f"
+    },
+    {
+      "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "path": "D:/VSBuildTools/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT/vcruntime140_threads.dll",
+      "signature": "Valid",
+      "version": "14.44.35211.0",
+      "size": 38528,
+      "signer_thumbprint": "EC5F0D7EE2327688384B4FDF5D7633553A0D055F",
+      "machine": "AMD64",
+      "sha256": "219915cf20822f34d5e7c1fdd4e21ae7f3396881096c51036225fb8f84b47afa"
+    },
+    {
+      "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "path": "D:/VSBuildTools/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT/vcruntime140.dll",
+      "signature": "Valid",
+      "version": "14.44.35211.0",
+      "size": 124544,
+      "signer_thumbprint": "EC5F0D7EE2327688384B4FDF5D7633553A0D055F",
+      "machine": "AMD64",
+      "sha256": "d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066"
+    },
+    {
+      "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "path": "D:/VSBuildTools/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.OpenMP/vcomp140.dll",
+      "signature": "Valid",
+      "version": "14.44.35211.0",
+      "size": 193152,
+      "signer_thumbprint": "EC5F0D7EE2327688384B4FDF5D7633553A0D055F",
+      "machine": "AMD64",
+      "sha256": "55aba23cdcd6484fbb06f4155b8ca75adfce7a881f10afd0c49457165e677164"
+    }
+  ],
+  "validation": {
+    "qt_vendor_bytes": {
+      "vendor_sdk_byte_matches": 5405,
+      "deployed_vendor_qt_bytes_match": true,
+      "result": "passed"
+    },
+    "qt_widgets_network_moc_ctest": "passed (Windows platform)",
+    "cuda_compile": "passed (sm_89, C++17, no GPU execution)",
+    "business_build": "A06 and subsequent tasks",
+    "supply_chain": "all eight official Qt binary/source SHA1 checked; SHA256 recorded; original official CRT/Qt/compiler/SignTool signature samples checked"
+  },
+  "next_task": "A05",
+  "qt_archives": [
+    {
+      "module": "qtbase",
+      "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6113/qt6_6113_msvc2022_64/qt.qt6.6113.win64_msvc2022_64/6.11.3-0-202609240253qtbase-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+      "filename": "6.11.3-0-202609240253qtbase-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+      "local_path": "D:/DevTools/downloads/qt/6.11.3/6.11.3-0-202609240253qtbase-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+      "official_sha1": "fed33357645f1a562c5c9790fcee23ab16d7d313",
+      "sha256": "3ddf0017b4b67cb56018ed5a6af6a54865a40bdc735111a50e5e169e893558e5"
+    },
+    {
+      "module": "qttools",
+      "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6113/qt6_6113_msvc2022_64/qt.qt6.6113.win64_msvc2022_64/6.11.3-0-202609240253qttools-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+      "filename": "6.11.3-0-202609240253qttools-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+      "local_path": "D:/DevTools/downloads/qt/6.11.3/6.11.3-0-202609240253qttools-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+      "official_sha1": "f9e2389d600f141600c0e6ce285f2396da94c57e",
+      "sha256": "476f7919617a89cce9823f4a6d85bb2442ce27345d2e3f1d87326eb2724230c8"
+    },
+    {
+      "module": "qttranslations",
+      "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6113/qt6_6113_msvc2022_64/qt.qt6.6113.win64_msvc2022_64/6.11.3-0-202609240253qttranslations-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+      "filename": "6.11.3-0-202609240253qttranslations-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+      "local_path": "D:/DevTools/downloads/qt/6.11.3/6.11.3-0-202609240253qttranslations-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+      "official_sha1": "038c51f1a9337b9f0202b1c969469dea5deb03ae",
+      "sha256": "a1433e5396e1544c503cc2cdef3548f5b0dd5f93b6a65e79d17df7be9b11ac21"
+    },
+    {
+      "module": "qtsvg",
+      "url": "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_6113/qt6_6113_msvc2022_64/qt.qt6.6113.win64_msvc2022_64/6.11.3-0-202609240253qtsvg-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+      "filename": "6.11.3-0-202609240253qtsvg-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+      "local_path": "D:/DevTools/downloads/qt/6.11.3/6.11.3-0-202609240253qtsvg-Windows-Windows_11_24H2-MSVC2022-Windows-Windows_11_24H2-X86_64.7z",
+      "official_sha1": "be63361d952491704b4c13d41d3615a28ee58e95",
+      "sha256": "eca8f4cff2f5ba79808b68335e8799b4b875ad62d415c44ac8218048f1720b10"
+    },
+    {
+      "module": "qtbase",
+      "filename": "6.11.3-0-202609240252qtbase-everywhere-src-6.11.3.tar.xz",
+      "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6113_unix_line_endings_src/qt.qt6.6113.src/6.11.3-0-202609240252qtbase-everywhere-src-6.11.3.tar.xz",
+      "local_path": "D:/DevTools/downloads/qt/6.11.3/sources/6.11.3-0-202609240252qtbase-everywhere-src-6.11.3.tar.xz",
+      "official_sha1": "7f9741b0c01e881854b785ad95f67c76b130be36",
+      "sha256": "389ca4a93ffd13f6353bb91a255544e3b54abfcf8182039d303ab288b8c41e93"
+    },
+    {
+      "module": "qttools",
+      "filename": "6.11.3-0-202609240252qttools-everywhere-src-6.11.3.tar.xz",
+      "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6113_unix_line_endings_src/qt.qt6.6113.src/6.11.3-0-202609240252qttools-everywhere-src-6.11.3.tar.xz",
+      "local_path": "D:/DevTools/downloads/qt/6.11.3/sources/6.11.3-0-202609240252qttools-everywhere-src-6.11.3.tar.xz",
+      "official_sha1": "b0a9c78143f65a121440c65b7e9d336441b6a03a",
+      "sha256": "eaf9a070c4e59daca34463580073e61c933268472f597448944d115f198831ca"
+    },
+    {
+      "module": "qtsvg",
+      "filename": "6.11.3-0-202609240252qtsvg-everywhere-src-6.11.3.tar.xz",
+      "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6113_unix_line_endings_src/qt.qt6.6113.src/6.11.3-0-202609240252qtsvg-everywhere-src-6.11.3.tar.xz",
+      "local_path": "D:/DevTools/downloads/qt/6.11.3/sources/6.11.3-0-202609240252qtsvg-everywhere-src-6.11.3.tar.xz",
+      "official_sha1": "54158e84fc03cb08ae37608f451b60da28cb9ebc",
+      "sha256": "0b6750cf108de51d5d03e8fe0a840fac20bf25bfb7e9eb7a67da812a3589fe7b"
+    },
+    {
+      "module": "qttranslations",
+      "filename": "6.11.3-0-202609240252qttranslations-everywhere-src-6.11.3.tar.xz",
+      "url": "https://download.qt.io/online/qtsdkrepository/all_os/qt/qt6_6113_unix_line_endings_src/qt.qt6.6113.src/6.11.3-0-202609240252qttranslations-everywhere-src-6.11.3.tar.xz",
+      "local_path": "D:/DevTools/downloads/qt/6.11.3/sources/6.11.3-0-202609240252qttranslations-everywhere-src-6.11.3.tar.xz",
+      "official_sha1": "8139379ffb8bfe83e352c33554ce64ffb5c9d78b",
+      "sha256": "44d029707a4c6a4ebf733328122c60187ed6d1ed3fbe90ad00f80e9d9674b0a5"
+    }
+  ]
+}

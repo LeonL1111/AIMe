@@ -789,10 +789,10 @@ GUI在QApplication前清理本进程继承的QT_PLUGIN_PATH、QT_QPA_PLATFORM_PL
 
 发布子进程使用明确exe/context/工作目录；不依赖永久PATH、CUDA_PATH、PythonPATH、开发机Qt SDK或固定D盘。普通GUI/core路径由实际模块位置确定；发行包可以位于其他盘符、中文和空格目录。用户态运行文件不动态下载、解包至temp再执行或自更新覆盖。
 
-Qt部署工具固定为已锁Qt SDK中的windeployqt，参数采用release、指定输出目录、中文翻译、禁用自动CRT收集，并使用 **--nopatchqt** 保持供应商Qt字节：
+Qt部署工具固定为已锁Qt SDK中的windeployqt，参数采用release、指定输出目录、中文翻译、禁用自动CRT收集，并使用 **--no-patchqt** 保持供应商Qt字节：
 
 ```text
-windeployqt.exe --release --no-compiler-runtime --nopatchqt --translations zh_CN --dir <staging-root> <staging-root>/AIMe.exe
+windeployqt.exe --release --no-compiler-runtime --no-patchqt --translations zh_CN --dir <staging-root> <staging-root>/AIMe.exe
 ```
 
 此处为发布步骤规格，不是本轮执行命令。Qt官方说明部署工具可能修补QtCore路径，且CRT的编译器目录回退文件未必可再分发；因此采用qt.conf定位、原字节核对和合法REDIST独立收集。[Qt Windows部署](https://doc.qt.io/qt-6.11/windows-deployment.html)、[Microsoft再分发](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-170)。
@@ -1082,7 +1082,7 @@ DigiCert公开文档提供此RFC3161时间戳服务；本轮只确认文档，�
 
 | ID | 任务目标 | 修改范围 | 前置依赖 | 完成条件 | 验证方式 | 对后续提供的能力 |
 | --- | --- | --- | --- | --- | --- | --- |
-| A29 | 实现显式候选和完整依赖收集 | tools/aime.py release-candidate、候选preset/CMake install、Qt/r2/worker/Benchmark契约/许可 | A03、A04、A06、A09、A23、A24、A26、A28、D02 | 仅候选进入R01–R14；冻结独立载荷/组件/schema，无dev-data/源目录引用；普通GUI链为EXE；供应商原字节 | 完整闭包/Qt --nopatchqt/干净加载检查；dev-build不触发install/sign/zip；不复制开发者配置和对象文件 | 与日常开发边界明确的完整候选载荷 |
+| A29 | 实现显式候选和完整依赖收集 | tools/aime.py release-candidate、候选preset/CMake install、Qt/r2/worker/Benchmark契约/许可 | A03、A04、A06、A09、A23、A24、A26、A28、D02 | 仅候选进入R01–R14；冻结独立载荷/组件/schema，无dev-data/源目录引用；普通GUI链为EXE；供应商原字节 | 完整闭包/Qt --no-patchqt/干净加载检查；dev-build不触发install/sign/zip；不复制开发者配置和对象文件 | 与日常开发边界明确的完整候选载荷 |
 | A30 | 形成首个完整未签内部ZIP | tools/aime.py ZIP编排、build/staging、dist内部候选 | A19、A26、A28、A29 | 一个完整解压目录，GUI/配置/预览/Benchmark基本smoke通过；源码/缓存/用户数据/私钥不入包；未签候选有明确内部状态 | 新目录解压运行、只读程序目录/中文空格路径、停掉维护环境变量；全成员扫描；数据路径独立 | 可评审/测试的第一个完整ZIP，不作为最终签名发行 |
 | A31 | 完成PE发布元数据和开发签名身份 | 第一方VERSIONINFO/asInvoker/icon、签名白名单/本地证书策略、公开pin说明 | A04、A29 | 第一方PE名称/版本/架构正确；只在实施时创建或复用指定非导出开发密钥；指纹/EKU/期限管理可追踪；私钥不入源码/ZIP；资源改动后重新执行R01–R07形成新候选 | PE资源检查；证书库/pin/EKU检查；敏感文件扫描；受控验证环境设置记录；新候选输入/运行记录 | 一致的第一方发行身份与签名输入 |
 | A32 | 实现签名和双环境验证 | tools/aime.py SignTool编排、包外签名验证记录 | A30、A31 | 第一方SHA256签名及RFC3161时间戳有效；受控链通过，干净系统自签名不信任结果准确解释；供应商原字节/签名不变 | SignTool/文件摘要/pin/时间戳检查；缺签/BadDigest/错误证书/时间戳故障拒绝；第三方Hash比较 | 可验证的第一方签名载荷 |
