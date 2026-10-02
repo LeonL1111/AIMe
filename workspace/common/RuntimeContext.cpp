@@ -5,6 +5,7 @@ Complete license text located at workspace/LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "RuntimeContext.hpp"
+#include "JsonSupport.hpp"
 #include "BuildInfo.hpp"
 #include <nlohmann/json.hpp>
 #include <windows.h>
@@ -55,9 +56,9 @@ void validatePart(const std::wstring &part) {
 std::string bytes(const fs::path &file, std::size_t limit) {
     const auto checked = checkedAbsolutePath(file);
     std::error_code error;
-    const auto size = fs::file_size(checked, error);
+    const auto size = fs::file_size(fs::path(detail::windowsApiPath(checked)), error);
     if (error || size > limit) fail("CTX_FILE_SIZE");
-    std::ifstream input(checked, std::ios::binary);
+    std::ifstream input(fs::path(detail::windowsApiPath(checked)), std::ios::binary);
     if (!input) fail("CTX_FILE_READ");
     std::string value(static_cast<std::size_t>(size), '\0');
     if (!value.empty() && !input.read(value.data(), static_cast<std::streamsize>(value.size())))
@@ -67,24 +68,7 @@ std::string bytes(const fs::path &file, std::size_t limit) {
 }
 
 Json readJson(const fs::path &file) {
-    const auto value = bytes(file, documentLimit);
-    std::vector<std::set<std::string>> keys;
-    const auto callback = [&keys](int depth, Json::parse_event_t event, Json &parsed) {
-        if (depth > 32) fail("CTX_JSON_DEPTH");
-        if (event == Json::parse_event_t::object_start) keys.emplace_back();
-        else if (event == Json::parse_event_t::key) {
-            if (keys.empty() || !keys.back().insert(parsed.get<std::string>()).second)
-                fail("CTX_JSON_DUPLICATE_KEY");
-        } else if (event == Json::parse_event_t::object_end) keys.pop_back();
-        return true;
-    };
-    try {
-        auto result = Json::parse(value, callback);
-        if (!result.is_object()) fail("CTX_JSON_OBJECT");
-        return result;
-    } catch (const Json::exception &) {
-        fail("CTX_JSON_INVALID");
-    }
+    return detail::objectFromJson(bytes(file, documentLimit), "CTX");
 }
 
 std::string text(const Json &object, const char *key, std::size_t limit = 32760) {
@@ -134,7 +118,7 @@ fs::path child(const fs::path &root, const std::string &relative) {
 
 void directory(const fs::path &path) {
     std::error_code error;
-    if (!fs::is_directory(path, error) || error) fail("CTX_DIRECTORY_MISSING");
+    if (!fs::is_directory(fs::path(detail::windowsApiPath(path)), error) || error) fail("CTX_DIRECTORY_MISSING");
 }
 
 void samePath(const fs::path &actual, const fs::path &expected) {
@@ -210,7 +194,7 @@ fs::path checkedAbsolutePath(const fs::path &value) {
     auto existing = value;
     std::vector<fs::path> missing;
     for (;;) {
-        const DWORD attributes = GetFileAttributesW(existing.c_str());
+        const DWORD attributes = GetFileAttributesW(detail::windowsApiPath(existing).c_str());
         if (attributes != INVALID_FILE_ATTRIBUTES) {
             if (attributes & FILE_ATTRIBUTE_REPARSE_POINT) fail("CTX_REPARSE_POINT");
             if (!missing.empty() && !(attributes & FILE_ATTRIBUTE_DIRECTORY)) fail("CTX_DIRECTORY_MISSING");
@@ -223,12 +207,12 @@ fs::path checkedAbsolutePath(const fs::path &value) {
         existing = existing.parent_path();
     }
     for (auto parent = existing; !parent.empty(); parent = parent.parent_path()) {
-        const auto attributes = GetFileAttributesW(parent.c_str());
+        const auto attributes = GetFileAttributesW(detail::windowsApiPath(parent).c_str());
         if (attributes == INVALID_FILE_ATTRIBUTES || attributes & FILE_ATTRIBUTE_REPARSE_POINT)
             fail("CTX_REPARSE_POINT");
         if (parent == parent.root_path()) break;
     }
-    ReadHandle handle = ReadHandle{CreateFileW(existing.c_str(), FILE_READ_ATTRIBUTES,
+    ReadHandle handle = ReadHandle{CreateFileW(detail::windowsApiPath(existing).c_str(), FILE_READ_ATTRIBUTES,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr)};
     if (handle.value == INVALID_HANDLE_VALUE) fail("CTX_PATH_ACCESS");
@@ -265,7 +249,7 @@ void requireUnprotectedPath(const fs::path &value, const std::vector<fs::path> &
     checkedAbsolutePath(value);
     for (const auto &root : protectedRoots) {
         if (!root.is_absolute()) fail("CTX_ABSOLUTE_PATH");
-        if (GetFileAttributesW(root.root_path().c_str()) == INVALID_FILE_ATTRIBUTES) {
+        if (GetFileAttributesW(detail::windowsApiPath(root.root_path()).c_str()) == INVALID_FILE_ATTRIBUTES) {
             const auto error = GetLastError();
             if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND || error == ERROR_INVALID_DRIVE)
                 continue;
@@ -301,7 +285,7 @@ RuntimeContext loadRuntimeContext(const fs::path &contextFile, const LoadOptions
     try {
     const auto source = checkedAbsolutePath(contextFile);
     requireUnprotectedPath(source, options.protected_roots);
-    if (!fs::is_regular_file(source)) fail("CTX_CONTEXT_MISSING");
+    if (!fs::is_regular_file(fs::path(detail::windowsApiPath(source)))) fail("CTX_CONTEXT_MISSING");
     const auto input = readJson(source);
     exactKeys(input, {"schema", "mode", "artifact_origin", "application_id", "app_version", "runtime_id",
         "workspace_id", "dev_channel", "test_run_id", "release_id", "build_id", "build_snapshot",
@@ -352,7 +336,7 @@ RuntimeContext loadRuntimeContext(const fs::path &contextFile, const LoadOptions
     requireUnprotectedPath(result.package_root, options.protected_roots);
     samePath(result.manifest_file, result.package_root /
         (result.artifact_origin == "dev" ? "dev-manifest.json" : "release.json"));
-    if (!fs::is_regular_file(result.manifest_file)) fail("CTX_MANIFEST_MISSING");
+    if (!fs::is_regular_file(fs::path(detail::windowsApiPath(result.manifest_file)))) fail("CTX_MANIFEST_MISSING");
     const auto manifest = readJson(result.manifest_file);
     for (const auto *field : {"application_id", "app_version", "runtime_id", "workspace_id", "build_id", "release_id"})
         if (!manifest.contains(field) || manifest.at(field) != input.at(field)) fail("CTX_MANIFEST_IDENTITY");
@@ -415,7 +399,7 @@ RuntimeContext loadRuntimeContext(const fs::path &contextFile, const LoadOptions
     directory(result.package_root);
     directory(result.runtime_root);
     directory(result.contracts_dir);
-    if (!fs::is_regular_file(result.model_file)) fail("CTX_MODEL_MISSING");
+    if (!fs::is_regular_file(fs::path(detail::windowsApiPath(result.model_file)))) fail("CTX_MODEL_MISSING");
     if (result.components.contains("core")) samePath(result.core_exe, result.components.at("core").file);
     if (result.mode == "dev") {
         if (!result.test_run_id.empty()) fail("CTX_TEST_RUN_MODE");

@@ -11,6 +11,7 @@ function(aime_component_metadata target component)
     file(GLOB headers CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/include/*.hpp")
     set(inputs ${source_inputs} ${headers} src/TrackingConfig.cpp common/BuildInfo.cpp common/BuildInfo.hpp
         common/RuntimeContext.cpp common/RuntimeContext.hpp
+        common/CacheCompatibility.cpp common/CacheCompatibility.hpp common/JsonSupport.hpp common/WindowsPath.hpp
         contracts/RuntimeContext.schema.json contracts/MODEL_CONTRACT.json contracts/TRACKING_PARAMETERS.json
         defaults/settings.template.json defaults/profile.template.json
         CMakeLists.txt include/GeneratedProjectConfig.hpp.in include/GeneratedTrackingConfig.hpp.in

@@ -48,6 +48,8 @@ def verify(candidate):
             inputs = json.loads(raw)
             assert all(p in inputs['files'] for p in [
                 'workspace/common/RuntimeContext.cpp', 'workspace/common/RuntimeContext.hpp',
+                'workspace/common/CacheCompatibility.cpp', 'workspace/common/CacheCompatibility.hpp',
+                'workspace/common/JsonSupport.hpp', 'workspace/common/WindowsPath.hpp',
                 'workspace/contracts/RuntimeContext.schema.json',
                 'workspace/contracts/MODEL_CONTRACT.json', 'workspace/contracts/TRACKING_PARAMETERS.json',
                 'workspace/defaults/settings.template.json', 'workspace/defaults/profile.template.json'])
@@ -60,6 +62,9 @@ def verify(candidate):
                     'workspace/desktop/ui/Pages.cpp', 'workspace/desktop/ui/Theme.cpp',
                     'workspace/desktop/resources/theme.qss'])
                 assert 'workspace/desktop/services/PathService.cpp' in inputs['files']
+                assert all(p in inputs['files'] for p in [
+                    'workspace/desktop/services/DataMigration.cpp',
+                    'workspace/desktop/services/DataMigration.hpp'])
             assert record['component_id'] == hashlib.sha256(raw.encode()).hexdigest()
             assert record['artifact_sha256'] == sha(exe)
             assert (record['app_version'], record['runtime'], record['component']) == ('v2.0', 'r2', component)

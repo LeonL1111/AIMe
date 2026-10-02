@@ -56,6 +56,11 @@ def _part(value):
         fail("CTX_PATH_COMPONENT")
 
 
+def _api_path(value):
+    value = str(value).replace('/', '\\')
+    return '\\\\?\\UNC\\' + value[2:] if value.startswith('\\\\') else '\\\\?\\' + value
+
+
 def checked_absolute(value):
     value = os.fspath(value)
     try:
@@ -79,7 +84,7 @@ def checked_absolute(value):
     existing = path
     missing = []
     while True:
-        attrs = _kernel.GetFileAttributesW(str(existing))
+        attrs = _kernel.GetFileAttributesW(_api_path(existing))
         if attrs != 0xFFFFFFFF:
             if attrs & 0x400:
                 fail("CTX_REPARSE_POINT")
@@ -93,10 +98,10 @@ def checked_absolute(value):
         missing.append(existing.name)
         existing = existing.parent
     for parent in (existing, *existing.parents):
-        attrs = _kernel.GetFileAttributesW(str(parent))
+        attrs = _kernel.GetFileAttributesW(_api_path(parent))
         if attrs == 0xFFFFFFFF or attrs & 0x400:
             fail("CTX_REPARSE_POINT")
-    handle = _kernel.CreateFileW(str(existing), 0x80, 7, None, 3, 0x02000000 | 0x00200000, None)
+    handle = _kernel.CreateFileW(_api_path(existing), 0x80, 7, None, 3, 0x02000000 | 0x00200000, None)
     if handle in (None, ctypes.c_void_p(-1).value):
         fail("CTX_PATH_ACCESS")
     try:
@@ -138,7 +143,7 @@ def require_unprotected(value, protected_roots=PROTECTED_ROOTS):
         root = Path(root)
         if not root.is_absolute():
             fail("CTX_ABSOLUTE_PATH")
-        if _kernel.GetFileAttributesW(root.anchor) == 0xFFFFFFFF:
+        if _kernel.GetFileAttributesW(_api_path(root.anchor)) == 0xFFFFFFFF:
             if ctypes.get_last_error() in (2, 3, 15):
                 continue
             fail("CTX_PATH_ACCESS")

@@ -69,7 +69,8 @@ add_custom_command(OUTPUT "${AIME_GENERATED_TRACKING_CONFIG}"
 add_library(aime_config STATIC src/TrackingConfig.cpp "${AIME_GENERATED_TRACKING_CONFIG}")
 target_include_directories(aime_config PUBLIC include "${AIME_GENERATED_INCLUDE_DIR}")
 target_link_libraries(aime_config PUBLIC Bcrypt)
-add_library(aime_runtime STATIC common/BuildInfo.cpp common/RuntimeContext.cpp common/RuntimeContext.hpp)
+add_library(aime_runtime STATIC common/BuildInfo.cpp common/RuntimeContext.cpp common/RuntimeContext.hpp
+    common/CacheCompatibility.cpp common/CacheCompatibility.hpp common/JsonSupport.hpp common/WindowsPath.hpp)
 target_include_directories(aime_runtime PUBLIC common PRIVATE "${AIME_GENERATED_INCLUDE_DIR}")
 target_include_directories(aime_runtime PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
 target_link_libraries(aime_runtime PUBLIC Bcrypt Shell32 Ole32)
@@ -105,6 +106,17 @@ if(BUILD_TESTING)
     aime_compile_options(RuntimeContextTests)
     add_test(NAME RuntimeContextTests COMMAND RuntimeContextTests)
     set_tests_properties(RuntimeContextTests PROPERTIES FIXTURES_SETUP RuntimeContextFixtures)
+    add_executable(CacheCompatibilityTests tests/CacheCompatibilityTests.cpp)
+    target_link_libraries(CacheCompatibilityTests PRIVATE aime_runtime)
+    target_include_directories(CacheCompatibilityTests PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
+    target_compile_definitions(CacheCompatibilityTests PRIVATE
+        "AIME_CONTEXT_FIXTURE_ROOT=\"${CMAKE_BINARY_DIR}/context-fixtures\""
+        "AIME_MODEL_CONTRACT_FILE=\"${AIME_MODEL_CONTRACT}\""
+        "AIME_WORKSPACE_ROOT=\"${PROJECT_SOURCE_DIR}\"")
+    set_target_properties(CacheCompatibilityTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    aime_compile_options(CacheCompatibilityTests)
+    add_test(NAME CacheCompatibilityTests COMMAND CacheCompatibilityTests)
+    set_tests_properties(CacheCompatibilityTests PROPERTIES FIXTURES_REQUIRED RuntimeContextFixtures)
     add_test(NAME RuntimeContextPythonTests
         COMMAND "${AIME_RUNTIME_ROOT}/python/python.exe" -I -B -X utf8
             "${PROJECT_SOURCE_DIR}/tests/RuntimeContextTests.py"

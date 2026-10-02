@@ -6,7 +6,9 @@ set(AIME_DESKTOP_UI_SOURCES
     ui/Theme.cpp
     ui/Theme.hpp
     services/PathService.cpp
-    services/PathService.hpp)
+    services/PathService.hpp
+    services/DataMigration.cpp
+    services/DataMigration.hpp)
 
 function(aime_desktop_resources target)
     qt_add_resources(${target} "${target}_resources"
@@ -17,6 +19,7 @@ endfunction()
 qt_add_executable(AIMeDesktop MANUAL_FINALIZATION WIN32 app/main.cpp ${AIME_DESKTOP_UI_SOURCES})
 target_link_libraries(AIMeDesktop PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network
     aime_config aime_runtime MINIZIP::minizip spdlog::spdlog)
+target_include_directories(AIMeDesktop PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
 set_target_properties(AIMeDesktop PROPERTIES OUTPUT_NAME AIMe
     AUTORCC ON RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/desktop")
 aime_compile_options(AIMeDesktop)
@@ -29,6 +32,7 @@ if(BUILD_TESTING)
     qt_add_executable(AIMeDesktopTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/GuiShellTests.cpp" ${AIME_DESKTOP_UI_SOURCES})
     target_link_libraries(AIMeDesktopTests PRIVATE Qt6::Widgets Qt6::Test aime_runtime)
+    target_include_directories(AIMeDesktopTests PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     target_compile_definitions(AIMeDesktopTests PRIVATE
         "AIME_GUI_TEST_ARTIFACT_DIR=\"${CMAKE_BINARY_DIR}/tests\"")
     target_compile_definitions(AIMeDesktopTests PRIVATE
@@ -41,4 +45,16 @@ if(BUILD_TESTING)
     qt_finalize_executable(AIMeDesktopTests)
     add_test(NAME AIMeDesktopTests COMMAND AIMeDesktopTests -platform windows)
     set_tests_properties(AIMeDesktopTests PROPERTIES FIXTURES_REQUIRED RuntimeContextFixtures)
+    qt_add_executable(DataMigrationTests MANUAL_FINALIZATION
+        "${PROJECT_SOURCE_DIR}/tests/desktop/DataMigrationTests.cpp" services/DataMigration.cpp)
+    target_link_libraries(DataMigrationTests PRIVATE Qt6::Core aime_runtime aime_config)
+    target_include_directories(DataMigrationTests PRIVATE services "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
+    target_compile_definitions(DataMigrationTests PRIVATE
+        "AIME_CONTEXT_FIXTURE_ROOT=\"${CMAKE_BINARY_DIR}/context-fixtures\""
+        "AIME_PROFILE_TEMPLATE=\"${PROJECT_SOURCE_DIR}/defaults/profile.template.json\"")
+    set_target_properties(DataMigrationTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    aime_compile_options(DataMigrationTests)
+    qt_finalize_executable(DataMigrationTests)
+    add_test(NAME DataMigrationTests COMMAND DataMigrationTests)
+    set_tests_properties(DataMigrationTests PROPERTIES FIXTURES_REQUIRED RuntimeContextFixtures)
 endif()
