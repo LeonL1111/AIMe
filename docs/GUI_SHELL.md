@@ -24,3 +24,15 @@ ctest --preset test-release -R '^AIMeDesktopTests$' --output-on-failure
 测试检查五页顺序、三个独立状态、禁用动作、可访问名称、键盘导航与关闭、概要重排和760×460布局、字体放大、启动时系统主题保留、嵌入资源及四种上下文的 Qt 路径适配。CTest 自动先生成独立的 CPU 夹具。测试 PNG 留在该 preset 的 tests 目录，测试程序和 QtTest 不进入用户分发包。
 
 入口接受 `--context <launch-context.json>` 和开发/测试所需的 `--workspace <root>`，通过 PathService 验证身份与路径后显示数据位置；错误终止启动。`--smoke-test` 自动关闭窗口，验证错误时直接返回1。没有显式上下文时报告 `CTX_CONTEXT_REQUIRED`，不选择数据域或加载设置。开发入口生成与发布包初始化分别由 D02 和 A29 接入，契约说明见 [RUNTIME_CONTEXT.md](RUNTIME_CONTEXT.md)。
+
+只读通信检查使用 `--control-smoke`。上下文必须指向已有 ready Core 的同一 instance，客户端异步发送 `get_identity` 和 `get_status`，核对模式/namespace、实际 Core 组件、契约及真实进程身份。开发模式允许 GUI 独立更新后连接保留的 Core；候选和发行要求冻结身份一致。该检查不发送恢复运行或其他业务写命令，关闭 GUI 只释放非自有 Core 的观察句柄。
+
+检查结果默认写入本上下文 logs 目录的 control-smoke-<instance_id>.json；`--control-smoke-output <file>` 可指定同一 logs 目录内的其他文件。成功返回0，身份/通信失败返回2，结果文件写入失败返回3，启动/context/选项错误返回1。总检查截止6秒；身份握手默认2秒、状态交互350毫秒，响应上限1MiB。结果保留整数精度，凭据不进入结果或诊断。服务 API 见 [ControlClient](../workspace/desktop/services/doc/ControlClient.md)，正常面板的状态映射由 A13 接入。
+
+已有 dev 桌面/Core 构建且 v2 硬件 Core 空闲时，可从项目根执行实际集成检查：
+
+```powershell
+& shared/runtime/r2/python/python.exe -I -B -X utf8 workspace/tests/desktop/ControlClientIntegrationChecks.py
+```
+
+该检查创建独立开发 channel，复用工具准备缓存，启动自有且初始暂停的真实 Core；验证当前 Qt GUI 的身份/状态读取、错误凭据拒绝、恢复和选项校验，最后认证 shutdown 关闭自有 Core。真实 GPU/输入初始化是该检查的环境要求；业务查询只读，测试不会发送 resume。每次运行的实例和日志留在该 channel 的开发数据目录，汇总证据位于 build/verification/A12-integration.json。

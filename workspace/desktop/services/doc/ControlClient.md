@@ -1,0 +1,87 @@
+# ControlClient
+
+## Class Overview
+
+`aime::desktop::ControlClient` provides an asynchronous, authenticated, read-only connection to an identified AIMe v2 Core. It verifies ready identity before reading status. Development contexts permit an independently rebuilt GUI; candidate and release contexts require frozen component identity.
+
+## Project Structure and Dependencies
+
+The class is defined in `ControlClient.hpp` and `ControlClient.cpp`. It uses Qt Core/Network, `CoreSupervisor`, the common `RuntimeContext`/`CoreInstance` validators and the frozen nlohmann/json parser. It links no inference runtime.
+
+## Class Hierarchy and Role
+
+`QObject` → `ControlClient`. The service owns its socket, deadline timer and a non-owning Core process observer. It has no UI widgets.
+
+## Public Constants
+
+| Constant | Value | Meaning |
+| --- | --- | --- |
+| `interactionTimeout` | 350 milliseconds | Default status request deadline |
+| `handshakeTimeout` | 2000 milliseconds | Default identity handshake deadline |
+| `maximumRequestBytes` | 65536 | Request including LF |
+| `maximumResponseBytes` | 1048576 | Response including LF |
+
+## Signals
+
+| Signal | Meaning |
+| --- | --- |
+| `identityReady(const QByteArray &identityJson)` | Verified ready identity as canonical UTF-8 JSON |
+| `statusReady(const QByteArray &statusJson)` | Authenticated status with its v2 route fields; integer types are preserved |
+| `operationFailed(const QString &code)` | Stable diagnostic code; connection state and pending requests are cleared |
+
+Signal arguments are independent snapshots, so a receiver can disconnect or request another status without altering arguments delivered to other receivers. Failure diagnostics contain neither credentials nor raw response/parser text.
+
+## Public Methods
+
+| Method | Behavior |
+| --- | --- |
+| `ControlClient(QObject *parent = nullptr)` | Creates the timer and process observer |
+| `attach(const RuntimeContext &context)` | Accepts a validated context, checks the ready instance file, actual Core artifact, process identity and private credentials, then starts a handshake; returns whether initiation succeeded |
+| `refreshStatus()` | Requests status after identity is verified; repeated requests while busy coalesce into one pending refresh; returns false while disconnected |
+| `disconnectCore()` | Cancels requests, clears snapshots/credentials and releases the peer handle |
+| `setTimeouts(std::chrono::milliseconds interaction, std::chrono::milliseconds handshake)` | Changes budgets while inactive; accepts 1–10000 ms interaction and 1–120000 ms handshake, otherwise throws |
+| `isConnected() const` | Returns whether the identity handshake is currently verified |
+| `identityJson() const` | Returns the verified identity snapshot |
+| `statusJson() const` | Returns the latest verified status snapshot |
+
+`attach` returns before TCP completion. A successful identity handshake emits `identityReady`, then automatically reads status. `isConnected()` becomes false after any transport, process or validation failure. Reconnection requires an explicit new `attach`.
+
+## Ownership and Lifecycle
+
+QObject parenting owns timers and sockets. Completed sockets are disconnected from callbacks, aborted and deleted with `deleteLater`. `CoreSupervisor` holds a query/synchronize peer handle; disconnecting or destroying this client does not terminate Core. Stored credential bytes are cleared on disconnect/destruction and credentials are not exposed through the API.
+
+## Thread Safety
+
+All public methods and destruction belong to the object's owning thread, normally the GUI thread. Methods reject calls from another thread. Network progress is driven by Qt signals and timer deadlines; no synchronous socket wait is used.
+
+## Inter-Class Interactions
+
+`RuntimeContext` defines the exact instance, credential and artifact paths. `verifyCoreIdentityJson` checks modes, namespaces, actual Core component, model/parameter hashes and PID/creation FILETIME/image. `CoreSupervisor` observes process exit without taking termination ownership. UI state consumers parse returned bytes with an integer-preserving parser.
+
+## External Communication
+
+Only IPv4 loopback at the validated dynamic port is used; proxies are disabled and port 47639 is rejected by identity validation. Each TCP connection carries one UTF-8 JSON request plus LF and receives one bounded JSON reply. Requests contain private routing credentials internally and issue only `get_identity` or `get_status`.
+
+Responses must match protocol, instance and request IDs. The common parser rejects invalid UTF-8, duplicate keys, excessive depth and invalid JSON numbers. Status requires boolean `paused`/`running` and unsigned `aim_anchor_revision`; uint64 values are not converted through QJson double. Refresh coalescing bounds the current read-only queue to one pending request. Timeouts do not retry requests or terminate Core.
+
+## Usage Example
+
+```cpp
+#include "ControlClient.hpp"
+#include "JsonSupport.hpp"
+#include <QObject>
+
+void connectReadOnly(aime::desktop::ControlClient &client,
+                     const aime::runtime::RuntimeContext &validatedContext,
+                     QObject &receiver) {
+    QObject::connect(&client, &aime::desktop::ControlClient::statusReady, &receiver,
+        [](const QByteArray &bytes) {
+            const auto status = aime::runtime::detail::objectFromJson(bytes.toStdString());
+            const bool paused = status.at("paused").get<bool>();
+            static_cast<void>(paused);
+        });
+    QObject::connect(&client, &aime::desktop::ControlClient::operationFailed, &receiver,
+        [](const QString &code) { qWarning("Core read failed: %s", qPrintable(code)); });
+    client.attach(validatedContext);
+}
+```

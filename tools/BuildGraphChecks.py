@@ -67,6 +67,9 @@ def verify(candidate):
                     'workspace/desktop/resources/theme.qss'])
                 assert 'workspace/desktop/services/PathService.cpp' in inputs['files']
                 assert all(p in inputs['files'] for p in [
+                    'workspace/desktop/services/ControlClient.cpp',
+                    'workspace/desktop/services/ControlClient.hpp'])
+                assert all(p in inputs['files'] for p in [
                     'workspace/desktop/services/DataMigration.cpp',
                     'workspace/desktop/services/DataMigration.hpp'])
             else:

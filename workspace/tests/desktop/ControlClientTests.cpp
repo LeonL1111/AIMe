@@ -1,0 +1,211 @@
+/*
+Required Notice: Copyright (c) 2026 AIMe
+Full license: PolyForm Noncommercial License 1.0.0
+Complete license text located at workspace/LICENSE
+https://polyformproject.org/licenses/noncommercial/1.0.0
+*/
+#include "ControlClient.hpp"
+#include "CoreInstance.hpp"
+#include "JsonSupport.hpp"
+#include <QHostAddress>
+#include <QPointer>
+#include <QSignalSpy>
+#include <QTcpServer>
+#include <QTest>
+#include <QUuid>
+#include <fstream>
+#include <memory>
+
+namespace rt = aime::runtime;
+namespace dt = aime::desktop;
+using Json = rt::detail::Json;
+using namespace std::chrono_literals;
+class ControlClientTests final : public QObject {
+    Q_OBJECT
+    QTcpServer server_;
+    rt::RuntimeContext context_;
+    rt::fs::path root_;
+    std::unique_ptr<rt::CoreInstance> core_;
+    QString scenario_;
+    QStringList commands_;
+    void createCore(bool candidate = false) {
+        context_.mode = candidate ? "test" : "dev";
+        context_.artifact_origin = candidate ? "candidate" : "dev";
+        context_.application_id = "AIMe2"; context_.app_version = "v2.0"; context_.runtime_id = "r2";
+        context_.workspace_id = "controlled-workspace"; context_.dev_channel = candidate ? "" : "control-tests";
+        context_.test_run_id = candidate ? "controlled-test" : "";
+        context_.release_id = candidate ? "controlled-candidate" : "";
+        context_.instance_id = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+        context_.namespace_id = candidate ? "test:controlled-test" : "dev:controlled-workspace:control-tests";
+        context_.build_id = rt::sha256Text("controlled build");
+        context_.settings_schema = "aime.v2.desktop-settings.v1";
+        context_.core_exe = rt::currentExecutable(); context_.package_root = context_.core_exe.parent_path();
+        root_ = rt::pathFromUtf8(AIME_CONTROL_FIXTURE_ROOT) / context_.instance_id;
+        context_.data_root = root_; context_.state_root = root_ / "state/instances" / context_.instance_id;
+        context_.credentials_file = context_.state_root / "credentials.json";
+        context_.contracts_dir = root_ / "contracts"; context_.model_file = root_ / "model.bin";
+        context_.components["core"] = {rt::sha256Text("controlled Core"), rt::sha256File(context_.core_exe), context_.core_exe};
+        context_.components["desktop"] = {rt::sha256Text("controlled GUI"), "unused", context_.core_exe};
+        for (const auto &file : {context_.model_file, context_.contracts_dir / "MODEL_CONTRACT.json",
+                                context_.contracts_dir / "TRACKING_PARAMETERS.json"}) {
+            rt::requireWritablePath(context_, file); rt::fs::create_directories(file.parent_path());
+            std::ofstream stream(file, std::ios::binary); stream << "{}";
+            if (!stream) throw std::runtime_error("CONTROL_FIXTURE_WRITE");
+        }
+        do { server_.close(); QVERIFY(server_.listen(QHostAddress::LocalHost, 0)); } while (server_.serverPort() == 47639);
+        core_ = std::make_unique<rt::CoreInstance>(context_, context_.components.at("core").component_id,
+                                                  R"({"schema":"aime.v2.capture-capabilities.v1"})");
+        core_->publish("ready", server_.serverPort());
+    }
+    void reply(QTcpSocket *socket, const QByteArray &request) {
+        try {
+            const auto route = core_->authorize({request.constData(), static_cast<std::size_t>(request.size())});
+            const auto payload = rt::detail::objectFromJson(route.payload_json);
+            const auto command = payload.at("command").get<std::string>();
+            commands_.append(QString::fromStdString(command));
+            if (scenario_ == QStringLiteral("timeout")) return;
+            Json result = {{"ok", true}};
+            if (command == "get_identity") {
+                auto identity = rt::detail::objectFromJson(core_->identityJson());
+                if (scenario_ == QStringLiteral("core")) identity["component_ids"]["core"] = rt::sha256Text("wrong Core");
+                if (scenario_ == QStringLiteral("gui")) identity["component_ids"]["desktop"] = rt::sha256Text("old GUI");
+                if (scenario_ == QStringLiteral("contract")) identity["parameter_manifest_sha256"] = rt::sha256Text("wrong parameters");
+                if (scenario_ == QStringLiteral("not-ready")) { identity["ready"] = false; identity["stage"] = "self-test"; }
+                if (scenario_ == QStringLiteral("namespace")) identity["namespace_id"] = "other namespace";
+                if (scenario_ == QStringLiteral("creation-time")) identity["process_creation_filetime"] = "1";
+                result["identity"] = identity;
+            } else {
+                if (command != "get_status") throw std::runtime_error("Unexpected mutating request");
+                result["paused"] = true; result["running"] = true;
+                result["aim_anchor_revision"] = std::uint64_t{9007199254740993ULL};
+                if (scenario_ == QStringLiteral("revision-type")) result["aim_anchor_revision"] = 1.5;
+            }
+            const auto framed = core_->response(route.request_id, result.dump());
+            QByteArray response(framed.data(), static_cast<qsizetype>(framed.size()));
+            auto value = rt::detail::objectFromJson({framed.data(), framed.size()});
+            if (scenario_ == QStringLiteral("protocol")) value["protocol_schema"] = "old-protocol";
+            if (scenario_ == QStringLiteral("instance")) value["instance_id"] = "old-instance";
+            if (scenario_ == QStringLiteral("request")) value["request_id"] = "old-request";
+            if (scenario_ == QStringLiteral("secret") || scenario_ == QStringLiteral("escaped-secret"))
+                value["message"] = rt::detail::objectFromFile(context_.credentials_file).at("auth_token");
+            if (scenario_ == QStringLiteral("depth")) {
+                Json deep = Json::object();
+                for (int i = 0; i < 40; ++i) deep = Json{{"child", deep}};
+                value["extra"] = deep;
+            }
+            if (scenario_ == QStringLiteral("protocol") || scenario_ == QStringLiteral("instance")
+                    || scenario_ == QStringLiteral("request") || scenario_ == QStringLiteral("secret")
+                    || scenario_ == QStringLiteral("escaped-secret") || scenario_ == QStringLiteral("depth"))
+                response = QByteArray::fromStdString(value.dump() + "\n");
+            if (scenario_ == QStringLiteral("escaped-secret")) {
+                const auto token = value.at("message").get<std::string>();
+                QByteArray escaped;
+                for (const auto character : token) escaped.append("\\u00" + QByteArray(1, character).toHex());
+                response.replace(QByteArray::fromStdString(token), escaped);
+            }
+            if (scenario_ == QStringLiteral("duplicate")) response.replace("\"ok\":true", "\"ok\":true,\"ok\":true");
+            if (scenario_ == QStringLiteral("utf8")) response = QByteArray("{\"message\":\"\xff\"}\n");
+            if (scenario_ == QStringLiteral("size")) response = QByteArray(dt::ControlClient::maximumResponseBytes + 1, 'x');
+            if (scenario_ == QStringLiteral("truncated")) response.chop(1);
+            if (scenario_ == QStringLiteral("framing")) response.append("{}\n");
+            if (socket->write(response) < 0) throw std::runtime_error("CONTROL_FIXTURE_SOCKET_WRITE");
+            socket->disconnectFromHost();
+        } catch (const std::exception &) {
+            socket->disconnectFromHost();
+        }
+    }
+private slots:
+    void initTestCase() {
+        connect(&server_, &QTcpServer::newConnection, this, [this] {
+            while (server_.hasPendingConnections()) {
+                auto socket = server_.nextPendingConnection();
+                socket->setReadBufferSize(dt::ControlClient::maximumRequestBytes + 1);
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+                connect(socket, &QTcpSocket::readyRead, this, [this, socket, request = QByteArray{}]() mutable {
+                    request.append(socket->readAll());
+                    if (request.size() > dt::ControlClient::maximumRequestBytes) { socket->abort(); return; }
+                    if (request.endsWith('\n')) reply(socket, request);
+                });
+            }
+        });
+    }
+    void init() { scenario_.clear(); commands_.clear(); createCore(); }
+    void cleanup() {
+        server_.close();
+        const auto sockets = server_.findChildren<QTcpSocket *>();
+        for (auto socket : sockets) socket->abort();
+        core_.reset();
+        std::error_code error;
+        rt::fs::remove_all(root_, error);
+        QVERIFY2(!error, "Controlled fixture cleanup failed");
+    }
+    void handshakeStatusAndCoalescing() {
+        dt::ControlClient client;
+        QSignalSpy identity(&client, &dt::ControlClient::identityReady), status(&client, &dt::ControlClient::statusReady);
+        QSignalSpy failed(&client, &dt::ControlClient::operationFailed);
+        QVERIFY(client.attach(context_));
+        QTRY_COMPARE_WITH_TIMEOUT(status.size(), 1, 3000);
+        QCOMPARE(identity.size(), 1); QCOMPARE(failed.size(), 0); QVERIFY(client.isConnected());
+        const auto value = rt::detail::objectFromJson(client.statusJson().toStdString());
+        QCOMPARE(value.at("aim_anchor_revision").get<std::uint64_t>(), 9007199254740993ULL);
+        QCOMPARE(commands_, QStringList({QStringLiteral("get_identity"), QStringLiteral("get_status")}));
+        QVERIFY(client.refreshStatus());
+        for (int i = 0; i < 1000; ++i) QVERIFY(client.refreshStatus());
+        QTRY_COMPARE_WITH_TIMEOUT(status.size(), 3, 3000);
+        QTest::qWait(30); QCOMPARE(status.size(), 3);
+        QByteArray delivered;
+        connect(&client, &dt::ControlClient::statusReady, &client, [&client] { client.disconnectCore(); });
+        connect(&client, &dt::ControlClient::statusReady, this, [&delivered](const QByteArray &snapshot) { delivered = snapshot; });
+        QVERIFY(client.refreshStatus()); QTRY_VERIFY_WITH_TIMEOUT(!delivered.isEmpty(), 3000);
+        QVERIFY(rt::detail::objectFromJson(delivered.toStdString()).at("paused").get<bool>());
+        QVERIFY(!client.isConnected()); QVERIFY(!client.refreshStatus());
+        QVERIFY(client.statusJson().isEmpty() && client.identityJson().isEmpty());
+    }
+    void malformedReplies_data() {
+        QTest::addColumn<QString>("scenario");
+        for (const auto *name : {"protocol", "instance", "request", "core", "contract", "not-ready", "secret",
+                                 "duplicate", "utf8", "depth", "size", "truncated", "framing", "revision-type",
+                                 "namespace", "creation-time", "escaped-secret"})
+            QTest::newRow(name) << QString::fromLatin1(name);
+    }
+    void malformedReplies() {
+        QFETCH(QString, scenario); scenario_ = scenario;
+        dt::ControlClient client; QSignalSpy failed(&client, &dt::ControlClient::operationFailed);
+        QSignalSpy status(&client, &dt::ControlClient::statusReady);
+        QVERIFY(client.attach(context_)); QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 3000);
+        QCOMPARE(status.size(), 0); QVERIFY(!client.isConnected());
+        const auto token = QString::fromStdString(rt::detail::objectFromFile(context_.credentials_file).at("auth_token").get<std::string>());
+        QVERIFY(!failed.at(0).at(0).toString().contains(token));
+    }
+    void timeoutRefusalAndReadiness() {
+        dt::ControlClient client; QSignalSpy failed(&client, &dt::ControlClient::operationFailed);
+        scenario_ = QStringLiteral("timeout"); client.setTimeouts(40ms, 80ms);
+        int heartbeat = 0; QTimer timer; timer.setInterval(2);
+        connect(&timer, &QTimer::timeout, this, [&heartbeat] { ++heartbeat; }); timer.start();
+        QVERIFY(client.attach(context_)); QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 1000);
+        QCOMPARE(failed.at(0).at(0).toString(), QStringLiteral("CONTROL_TIMEOUT")); QVERIFY(heartbeat > 5);
+        scenario_.clear(); core_->publish("self-test"); QVERIFY(!client.attach(context_));
+        core_->publish("ready", server_.serverPort()); server_.close();
+        client.setTimeouts(dt::ControlClient::interactionTimeout, dt::ControlClient::handshakeTimeout);
+        QVERIFY(client.attach(context_)); QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 3, 3000);
+        const auto refusal = failed.at(2).at(0).toString();
+        QVERIFY(refusal == QStringLiteral("CONTROL_SOCKET_ERROR") || refusal == QStringLiteral("CONTROL_TIMEOUT"));
+        QVERIFY(!client.isConnected());
+        QVERIFY_EXCEPTION_THROWN(client.setTimeouts(0ms, 100ms), std::runtime_error);
+    }
+    void developmentGuiChangeAndFrozenCandidate() {
+        scenario_ = QStringLiteral("gui");
+        dt::ControlClient client; QSignalSpy status(&client, &dt::ControlClient::statusReady);
+        QSignalSpy failed(&client, &dt::ControlClient::operationFailed);
+        auto changed = context_; changed.build_id = rt::sha256Text("new GUI aggregate");
+        changed.components["desktop"].component_id = rt::sha256Text("new GUI source");
+        QVERIFY(client.attach(changed)); QTRY_COMPARE_WITH_TIMEOUT(status.size(), 1, 3000); QCOMPARE(failed.size(), 0);
+        client.disconnectCore(); core_.reset();
+        const auto oldRoot = root_;
+        createCore(true); rt::fs::remove_all(oldRoot);
+        QVERIFY(client.attach(context_)); QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 3000);
+        QCOMPARE(status.size(), 1); QVERIFY(!client.isConnected());
+    }
+};
+QTEST_GUILESS_MAIN(ControlClientTests)
+#include "ControlClientTests.moc"

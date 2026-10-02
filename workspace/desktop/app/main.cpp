@@ -7,7 +7,9 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "MainWindow.hpp"
 #include "../ui/Theme.hpp"
 #include "../services/PathService.hpp"
+#include "../services/ControlClient.hpp"
 #include "BuildInfo.hpp"
+#include "JsonSupport.hpp"
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QMessageBox>
@@ -24,12 +26,18 @@ int main(int argc, char **argv) {
     arguments.addOption({QStringLiteral("context"), QObject::tr("显式 v2 运行上下文"), QStringLiteral("file")});
     arguments.addOption({QStringLiteral("workspace"), QObject::tr("开发或测试工作根"), QStringLiteral("directory")});
     arguments.addOption({QStringLiteral("smoke-test"), QObject::tr("自动退出的启动检查")});
+    arguments.addOption({QStringLiteral("control-smoke"), QObject::tr("只读 Core 身份与状态检查")});
+    arguments.addOption({QStringLiteral("control-smoke-output"), QObject::tr("检查结果文件，须位于本上下文日志目录"), QStringLiteral("file")});
     arguments.process(app);
     try {
         if (!arguments.isSet(QStringLiteral("context")))
             throw std::runtime_error("CTX_CONTEXT_REQUIRED");
+        if ((arguments.isSet(QStringLiteral("control-smoke")) && arguments.isSet(QStringLiteral("smoke-test")))
+                || (arguments.isSet(QStringLiteral("control-smoke-output")) && !arguments.isSet(QStringLiteral("control-smoke"))))
+            throw std::runtime_error("CONTROL_SMOKE_OPTIONS");
         aime::desktop::applyTheme(app, aime::desktop::systemHighContrast());
         aime::desktop::MainWindow window;
+        aime::desktop::ControlClient client(&window);
         if (arguments.isSet(QStringLiteral("context"))) {
             aime::runtime::LoadOptions options;
             options.consumer_file = aime::runtime::currentExecutable();
@@ -37,13 +45,47 @@ int main(int argc, char **argv) {
                 options.developer_root = std::filesystem::path(arguments.value(QStringLiteral("workspace")).toStdWString());
             const auto paths = aime::desktop::PathService::load(arguments.value(QStringLiteral("context")), options);
             window.setDataLocation(paths.dataRoot());
+            if (arguments.isSet(QStringLiteral("control-smoke"))) {
+                const auto context = paths.context();
+                aime::runtime::requireWritablePath(context, context.logs_root);
+                std::error_code directoryError;
+                std::filesystem::create_directories(context.logs_root, directoryError);
+                if (directoryError) throw std::runtime_error("CONTROL_SMOKE_LOG_DIRECTORY");
+                aime::runtime::checkedAbsolutePath(context.logs_root);
+                const auto output = arguments.isSet(QStringLiteral("control-smoke-output"))
+                    ? aime::runtime::checkedAbsolutePath(std::filesystem::path(arguments.value(QStringLiteral("control-smoke-output")).toStdWString()))
+                    : context.logs_root / ("control-smoke-" + context.instance_id + ".json");
+                if (!aime::runtime::isWithin(output, context.logs_root)) throw std::runtime_error("CONTROL_SMOKE_OUTPUT_BOUNDARY");
+                const auto finish = [&app, context, output](const aime::runtime::detail::Json &result, int code) {
+                    try { aime::runtime::writeRuntimeJson(context, output, result.dump()); }
+                    catch (const std::exception &) { app.exit(3); return; }
+                    app.exit(code);
+                };
+                QObject::connect(&client, &aime::desktop::ControlClient::statusReady, &app,
+                    [&client, finish](const QByteArray &status) {
+                        const auto identity = aime::runtime::detail::objectFromJson(client.identityJson().toStdString());
+                        const auto value = aime::runtime::detail::objectFromJson(status.toStdString());
+                        finish({{"schema", "aime.v2.control-smoke.v1"}, {"result", "passed"},
+                                {"identity", identity}, {"status", value}}, 0);
+                    });
+                QObject::connect(&client, &aime::desktop::ControlClient::operationFailed, &app,
+                    [finish](const QString &code) {
+                        finish({{"schema", "aime.v2.control-smoke.v1"}, {"result", "failed"},
+                                {"error_code", code.toStdString()}}, 2);
+                    });
+                QTimer::singleShot(std::chrono::seconds(6), &app, [finish] {
+                    finish({{"schema", "aime.v2.control-smoke.v1"}, {"result", "failed"}, {"error_code", "CONTROL_SMOKE_TIMEOUT"}}, 2);
+                });
+                QTimer::singleShot(0, &client, [&client, context] { client.attach(context); });
+            }
         }
         window.show();
         if (arguments.isSet(QStringLiteral("smoke-test")))
             QTimer::singleShot(100, &window, &QWidget::close);
         return app.exec();
     } catch (const std::exception &error) {
-        if (arguments.isSet(QStringLiteral("smoke-test")))
+        if (arguments.isSet(QStringLiteral("smoke-test")) || arguments.isSet(QStringLiteral("control-smoke"))
+                || arguments.isSet(QStringLiteral("control-smoke-output")))
             return 1;
         QMessageBox::critical(nullptr, QObject::tr("AIMe 启动失败"), QString::fromUtf8(error.what()));
         return 1;

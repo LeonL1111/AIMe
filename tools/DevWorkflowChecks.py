@@ -7,7 +7,8 @@ import json
 from pathlib import Path
 import sys
 import tempfile
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import aime
@@ -23,6 +24,20 @@ def rejected(action, message):
 
 
 def main():
+    # The same queried HANDLE, rather than a PID or query error, proves exit.
+    kernel = SimpleNamespace(**{name: MagicMock() for name in ('OpenProcess', 'CloseHandle',
+        'WaitForSingleObject', 'GetProcessTimes', 'QueryFullProcessImageNameW')})
+    kernel.OpenProcess.return_value = 123
+    kernel.GetProcessTimes.return_value = 1
+    kernel.QueryFullProcessImageNameW.return_value = 0
+    with patch('ctypes.WinDLL', return_value=kernel):
+        kernel.WaitForSingleObject.side_effect = [258, 0]
+        assert aime.process_info(123) is None
+        kernel.CloseHandle.assert_called_with(123)
+        kernel.WaitForSingleObject.side_effect = [258, 258]
+        rejected(lambda: aime.process_info(123), 'process image')
+        kernel.WaitForSingleObject.side_effect = [0xffffffff]
+        rejected(lambda: aime.process_info(123), 'wait state')
     artifacts = aime.dev_artifacts()
     assert 'desktop' in artifacts, 'Build AIMeDesktop before this check'
     with tempfile.TemporaryDirectory(prefix='dev-workflow-check-', dir=aime.BUILD) as temporary:
@@ -123,7 +138,8 @@ def main():
                      'corrupt/missing cache repair', 'single deployed file repair', 'supplier mismatch rejection',
                      'generated translation repair', 'manifest mutation rejection', 'path validation',
                      'Windows locked-file preflight', 'retry', 'interrupted sync identity/status',
-                     'incomplete sync launch refusal', 'sync retry']}))
+                     'incomplete sync launch refusal', 'sync retry', 'same-handle exit race',
+                     'live query error rejection', 'failed wait rejection']}))
 
 
 if __name__ == '__main__':

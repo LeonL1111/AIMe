@@ -473,6 +473,7 @@ def process_info(pid):
     kernel.OpenProcess.restype = wintypes.HANDLE
     kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
     kernel.GetProcessTimes.argtypes = [wintypes.HANDLE, *([ctypes.POINTER(wintypes.FILETIME)] * 4)]
     kernel.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
     handle = kernel.OpenProcess(0x00101000, False, int(pid))
@@ -481,15 +482,24 @@ def process_info(pid):
             return None
         raise RuntimeError('Cannot verify development process handle')
     try:
-        if kernel.WaitForSingleObject(handle, 0) != 258:
+        wait = kernel.WaitForSingleObject(handle, 0)
+        if wait == 0:
             return None
+        if wait != 258:
+            raise RuntimeError('Cannot verify development process wait state')
         created, exited, user, system = (wintypes.FILETIME() for _ in range(4))
         if not kernel.GetProcessTimes(handle, created, exited, user, system):
+            if kernel.WaitForSingleObject(handle, 0) == 0:
+                return None
             raise RuntimeError('Cannot verify development process creation time')
         image = ctypes.create_unicode_buffer(32768)
         size = wintypes.DWORD(len(image))
         if not kernel.QueryFullProcessImageNameW(handle, 0, image, size):
+            if kernel.WaitForSingleObject(handle, 0) == 0:
+                return None
             raise RuntimeError('Cannot verify development process image')
+        if kernel.WaitForSingleObject(handle, 0) == 0:
+            return None
         return {'pid': int(pid), 'creation_filetime': str((created.dwHighDateTime << 32) | created.dwLowDateTime),
                 'executable': str(Path(image.value).resolve())}
     finally:
