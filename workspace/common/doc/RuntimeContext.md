@@ -97,9 +97,18 @@ Requires a validated context. Rejects protected roots and any path outside `data
 
 Computes lowercase SHA-256 through Windows CNG; accepts at most 64 MiB.
 
-#### `std::string sha256File(const fs::path &file)`
+#### `std::string sha256File(const fs::path &file, std::uint64_t maximumBytes = 64 * 1024 * 1024)`
 
-Validates a file path and reads at most 64 MiB. Rejects size/read errors or a size change detected during reading, then hashes those bytes.
+Validates an ordinary file path and computes SHA-256 with a fixed 64 KiB buffer. The default limit is 64 MiB; an explicit positive limit up to 2 GiB supports adopted inference DLLs. The read handle denies concurrent writes/deletion, rejects reparse/hardlink files and checks exact byte count. Limit, open, size, read and CNG failures throw explicit `CTX_*` errors. No whole-file allocation is performed.
+
+#### `LoadedSystemModuleIdentity identifyLoadedSystemModule(void *moduleHandle, std::uint64_t maximumBytes = 2ULL * 1024 * 1024 * 1024)`
+
+Identifies an already loaded Windows module. `LoadedSystemModuleIdentity::file` is its canonical absolute path; `sha256` is its actual file digest. The borrowed non-null handle must resolve beneath the Windows system directory obtained from `GetSystemDirectoryW`. The read-only hash supports official system DLL hardlinks such as NVIDIA loader files and uses the bounded streaming implementation. It rejects reparse points and modules outside that directory. Ordinary context paths, file hashes and write protection retain their hardlink rejection. The caller keeps the module loaded for the duration of the call; the function neither loads nor unloads it.
+
+| Member | Type | Meaning |
+| --- | --- | --- |
+| `LoadedSystemModuleIdentity::file` | `fs::path` | Canonical module file beneath the Windows system directory |
+| `LoadedSystemModuleIdentity::sha256` | `std::string` | Lowercase SHA-256 of the actual module file bytes |
 
 #### `RuntimeContext loadRuntimeContext(const fs::path &contextFile, const LoadOptions &options)`
 

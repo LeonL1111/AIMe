@@ -172,7 +172,7 @@ fs::path currentExecutable() {
     const auto size = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
     if (!size || size >= buffer.size()) fail("CTX_EXECUTABLE");
     buffer.resize(size);
-    return checkedAbsolutePath(fs::path(buffer));
+    return checkedAbsolutePath(detail::ordinaryWindowsPath(fs::path(buffer)));
 }
 
 fs::path localAppData() {
@@ -184,7 +184,7 @@ fs::path localAppData() {
     return checkedAbsolutePath(result);
 }
 
-fs::path checkedAbsolutePath(const fs::path &value) {
+static fs::path checkedAbsolutePathInternal(const fs::path &value, bool allowReadOnlyHardlinks) {
     pathToUtf8(value);
     if (!value.is_absolute()) fail("CTX_ABSOLUTE_PATH");
     const auto native = value.native();
@@ -218,7 +218,7 @@ fs::path checkedAbsolutePath(const fs::path &value) {
     if (handle.value == INVALID_HANDLE_VALUE) fail("CTX_PATH_ACCESS");
     BY_HANDLE_FILE_INFORMATION information = {};
     if (!GetFileInformationByHandle(handle.value, &information)) fail("CTX_PATH_INFO");
-    if (!(information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && information.nNumberOfLinks > 1)
+    if (!allowReadOnlyHardlinks && !(information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && information.nNumberOfLinks > 1)
         fail("CTX_HARDLINK");
     const auto needed = GetFinalPathNameByHandleW(handle.value, nullptr, 0, FILE_NAME_NORMALIZED);
     if (!needed || needed > 32760) fail("CTX_PATH_FINAL");
@@ -233,6 +233,8 @@ fs::path checkedAbsolutePath(const fs::path &value) {
     for (auto iterator = missing.rbegin(); iterator != missing.rend(); ++iterator) result /= *iterator;
     return result;
 }
+
+fs::path checkedAbsolutePath(const fs::path &value) { return checkedAbsolutePathInternal(value, false); }
 
 bool isWithin(const fs::path &value, const fs::path &root) {
     const auto path = checkedAbsolutePath(value).native();
@@ -279,7 +281,67 @@ std::string sha256Text(std::string_view value) {
     return result;
 }
 
-std::string sha256File(const fs::path &file) { return sha256Text(bytes(file, artifactLimit)); }
+static std::string sha256FileInternal(const fs::path &file, std::uint64_t maximumBytes, bool allowReadOnlyHardlinks) {
+    if (!maximumBytes || maximumBytes > 2ULL * 1024 * 1024 * 1024) fail("CTX_HASH_LIMIT");
+    const auto path = checkedAbsolutePathInternal(file, allowReadOnlyHardlinks);
+    ReadHandle input = ReadHandle{CreateFileW(detail::windowsApiPath(path).c_str(), GENERIC_READ,
+        FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr)};
+    if (input.value == INVALID_HANDLE_VALUE) fail("CTX_FILE_READ");
+    LARGE_INTEGER size = {};
+    if (!GetFileSizeEx(input.value, &size) || size.QuadPart < 0
+            || static_cast<std::uint64_t>(size.QuadPart) > maximumBytes) fail("CTX_FILE_SIZE");
+    BY_HANDLE_FILE_INFORMATION info = {};
+    if (!GetFileInformationByHandle(input.value, &info)) fail("CTX_PATH_INFO");
+    if (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) fail("CTX_REPARSE_POINT");
+    if (!allowReadOnlyHardlinks && info.nNumberOfLinks > 1) fail("CTX_HARDLINK");
+    struct HashHandle {
+        BCRYPT_HASH_HANDLE value = nullptr;
+        ~HashHandle() { if (value) BCryptDestroyHash(value); }
+        HashHandle() = default;
+        HashHandle(const HashHandle &) = delete;
+        HashHandle &operator=(const HashHandle &) = delete;
+    } hash;
+    if (BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &hash.value, nullptr, 0, nullptr, 0, 0) < 0)
+        fail("CTX_HASH_FAILURE");
+    std::array<unsigned char, 64 * 1024> buffer{};
+    std::uint64_t total = 0;
+    for (;;) {
+        DWORD count = 0;
+        if (!ReadFile(input.value, buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr)) fail("CTX_FILE_READ");
+        if (!count) break;
+        total += count;
+        if (total > maximumBytes || total > static_cast<std::uint64_t>(size.QuadPart)) fail("CTX_FILE_CHANGED");
+        if (BCryptHashData(hash.value, buffer.data(), count, 0) < 0) fail("CTX_HASH_FAILURE");
+    }
+    if (total != static_cast<std::uint64_t>(size.QuadPart)) fail("CTX_FILE_CHANGED");
+    std::array<unsigned char, 32> digest{};
+    if (BCryptFinishHash(hash.value, digest.data(), static_cast<ULONG>(digest.size()), 0) < 0) fail("CTX_HASH_FAILURE");
+    constexpr char hex[] = "0123456789abcdef";
+    std::string result;
+    result.reserve(64);
+    for (const auto byte : digest) { result += hex[byte >> 4]; result += hex[byte & 15]; }
+    return result;
+}
+
+std::string sha256File(const fs::path &file, std::uint64_t maximumBytes) {
+    return sha256FileInternal(file, maximumBytes, false);
+}
+
+LoadedSystemModuleIdentity identifyLoadedSystemModule(void *moduleHandle, std::uint64_t maximumBytes) {
+    if (!moduleHandle) fail("CTX_SYSTEM_MODULE_HANDLE");
+    std::array<wchar_t, 32768> moduleName{}, directory{};
+    const auto count = GetModuleFileNameW(static_cast<HMODULE>(moduleHandle), moduleName.data(), static_cast<DWORD>(moduleName.size()));
+    if (!count || count >= moduleName.size()) fail("CTX_SYSTEM_MODULE_HANDLE");
+    const auto directoryCount = GetSystemDirectoryW(directory.data(), static_cast<UINT>(directory.size()));
+    if (!directoryCount || directoryCount >= directory.size()) fail("CTX_SYSTEM_DIRECTORY");
+    const auto file = checkedAbsolutePathInternal(detail::ordinaryWindowsPath(fs::path(std::wstring(moduleName.data(), count))), true);
+    const auto systemRoot = checkedAbsolutePath(fs::path(std::wstring(directory.data(), directoryCount)));
+    const auto &name = file.native(); const auto &root = systemRoot.native();
+    if (name.size() <= root.size() || (name[root.size()] != L'\\' && name[root.size()] != L'/')
+            || CompareStringOrdinal(name.c_str(), static_cast<int>(root.size()), root.c_str(), static_cast<int>(root.size()), TRUE) != CSTR_EQUAL)
+        fail("CTX_SYSTEM_MODULE_PATH");
+    return {file, sha256FileInternal(file, maximumBytes, true)};
+}
 
 RuntimeContext loadRuntimeContext(const fs::path &contextFile, const LoadOptions &options) {
     try {

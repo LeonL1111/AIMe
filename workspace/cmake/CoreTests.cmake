@@ -77,7 +77,37 @@ target_include_directories(ModelContractTests PRIVATE
         ${AIME_GENERATED_INCLUDE_DIR}
 )
 target_link_libraries(ModelContractTests PRIVATE Bcrypt)
+target_include_directories(ModelContractTests PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
 add_test(NAME ModelContractTests COMMAND ModelContractTests)
+
+add_executable(CorePathContractTests tests/CorePathContractTests.cpp src/ModelContract.cpp)
+target_include_directories(CorePathContractTests PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
+target_link_libraries(CorePathContractTests PRIVATE aime_config aime_runtime)
+target_compile_definitions(CorePathContractTests PRIVATE
+    "AIME_CORE_PATH_FIXTURE_ROOT=\"${CMAKE_BINARY_DIR}/core-path-fixtures\"")
+aime_compile_options(CorePathContractTests)
+set_target_properties(CorePathContractTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+add_test(NAME CorePathContractTests COMMAND CorePathContractTests)
+add_executable(CoreInferenceInputsTests tests/CoreInferenceInputsTests.cpp)
+target_link_libraries(CoreInferenceInputsTests PRIVATE aime_runtime aime_config)
+target_include_directories(CoreInferenceInputsTests PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
+target_compile_definitions(CoreInferenceInputsTests PRIVATE
+    "AIME_INFERENCE_WORKSPACE=\"${PROJECT_SOURCE_DIR}\""
+    "AIME_INFERENCE_RUNTIME=\"${AIME_RUNTIME_ROOT}\"")
+aime_compile_options(CoreInferenceInputsTests)
+set_target_properties(CoreInferenceInputsTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+add_test(NAME CoreInferenceInputsTests COMMAND CoreInferenceInputsTests)
+add_test(NAME CoreContextBoundaryTests
+    COMMAND "${AIME_RUNTIME_ROOT}/python/python.exe" -I -B -X utf8
+        "${PROJECT_SOURCE_DIR}/tests/CoreContextTests.py" --build-dir "${CMAKE_BINARY_DIR}")
+
+add_executable(CoreHardwareProbe tests/CoreHardwareProbe.cpp src/CoreHardwareIdentity.cpp)
+target_include_directories(CoreHardwareProbe PRIVATE "${PROJECT_SOURCE_DIR}/include"
+    "${AIME_NVML_INCLUDE_DIR}" "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
+target_link_libraries(CoreHardwareProbe PRIVATE aime_runtime Psapi)
+target_compile_definitions(CoreHardwareProbe PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+aime_compile_options(CoreHardwareProbe)
+set_target_properties(CoreHardwareProbe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
 
 add_executable(TrackingConfigTests
         tests/TrackingConfigTests.cpp
@@ -124,9 +154,9 @@ if(Python3_Interpreter_FOUND)
         ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
     add_test(
         NAME RuntimeCliContractTests
-        COMMAND "${Python3_EXECUTABLE}"
-                "${PROJECT_SOURCE_DIR}/tests/RuntimeCliContractTests.py"
-                --exe "$<TARGET_FILE:AIMeCore>"
+        COMMAND "${Python3_EXECUTABLE}" -I -B -X utf8
+                "${PROJECT_SOURCE_DIR}/tests/CoreContextTests.py"
+                --build-dir "${CMAKE_BINARY_DIR}" --cli-contract
     )
     set_tests_properties(RuntimeCliContractTests PROPERTIES
         ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")

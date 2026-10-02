@@ -11,6 +11,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -19,17 +20,21 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 
 #include "CudaTensorPipeline.hpp"
 #include "Detector.hpp"
+#include "CacheCompatibility.hpp"
 
 class OnnxDetector final : public Detector {
 public:
-    explicit OnnxDetector(const std::string &modelPath,
-                          float confThreshold = 0.6f,
-                          float nmsThreshold = 0.0f);
+    OnnxDetector(const aime::runtime::RuntimeContext &context,
+                 aime::runtime::CacheLease cacheLease,
+                 float confThreshold = 0.6f,
+                 float nmsThreshold = 0.0f);
 
     ~OnnxDetector() override;
 
     InferenceStatus infer(const cv::Mat &frame, Detection &detection) override;
     [[nodiscard]] PerformanceMetrics getPerformanceMetrics() const override;
+    [[nodiscard]] std::string runtimeIdentityJsonFields() const;
+    void finalizeCache();
 
 private:
     struct RunTimings {
@@ -38,7 +43,7 @@ private:
         double outputCopyMs{0.0};
     };
 
-    void resolvePaths();
+    void initializeRuntime();
     void registerTensorRtRtxProvider();
     void initializeTensorRtRtxSession();
     void initializeTensorInfo();
@@ -56,6 +61,7 @@ private:
     std::filesystem::path m_modelPath;
     std::filesystem::path m_providerLibraryPath;
     std::filesystem::path m_runtimeCachePath;
+    std::optional<aime::runtime::CacheLease> m_cacheLease = std::nullopt;
     Ort::Env m_ortEnv;
     bool m_providerRegistered{false};
     Ort::ConstEpDevice m_tensorRtDevice{};
@@ -79,4 +85,5 @@ private:
     mutable std::mutex m_metricsMutex;
     PerformanceMetrics m_metrics;
     bool m_gpuModeSelfTestPassed{false};
+    bool m_cacheFinalized = false;
 };

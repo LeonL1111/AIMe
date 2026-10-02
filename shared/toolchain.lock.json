@@ -16,6 +16,18 @@
     "application_presets_task": "A06"
   },
   "tools": {
+    "nvml_headers": {
+      "version": "12.9.40",
+      "include_dir": "D:/SDKs/NVIDIA/NVML/12.9-a80fd0d1/include",
+      "source": "https://github.com/NVIDIA/go-nvml",
+      "tag": "v0.12.9-0",
+      "commit": "a80fd0d112d561866cfd67fe79bbc43e303d2b25",
+      "header_sha256": "5bd1a80d9e1bf505b3256cb5fd2c0c2856c68b29d71d7013cd2df30be95f07ac",
+      "license": "NVIDIA header notice; upstream repository Apache-2.0",
+      "role": "build-only C API declarations; native Windows driver DLL loaded from System32",
+      "task": "A09",
+      "date": "2026/10/02"
+    },
     "qt": {
       "version": "6.11.3",
       "architecture": "msvc2022_64",
@@ -205,6 +217,14 @@
     }
   ],
   "files": {
+    "D:/SDKs/NVIDIA/NVML/12.9-a80fd0d1/include/nvml.h": {
+      "size": 703987,
+      "sha256": "5bd1a80d9e1bf505b3256cb5fd2c0c2856c68b29d71d7013cd2df30be95f07ac"
+    },
+    "D:/SDKs/NVIDIA/NVML/12.9-a80fd0d1/LICENSE": {
+      "size": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
     "D:/VSBuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe": {
       "size": 11307584,
       "sha256": "6fe2e6431b45cf32b9b2f3e50a8efae046a2366eb34d0fb36da027cf56102aec"

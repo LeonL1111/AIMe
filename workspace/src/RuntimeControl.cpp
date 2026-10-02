@@ -1666,10 +1666,12 @@ const aimer::TrackingConfig &RuntimeState::trackingConfig() const noexcept {
 
 ControlServer::ControlServer(RuntimeState &runtimeState,
                              Detector &detector,
-                             const unsigned short port)
+                             const unsigned short port,
+                             std::string modelRuntimeFields)
     : m_runtimeState(runtimeState),
       m_detector(detector),
-      m_port(port) {
+      m_port(port), m_modelRuntimeFields(modelRuntimeFields.empty()
+          ? aimer::model_contract::runtimeStatusJsonFields() : std::move(modelRuntimeFields)) {
 }
 
 ControlServer::~ControlServer() {
@@ -1825,7 +1827,7 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
         << ",\"uptime\":" << m_runtimeState.getUptimeSeconds()
         << ",\"last_error\":\"" << escapeJson(m_runtimeState.getLastError()) << "\""
         << ",\"backend\":\"" << escapeJson(m_runtimeState.getBackend()) << "\""
-        << aimer::model_contract::runtimeStatusJsonFields()
+        << m_modelRuntimeFields
         << ",\"capture_fps\":" << m_runtimeState.getCaptureFps()
         << ",\"infer_fps\":" << m_runtimeState.getInferFps()
         << ",\"infer_capacity_fps\":" << perf.inferCapacityFps

@@ -36,7 +36,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "HotkeyManager.hpp"
 #include "MouseController.hpp"
 #include "ModelContract.hpp"
-#include "ProjectPaths.hpp"
+#include "CoreRuntime.hpp"
+#include "JsonSupport.hpp"
 #include "RawInputMonitor.hpp"
 #include "RuntimeControl.hpp"
 
@@ -47,69 +48,6 @@ static constexpr int CONTROL_HZ = 500;
 #ifndef DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
 #define DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 (reinterpret_cast<DPI_AWARENESS_CONTEXT>(-4))
 #endif
-
-namespace {
-[[nodiscard]] std::wstring getenvWide(const wchar_t *name) {
-    wchar_t buffer[MAX_PATH]{};
-    const DWORD size = GetEnvironmentVariableW(name, buffer, static_cast<DWORD>(std::size(buffer)));
-    if (size == 0 || size >= std::size(buffer)) return {};
-    return buffer;
-}
-
-void configureSharedRuntimeDllSearch() {
-    HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
-    if (!kernel32) return;
-
-    using SetDefaultDllDirectoriesProc = BOOL(WINAPI *)(DWORD);
-    using AddDllDirectoryProc = DLL_DIRECTORY_COOKIE(WINAPI *)(PCWSTR);
-
-    const auto setDefaultDllDirectories =
-        reinterpret_cast<SetDefaultDllDirectoriesProc>(GetProcAddress(kernel32, "SetDefaultDllDirectories"));
-    const auto addDllDirectory =
-        reinterpret_cast<AddDllDirectoryProc>(GetProcAddress(kernel32, "AddDllDirectory"));
-
-    std::wstring sharedRoot = getenvWide(L"AIME_SHARED_ROOT");
-    if (sharedRoot.empty()) {
-        sharedRoot = aime::paths::runtimeRoot().wstring();
-    }
-
-    std::wstring tensorRtRoot = getenvWide(L"AIME_TRT_RTX_ROOT");
-    if (tensorRtRoot.empty()) tensorRtRoot = aime::paths::runtimeRoot().wstring();
-    std::wstring ortRoot = getenvWide(L"AIME_ORT_ROOT");
-    if (ortRoot.empty()) {
-        ortRoot = tensorRtRoot + L"\\onnxruntime-win-x64-1.25.1";
-    }
-    std::wstring providerRoot = getenvWide(L"AIME_TRT_RTX_EP_ROOT");
-    if (providerRoot.empty()) {
-        providerRoot = tensorRtRoot + L"\\TensorRT-RTX-EP-ABI-v0.3.0-cu12";
-    }
-    std::wstring cudaRoot = getenvWide(L"AIME_CUDA_ROOT");
-    if (cudaRoot.empty()) cudaRoot = tensorRtRoot + L"\\CUDA 12.9";
-    const std::vector<std::wstring> runtimeDirectories{
-        sharedRoot,
-        ortRoot + L"\\lib",
-        providerRoot,
-        cudaRoot + L"\\bin",
-        tensorRtRoot + L"\\opencv\\bin"
-    };
-
-    if (setDefaultDllDirectories && addDllDirectory) {
-        if (setDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS |
-                                     LOAD_LIBRARY_SEARCH_USER_DIRS)) {
-            for (const std::wstring &directory : runtimeDirectories) {
-                if (addDllDirectory(directory.c_str()) == nullptr) {
-                    throw std::runtime_error(
-                        "failed to register an AIMe runtime DLL directory");
-                }
-            }
-            return;
-        }
-    }
-
-    // Compatibility fallback for systems without AddDllDirectory support.
-    SetDllDirectoryW(sharedRoot.c_str());
-}
-}
 
 void enableDpiAwareness() {
     HMODULE user32 = GetModuleHandleW(L"user32.dll");
@@ -173,6 +111,7 @@ private:
 };
 
 struct Args {
+    bool inferenceSmoke = false;
     std::string gameName;
     std::string target;
     float gameSensitivity{1.0f};
@@ -214,10 +153,14 @@ namespace {
 }
 }
 
-Args parse_args(const int argc, const char **argv) {
+Args parse_args(const int argc, const wchar_t *const *argv, const aime::runtime::RuntimeContext *context) {
     CLI::App app{"AIMe - AI Aim Assistant"};
     Args args;
-    args.modelPath = aimer::model_contract::fixedModelPath().string();
+    args.modelPath = context ? aime::runtime::pathToUtf8(context->model_file) : std::string{};
+    std::string contextFile, workspace;
+    app.add_option("--context", contextFile, "Explicit AIMe v2 launch context");
+    app.add_option("--workspace", workspace, "Explicit developer/test workspace");
+    app.add_flag("--inference-smoke", args.inferenceSmoke, "Initialize and self-test inference, then exit");
     args.captureMode = "cs2-window";
     args.aimMapping = "adaptive_resolution";
     args.settingsSource = "startup_args";
@@ -242,7 +185,10 @@ Args parse_args(const int argc, const char **argv) {
             ->check(CLI::Range(0.5f, 1.5f));
     app.add_option("-m,--model", args.modelPath, "Fixed v1.23 TensorRT RTX model path (.onnx)")
             ->default_val(args.modelPath)
-            ->check(CLI::ExistingFile);
+            ->check([](const std::string &value) {
+                try { aime::runtime::checkedAbsolutePath(aime::runtime::pathFromUtf8(value)); return std::string{}; }
+                catch (const std::runtime_error &) { return std::string("Invalid absolute UTF-8 model path"); }
+            });
     app.add_option("--control-port", args.controlPort, "Local control server port")
             ->default_val(DEFAULT_CONTROL_PORT);
     app.add_option("--output-index", args.outputIndex, "Fixed primary display output index; this build only accepts 0")
@@ -290,15 +236,8 @@ Args parse_args(const int argc, const char **argv) {
     if (!hasExtension(args.modelPath, ".onnx")) {
         throw std::runtime_error("v1.23 requires the fixed TensorRT RTX ONNX model.");
     }
-    aimer::model_contract::validateFixedModelFile(args.modelPath);
-    const std::wstring environmentModel = getenvWide(L"AIME_TRT_RTX_MODEL");
-    if (!environmentModel.empty()) {
-        aimer::model_contract::validateFixedModelPath(environmentModel);
-    }
-    const std::wstring environmentCache = getenvWide(L"AIME_TRT_RTX_CACHE");
-    if (!environmentCache.empty()) {
-        aimer::model_contract::validateFixedRuntimeCachePath(environmentCache);
-    }
+    if (!context) throw std::runtime_error("CORE_CONTEXT_REQUIRED");
+    aimer::model_contract::validateModelFile(aime::runtime::pathFromUtf8(args.modelPath), context->model_file);
 
     if (args.outputIndex != DEFAULT_OUTPUT_INDEX) {
         throw std::runtime_error("This build is fixed to the laptop primary display; --output-index must be 0.");
@@ -307,8 +246,8 @@ Args parse_args(const int argc, const char **argv) {
     return args;
 }
 
-std::unique_ptr<Detector> createDetector(const Args &args) {
-    return std::make_unique<OnnxDetector>(args.modelPath,
+std::unique_ptr<OnnxDetector> createDetector(aime::core::CoreRuntime &runtime) {
+    return std::make_unique<OnnxDetector>(runtime.context(), runtime.takeCacheLease(),
                                           0.6f,
                                           0.0f);
 }
@@ -2234,13 +2173,36 @@ void controlWorker(std::stop_token stopToken,
     }
 }
 
-int main(const int argc, const char **argv) {
+int wmain(const int argc, const wchar_t *const *argv) {
     try {
-        configureSharedRuntimeDllSearch();
+        for (int index = 1; index < argc; ++index)
+            if (std::wstring_view(argv[index]) == L"--help" || std::wstring_view(argv[index]) == L"-h")
+                parse_args(argc, argv, nullptr);
+        CLI::App bootstrap = CLI::App("AIMe Core launch context");
+        bootstrap.set_help_flag(); bootstrap.allow_extras();
+        std::string contextFile, workspace;
+        bootstrap.add_option("--context", contextFile)->required();
+        bootstrap.add_option("--workspace", workspace);
+        bootstrap.parse(argc, argv);
+        aime::runtime::LoadOptions options;
+        options.consumer = "core"; options.consumer_file = aime::runtime::currentExecutable();
+        if (!workspace.empty()) options.developer_root = aime::runtime::pathFromUtf8(workspace);
+        const auto context = aime::runtime::loadRuntimeContext(aime::runtime::pathFromUtf8(contextFile), options);
+        const Args args = parse_args(argc, argv, &context);
+        aime::core::CoreRuntime coreRuntime(context);
+        auto detector = createDetector(coreRuntime);
+        if (args.inferenceSmoke) {
+            detector->finalizeCache();
+            auto report = aime::runtime::detail::objectFromJson("{" + detector->runtimeIdentityJsonFields().substr(1) + "}");
+            report["schema"] = "aime.v2.inference-smoke.v1";
+            report["result"] = "passed"; report["instance_id"] = context.instance_id;
+            report["descriptor"] = aime::runtime::detail::objectFromJson(coreRuntime.descriptorJson());
+            std::cout << "CoreInferenceSmoke:" << report.dump() << std::endl;
+            return 0;
+        }
         enableDpiAwareness();
         configureSchedulingPriority();
         TimerResolutionGuard timerResolutionGuard;
-        const Args args = parse_args(argc, argv);
 
         const GameSettings settings = GameSettings::getSettings(args.gameName);
         RuntimeState runtimeState(settings.targets,
@@ -2280,7 +2242,6 @@ int main(const int argc, const char **argv) {
             {},
         });
 
-        std::unique_ptr<Detector> detector = createDetector(args);
         if (detector->getInputWidth() != aimer::model_contract::inputWidth ||
             detector->getInputHeight() != aimer::model_contract::inputHeight) {
             throw std::runtime_error(
@@ -2293,7 +2254,8 @@ int main(const int argc, const char **argv) {
         RawInputMonitor rawInputMonitor(runtimeState);
         rawInputMonitor.start();
 
-        ControlServer controlServer(runtimeState, *detector, args.controlPort);
+        runtimeState.setPaused(context.start_paused);
+        ControlServer controlServer(runtimeState, *detector, args.controlPort, detector->runtimeIdentityJsonFields());
         controlServer.start();
 
         DebugPreviewRenderer previewRenderer(

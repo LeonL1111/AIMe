@@ -7,7 +7,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "detector/OnnxDetector.hpp"
 
 #include "ModelContract.hpp"
-#include "ProjectPaths.hpp"
+#include "WindowsPath.hpp"
 #include "detector/EndToEndTopK300Adapter.hpp"
 
 #include <opencv2/imgproc.hpp>
@@ -23,6 +23,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <limits>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 constexpr char TENSORRT_RTX_REGISTRATION_NAME[] = "nv_tensorrt_rtx";
@@ -58,30 +59,6 @@ constexpr float TRACKING_LOW_CONFIDENCE = 0.30f;
     return std::chrono::duration<double, std::milli>(end - start).count();
 }
 
-[[nodiscard]] std::filesystem::path environmentPath(
-    const wchar_t *name,
-    const std::filesystem::path &fallback) {
-    const DWORD required = GetEnvironmentVariableW(name, nullptr, 0);
-    if (required == 0) return fallback;
-    std::wstring value(static_cast<size_t>(required), L'\0');
-    const DWORD written = GetEnvironmentVariableW(name, value.data(), required);
-    if (written == 0 || written >= required) return fallback;
-    value.resize(written);
-    return std::filesystem::path(value);
-}
-
-[[nodiscard]] std::filesystem::path utf8Path(const std::string &value) {
-    if (value.empty()) return {};
-    const int required = MultiByteToWideChar(
-        CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()),
-        nullptr, 0);
-    if (required <= 0) return std::filesystem::path(value);
-    std::wstring wide(static_cast<size_t>(required), L'\0');
-    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
-                        value.data(), static_cast<int>(value.size()),
-                        wide.data(), required);
-    return std::filesystem::path(wide);
-}
 
 [[nodiscard]] std::pair<cv::Mat, cv::Mat> makeSelfTestImages() {
     constexpr int width = aimer::model_contract::inputWidth;
@@ -187,18 +164,33 @@ void requireDetectionEquivalent(const Detector::Detection &reference,
 }
 } // namespace
 
-OnnxDetector::OnnxDetector(const std::string &modelPath,
+
+OnnxDetector::OnnxDetector(const aime::runtime::RuntimeContext &context,
+                           aime::runtime::CacheLease cacheLease,
                            const float confThreshold,
                            const float nmsThreshold)
-    : Detector(confThreshold, nmsThreshold),
-      m_modelPath(utf8Path(modelPath)),
+    : Detector(confThreshold, nmsThreshold), m_modelPath(context.model_file),
+      m_providerLibraryPath(context.runtime_root / L"TensorRT-RTX-EP-ABI-v0.3.0-cu12/onnxruntime_providers_nv_tensorrt_rtx.dll"),
+      m_runtimeCachePath(cacheLease.rtxRoot()), m_cacheLease(std::move(cacheLease)),
       m_ortEnv(ORT_LOGGING_LEVEL_ERROR, "aimer-tensorrt-rtx") {
-    resolvePaths();
-    registerTensorRtRtxProvider();
-    initializeTensorRtRtxSession();
-    runCorrectnessSelfTest();
-    m_gpuModeSelfTestPassed = true;
-    publishStaticMetrics();
+    aimer::model_contract::validateModelFile(m_modelPath, context.model_file);
+    aime::runtime::requireWritablePath(context, m_runtimeCachePath);
+    if (!aime::runtime::isWithin(m_runtimeCachePath, context.cache_root)) throw std::runtime_error("CORE_CACHE_BOUNDARY");
+    const auto provider = aime::runtime::checkedAbsolutePath(m_providerLibraryPath);
+    if (!aime::runtime::isWithin(provider, context.runtime_root)
+            || !std::filesystem::is_regular_file(std::filesystem::path(aime::runtime::detail::windowsApiPath(provider))))
+        throw std::runtime_error("CORE_RTX_PROVIDER_PATH");
+    initializeRuntime();
+}
+
+void OnnxDetector::initializeRuntime() {
+    try {
+        registerTensorRtRtxProvider();
+        initializeTensorRtRtxSession();
+        runCorrectnessSelfTest();
+        m_gpuModeSelfTestPassed = true;
+        publishStaticMetrics();
+    } catch (...) { releaseRuntime(); throw; }
     std::cout
         << "ModelContract: model_id=" << aimer::generated_model_contract::modelId
         << " sha256=" << aimer::generated_model_contract::modelSha256
@@ -209,35 +201,28 @@ OnnxDetector::OnnxDetector(const std::string &modelPath,
         << std::endl;
 }
 
+std::string OnnxDetector::runtimeIdentityJsonFields() const {
+    const auto fields = aimer::model_contract::runtimeStatusJsonFields(m_modelPath, m_runtimeCachePath);
+    if (!m_cacheLease) return fields + ",\"cache_compatibility_id\":null,\"cache_reused\":false";
+    return fields + ",\"cache_compatibility_id\":\"" + m_cacheLease->compatibilityId()
+        + "\",\"cache_reused\":" + (m_cacheLease->canReuse() ? "true" : "false");
+}
+
 OnnxDetector::~OnnxDetector() {
     releaseRuntime();
-}
-
-void OnnxDetector::resolvePaths() {
-    const std::filesystem::path dependencyRoot = environmentPath(
-        L"AIME_TRT_RTX_ROOT", aime::paths::runtimeRoot());
-    const std::filesystem::path providerRoot = environmentPath(
-        L"AIME_TRT_RTX_EP_ROOT",
-        dependencyRoot / L"TensorRT-RTX-EP-ABI-v0.3.0-cu12");
-    m_providerLibraryPath = environmentPath(
-        L"AIME_TRT_RTX_EP_DLL",
-        providerRoot / L"onnxruntime_providers_nv_tensorrt_rtx.dll");
-    const std::filesystem::path environmentModel = environmentPath(
-        L"AIME_TRT_RTX_MODEL", m_modelPath);
-    aimer::model_contract::validateFixedModelFile(m_modelPath);
-    aimer::model_contract::validateFixedModelPath(environmentModel);
-    m_modelPath = aimer::model_contract::fixedModelPath();
-    const std::filesystem::path environmentCache = environmentPath(
-        L"AIME_TRT_RTX_CACHE", aimer::model_contract::fixedRuntimeCachePath());
-    aimer::model_contract::validateFixedRuntimeCachePath(environmentCache);
-    m_runtimeCachePath = aimer::model_contract::fixedRuntimeCachePath();
-
-    if (!std::filesystem::is_regular_file(m_providerLibraryPath)) {
-        throw std::runtime_error("TensorRT RTX EP library is missing: " +
-                                 m_providerLibraryPath.string());
+    if (m_cacheLease && m_gpuModeSelfTestPassed && !m_cacheFinalized) {
+        try { m_cacheLease->markInitialized(); }
+        catch (const std::exception &error) { std::cerr << "CORE_CACHE_FINALIZE:" << error.what() << std::endl; }
     }
-    std::filesystem::create_directories(m_runtimeCachePath);
 }
+
+void OnnxDetector::finalizeCache() {
+    if (m_cacheFinalized) return;
+    releaseRuntime();
+    if (m_cacheLease) m_cacheLease->markInitialized();
+    m_cacheFinalized = true;
+}
+
 
 void OnnxDetector::registerTensorRtRtxProvider() {
     m_ortEnv.RegisterExecutionProviderLibrary(
@@ -268,7 +253,7 @@ void OnnxDetector::initializeTensorRtRtxSession() {
     sessionOptions.AddConfigEntry(kOrtSessionOptionsDisableCPUEPFallback, "1");
     const std::string streamAddress = std::to_string(
         reinterpret_cast<size_t>(m_syncStream.GetHandle()));
-    const std::string cachePath = m_runtimeCachePath.string();
+    const std::string cachePath = aime::runtime::pathToUtf8(m_runtimeCachePath);
     Ort::KeyValuePairs providerOptions;
     providerOptions.Add("device_id", "0");
     providerOptions.Add("has_user_compute_stream", "1");

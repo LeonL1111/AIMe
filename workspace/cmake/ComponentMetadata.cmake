@@ -20,7 +20,8 @@ function(aime_component_metadata target component)
         list(APPEND inputs "${AIME_PROJECT_ROOT}/shared/native-dependencies.lock.json"
             desktop/CMakeLists.txt desktop/resources/theme.qss)
     else()
-        list(APPEND inputs "${AIME_PROJECT_ROOT}/shared/r2.lock.json" MODEL_CONTRACT.json
+        list(APPEND inputs ${AIME_INFERENCE_SOURCE_FILES} "${AIME_PROJECT_ROOT}/shared/r2.lock.json" MODEL_CONTRACT.json
+            common/InferenceSources.inc include/GeneratedInferenceInputs.hpp.in cmake/GenerateInferenceInputs.cmake
             cmake/ValidateModelContract.cmake include/GeneratedModelContract.hpp.in)
     endif()
     set(AIME_INPUT_JSON "{\"schema_version\":1,\"files\":{},\"toolchain\":{}}")
@@ -44,7 +45,7 @@ function(aime_component_metadata target component)
     if(component STREQUAL "desktop")
         list(APPEND tool_fields qt)
     else()
-        list(APPEND tool_fields cuda opencv)
+        list(APPEND tool_fields cuda opencv nvml_headers)
     endif()
     foreach(field IN LISTS tool_fields)
         string(JSON value GET "${tools}" tools "${field}")

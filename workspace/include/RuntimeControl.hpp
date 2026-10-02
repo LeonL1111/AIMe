@@ -836,7 +836,8 @@ class ControlServer {
 public:
     ControlServer(RuntimeState &runtimeState,
                   Detector &detector,
-                  unsigned short port);
+                  unsigned short port,
+                  std::string modelRuntimeFields = {});
     ~ControlServer();
 
     ControlServer(const ControlServer &) = delete;
@@ -863,6 +864,7 @@ private:
     RuntimeState &m_runtimeState;
     Detector &m_detector;
     unsigned short m_port;
+    std::string m_modelRuntimeFields;
     std::atomic<bool> m_running{false};
     std::thread m_thread;
     mutable std::mutex m_lifecycleMutex;

@@ -1,0 +1,8 @@
+#pragma once
+#include <string_view>
+namespace aime::core::adopted {
+inline constexpr std::string_view inferenceSourceId = "@AIME_INFERENCE_SOURCE_ID@";
+inline constexpr std::string_view modelContract = R"aime(@AIME_ADOPTED_MODEL_CONTRACT@)aime";
+inline constexpr std::string_view libraries = R"aime(@AIME_INFERENCE_LIBRARIES@)aime";
+inline constexpr std::string_view compilerOptions = R"aime(@AIME_INFERENCE_COMPILER_OPTIONS@)aime";
+}

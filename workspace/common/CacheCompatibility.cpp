@@ -48,8 +48,14 @@ Json descriptor(std::string_view text) {
         detail::keysExactly(value.at("compiler_options"), {"cxx_standard", "cuda_standard", "cuda_architectures", "cxx_flags", "cuda_flags", "toolchain_id"});
         for (const auto &[key, item] : value.at("compiler_options").items()) string(item.get<std::string>());
         hash(value.at("compiler_options").at("toolchain_id").get<std::string>());
-        detail::keysExactly(value.at("libraries"), {"onnxruntime", "rtx_ep", "tensorrt", "cuda_runtime",
-            "cublas", "cublas_lt", "nvrtc", "nvrtc_builtins", "nvjitlink", "opencv"});
+        const auto &libraries = value.at("libraries");
+        if (!libraries.is_object()) fail("CACHE_LIBRARY_ROLE");
+        const std::set<std::string> allowedLibraries = {"onnxruntime", "ort_shared", "rtx_ep", "tensorrt", "cuda_runtime",
+            "cublas", "cublas_lt", "nvrtc", "nvrtc_builtins", "nvjitlink", "opencv", "onnxparser", "tensorrt_plugins", "nvml"};
+        for (const auto *required : {"onnxruntime", "rtx_ep", "tensorrt", "cuda_runtime", "opencv"})
+            if (!libraries.contains(required)) fail("CACHE_LIBRARY_MISSING");
+        for (const auto &[role, item] : libraries.items())
+            if (!allowedLibraries.contains(role)) fail("CACHE_LIBRARY_ROLE");
         for (const auto &[key, item] : value.at("libraries").items()) {
             detail::keysExactly(item, {"version", "sha256"});
             string(item.at("version").get<std::string>());
@@ -184,10 +190,12 @@ std::string modelSemanticsId(std::string_view text) {
 std::string inferenceSourceId(const fs::path &workspaceRoot) {
     const auto root = checkedAbsolutePath(workspaceRoot);
     Json inputs = Json::object();
-    for (const auto *file : {"src/detector/OnnxDetector.cpp", "src/detector/CudaTensorPipeline.cu",
-            "include/detector/OnnxDetector.hpp", "include/detector/CudaTensorPipeline.hpp",
-            "src/ModelContract.cpp", "include/ModelContract.hpp",
-            "common/CacheCompatibility.cpp", "common/CacheCompatibility.hpp", "common/JsonSupport.hpp", "common/WindowsPath.hpp"}) {
+    const char *files[] = {
+#define AIME_INFERENCE_SOURCE(path) path,
+#include "InferenceSources.inc"
+#undef AIME_INFERENCE_SOURCE
+    };
+    for (const auto *file : files) {
         const auto path = checkedAbsolutePath(root / file);
         if (!isWithin(path, root)) fail("CACHE_SOURCE_BOUNDARY");
         inputs[file] = sha256File(path);
@@ -257,7 +265,8 @@ CacheLease CacheLease::acquire(const RuntimeContext &context, std::string_view t
         uuid(oldGeneration);
         if (previous.at("initialized").get<bool>()) {
             generation = slot / "generations" / oldGeneration;
-            const auto count = artifacts(context, generation / "rtx") + artifacts(context, generation / "cuda-jit");
+            const auto count = artifacts(context, generation / "rtx");
+            artifacts(context, generation / "cuda-jit");
             if (!count || count != previous.at("artifact_count").get<std::size_t>()) fail("CACHE_ARTIFACT_CHANGED");
             reuse = true;
         }
@@ -272,7 +281,8 @@ CacheLease CacheLease::acquire(const RuntimeContext &context, std::string_view t
 }
 void CacheLease::markInitialized() {
     if (!handle_) fail("CACHE_LEASE_CLOSED");
-    const auto count = artifacts(context_, rtx_) + artifacts(context_, cuda_jit_);
+    const auto count = artifacts(context_, rtx_);
+    artifacts(context_, cuda_jit_);
     if (!count) fail("CACHE_ARTIFACT_EMPTY");
     write(context_, slot_ / "status.json", state(identity_, true, generation_, count));
 }

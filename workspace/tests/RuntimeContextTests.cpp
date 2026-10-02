@@ -147,6 +147,11 @@ int main() {
         activeRoot = fixtureRoot / (std::wstring(L"run-") + std::wstring(runName + 1, 36));
         require(rt::currentExecutable().filename() == L"RuntimeContextTests.exe", "Unicode module path");
         require(rt::localAppData().is_absolute(), "Known Folder absolute path");
+        const auto systemModule = rt::identifyLoadedSystemModule(GetModuleHandleW(L"kernel32.dll"));
+        require(systemModule.file.filename() == L"KERNEL32.DLL" || systemModule.file.filename() == L"kernel32.dll", "System module location");
+        require(systemModule.sha256.size() == 64, "Loaded system module SHA256");
+        rejects([&] { rt::identifyLoadedSystemModule(nullptr); }, "CTX_SYSTEM_MODULE_HANDLE");
+        rejects([&] { rt::identifyLoadedSystemModule(GetModuleHandleW(nullptr)); }, "CTX_SYSTEM_MODULE_PATH");
         const auto volumes = GetLogicalDrives();
         require(volumes != 0, "Volume inventory failed");
         for (int drive = 25; drive >= 0; --drive) {
@@ -157,6 +162,16 @@ int main() {
             }
         }
         require(rt::sha256Text("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "SHA256 vector");
+        const auto hashFile = activeRoot / L"流式 Hash 字节.bin";
+        write(hashFile, std::string(200003, 'x'));
+        require(rt::sha256File(hashFile) == "3af64b4b65eec3cd213f040a6d0746dc151f5ed97c5a44dfc8d1990fe6757fe3",
+            "Streaming SHA256 multi-buffer vector");
+        require(rt::sha256File(hashFile, 200003) == rt::sha256Text(std::string(200003, 'x')), "Exact hash limit failed");
+        rejects([&] { rt::sha256File(hashFile, 200002); }, "CTX_FILE_SIZE");
+        rejects([&] { rt::sha256File(hashFile, 0); }, "CTX_HASH_LIMIT");
+        rejects([&] { rt::sha256File(hashFile, 2ULL * 1024 * 1024 * 1024 + 1); }, "CTX_HASH_LIMIT");
+        write(hashFile, "");
+        require(rt::sha256File(hashFile) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "Empty file hash failed");
         auto dev = fixture("dev", "dev", L"开发");
         auto test = fixture("test", "dev", L"测试");
         auto candidateTest = fixture("test", "candidate", L"候选 测试");

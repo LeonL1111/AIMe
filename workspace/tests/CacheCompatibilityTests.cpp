@@ -67,6 +67,16 @@ int main() {
         auto dev = context(cases.at(0));
         const auto input = descriptor();
         const auto id = rt::cacheCompatibilityId(input.dump());
+        auto minimalRuntime = input;
+        for (const auto *optional : {"cublas", "cublas_lt", "nvrtc", "nvrtc_builtins", "nvjitlink"})
+            minimalRuntime["libraries"].erase(optional);
+        require(rt::cacheCompatibilityId(minimalRuntime.dump()) != id, "Actual library set failed to affect cache identity");
+        minimalRuntime["libraries"]["onnxparser"] = {{"version", "synthetic-1"}, {"sha256", rt::sha256Text("parser")}};
+        require(rt::cacheCompatibilityId(minimalRuntime.dump()) != id, "Parser library failed identity");
+        auto badLibrary = minimalRuntime; badLibrary["libraries"].erase("rtx_ep");
+        rejects([&] { rt::cacheCompatibilityId(badLibrary.dump()); }, "CACHE_LIBRARY_MISSING");
+        badLibrary = minimalRuntime; badLibrary["libraries"]["worker"] = badLibrary["libraries"]["onnxparser"];
+        rejects([&] { rt::cacheCompatibilityId(badLibrary.dump()); }, "CACHE_LIBRARY_ROLE");
         auto duplicate = input.dump(); duplicate.insert(1, "\"runtime_id\":\"r2\",");
         rejects([&] { rt::cacheCompatibilityId(duplicate); }, "DATA_JSON_DUPLICATE_KEY");
         rejects([&] { rt::cacheCompatibilityId(std::string(1024 * 1024 + 1, ' ')); }, "DATA_JSON_SIZE");
@@ -153,10 +163,12 @@ int main() {
         const auto sourceId = rt::inferenceSourceId(rt::pathFromUtf8(AIME_WORKSPACE_ROOT));
         require(sourceId.size() == 64, "Inference sources missing identity");
         const auto isolatedSources = dev.temp_root / "inference-source-fixture";
-        for (const auto *file : {"src/detector/OnnxDetector.cpp", "src/detector/CudaTensorPipeline.cu",
-                "include/detector/OnnxDetector.hpp", "include/detector/CudaTensorPipeline.hpp",
-                "src/ModelContract.cpp", "include/ModelContract.hpp", "common/CacheCompatibility.cpp",
-                "common/CacheCompatibility.hpp", "common/JsonSupport.hpp", "common/WindowsPath.hpp"}) {
+        const char *sourceFiles[] = {
+#define AIME_INFERENCE_SOURCE(path) path,
+#include "InferenceSources.inc"
+#undef AIME_INFERENCE_SOURCE
+        };
+        for (const auto *file : sourceFiles) {
             const auto actual = rt::pathFromUtf8(AIME_WORKSPACE_ROOT) / file;
             std::ifstream stream(actual, std::ios::binary);
             const std::string bytes((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());

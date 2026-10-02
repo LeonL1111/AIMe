@@ -5,6 +5,7 @@ Complete license text located at workspace/LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #pragma once
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -27,6 +28,11 @@ struct ComponentIdentity {
     std::string component_id;
     std::string artifact_sha256;
     fs::path file;
+};
+
+struct LoadedSystemModuleIdentity {
+    fs::path file;
+    std::string sha256;
 };
 
 struct RuntimeContext {
@@ -72,6 +78,8 @@ bool isWithin(const fs::path &value, const fs::path &root);
 void requireUnprotectedPath(const fs::path &value, const std::vector<fs::path> &protectedRoots);
 void requireWritablePath(const RuntimeContext &context, const fs::path &value);
 std::string sha256Text(std::string_view value);
-std::string sha256File(const fs::path &file);
+std::string sha256File(const fs::path &file, std::uint64_t maximumBytes = 64 * 1024 * 1024);
+LoadedSystemModuleIdentity identifyLoadedSystemModule(void *moduleHandle,
+    std::uint64_t maximumBytes = 2ULL * 1024 * 1024 * 1024);
 RuntimeContext loadRuntimeContext(const fs::path &contextFile, const LoadOptions &options);
 }

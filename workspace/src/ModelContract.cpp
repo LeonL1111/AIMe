@@ -6,6 +6,9 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "ModelContract.hpp"
 #include "ProjectPaths.hpp"
+#include "RuntimeContext.hpp"
+#include "WindowsPath.hpp"
+#include <nlohmann/json.hpp>
 
 #include <Windows.h>
 #include <bcrypt.h>
@@ -54,10 +57,9 @@ private:
 
 [[nodiscard]] std::filesystem::path normalizedExistingPath(
     const std::filesystem::path &path) {
-    std::error_code error;
-    const std::filesystem::path canonical = std::filesystem::weakly_canonical(path, error);
-    if (error || !std::filesystem::is_regular_file(canonical)) {
-        throw std::runtime_error("model file is missing: " + path.string());
+    const auto canonical = aime::runtime::checkedAbsolutePath(path);
+    if (!std::filesystem::is_regular_file(std::filesystem::path(aime::runtime::detail::windowsApiPath(canonical)))) {
+        throw std::runtime_error("model file is missing: " + aime::runtime::pathToUtf8(path));
     }
     return canonical;
 }
@@ -168,6 +170,15 @@ void validateFixedModelFile(const std::filesystem::path &path) {
     validateFileSha256(path, std::string(generated_model_contract::modelSha256));
 }
 
+void validateModelFile(const std::filesystem::path &path,
+                       const std::filesystem::path &expectedModelPath) {
+    const auto actual = normalizedExistingPath(path);
+    const auto expected = normalizedExistingPath(expectedModelPath);
+    if (!equalWindowsPath(actual, expected)) throw std::runtime_error("CORE_MODEL_CONTEXT_PATH");
+    const auto actualHash = uppercase(aime::runtime::sha256File(actual));
+    if (actualHash != generated_model_contract::modelSha256) throw std::runtime_error("CORE_MODEL_SHA256");
+}
+
 int remapClassId(const int modelClassId) {
     if (modelClassId < 0 ||
         modelClassId >= static_cast<int>(generated_model_contract::classRemapToAimer.size())) {
@@ -177,16 +188,23 @@ int remapClassId(const int modelClassId) {
 }
 
 std::string runtimeStatusJsonFields() {
+    return runtimeStatusJsonFields(fixedModelPath(), fixedRuntimeCachePath());
+}
+
+std::string runtimeStatusJsonFields(const std::filesystem::path &modelPath,
+                                   const std::filesystem::path &runtimeCachePath) {
     std::ostringstream output;
     output
         << ",\"model_id\":\"" << generated_model_contract::modelId << "\""
-        << ",\"model_path\":\"" << fixedModelPath().generic_string() << "\""
+        << ",\"model_path\":" << nlohmann::json(aime::runtime::pathToUtf8(
+            aime::runtime::checkedAbsolutePath(modelPath))).dump()
         << ",\"model_sha256\":\"" << generated_model_contract::modelSha256 << "\""
         << ",\"model_adapter\":\"" << generated_model_contract::adapter << "\""
         << ",\"model_contract_sha256\":\"" << generated_model_contract::contractSha256 << "\""
         << ",\"tracking_parameters_sha256\":\""
         << generated_model_contract::trackingParametersSha256 << "\""
-        << ",\"model_runtime_cache_path\":\"" << fixedRuntimeCachePath().generic_string() << "\""
+        << ",\"model_runtime_cache_path\":" << nlohmann::json(aime::runtime::pathToUtf8(
+            aime::runtime::checkedAbsolutePath(runtimeCachePath))).dump()
         << ",\"model_input_name\":\"" << generated_model_contract::inputName << "\""
         << ",\"model_input_dtype\":\"" << generated_model_contract::inputDtype << "\""
         << ",\"model_input_shape\":[1,3,320,320]"

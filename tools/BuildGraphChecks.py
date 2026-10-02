@@ -65,6 +65,12 @@ def verify(candidate):
                 assert all(p in inputs['files'] for p in [
                     'workspace/desktop/services/DataMigration.cpp',
                     'workspace/desktop/services/DataMigration.hpp'])
+            else:
+                declarations = (ROOT / 'workspace/common/InferenceSources.inc').read_text(encoding='utf-8').splitlines()
+                for declaration in declarations:
+                    match = re.fullmatch(r'AIME_INFERENCE_SOURCE\("([A-Za-z0-9_./]+)"\)', declaration)
+                    assert match, f'Invalid inference input: {declaration}'
+                    assert 'workspace/' + match[1] in inputs['files'], f'Unrecorded inference input: {match[1]}'
             assert record['component_id'] == hashlib.sha256(raw.encode()).hexdigest()
             assert record['artifact_sha256'] == sha(exe)
             assert (record['app_version'], record['runtime'], record['component']) == ('v2.0', 'r2', component)

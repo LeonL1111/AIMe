@@ -140,6 +140,14 @@ if(AIME_BUILD_DESKTOP)
 endif()
 
 if(AIME_BUILD_CORE)
+    file(READ "${AIME_PROJECT_ROOT}/shared/toolchain.lock.json" AIME_CORE_TOOLCHAIN_LOCK)
+    string(JSON AIME_NVML_INCLUDE_DIR GET "${AIME_CORE_TOOLCHAIN_LOCK}" tools nvml_headers include_dir)
+    string(JSON AIME_NVML_HEADER_SHA256 GET "${AIME_CORE_TOOLCHAIN_LOCK}" tools nvml_headers header_sha256)
+    file(SHA256 "${AIME_NVML_INCLUDE_DIR}/nvml.h" AIME_ACTUAL_NVML_HEADER_SHA256)
+    if(NOT AIME_ACTUAL_NVML_HEADER_SHA256 STREQUAL AIME_NVML_HEADER_SHA256)
+        message(FATAL_ERROR "NVML header does not match the adopted toolchain lock")
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${AIME_NVML_INCLUDE_DIR}/nvml.h")
     set(AIME_SDK_ROOT "D:/deps/TensorRT RTX" CACHE PATH "Locked GPU build SDK")
     set(AIME_ORT_ROOT "${AIME_SDK_ROOT}/onnxruntime-win-x64-1.25.1" CACHE PATH "Frozen ORT SDK")
     set(CUDAToolkit_ROOT "${AIME_SDK_ROOT}/CUDA 12.9" CACHE PATH "Frozen CUDA SDK")
@@ -165,6 +173,8 @@ if(AIME_BUILD_CORE)
         "${AIME_MODEL_CONTRACT}" cmake/ValidateModelContract.cmake include/GeneratedModelContract.hpp.in)
     set_source_files_properties(src/ModelContract.cpp PROPERTIES
         OBJECT_DEPENDS "${AIME_GENERATED_MODEL_CONTRACT}")
+    include(cmake/GenerateInferenceInputs.cmake)
+    aime_generate_inference_inputs()
     set(AIME_CORE_SOURCES
         src/main.cpp src/AimRegionPolicy.cpp src/AimRuntime.cpp src/CoordinateTransform.cpp
         src/DebugPreviewTypes.cpp src/DebugPreviewSlot.cpp src/DebugPreviewRenderer.cpp
@@ -175,14 +185,16 @@ if(AIME_BUILD_CORE)
         src/GameSettings.cpp src/ScreenCapture.cpp src/MouseController.cpp)
     add_subdirectory("${AIME_PROJECT_ROOT}/shared/third_party/CLI11"
         "${CMAKE_BINARY_DIR}/third_party/CLI11" EXCLUDE_FROM_ALL)
-    add_executable(AIMeCore ${AIME_CORE_SOURCES})
+    add_executable(AIMeCore ${AIME_CORE_SOURCES} src/CoreHardwareIdentity.cpp include/CoreHardwareIdentity.hpp
+        src/CoreRuntime.cpp include/CoreRuntime.hpp resources/Core.manifest)
     target_include_directories(AIMeCore PRIVATE ${OpenCV_INCLUDE_DIRS}
+        "${AIME_NVML_INCLUDE_DIR}"
         "${PROJECT_SOURCE_DIR}/deps/IbInputSimulator"
         "${AIME_ORT_ROOT}/include" "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     target_link_libraries(AIMeCore PRIVATE aime_config aime_runtime ${OpenCV_LIBS}
-        CLI11::CLI11 d3d11 dxgi winmm Ws2_32 User32 Bcrypt
+        CLI11::CLI11 d3d11 dxgi winmm Ws2_32 User32 Bcrypt Version
         "${AIME_ORT_ROOT}/lib/onnxruntime.lib" CUDA::cudart_static delayimp)
-    target_link_options(AIMeCore PRIVATE "/DELAYLOAD:onnxruntime.dll")
+    target_link_options(AIMeCore PRIVATE "/DELAYLOAD:onnxruntime.dll" "/DELAYLOAD:opencv_world4130.dll")
     set_target_properties(AIMeCore PROPERTIES CUDA_ARCHITECTURES 89
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/core")
     aime_compile_options(AIMeCore)

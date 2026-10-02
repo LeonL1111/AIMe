@@ -26,7 +26,11 @@ void validateFixedRuntimeCachePath(const std::filesystem::path &path);
 void validateFileSha256(const std::filesystem::path &path,
                         const std::string &expectedSha256);
 void validateFixedModelFile(const std::filesystem::path &path);
+void validateModelFile(const std::filesystem::path &path,
+                       const std::filesystem::path &expectedModelPath);
 [[nodiscard]] int remapClassId(int modelClassId);
 [[nodiscard]] std::string runtimeStatusJsonFields();
+[[nodiscard]] std::string runtimeStatusJsonFields(const std::filesystem::path &modelPath,
+                                                  const std::filesystem::path &runtimeCachePath);
 
 } // namespace aimer::model_contract
