@@ -5,6 +5,8 @@ Complete license text located at repository root LICENSE file
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "RuntimeControl.hpp"
+#include "CoreInstance.hpp"
+#include "JsonSupport.hpp"
 
 #include "ModelContract.hpp"
 #include "detector/Detector.hpp"
@@ -1666,12 +1668,21 @@ const aimer::TrackingConfig &RuntimeState::trackingConfig() const noexcept {
 
 ControlServer::ControlServer(RuntimeState &runtimeState,
                              Detector &detector,
-                             const unsigned short port,
+                             aime::runtime::CoreInstance &instance,
                              std::string modelRuntimeFields)
+    : ControlServer(runtimeState, detector, 0, std::move(modelRuntimeFields), &instance) {
+    if (!runtimeState.isPaused()) throw std::runtime_error("CORE_STARTUP_NOT_PAUSED");
+}
+
+ControlServer::ControlServer(RuntimeState &runtimeState,
+                             Detector &detector,
+                             const unsigned short port,
+                             std::string modelRuntimeFields,
+                             aime::runtime::CoreInstance *instance)
     : m_runtimeState(runtimeState),
       m_detector(detector),
       m_port(port), m_modelRuntimeFields(modelRuntimeFields.empty()
-          ? aimer::model_contract::runtimeStatusJsonFields() : std::move(modelRuntimeFields)) {
+          ? aimer::model_contract::runtimeStatusJsonFields() : std::move(modelRuntimeFields)), m_instance(instance) {
 }
 
 ControlServer::~ControlServer() {
@@ -1690,6 +1701,7 @@ void ControlServer::start() {
         m_thread = std::thread(&ControlServer::run, this);
     } catch (...) {
         m_running.store(false, std::memory_order_release);
+        m_boundPort.store(0, std::memory_order_release);
         const uintptr_t listenSocket = m_listenSocket.exchange(
             INVALID_SOCKET_VALUE, std::memory_order_acq_rel);
         if (listenSocket != INVALID_SOCKET_VALUE) {
@@ -1707,6 +1719,7 @@ void ControlServer::stop() {
     std::scoped_lock lock(m_lifecycleMutex);
     m_expectedStop.store(true, std::memory_order_release);
     m_running.store(false, std::memory_order_release);
+    m_boundPort.store(0, std::memory_order_release);
 
     const uintptr_t listenSocket = m_listenSocket.exchange(
         INVALID_SOCKET_VALUE, std::memory_order_acq_rel);
@@ -1723,7 +1736,12 @@ void ControlServer::stop() {
     }
 }
 
+unsigned short ControlServer::boundPort() const noexcept {
+    return m_boundPort.load(std::memory_order_acquire);
+}
+
 void ControlServer::bindSocketOrThrow() {
+    if (m_port == 47639) throw std::runtime_error("CORE_CONTROL_LEGACY_PORT");
     WSADATA wsaData{};
     const int startupResult = WSAStartup(MAKEWORD(2, 2), &wsaData);
     if (startupResult != 0) {
@@ -1731,45 +1749,53 @@ void ControlServer::bindSocketOrThrow() {
     }
     m_wsaReady = true;
 
-    const SOCKET listenSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (listenSocket == INVALID_SOCKET) {
-        throw winsockFailure("control socket creation", WSAGetLastError());
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        const SOCKET listenSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (listenSocket == INVALID_SOCKET) {
+            throw winsockFailure("control socket creation", WSAGetLastError());
+        }
+        const auto closeOnFailure = [&] { closesocket(listenSocket); };
+        sockaddr_in address = {};
+        address.sin_family = AF_INET;
+        address.sin_port = htons(m_port);
+        if (inet_pton(AF_INET, "127.0.0.1", &address.sin_addr) != 1) {
+            const int errorCode = WSAGetLastError();
+            closeOnFailure();
+            throw winsockFailure("control address parsing", errorCode);
+        }
+        constexpr BOOL optValue = TRUE;
+        if (setsockopt(listenSocket, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+                       reinterpret_cast<const char *>(&optValue), sizeof(optValue)) == SOCKET_ERROR) {
+            const int errorCode = WSAGetLastError();
+            closeOnFailure();
+            throw winsockFailure("SO_EXCLUSIVEADDRUSE", errorCode);
+        }
+        if (bind(listenSocket, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) == SOCKET_ERROR) {
+            const int errorCode = WSAGetLastError();
+            closeOnFailure();
+            throw winsockFailure("control socket bind", errorCode);
+        }
+        int addressSize = sizeof(address);
+        if (getsockname(listenSocket, reinterpret_cast<sockaddr *>(&address), &addressSize) == SOCKET_ERROR) {
+            const int errorCode = WSAGetLastError();
+            closeOnFailure();
+            throw winsockFailure("control socket bound address", errorCode);
+        }
+        const auto actualPort = ntohs(address.sin_port);
+        if (!actualPort || actualPort == 47639) {
+            closeOnFailure();
+            continue;
+        }
+        if (listen(listenSocket, SOMAXCONN) == SOCKET_ERROR) {
+            const int errorCode = WSAGetLastError();
+            closeOnFailure();
+            throw winsockFailure("control socket listen", errorCode);
+        }
+        m_listenSocket.store(static_cast<uintptr_t>(listenSocket), std::memory_order_release);
+        m_boundPort.store(actualPort, std::memory_order_release);
+        return;
     }
-
-    const auto closeOnFailure = [&] {
-        closesocket(listenSocket);
-    };
-
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    address.sin_port = htons(m_port);
-    if (inet_pton(AF_INET, "127.0.0.1", &address.sin_addr) != 1) {
-        const int errorCode = WSAGetLastError();
-        closeOnFailure();
-        throw winsockFailure("control address parsing", errorCode);
-    }
-
-    constexpr BOOL optValue = TRUE;
-    if (setsockopt(listenSocket, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
-                   reinterpret_cast<const char *>(&optValue), sizeof(optValue)) == SOCKET_ERROR) {
-        const int errorCode = WSAGetLastError();
-        closeOnFailure();
-        throw winsockFailure("SO_EXCLUSIVEADDRUSE", errorCode);
-    }
-
-    if (bind(listenSocket, reinterpret_cast<const sockaddr *>(&address),
-             sizeof(address)) == SOCKET_ERROR) {
-        const int errorCode = WSAGetLastError();
-        closeOnFailure();
-        throw winsockFailure("control socket bind", errorCode);
-    }
-    if (listen(listenSocket, SOMAXCONN) == SOCKET_ERROR) {
-        const int errorCode = WSAGetLastError();
-        closeOnFailure();
-        throw winsockFailure("control socket listen", errorCode);
-    }
-
-    m_listenSocket.store(static_cast<uintptr_t>(listenSocket), std::memory_order_release);
+    throw std::runtime_error("CORE_CONTROL_PORT_ALLOCATION");
 }
 
 std::string ControlServer::buildStatusResponse(const bool ok, const std::string &message) const {
@@ -2655,6 +2681,32 @@ std::string ControlServer::buildRawInputTraceResponse(
 }
 
 std::string ControlServer::handleRequest(const std::string &request) {
+    if (!m_instance) return handleBusinessRequest(request);
+    std::string requestId;
+    try {
+        const auto route = m_instance->authorize(request);
+        requestId = route.request_id;
+        const auto payload = aime::runtime::detail::objectFromJson(route.payload_json, "CONTROL");
+        const auto command = requireStringField(payload, "command");
+        const auto identity = aime::runtime::detail::objectFromJson(m_instance->identityJson(), "CONTROL");
+        if (command == "get_identity") {
+            requireAllowedFields(payload, {"command"});
+            return m_instance->response(requestId, Json({{"ok", true}, {"identity", identity}}).dump());
+        }
+        if (identity.at("ready") != true) throw std::runtime_error("CONTROL_CORE_NOT_READY");
+        const auto reply = handleBusinessRequest(route.payload_json);
+        const bool trace = command == "drain_tracking_trace" || command == "drain_acquisition_trace" || command == "drain_raw_input_trace";
+        return m_instance->response(requestId, reply, trace ? 8 * 1024 * 1024 : 1024 * 1024);
+    } catch (const std::exception &error) {
+        const std::string code = std::string_view(error.what()).starts_with("CONTROL_")
+            ? error.what() : "CONTROL_REQUEST_REJECTED";
+        const Json failure = {{"ok", false}, {"error_code", code},
+            {"protocol_schema", aime::runtime::controlProtocolSchema}, {"request_id", requestId.empty() ? Json(nullptr) : Json(requestId)}};
+        return failure.dump() + '\n';
+    }
+}
+
+std::string ControlServer::handleBusinessRequest(const std::string &request) {
     if (request.size() > MAX_REQUEST_SIZE) {
         return buildStatusResponse(false, "request exceeds size limit");
     }
@@ -3004,7 +3056,7 @@ std::string ControlServer::handleRequest(const std::string &request) {
 }
 
 void ControlServer::run() {
-    std::cout << "ControlServer: listening on 127.0.0.1:" << m_port << std::endl;
+    std::cout << "ControlServer: listening on 127.0.0.1:" << boundPort() << std::endl;
     std::string failureReason;
 
     while (m_running.load(std::memory_order_acquire) &&
@@ -3066,10 +3118,10 @@ void ControlServer::run() {
 
         std::string response;
         if (requestTooLarge) {
-            response = buildStatusResponse(false, "request exceeds size limit");
+            response = m_instance ? handleRequest(request) : buildStatusResponse(false, "request exceeds size limit");
         } else {
             request = trim(request);
-            if (request.empty()) request = "{\"command\":\"get_status\"}";
+            if (request.empty() && !m_instance) request = "{\"command\":\"get_status\"}";
             response = handleRequest(request);
         }
 
@@ -3082,6 +3134,7 @@ void ControlServer::run() {
     const bool unexpectedExit =
         !m_expectedStop.load(std::memory_order_acquire) &&
         !m_runtimeState.isShutdownRequested();
+    m_boundPort.store(0, std::memory_order_release);
     if (unexpectedExit) {
         if (failureReason.empty()) {
             failureReason = "control server thread exited unexpectedly";

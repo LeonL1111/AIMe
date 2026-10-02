@@ -11,6 +11,7 @@ import shutil
 import socket
 import subprocess
 import uuid
+import time
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKSPACE = ROOT / 'workspace'
@@ -38,9 +39,13 @@ def main():
     parser.add_argument('--build-dir', type=Path, required=True)
     parser.add_argument('--gpu', action='store_true')
     parser.add_argument('--cli-contract', action='store_true')
+    parser.add_argument('--protocol', action='store_true')
+    parser.add_argument('--normal-protocol', action='store_true')
     parser.add_argument('--channel')
     parser.add_argument('--dev-only', action='store_true')
     args = parser.parse_args()
+    if args.normal_protocol and not args.protocol:
+        parser.error('--normal-protocol requires --protocol')
     build = args.build_dir.resolve()
     assert build.is_relative_to(ROOT / 'build'), 'Build outside project'
     run = uuid.uuid4().hex[:12]
@@ -124,6 +129,94 @@ def main():
 
     missing = run_core('missing-context')
     assert missing.returncode != 0, 'Core accepted missing context'
+    if args.protocol:
+        file = context()
+        value = json.loads(file.read_text(encoding='utf-8'))
+        state_file = Path(value['paths']['state_root']) / 'instance.json'
+        command = [str(core), *([] if args.normal_protocol else ['--control-smoke']), '--name', 'cs2', '--target', 'ct_head',
+                   '--context', str(file), '--workspace', str(ROOT)]
+        with (evidence / 'protocol.stdout.log').open('wb') as stdout, (evidence / 'protocol.stderr.log').open('wb') as stderr:
+            child = subprocess.Popen(command, cwd=evidence, env=env, stdout=stdout, stderr=stderr)
+            try:
+                deadline = time.monotonic() + 120
+                identity = None
+                while time.monotonic() < deadline:
+                    if child.poll() is not None:
+                        raise RuntimeError(f'Core exited before ready: {child.returncode}')
+                    if state_file.is_file():
+                        assert state_file.stat().st_size <= 1024 * 1024
+                        current = json.loads(state_file.read_text(encoding='utf-8'))
+                        if current['ready']:
+                            identity = current
+                            break
+                    time.sleep(0.05)
+                assert identity, 'Core ready deadline expired'
+                assert identity['core_pid'] == child.pid and identity['instance_id'] == value['instance_id']
+                assert identity['component_ids']['core'] == record['component_id']
+                assert identity['core_artifact_sha256'] == record['artifact_sha256']
+                assert identity['stage'] == 'ready' and identity['control_host'] == '127.0.0.1'
+                assert identity['control_port'] not in (0, 47639)
+                duplicate = run_core('protocol-duplicate-real', context())
+                assert duplicate.returncode != 0 and b'CORE_HARDWARE_BUSY' in duplicate.stderr
+                credential = json.loads(Path(value['paths']['credentials_file']).read_text(encoding='utf-8'))
+                auth = credential['auth_token']
+                assert credential['instance_id'] == identity['instance_id'] and credential['namespace_id'] == identity['namespace_id']
+
+                def request(payload, overrides=None):
+                    packet = {'protocol_schema': 'aime.v2.control.v1', 'instance_id': identity['instance_id'],
+                              'request_id': 'a10-' + uuid.uuid4().hex, 'auth_token': auth, **payload}
+                    packet.update(overrides or {})
+                    with socket.create_connection(('127.0.0.1', identity['control_port']), timeout=3) as connection:
+                        connection.sendall(encode(packet) + b'\n')
+                        chunks = []
+                        total = 0
+                        while True:
+                            block = connection.recv(65536)
+                            if not block:
+                                break
+                            total += len(block)
+                            assert total <= 1024 * 1024, 'Interactive response exceeded limit'
+                            chunks.append(block)
+                    reply = json.loads(b''.join(chunks))
+                    assert auth not in json.dumps(reply), 'Protocol response leaked credential'
+                    if reply.get('ok'):
+                        assert reply['request_id'] == packet['request_id'] and reply['instance_id'] == identity['instance_id']
+                    return reply
+
+                peer = request({'command': 'get_identity'})
+                assert peer['ok'] and peer['identity'] == identity
+                registry = json.loads((WORKSPACE / 'benchmark/contracts/registry.json').read_text(encoding='utf-8'))
+                sample = next(entry for entry in registry['entries'] if entry['family'] == 'samples')
+                capability = identity['capture_capabilities']
+                assert capability['samples_schema'] == sample['schema'] and capability['samples_version'] == sample['schema_version']
+                assert capability['samples_definition_sha256'] == sample['definition_sha256']
+                assert capability['execution_mode'] == ('normal' if args.normal_protocol else 'control-smoke')
+                assert request({'command': 'get_status'})['paused'] is True
+                for overrides, code in [({'auth_token': 'x' * 43}, 'CONTROL_AUTHENTICATION'),
+                                         ({'instance_id': str(uuid.uuid4())}, 'CONTROL_INSTANCE_IDENTITY'),
+                                         ({'protocol_schema': 'old-protocol'}, 'CONTROL_PROTOCOL_SCHEMA')]:
+                    reply = request({'command': 'resume'}, overrides)
+                    assert not reply['ok'] and reply['error_code'] == code
+                    assert request({'command': 'get_status'})['paused'] is True
+                invalid = request({'command': 'pause', 'unknown_field': True})
+                assert not invalid['ok'], 'Business allowed-fields check was weakened'
+                trace = request({'command': 'drain_tracking_trace'})
+                assert trace['ok'] and trace['records'] == []
+                assert request({'command': 'shutdown'})['ok']
+                assert child.wait(timeout=10) == 0
+                assert json.loads(state_file.read_text(encoding='utf-8'))['stage'] == 'exited'
+                for log in (evidence / 'protocol.stdout.log', evidence / 'protocol.stderr.log', state_file):
+                    assert auth.encode() not in log.read_bytes(), 'Credential leaked into public evidence'
+                write(evidence / 'protocol-result.json', {'result': 'passed', 'identity': identity,
+                      'checks': ['actual-component', 'capability-contract', 'initial-pause', 'wrong-auth-no-mutation',
+                                 'old-instance', 'old-protocol', 'strict-business-fields', 'trace', 'shutdown', 'secret-scan'],
+                      'scope': 'actual paused Core with input initialized' if args.normal_protocol else 'actual GPU Core protocol without input initialization'})
+                print(json.dumps({'result': 'passed', 'evidence': str(evidence), 'scope': 'actual Core authenticated protocol'}))
+            finally:
+                if child.poll() is None:
+                    child.terminate()
+                    child.wait(timeout=10)
+        return
     if args.cli_contract:
         port = 47649
 

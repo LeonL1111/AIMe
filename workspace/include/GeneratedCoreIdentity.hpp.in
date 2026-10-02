@@ -1,0 +1,7 @@
+#pragma once
+#include <string_view>
+namespace aime::core::adopted {
+inline constexpr std::string_view componentId = "@AIME_ADOPTED_CORE_COMPONENT_ID@";
+inline constexpr std::string_view inputLibrarySha256 = "@AIME_ADOPTED_INPUT_LIBRARY_SHA256@";
+inline constexpr std::string_view captureCapabilities = R"aime(@AIME_ADOPTED_CAPTURE_CAPABILITIES@)aime";
+}

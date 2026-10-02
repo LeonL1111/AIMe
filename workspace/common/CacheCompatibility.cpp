@@ -187,6 +187,10 @@ std::string modelSemanticsId(std::string_view text) {
     for (const auto *field : {"model_id", "model_path", "model_sha256"}) input.erase(field);
     return sha256Text(input.dump());
 }
+
+void writeRuntimeJson(const RuntimeContext &context, const fs::path &file, std::string_view document) {
+    write(context, file, detail::objectFromJson(document));
+}
 std::string inferenceSourceId(const fs::path &workspaceRoot) {
     const auto root = checkedAbsolutePath(workspaceRoot);
     Json inputs = Json::object();

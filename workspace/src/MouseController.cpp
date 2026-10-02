@@ -5,41 +5,29 @@ Complete license text located at repository root LICENSE file
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "MouseController.hpp"
+#include "RuntimeContext.hpp"
+#include "WindowsPath.hpp"
 
 #include <Windows.h>
 
 #include <filesystem>
+#include <array>
 #include <iostream>
 #include <stdexcept>
 #include <vector>
 
-namespace {
-[[nodiscard]] std::filesystem::path executableDirectory() {
-    std::wstring buffer(32768, L'\0');
-    const DWORD length = GetModuleFileNameW(nullptr, buffer.data(),
-                                           static_cast<DWORD>(buffer.size()));
-    if (length == 0 || length >= buffer.size()) return {};
-    buffer.resize(length);
-    return std::filesystem::path(buffer).parent_path();
-}
-
-[[nodiscard]] std::filesystem::path sharedDirectory() {
-    std::wstring buffer(32768, L'\0');
-    const DWORD length = GetEnvironmentVariableW(L"AIME_SHARED_ROOT",
-                                                  buffer.data(),
-                                                  static_cast<DWORD>(buffer.size()));
-    if (length == 0 || length >= buffer.size()) return {};
-    buffer.resize(length);
-    return std::filesystem::path(buffer);
-}
-} // namespace
-
-MouseController &MouseController::getInstance() {
-    static MouseController instance;
+MouseController &MouseController::getInstance(const std::filesystem::path &dllFile, std::string_view expectedSha256) {
+    static MouseController instance(dllFile, expectedSha256);
+    if (!instance.hMouseDll) throw std::runtime_error("CORE_INPUT_CLOSED");
+    if (!dllFile.empty() && (!aime::runtime::isWithin(dllFile, instance.m_dllFile)
+            || !aime::runtime::isWithin(instance.m_dllFile, dllFile))) throw std::runtime_error("CORE_INPUT_CONTEXT_CHANGED");
     return instance;
 }
 
-MouseController::MouseController() {
+MouseController::MouseController(const std::filesystem::path &dllFile, std::string_view expectedSha256) {
+    if (dllFile.empty() || expectedSha256.empty()) throw std::runtime_error("CORE_INPUT_CONTEXT_REQUIRED");
+    m_dllFile = aime::runtime::checkedAbsolutePath(dllFile);
+    if (aime::runtime::sha256File(m_dllFile) != expectedSha256) throw std::runtime_error("CORE_INPUT_LIBRARY_SHA256");
     if (!loadDll()) {
         throw std::runtime_error("failed to load IbInputSimulator.dll or required movement exports");
     }
@@ -52,10 +40,17 @@ MouseController::MouseController() {
 }
 
 MouseController::~MouseController() {
+    close();
+}
+
+void MouseController::close() noexcept {
     if (!hMouseDll) return;
     if (IbSendDestroy_ptr) IbSendDestroy_ptr();
     FreeLibrary(hMouseDll);
     hMouseDll = nullptr;
+    IbSendInit_ptr = nullptr;
+    IbSendDestroy_ptr = nullptr;
+    IbSendMouseMove_ptr = nullptr;
 }
 
 bool MouseController::MoveRelative(const int dx, const int dy) const {
@@ -69,28 +64,14 @@ void MouseController::fire() const {
 }
 
 bool MouseController::loadDll() {
-    const std::filesystem::path exeDir = executableDirectory();
-    const std::filesystem::path sharedDir = sharedDirectory();
-
-    std::vector<std::filesystem::path> candidates;
-    if (!exeDir.empty()) candidates.push_back(exeDir / L"IbInputSimulator.dll");
-    if (!sharedDir.empty() && sharedDir != exeDir) {
-        candidates.push_back(sharedDir / L"IbInputSimulator.dll");
-    }
-    candidates.emplace_back(L"IbInputSimulator.dll");
-
-    for (const auto &candidate : candidates) {
-        if (candidate.has_parent_path()) {
-            hMouseDll = LoadLibraryExW(candidate.c_str(), nullptr,
-                                       LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
-                                       LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-            if (!hMouseDll) hMouseDll = LoadLibraryW(candidate.c_str());
-        } else {
-            hMouseDll = LoadLibraryW(candidate.c_str());
-        }
-        if (hMouseDll) break;
-    }
+    hMouseDll = LoadLibraryExW(m_dllFile.c_str(), nullptr,
+        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS);
     if (!hMouseDll) return false;
+    std::array<wchar_t, 32768> loaded{};
+    const auto count = GetModuleFileNameW(hMouseDll, loaded.data(), static_cast<DWORD>(loaded.size()));
+    if (!count || count >= loaded.size()) { close(); return false; }
+    const auto path = aime::runtime::detail::ordinaryWindowsPath(std::filesystem::path(std::wstring(loaded.data(), count)));
+    if (!aime::runtime::isWithin(path, m_dllFile) || !aime::runtime::isWithin(m_dllFile, path)) { close(); return false; }
 
     IbSendInit_ptr = reinterpret_cast<pIbSendInit>(GetProcAddress(hMouseDll, "IbSendInit"));
     IbSendDestroy_ptr = reinterpret_cast<pIbSendDestroy>(GetProcAddress(hMouseDll, "IbSendDestroy"));

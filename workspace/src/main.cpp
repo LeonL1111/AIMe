@@ -37,11 +37,13 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "MouseController.hpp"
 #include "ModelContract.hpp"
 #include "CoreRuntime.hpp"
+#include "CoreInstance.hpp"
+#include "GeneratedCoreIdentity.hpp"
 #include "JsonSupport.hpp"
 #include "RawInputMonitor.hpp"
 #include "RuntimeControl.hpp"
 
-static constexpr unsigned short DEFAULT_CONTROL_PORT = 47639;
+static constexpr unsigned short DEFAULT_CONTROL_PORT = 0;
 static constexpr int DEFAULT_OUTPUT_INDEX = 0;
 static constexpr int CONTROL_HZ = 500;
 
@@ -112,6 +114,7 @@ private:
 
 struct Args {
     bool inferenceSmoke = false;
+    bool controlSmoke = false;
     std::string gameName;
     std::string target;
     float gameSensitivity{1.0f};
@@ -161,6 +164,7 @@ Args parse_args(const int argc, const wchar_t *const *argv, const aime::runtime:
     app.add_option("--context", contextFile, "Explicit AIMe v2 launch context");
     app.add_option("--workspace", workspace, "Explicit developer/test workspace");
     app.add_flag("--inference-smoke", args.inferenceSmoke, "Initialize and self-test inference, then exit");
+    app.add_flag("--control-smoke", args.controlSmoke, "Test the Core protocol after self-test without initializing input");
     args.captureMode = "cs2-window";
     args.aimMapping = "adaptive_resolution";
     args.settingsSource = "startup_args";
@@ -242,6 +246,10 @@ Args parse_args(const int argc, const wchar_t *const *argv, const aime::runtime:
     if (args.outputIndex != DEFAULT_OUTPUT_INDEX) {
         throw std::runtime_error("This build is fixed to the laptop primary display; --output-index must be 0.");
     }
+    if (!args.inferenceSmoke && args.controlPort != 0)
+        throw std::runtime_error("CORE_CONTROL_PORT_MUST_BE_DYNAMIC");
+    if ((args.inferenceSmoke && args.controlSmoke) || (args.controlSmoke && context->mode == "release"))
+        throw std::runtime_error("CORE_VALIDATION_MODE");
 
     return args;
 }
@@ -2174,6 +2182,8 @@ void controlWorker(std::stop_token stopToken,
 }
 
 int wmain(const int argc, const wchar_t *const *argv) {
+    std::unique_ptr<aime::runtime::CoreInstance> instance;
+    MouseController *input = nullptr;
     try {
         for (int index = 1; index < argc; ++index)
             if (std::wstring_view(argv[index]) == L"--help" || std::wstring_view(argv[index]) == L"-h")
@@ -2189,7 +2199,11 @@ int wmain(const int argc, const wchar_t *const *argv) {
         if (!workspace.empty()) options.developer_root = aime::runtime::pathFromUtf8(workspace);
         const auto context = aime::runtime::loadRuntimeContext(aime::runtime::pathFromUtf8(contextFile), options);
         const Args args = parse_args(argc, argv, &context);
+        auto capabilities = aime::runtime::detail::objectFromJson(aime::core::adopted::captureCapabilities);
+        capabilities["execution_mode"] = args.controlSmoke ? "control-smoke" : args.inferenceSmoke ? "inference-smoke" : "normal";
+        instance = std::make_unique<aime::runtime::CoreInstance>(context, aime::core::adopted::componentId, capabilities.dump());
         aime::core::CoreRuntime coreRuntime(context);
+        instance->publish("self-test");
         auto detector = createDetector(coreRuntime);
         if (args.inferenceSmoke) {
             detector->finalizeCache();
@@ -2198,6 +2212,18 @@ int wmain(const int argc, const wchar_t *const *argv) {
             report["result"] = "passed"; report["instance_id"] = context.instance_id;
             report["descriptor"] = aime::runtime::detail::objectFromJson(coreRuntime.descriptorJson());
             std::cout << "CoreInferenceSmoke:" << report.dump() << std::endl;
+            return 0;
+        }
+        if (args.controlSmoke) {
+            const auto settings = GameSettings::getSettings(args.gameName);
+            RuntimeState state(settings.targets, args.target, args.gameSensitivity, args.trackingStrength,
+                               "gpu", args.outputIndex, args.settingsSource);
+            state.setPaused(true);
+            ControlServer server(state, *detector, *instance, detector->runtimeIdentityJsonFields());
+            server.start();
+            instance->publish("ready", server.boundPort());
+            while (!state.isShutdownRequested()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            server.stop(); detector->finalizeCache();
             return 0;
         }
         enableDpiAwareness();
@@ -2218,6 +2244,7 @@ int wmain(const int argc, const wchar_t *const *argv) {
                                       args.ctHeadHotkey,
                                       args.tHeadHotkey,
                                   });
+        runtimeState.setPaused(context.start_paused);
         LatestFrameSlot frameSlot;
         LatestAimState aimState;
         LatestPreviewSlot previewSlot;
@@ -2248,14 +2275,14 @@ int wmain(const int argc, const wchar_t *const *argv) {
                 "model input must match the fixed native 320x320 contract");
         }
 
-        const MouseController &mouseController = MouseController::getInstance();
+        input = &MouseController::getInstance(context.runtime_root / L"IbInputSimulator.dll", aime::core::adopted::inputLibrarySha256);
+        const MouseController &mouseController = *input;
         runtimeState.setDriver(mouseController.getActiveDriverName());
 
         RawInputMonitor rawInputMonitor(runtimeState);
         rawInputMonitor.start();
 
-        runtimeState.setPaused(context.start_paused);
-        ControlServer controlServer(runtimeState, *detector, args.controlPort, detector->runtimeIdentityJsonFields());
+        ControlServer controlServer(runtimeState, *detector, *instance, detector->runtimeIdentityJsonFields());
         controlServer.start();
 
         DebugPreviewRenderer previewRenderer(
@@ -2311,6 +2338,7 @@ int wmain(const int argc, const wchar_t *const *argv) {
         SetThreadPriority(inferenceThread.native_handle(), THREAD_PRIORITY_ABOVE_NORMAL);
         SetThreadPriority(controlThread.native_handle(), THREAD_PRIORITY_HIGHEST);
         SetThreadPriority(previewThread.native_handle(), THREAD_PRIORITY_BELOW_NORMAL);
+        instance->publish("ready", controlServer.boundPort());
 
         while (!runtimeState.isShutdownRequested()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -2337,8 +2365,14 @@ int wmain(const int argc, const wchar_t *const *argv) {
         runtimeState.setInferFps(0.0);
         runtimeState.setControlHz(0.0);
         controlServer.stop();
+        input->close();
         return 0;
     } catch (const std::exception &ex) {
+        if (input) input->close();
+        if (instance) {
+            try { instance->publish("failed", 0, "CORE_STARTUP_OR_RUNTIME_FAILED"); }
+            catch (const std::exception &) { std::cerr << "CORE_FAILURE_STATE_WRITE_FAILED" << std::endl; }
+        }
         std::cerr << ex.what() << std::endl;
         return 1;
     }

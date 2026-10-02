@@ -832,11 +832,12 @@ private:
     int m_outputIndex{0};
 };
 
+namespace aime::runtime { class CoreInstance; }
 class ControlServer {
 public:
     ControlServer(RuntimeState &runtimeState,
                   Detector &detector,
-                  unsigned short port,
+                  aime::runtime::CoreInstance &instance,
                   std::string modelRuntimeFields = {});
     ~ControlServer();
 
@@ -845,12 +846,16 @@ public:
 
     void start();
     void stop();
+    [[nodiscard]] unsigned short boundPort() const noexcept;
 
 private:
     friend struct ControlServerTestAccess;
+    ControlServer(RuntimeState &runtimeState, Detector &detector, unsigned short port,
+                  std::string modelRuntimeFields, aime::runtime::CoreInstance *instance);
 
     void run();
     [[nodiscard]] std::string handleRequest(const std::string &request);
+    [[nodiscard]] std::string handleBusinessRequest(const std::string &request);
     [[nodiscard]] std::string buildStatusResponse(bool ok,
                                                   const std::string &message) const;
     [[nodiscard]] std::string buildTrackingTraceResponse(
@@ -864,7 +869,9 @@ private:
     RuntimeState &m_runtimeState;
     Detector &m_detector;
     unsigned short m_port;
+    std::atomic<unsigned short> m_boundPort = 0;
     std::string m_modelRuntimeFields;
+    aime::runtime::CoreInstance *m_instance;
     std::atomic<bool> m_running{false};
     std::thread m_thread;
     mutable std::mutex m_lifecycleMutex;

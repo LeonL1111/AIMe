@@ -1,5 +1,7 @@
 # RuntimeContext
 
+`void writeRuntimeJson(const RuntimeContext &context, const fs::path &file, std::string_view document)` reuses the bounded strict JSON parser and existing runtime atomic writer. The destination must be writable under that context. It writes an exclusive temporary file, flushes it and atomically replaces the destination; errors are explicit. It inherits the destination directory's security policy, which CoreInstance establishes before writing private state.
+
 ## Overview
 
 `RuntimeContext.hpp` defines the Windows path and identity contract shared by desktop, Core and maintenance consumers. `loadRuntimeContext` reads an explicit launch document and adjacent payload manifest, validates component bytes and derives the permitted data paths. It does not create directories, load settings, start processes or initialize inference.

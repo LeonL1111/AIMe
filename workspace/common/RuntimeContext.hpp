@@ -79,6 +79,7 @@ void requireUnprotectedPath(const fs::path &value, const std::vector<fs::path> &
 void requireWritablePath(const RuntimeContext &context, const fs::path &value);
 std::string sha256Text(std::string_view value);
 std::string sha256File(const fs::path &file, std::uint64_t maximumBytes = 64 * 1024 * 1024);
+void writeRuntimeJson(const RuntimeContext &context, const fs::path &file, std::string_view document);
 LoadedSystemModuleIdentity identifyLoadedSystemModule(void *moduleHandle,
     std::uint64_t maximumBytes = 2ULL * 1024 * 1024 * 1024);
 RuntimeContext loadRuntimeContext(const fs::path &contextFile, const LoadOptions &options);

@@ -9,12 +9,16 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <Windows.h>
 
 #include <string>
+#include <filesystem>
+#include <string_view>
 
 #include "InputSimulator.hpp"
 
 class MouseController {
 public:
-    [[nodiscard]] static MouseController &getInstance();
+    [[nodiscard]] static MouseController &getInstance(const std::filesystem::path &dllFile = {},
+                                                    std::string_view expectedSha256 = {});
+    void close() noexcept;
 
     MouseController(const MouseController &) = delete;
     MouseController &operator=(const MouseController &) = delete;
@@ -36,7 +40,7 @@ private:
     using pIbSendMouseMove = bool (__stdcall *)(int, int, Send::MoveMode);
     using pIbSendMouseClick = bool (__stdcall *)(Send::MouseButton);
 
-    MouseController();
+    MouseController(const std::filesystem::path &dllFile, std::string_view expectedSha256);
     ~MouseController();
 
     [[nodiscard]] bool loadDll();
@@ -48,4 +52,5 @@ private:
     pIbSendMouseMove IbSendMouseMove_ptr{nullptr};
     pIbSendMouseClick IbSendMouseClick_ptr{nullptr};
     std::string m_activeDriverName;
+    std::filesystem::path m_dllFile;
 };

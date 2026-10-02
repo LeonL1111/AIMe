@@ -11,6 +11,7 @@ function(aime_component_metadata target component)
     file(GLOB headers CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/include/*.hpp")
     set(inputs ${source_inputs} ${headers} src/TrackingConfig.cpp common/BuildInfo.cpp common/BuildInfo.hpp
         common/RuntimeContext.cpp common/RuntimeContext.hpp
+        common/CoreInstance.cpp common/CoreInstance.hpp
         common/CacheCompatibility.cpp common/CacheCompatibility.hpp common/JsonSupport.hpp common/WindowsPath.hpp
         contracts/RuntimeContext.schema.json contracts/MODEL_CONTRACT.json contracts/TRACKING_PARAMETERS.json
         defaults/settings.template.json defaults/profile.template.json
@@ -22,6 +23,8 @@ function(aime_component_metadata target component)
     else()
         list(APPEND inputs ${AIME_INFERENCE_SOURCE_FILES} "${AIME_PROJECT_ROOT}/shared/r2.lock.json" MODEL_CONTRACT.json
             common/InferenceSources.inc include/GeneratedInferenceInputs.hpp.in cmake/GenerateInferenceInputs.cmake
+            include/GeneratedCoreIdentity.hpp.in benchmark/contracts/registry.json
+            benchmark/contracts/samples/1.0.0/definition.json
             cmake/ValidateModelContract.cmake include/GeneratedModelContract.hpp.in)
     endif()
     set(AIME_INPUT_JSON "{\"schema_version\":1,\"files\":{},\"toolchain\":{}}")
@@ -61,7 +64,24 @@ function(aime_component_metadata target component)
         string(JSON AIME_INPUT_JSON SET "${AIME_INPUT_JSON}" cuda_flags "\"${cuda_flags}\"")
     endif()
     set(manifest "${CMAKE_BINARY_DIR}/metadata/${component}.inputs.json")
-    configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ComponentInputs.json.in" "${manifest}" @ONLY)
+    configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ComponentInputs.json.in" "${manifest}" @ONLY NEWLINE_STYLE LF)
+    if(component STREQUAL "core")
+        file(SHA256 "${manifest}" AIME_ADOPTED_CORE_COMPONENT_ID)
+        file(READ "${AIME_PROJECT_ROOT}/shared/r2.lock.json" runtime_lock)
+        string(JSON AIME_ADOPTED_INPUT_LIBRARY_SHA256 GET "${runtime_lock}" files "shared/runtime/r2/IbInputSimulator.dll" sha256)
+        file(READ "${PROJECT_SOURCE_DIR}/benchmark/contracts/registry.json" registry)
+        string(JSON family GET "${registry}" entries 0 family)
+        if(NOT family STREQUAL "samples")
+            message(FATAL_ERROR "Samples capability must come from the adopted Benchmark registry")
+        endif()
+        string(JSON samples_schema GET "${registry}" entries 0 schema)
+        string(JSON samples_version GET "${registry}" entries 0 schema_version)
+        string(JSON samples_definition_sha256 GET "${registry}" entries 0 definition_sha256)
+        set(AIME_ADOPTED_CAPTURE_CAPABILITIES
+            "{\"schema\":\"aime.v2.capture-capabilities.v1\",\"samples_schema\":\"${samples_schema}\",\"samples_version\":\"${samples_version}\",\"samples_definition_sha256\":\"${samples_definition_sha256}\",\"commands\":[\"get_status\",\"start_tracking_trace\",\"stop_tracking_trace\",\"drain_tracking_trace\",\"drain_acquisition_trace\",\"drain_raw_input_trace\"]}")
+        configure_file("${PROJECT_SOURCE_DIR}/include/GeneratedCoreIdentity.hpp.in"
+            "${AIME_GENERATED_INCLUDE_DIR}/GeneratedCoreIdentity.hpp" @ONLY)
+    endif()
     # Only this executable relinks when its adopted input fingerprint changes.
     set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${manifest}")
     get_target_property(output ${target} RUNTIME_OUTPUT_DIRECTORY)

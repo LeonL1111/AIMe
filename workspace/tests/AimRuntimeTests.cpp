@@ -41,6 +41,9 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <opencv2/imgproc.hpp>
 
 struct ControlServerTestAccess {
+    static ControlServer make(RuntimeState &state, Detector &detector, unsigned short port) {
+        return ControlServer(state, detector, port, {}, nullptr);
+    }
     static std::string request(ControlServer &server, const std::string &request) {
         return server.handleRequest(request);
     }
@@ -3387,7 +3390,7 @@ void testControlServerBindFailsSynchronously() {
     RuntimeState state(
         {"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
     FakeDetector detector;
-    ControlServer server(state, detector, ntohs(address.sin_port));
+    auto server = ControlServerTestAccess::make(state, detector, ntohs(address.sin_port));
     bool threw = false;
     try {
         server.start();
@@ -3404,17 +3407,40 @@ void testControlServerStopIsIdempotent() {
     RuntimeState state(
         {"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
     FakeDetector detector;
-    ControlServer server(state, detector, 0);
+    auto server = ControlServerTestAccess::make(state, detector, 0);
+    require(server.boundPort() == 0, "Stopped server must not publish a port");
     server.start();
+    const auto port = server.boundPort();
+    require(port != 0 && port != 47639, "Dynamic server must publish a non-legacy port");
+    const SOCKET client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    require(client != INVALID_SOCKET, "Dynamic port test socket creation failed");
+    sockaddr_in address = {};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(port);
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    const auto connected = connect(client, reinterpret_cast<const sockaddr *>(&address), sizeof(address));
+    closesocket(client);
+    require(connected == 0, "Published dynamic port must accept a real loopback connection");
     server.stop();
+    require(server.boundPort() == 0, "Stopped server must clear its published port");
     server.stop();
+    server.start();
+    require(server.boundPort() != 0 && server.boundPort() != 47639, "Restart must allocate a valid dynamic port");
+    server.stop();
+    auto legacyPort = ControlServerTestAccess::make(state, detector, 47639);
+    bool rejected = false;
+    try { legacyPort.start(); }
+    catch (const std::runtime_error &error) {
+        rejected = std::string(error.what()) == "CORE_CONTROL_LEGACY_PORT";
+    }
+    require(rejected && legacyPort.boundPort() == 0, "The v1 control port must be rejected before binding");
 }
 
 void testPreviewLifecycleStateAndErrorProjection() {
     RuntimeState state(
         {"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
     FakeDetector detector;
-    ControlServer server(state, detector, 0);
+    auto server = ControlServerTestAccess::make(state, detector, 0);
 
     const std::string initial = ControlServerTestAccess::request(
         server, "{\"command\":\"get_status\"}");
@@ -3469,7 +3495,7 @@ void testRemovedDiagnosticRecordingCommandsAreUnsupported() {
     RuntimeState state(
         {"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
     FakeDetector detector;
-    ControlServer server(state, detector, 0);
+    auto server = ControlServerTestAccess::make(state, detector, 0);
     const std::string timestampEnabled = ControlServerTestAccess::request(
         server,
         "{\"command\":\"set_preview_show_benchmark_timestamp\",\"value\":true}");
@@ -3496,7 +3522,7 @@ void testTrackingParameterControlProtocolAndLockLifecycle() {
     RuntimeState state(
         {"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
     FakeDetector detector;
-    ControlServer server(state, detector, 0);
+    auto server = ControlServerTestAccess::make(state, detector, 0);
 
     const TestJson initial = controlJson(
         server, TestJson{{"command", "get_tracking_parameters"}});
@@ -4377,7 +4403,7 @@ void testAimRegionStatusAndTraceTruthProjection() {
     state.setAimRegionStatus(status);
 
     FakeDetector detector;
-    ControlServer server(state, detector, 0);
+    auto server = ControlServerTestAccess::make(state, detector, 0);
     const TestJson statusJson = controlJson(
         server, TestJson{{"command", "get_status"}});
     require(statusJson.at("target").get<std::string>() == "ct_head" &&
@@ -4563,7 +4589,7 @@ void testCandidateDiagnosticJsonProjection() {
             "active trace must accept a frame with no detector candidate");
 
     FakeDetector detector;
-    ControlServer server(state, detector, 0);
+    auto server = ControlServerTestAccess::make(state, detector, 0);
     const std::string selectionJson = ControlServerTestAccess::request(
         server, "{\"command\":\"drain_tracking_trace\"}");
     const std::size_t currentStart = selectionJson.find("\"tracklet_id\":77");
@@ -4992,7 +5018,7 @@ void testHotkeyParsingAndRuntimeUpdates() {
                 publishedCaptureRegion.height == 320,
             "runtime preview must receive the actual desktop capture rectangle");
     FakeDetector captureDetector;
-    ControlServer captureServer(state, captureDetector, 0);
+    auto captureServer = ControlServerTestAccess::make(state, captureDetector, 0);
     const std::string captureStatus = ControlServerTestAccess::request(
         captureServer, "{\"command\":\"get_status\"}");
     require(captureStatus.find("\"capture_requested_mode\":\"cs2-window\"") !=
