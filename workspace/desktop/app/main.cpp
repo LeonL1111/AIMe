@@ -45,6 +45,8 @@ int main(int argc, char **argv) {
                 options.developer_root = std::filesystem::path(arguments.value(QStringLiteral("workspace")).toStdWString());
             const auto paths = aime::desktop::PathService::load(arguments.value(QStringLiteral("context")), options);
             window.setDataLocation(paths.dataRoot());
+            window.bindRuntime(client, paths.context(), !arguments.isSet(QStringLiteral("control-smoke"))
+                               && !arguments.isSet(QStringLiteral("smoke-test")));
             if (arguments.isSet(QStringLiteral("control-smoke"))) {
                 const auto context = paths.context();
                 aime::runtime::requireWritablePath(context, context.logs_root);
@@ -62,11 +64,16 @@ int main(int argc, char **argv) {
                     app.exit(code);
                 };
                 QObject::connect(&client, &aime::desktop::ControlClient::statusReady, &app,
-                    [&client, finish](const QByteArray &status) {
+                    [&client, &window, finish](const QByteArray &status) {
                         const auto identity = aime::runtime::detail::objectFromJson(client.identityJson().toStdString());
                         const auto value = aime::runtime::detail::objectFromJson(status.toStdString());
+                        auto groups = aime::runtime::detail::Json::array();
+                        for (int index = 0; index < 8; ++index) groups.push_back(window.runtimeState()->groupText(index).toStdString());
                         finish({{"schema", "aime.v2.control-smoke.v1"}, {"result", "passed"},
-                                {"identity", identity}, {"status", value}}, 0);
+                                {"identity", identity}, {"status", value},
+                                {"ui_state", {{"connection", window.runtimeState()->connectionText().toStdString()},
+                                              {"core", window.runtimeState()->coreText().toStdString()},
+                                              {"fresh", window.runtimeState()->isFresh()}, {"groups", groups}}}}, 0);
                     });
                 QObject::connect(&client, &aime::desktop::ControlClient::operationFailed, &app,
                     [finish](const QString &code) {

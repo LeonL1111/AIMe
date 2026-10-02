@@ -2,7 +2,7 @@
 
 `workspace/desktop/app` 提供入口和 MainWindow，`ui/Pages` 组织五个页面，`ui/Theme` 使用 Fusion、QPalette 和嵌入的 QSS。源码和测试由 `desktop/CMakeLists.txt` 接入 workspace 的同一构建图。
 
-页面依次为运行与状态、实时预览、跟踪诊断、Benchmark、热键与日志。初始状态为 Disconnected，Core 状态未知，设置尚未加载；暂无遥测的指标显示未获取原因。Core 控制、参数/Profile、预览、Benchmark 和热键写操作均禁用并保留说明。
+页面依次为运行与状态、实时预览、跟踪诊断、Benchmark、热键与日志。初始状态为 Disconnected，Core 状态未知，设置尚未加载；已有同一实例的 ready Core 时，正常面板自动校验并只读附着。连接、Core运行和保存状态分别显示，概要与原八组详情来自真实遥测。写操作按后续任务接入，当前仍禁用并保留说明。
 
 Ctrl+1 至 Ctrl+5 切换页面，也可在页签栏使用方向键或 Ctrl+Tab。页面支持滚动；初始窗口以1120×860逻辑像素为基准，含窗口边框裁定在当前工作区。宽度小于950时概要卡片改为两列，高度小于600时改为紧凑文字；紧凑尺寸下暂停/停止入口保持可见。
 
@@ -36,3 +36,5 @@ ctest --preset test-release -R '^AIMeDesktopTests$' --output-on-failure
 ```
 
 该检查创建独立开发 channel，复用工具准备缓存，启动自有且初始暂停的真实 Core；验证当前 Qt GUI 的身份/状态读取、错误凭据拒绝、恢复和选项校验，最后认证 shutdown 关闭自有 Core。真实 GPU/输入初始化是该检查的环境要求；业务查询只读，测试不会发送 resume。每次运行的实例和日志留在该 channel 的开发数据目录，汇总证据位于 build/verification/A12-integration.json。
+
+正常面板可见时每秒读取状态，最小化时5秒，Core报告trace保护时10秒；同类读取合并。来源和更新时间随指标显示，超过三轮轮询预算的数据标为上次/已过期，Core运行状态改为未知。零有效样本的流水线P95、推理容量和抖动显示不可用；未锁定目标时不把目标年龄当有效测量。缺失值不填零，未来枚举原值可见，计数保留uint64精度。遥测刷新保留编辑内容、选择、焦点和保存状态。API见 [RuntimeStateModel](../workspace/desktop/models/doc/RuntimeStateModel.md) 与 [MainWindow](../workspace/desktop/app/doc/MainWindow.md)。

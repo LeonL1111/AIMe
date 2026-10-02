@@ -70,6 +70,9 @@ def verify(candidate):
                     'workspace/desktop/services/ControlClient.cpp',
                     'workspace/desktop/services/ControlClient.hpp'])
                 assert all(p in inputs['files'] for p in [
+                    'workspace/desktop/models/RuntimeStateModel.cpp',
+                    'workspace/desktop/models/RuntimeStateModel.hpp'])
+                assert all(p in inputs['files'] for p in [
                     'workspace/desktop/services/DataMigration.cpp',
                     'workspace/desktop/services/DataMigration.hpp'])
             else:

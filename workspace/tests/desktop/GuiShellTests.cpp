@@ -12,6 +12,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QCheckBox>
 #include <QFile>
 #include <QLabel>
+#include <QLineEdit>
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -29,6 +31,57 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 class GuiShellTests final : public QObject {
     Q_OBJECT
 private slots:
+    void runtimeRenderingAndDraftPreservation() {
+        using Json = aime::runtime::detail::Json;
+        const auto fixture = aime::runtime::detail::objectFromFile(aime::runtime::pathFromUtf8(AIME_STATE_FIXTURE_FILE));
+        const auto encode = [](const Json &value) { return QByteArray::fromStdString(value.dump()); };
+        aime::desktop::MainWindow window;
+        window.show(); QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *draft = window.findChild<QLineEdit *>(); QVERIFY(draft);
+        draft->setEnabled(true); draft->setText(QStringLiteral("本地未保存草稿")); draft->setSelection(1, 3);
+        const auto selected = draft->selectedText(); const auto saved = window.findChild<QLabel *>(QStringLiteral("saveState"))->text();
+        auto *model = window.runtimeState(); model->beginConnecting(QStringLiteral("state-fixture"));
+        QVERIFY(model->acceptIdentity(encode(fixture.at("identity"))));
+        QVERIFY(model->acceptStatus(encode(fixture.at("status"))));
+        QCOMPARE(window.findChild<QLabel *>(QStringLiteral("coreState"))->text(), QStringLiteral("Core 已暂停"));
+        QVERIFY(window.findChild<QLabel *>(QStringLiteral("connectionState"))->accessibleName().contains(QStringLiteral("已连接")));
+        for (int i = 0; i < 8; ++i) QVERIFY(window.findChild<QLabel *>(QStringLiteral("statusDetail%1").arg(i)));
+        QCOMPARE(draft->text(), QStringLiteral("本地未保存草稿")); QCOMPARE(draft->selectedText(), selected);
+        QCOMPARE(window.findChild<QLabel *>(QStringLiteral("saveState"))->text(), saved);
+        window.resize(760, 460); QCoreApplication::processEvents();
+        auto *compact = window.findChild<QLabel *>(QStringLiteral("compactSummary"));
+        QVERIFY(compact->isVisible()); QVERIFY(compact->text().contains(QStringLiteral("Core get_status")));
+        for (const auto *button : window.findChildren<QPushButton *>())
+            if (button->text() == QStringLiteral("停止") || button->text() == QStringLiteral("暂停")) QVERIFY(button->isVisibleTo(&window));
+        model->setConnection(aime::desktop::RuntimeStateModel::Connection::ConnectionLost, QStringLiteral("CONTROL_TIMEOUT"));
+        QCOMPARE(window.findChild<QLabel *>(QStringLiteral("coreState"))->text(), QStringLiteral("Core 状态未知"));
+        QVERIFY(window.findChild<QLabel *>(QStringLiteral("statusDataSource"))->text().contains(QStringLiteral("已过期")));
+        QCOMPARE(draft->text(), QStringLiteral("本地未保存草稿"));
+    }
+    void pollingBudgetsAndRenderingFeedback() {
+        using Json = aime::runtime::detail::Json;
+        const auto fixture = aime::runtime::detail::objectFromFile(aime::runtime::pathFromUtf8(AIME_STATE_FIXTURE_FILE));
+        const auto encode = [](const Json &value) { return QByteArray::fromStdString(value.dump()); };
+        aime::desktop::MainWindow window; window.show(); QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QCOMPARE(window.pollingInterval(), std::chrono::milliseconds(1000));
+        window.showMinimized(); QCoreApplication::processEvents();
+        QCOMPARE(window.pollingInterval(), std::chrono::milliseconds(5000));
+        window.showNormal(); QCoreApplication::processEvents();
+        auto *model = window.runtimeState(); model->beginConnecting(QStringLiteral("state-fixture"));
+        QVERIFY(model->acceptIdentity(encode(fixture.at("identity"))));
+        auto status = fixture.at("status"); status["tracking_trace_recording"] = true;
+        QVERIFY(model->acceptStatus(encode(status)));
+        QCOMPARE(window.pollingInterval(), std::chrono::milliseconds(10000));
+        status["tracking_trace_recording"] = false; QVERIFY(model->acceptStatus(encode(status)));
+        QCOMPARE(window.pollingInterval(), std::chrono::milliseconds(1000));
+        QElapsedTimer total; total.start(); qint64 maximum = 0;
+        for (int i = 0; i < 100; ++i) {
+            status["infer_fps"] = 55.5 + i; QElapsedTimer update; update.start();
+            QVERIFY(model->acceptStatus(encode(status))); maximum = (std::max)(maximum, update.nsecsElapsed());
+        }
+        qInfo() << "A13 100 snapshot renders wall_ms" << total.elapsed() << "maximum_ns" << maximum;
+        QVERIFY(maximum < 100000000);
+    }
     void contextPathAdapter() {
         QFile file(QString::fromUtf8(AIME_CONTEXT_FIXTURE_ROOT) + QStringLiteral("/cases.json"));
         const bool opened = file.open(QIODevice::ReadOnly);

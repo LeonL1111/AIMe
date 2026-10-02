@@ -14,7 +14,9 @@ set(AIME_DESKTOP_UI_SOURCES
     services/CoreSupervisor.cpp
     services/CoreSupervisor.hpp
     services/ControlClient.cpp
-    services/ControlClient.hpp)
+    services/ControlClient.hpp
+    models/RuntimeStateModel.cpp
+    models/RuntimeStateModel.hpp)
 
 function(aime_desktop_resources target)
     qt_add_resources(${target} "${target}_resources"
@@ -35,6 +37,18 @@ qt_finalize_executable(AIMeDesktop)
 
 if(BUILD_TESTING)
     find_package(Qt6 6.11.3 EXACT REQUIRED COMPONENTS Test)
+    qt_add_executable(RuntimeStateModelTests MANUAL_FINALIZATION
+        "${PROJECT_SOURCE_DIR}/tests/desktop/RuntimeStateModelTests.cpp"
+        models/RuntimeStateModel.cpp models/RuntimeStateModel.hpp)
+    target_link_libraries(RuntimeStateModelTests PRIVATE Qt6::Core Qt6::Test aime_runtime)
+    target_include_directories(RuntimeStateModelTests PRIVATE models "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
+    target_compile_definitions(RuntimeStateModelTests PRIVATE
+        "AIME_STATE_FIXTURE_FILE=\"${PROJECT_SOURCE_DIR}/tests/fixtures/v2/runtime-status.json\"")
+    set_target_properties(RuntimeStateModelTests PROPERTIES WIN32_EXECUTABLE FALSE
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    aime_compile_options(RuntimeStateModelTests)
+    qt_finalize_executable(RuntimeStateModelTests)
+    add_test(NAME RuntimeStateModelTests COMMAND RuntimeStateModelTests -o -,txt)
     qt_add_executable(ControlClientTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/ControlClientTests.cpp"
         services/ControlClient.cpp services/ControlClient.hpp
@@ -74,6 +88,8 @@ if(BUILD_TESTING)
         "AIME_GUI_TEST_ARTIFACT_DIR=\"${CMAKE_BINARY_DIR}/tests\"")
     target_compile_definitions(AIMeDesktopTests PRIVATE
         "AIME_CONTEXT_FIXTURE_ROOT=\"${CMAKE_BINARY_DIR}/context-fixtures\"")
+    target_compile_definitions(AIMeDesktopTests PRIVATE
+        "AIME_STATE_FIXTURE_FILE=\"${PROJECT_SOURCE_DIR}/tests/fixtures/v2/runtime-status.json\"")
     set_target_properties(AIMeDesktopTests PROPERTIES
         WIN32_EXECUTABLE FALSE
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")

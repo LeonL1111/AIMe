@@ -7,6 +7,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "Pages.hpp"
 #include <QCheckBox>
 #include <QGroupBox>
+#include <QFormLayout>
 #include <QHeaderView>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -89,7 +90,9 @@ QWidget *createRunPage(QWidget *parent) {
     QWidget *content;
     QVBoxLayout *layout;
     auto *scroll = page(QStringLiteral("runPage"), parent, content, layout);
-    layout->addWidget(description(QObject::tr("Core 未连接。运行状态与当前设置尚未确认，运行操作暂不可用。"), content));
+    auto *runtimeSummary = description(QObject::tr("Core 未连接。运行状态与当前设置尚未确认，运行操作暂不可用。"), content);
+    runtimeSummary->setObjectName(QStringLiteral("runStateSummary"));
+    layout->addWidget(runtimeSummary);
     QVBoxLayout *controls;
     auto *controlBox = group(QObject::tr("运行控制"), content, controls);
     actions(controls, controlBox, {QObject::tr("重启"), QObject::tr("刷新"), QObject::tr("恢复基础设置默认值")});
@@ -100,7 +103,22 @@ QWidget *createRunPage(QWidget *parent) {
     layout->addWidget(settingsBox);
     QVBoxLayout *state;
     auto *stateBox = group(QObject::tr("状态详情"), content, state);
-    state->addWidget(description(QObject::tr("环境、性能、跟踪、延迟、捕获、GPU 优化、运行与错误信息：尚无 Core 遥测。"), stateBox));
+    auto *details = new QFormLayout;
+    details->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    details->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    const QStringList names = {QObject::tr("连接"), QObject::tr("运行环境"), QObject::tr("性能"), QObject::tr("跟踪"),
+        QObject::tr("时延"), QObject::tr("采集"), QObject::tr("GPU 优化"), QObject::tr("错误")};
+    for (int index = 0; index < names.size(); ++index) {
+        auto *value = description(QObject::tr("尚无 Core 遥测"), stateBox);
+        value->setObjectName(QStringLiteral("statusDetail%1").arg(index));
+        value->setAccessibleName(names.at(index));
+        value->setTextFormat(Qt::PlainText);
+        details->addRow(names.at(index), value);
+    }
+    state->addLayout(details);
+    auto *source = description(QObject::tr("尚无 Core 遥测"), stateBox);
+    source->setObjectName(QStringLiteral("statusDataSource"));
+    state->addWidget(source);
     layout->addWidget(stateBox);
     layout->addStretch();
     return scroll;

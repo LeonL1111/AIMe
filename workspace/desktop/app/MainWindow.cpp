@@ -6,9 +6,11 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "MainWindow.hpp"
 #include "../ui/Pages.hpp"
+#include "../services/ControlClient.hpp"
 #include "BuildInfo.hpp"
 #include <QApplication>
 #include <QFrame>
+#include <QFileSystemWatcher>
 #include <QGridLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -19,6 +21,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QStatusBar>
 #include <QTabWidget>
 #include <QVBoxLayout>
+#include <QTimer>
+#include <QEvent>
 #include <algorithm>
 
 namespace aime::desktop {
@@ -26,6 +30,7 @@ namespace {
 QLabel *textLabel(const QString &text, QWidget *parent, const char *role = nullptr) {
     auto *label = new QLabel(text, parent);
     label->setWordWrap(true);
+    label->setTextFormat(Qt::PlainText);
     label->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     if (role)
         label->setProperty("role", role);
@@ -39,17 +44,21 @@ QFrame *statusCard(const QString &name, const QString &value, const QString &rea
     layout->setSpacing(8);
     layout->addWidget(textLabel(name, card, "secondary"));
     auto *metric = textLabel(value, card);
+    metric->setObjectName(QStringLiteral("metricValue"));
     auto font = metric->font();
     font.setPointSizeF(font.pointSizeF() * 20.0 / 12.0);
     font.setWeight(QFont::DemiBold);
     metric->setFont(font);
     layout->addWidget(metric);
-    layout->addWidget(textLabel(reason, card, "secondary"));
+    auto *source = textLabel(reason, card, "secondary");
+    source->setObjectName(QStringLiteral("metricSource"));
+    layout->addWidget(source);
     return card;
 }
 }
 
-MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
+MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), state_(new RuntimeStateModel(this)),
+    poll_timer_(new QTimer(this)), freshness_timer_(new QTimer(this)), instance_watcher_(new QFileSystemWatcher(this)) {
     setObjectName(QStringLiteral("mainWindow"));
     setWindowTitle(QStringLiteral("AIMe v2.0"));
     auto *root = new QWidget(this);
@@ -115,7 +124,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     }
     setCentralWidget(root);
     statusBar()->setSizeGripEnabled(true);
-    statusBar()->addWidget(textLabel(tr("实例：未连接"), this), 1);
+    instanceLocation_ = textLabel(tr("实例：未连接"), this);
+    statusBar()->addWidget(instanceLocation_, 1);
     dataLocation_ = textLabel(tr("数据位置：尚未加载"), this, "secondary");
     statusBar()->addWidget(dataLocation_, 1);
     statusBar()->addPermanentWidget(textLabel(QString::fromLatin1(aime::build::version().data()), this));
@@ -126,6 +136,104 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     resize(initial);
     move(available.center() - QPoint(width() / 2, height() / 2));
     updateSummary();
+    poll_timer_->setInterval(std::chrono::seconds(1));
+    freshness_timer_->setInterval(std::chrono::seconds(1));
+    connect(poll_timer_, &QTimer::timeout, this, &MainWindow::pollRuntime);
+    connect(freshness_timer_, &QTimer::timeout, state_, &RuntimeStateModel::refreshFreshness);
+    connect(state_, &RuntimeStateModel::changed, this, &MainWindow::renderRuntime);
+    connect(instance_watcher_, &QFileSystemWatcher::directoryChanged, this, [this] { pollRuntime(); });
+    connect(instance_watcher_, &QFileSystemWatcher::fileChanged, this, [this] { pollRuntime(); });
+}
+
+RuntimeStateModel *MainWindow::runtimeState() noexcept { return state_; }
+const RuntimeStateModel *MainWindow::runtimeState() const noexcept { return state_; }
+std::chrono::milliseconds MainWindow::pollingInterval() const { return poll_timer_->intervalAsDuration(); }
+void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContext &context, bool automaticPolling) {
+    if (client_) throw std::runtime_error("WINDOW_RUNTIME_ALREADY_BOUND");
+    client_ = &client; context_ = context; automatic_polling_ = automaticPolling;
+    state_->beginConnecting(QString::fromStdString(context.instance_id));
+    connect(&client, &ControlClient::identityReady, this, [this](const QByteArray &identity) {
+        attaching_ = false; state_->acceptIdentity(identity);
+    });
+    connect(&client, &ControlClient::statusReady, this, [this](const QByteArray &status) { state_->acceptStatus(status); });
+    connect(&client, &ControlClient::operationFailed, this, [this](const QString &code) {
+        attaching_ = false;
+        state_->setConnection(state_->snapshot() ? RuntimeStateModel::Connection::ConnectionLost : RuntimeStateModel::Connection::Failed, code);
+    });
+    connect(&client, &QObject::destroyed, this, [this] {
+        poll_timer_->stop(); freshness_timer_->stop(); attaching_ = false;
+        state_->setConnection(RuntimeStateModel::Connection::ConnectionLost, QStringLiteral("CONTROL_CLIENT_DESTROYED"));
+    });
+    freshness_timer_->start();
+    if (automaticPolling) { poll_timer_->start(); QTimer::singleShot(0, this, &MainWindow::pollRuntime); }
+}
+void MainWindow::updatePollingBudget() {
+    auto interval = isMinimized() ? std::chrono::milliseconds(5000) : std::chrono::milliseconds(1000);
+    const auto snapshot = state_->snapshot();
+    if (snapshot && snapshot->contains("tracking_trace_recording") && snapshot->at("tracking_trace_recording").is_boolean()
+            && snapshot->at("tracking_trace_recording").get<bool>()) interval = std::chrono::seconds(10);
+    if (poll_timer_->intervalAsDuration() != interval) poll_timer_->setInterval(interval);
+    state_->setFreshnessBudget(interval * 3);
+}
+void MainWindow::changeEvent(QEvent *event) {
+    QMainWindow::changeEvent(event);
+    if (event->type() == QEvent::WindowStateChange) updatePollingBudget();
+}
+void MainWindow::pollRuntime() {
+    if (!automatic_polling_ || !client_ || !context_ || attaching_) return;
+    updatePollingBudget();
+    if (client_->isConnected()) { client_->refreshStatus(); return; }
+    try {
+        const auto directory = QString::fromStdWString(context_->state_root.native());
+        const auto file = context_->state_root / "instance.json";
+        if (runtime::fs::exists(context_->state_root) && !instance_watcher_->directories().contains(directory))
+            instance_watcher_->addPath(directory);
+        if (!runtime::fs::exists(file)) { state_->setConnection(RuntimeStateModel::Connection::Disconnected); return; }
+        const auto identity = runtime::detail::objectFromFile(file);
+        if (identity.at("instance_id") != context_->instance_id || identity.at("namespace_id") != context_->namespace_id
+                || identity.at("schema") != "aime.v2.instance.v1") throw std::runtime_error("STATE_INSTANCE_IDENTITY");
+        if (identity.at("stage") == "initializing" || identity.at("stage") == "self-test") {
+            state_->setConnection(RuntimeStateModel::Connection::Connecting, QString::fromStdString(identity.at("stage").get<std::string>()));
+            return;
+        }
+        if (identity.at("stage") != "ready") {
+            state_->setConnection(state_->snapshot() ? RuntimeStateModel::Connection::ConnectionLost : RuntimeStateModel::Connection::Disconnected,
+                                  QString::fromStdString(identity.at("stage").get<std::string>()));
+            return;
+        }
+        state_->beginConnecting(QString::fromStdString(context_->instance_id));
+        attaching_ = true;
+        if (!client_->attach(*context_)) attaching_ = false;
+    } catch (const std::exception &) { state_->setConnection(RuntimeStateModel::Connection::Failed, QStringLiteral("STATE_INSTANCE_FILE_INVALID")); }
+}
+void MainWindow::renderRuntime() {
+    const auto update = [this](const QString &name, const QString &text) {
+        auto *label = findChild<QLabel *>(name);
+        if (!label) throw std::runtime_error("WINDOW_STATE_LABEL");
+        if (label->text() != text) {
+            label->setText(text); label->setAccessibleDescription(text);
+            if (name == QStringLiteral("connectionState")) label->setAccessibleName(tr("实例连接状态：%1").arg(text));
+        }
+    };
+    update(QStringLiteral("connectionState"), state_->connectionText());
+    update(QStringLiteral("coreState"), state_->coreText());
+    update(QStringLiteral("runStateSummary"), state_->connectionText() + tr(" · ") + state_->coreText() + tr("。运行写操作尚未接入。"));
+    const auto source = state_->sourceText();
+    for (int index = 0; index < 8; ++index) update(QStringLiteral("statusDetail%1").arg(index), state_->groupText(index));
+    update(QStringLiteral("statusDataSource"), source);
+    for (int index = 0; index < 4; ++index) {
+        auto *value = statusCards_.at(index)->findChild<QLabel *>(QStringLiteral("metricValue"));
+        auto *origin = statusCards_.at(index)->findChild<QLabel *>(QStringLiteral("metricSource"));
+        if (!value || !origin) throw std::runtime_error("WINDOW_STATE_CARD");
+        const auto text = state_->cardValue(index);
+        if (value->text() != text) value->setText(text);
+        if (origin->text() != source) origin->setText(source);
+    }
+    const auto compact = tr("性能 %1 · 延迟 %2 · GPU/Runtime %3 · 捕获/跟踪 %4 · %5")
+        .arg(state_->cardValue(0), state_->cardValue(1), state_->cardValue(2), state_->cardValue(3), source);
+    if (compactSummary_->text() != compact) compactSummary_->setText(compact);
+    if (instanceLocation_->text() != state_->instanceText()) instanceLocation_->setText(state_->instanceText());
+    updatePollingBudget();
 }
 
 void MainWindow::resizeEvent(QResizeEvent *event) {
