@@ -46,7 +46,8 @@ int main(int argc, char **argv) {
             const auto paths = aime::desktop::PathService::load(arguments.value(QStringLiteral("context")), options);
             window.setDataLocation(paths.dataRoot());
             window.bindRuntime(client, paths.context(), !arguments.isSet(QStringLiteral("control-smoke"))
-                               && !arguments.isSet(QStringLiteral("smoke-test")));
+                               && !arguments.isSet(QStringLiteral("smoke-test")),
+                               arguments.value(QStringLiteral("context")), options);
             if (arguments.isSet(QStringLiteral("control-smoke"))) {
                 const auto context = paths.context();
                 aime::runtime::requireWritablePath(context, context.logs_root);

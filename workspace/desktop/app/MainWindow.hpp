@@ -13,32 +13,40 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 class QGridLayout;
 class QLabel;
 class QResizeEvent;
+class QCloseEvent;
 class QShowEvent;
 class QTimer;
 class QFileSystemWatcher;
 namespace aime::desktop {
+class AppController;
 class ControlClient;
 class MainWindow final : public QMainWindow {
     Q_OBJECT
 public:
     explicit MainWindow(QWidget *parent = nullptr);
     void setDataLocation(const QString &path);
-    void bindRuntime(ControlClient &client, const runtime::RuntimeContext &context, bool automaticPolling = true);
+    void bindRuntime(ControlClient &client, const runtime::RuntimeContext &context, bool automaticPolling = true, const QString &contextFile = {}, const runtime::LoadOptions &options = {});
     RuntimeStateModel *runtimeState() noexcept;
     const RuntimeStateModel *runtimeState() const noexcept;
     std::chrono::milliseconds pollingInterval() const;
 protected:
+    void closeEvent(QCloseEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void changeEvent(QEvent *event) override;
 private:
+    void connectActions();
+    void renderControls();
     void updateSummary();
     void renderRuntime();
     void updatePollingBudget();
     void pollRuntime();
     RuntimeStateModel *state_;
     QPointer<ControlClient> client_;
+    AppController *controller_ = nullptr;
     std::optional<runtime::RuntimeContext> context_ = std::nullopt;
+    bool closing_ = false;
+    bool close_confirmed_ = false;
     QTimer *poll_timer_;
     QTimer *freshness_timer_;
     QFileSystemWatcher *instance_watcher_;

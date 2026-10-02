@@ -1,4 +1,6 @@
 set(AIME_DESKTOP_UI_SOURCES
+    app/AppController.cpp
+    app/AppController.hpp
     app/MainWindow.cpp
     app/MainWindow.hpp
     ui/Pages.cpp
@@ -49,6 +51,15 @@ if(BUILD_TESTING)
     aime_compile_options(RuntimeStateModelTests)
     qt_finalize_executable(RuntimeStateModelTests)
     add_test(NAME RuntimeStateModelTests COMMAND RuntimeStateModelTests -o -,txt)
+    qt_add_executable(AppControllerHarness MANUAL_FINALIZATION
+        "${PROJECT_SOURCE_DIR}/tests/desktop/AppControllerHarness.cpp" ${AIME_DESKTOP_UI_SOURCES})
+    target_link_libraries(AppControllerHarness PRIVATE Qt6::Widgets Qt6::Network Qt6::Test aime_runtime)
+    target_include_directories(AppControllerHarness PRIVATE app "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
+    set_target_properties(AppControllerHarness PROPERTIES WIN32_EXECUTABLE FALSE
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    aime_compile_options(AppControllerHarness)
+    aime_desktop_resources(AppControllerHarness)
+    qt_finalize_executable(AppControllerHarness)
     qt_add_executable(ControlClientTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/ControlClientTests.cpp"
         services/ControlClient.cpp services/ControlClient.hpp
@@ -56,7 +67,8 @@ if(BUILD_TESTING)
     target_link_libraries(ControlClientTests PRIVATE Qt6::Core Qt6::Network Qt6::Test aime_runtime)
     target_include_directories(ControlClientTests PRIVATE services "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     target_compile_definitions(ControlClientTests PRIVATE
-        "AIME_CONTROL_FIXTURE_ROOT=\"${CMAKE_BINARY_DIR}/control-fixtures\"")
+        "AIME_CONTROL_FIXTURE_ROOT=\"${CMAKE_BINARY_DIR}/control-fixtures\""
+        "AIME_CONTROL_VECTORS_FILE=\"${PROJECT_SOURCE_DIR}/tests/fixtures/v2/basic-control-vectors.json\"")
     set_target_properties(ControlClientTests PROPERTIES WIN32_EXECUTABLE FALSE
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
     aime_compile_options(ControlClientTests)

@@ -6,6 +6,10 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "Pages.hpp"
 #include <QCheckBox>
+#include <QComboBox>
+#include <QDoubleValidator>
+#include <QLocale>
+#include <limits>
 #include <QGroupBox>
 #include <QFormLayout>
 #include <QHeaderView>
@@ -95,11 +99,47 @@ QWidget *createRunPage(QWidget *parent) {
     layout->addWidget(runtimeSummary);
     QVBoxLayout *controls;
     auto *controlBox = group(QObject::tr("运行控制"), content, controls);
-    actions(controls, controlBox, {QObject::tr("重启"), QObject::tr("刷新"), QObject::tr("恢复基础设置默认值")});
+    auto *controlRow = new QHBoxLayout;
+    const auto addControl = [controlRow, controlBox](const QString &name, const QString &objectName) {
+        auto *button = unavailableAction(name, controlBox);
+        button->setObjectName(objectName);
+        controlRow->addWidget(button);
+        return button;
+    };
+    addControl(QObject::tr("重启"), QStringLiteral("restartCoreButton"));
+    addControl(QObject::tr("刷新"), QStringLiteral("refreshStatusButton"));
+    addControl(QObject::tr("恢复基础设置默认值"), QStringLiteral("restoreDefaultsButton"));
+    controlRow->addStretch();
+    controls->addLayout(controlRow);
     layout->addWidget(controlBox);
     QVBoxLayout *settings;
     auto *settingsBox = group(QObject::tr("基础设置"), content, settings);
-    settings->addWidget(description(QObject::tr("连接后显示当前目标、灵敏度、跟踪强度与头 / 身体设置。"), settingsBox));
+    auto *form = new QFormLayout;
+    auto *target = new QComboBox(settingsBox);
+    target->setObjectName(QStringLiteral("targetEditor"));
+    target->setAccessibleName(QObject::tr("目标"));
+    target->addItems({QStringLiteral("ct"), QStringLiteral("ct_head"), QStringLiteral("t"), QStringLiteral("t_head")});
+    target->setCurrentIndex(-1);
+    target->setEnabled(false);
+    target->setProperty("requiresCore", true);
+    form->addRow(QObject::tr("目标"), target);
+    const auto numeric = [settingsBox](const QString &name, const QString &label, double minimum, double maximum) {
+        auto *editor = new QLineEdit(settingsBox);
+        editor->setObjectName(name); editor->setAccessibleName(label);
+        editor->setPlaceholderText(QObject::tr("尚未读取运行值"));
+        editor->setAccessibleDescription(QObject::tr("输入后按 Enter 或离开字段提交，等待 Core 确认"));
+        auto *validator = new QDoubleValidator(minimum, maximum, 323, editor);
+        validator->setLocale(QLocale::c()); validator->setNotation(QDoubleValidator::ScientificNotation);
+        editor->setValidator(validator); editor->setEnabled(false); editor->setProperty("requiresCore", true);
+        return editor;
+    };
+    auto *sensitivity = numeric(QStringLiteral("gameSensitivityEditor"), QObject::tr("游戏灵敏度"),
+                               0.001, static_cast<double>((std::numeric_limits<float>::max)()));
+    form->addRow(QObject::tr("游戏灵敏度"), sensitivity);
+    auto *strength = numeric(QStringLiteral("trackingStrengthEditor"), QObject::tr("跟踪强度"), 0.5, 1.5);
+    form->addRow(QObject::tr("跟踪强度"), strength);
+    settings->addLayout(form);
+    settings->addWidget(description(QObject::tr("参数提交等待 Core 确认；未确认时保留 Pending，启动后的默认状态保持暂停。"), settingsBox));
     layout->addWidget(settingsBox);
     QVBoxLayout *state;
     auto *stateBox = group(QObject::tr("状态详情"), content, state);

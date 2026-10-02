@@ -15,6 +15,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QUuid>
 #include <fstream>
 #include <memory>
+#include <limits>
 
 namespace rt = aime::runtime;
 namespace dt = aime::desktop;
@@ -28,6 +29,7 @@ class ControlClientTests final : public QObject {
     std::unique_ptr<rt::CoreInstance> core_;
     QString scenario_;
     QStringList commands_;
+    QList<QByteArray> payloads_;
     void createCore(bool candidate = false) {
         context_.mode = candidate ? "test" : "dev";
         context_.artifact_origin = candidate ? "candidate" : "dev";
@@ -63,7 +65,8 @@ class ControlClientTests final : public QObject {
             const auto payload = rt::detail::objectFromJson(route.payload_json);
             const auto command = payload.at("command").get<std::string>();
             commands_.append(QString::fromStdString(command));
-            if (scenario_ == QStringLiteral("timeout")) return;
+            payloads_.append(QByteArray::fromStdString(payload.dump()));
+            if (scenario_ == QStringLiteral("timeout") || (scenario_ == QStringLiteral("command-timeout") && command != "get_status")) return;
             Json result = {{"ok", true}};
             if (command == "get_identity") {
                 auto identity = rt::detail::objectFromJson(core_->identityJson());
@@ -75,10 +78,18 @@ class ControlClientTests final : public QObject {
                 if (scenario_ == QStringLiteral("creation-time")) identity["process_creation_filetime"] = "1";
                 result["identity"] = identity;
             } else {
-                if (command != "get_status") throw std::runtime_error("Unexpected mutating request");
-                result["paused"] = true; result["running"] = true;
-                result["aim_anchor_revision"] = std::uint64_t{9007199254740993ULL};
-                if (scenario_ == QStringLiteral("revision-type")) result["aim_anchor_revision"] = 1.5;
+                if (command == "get_status" || command == "pause" || command == "resume"
+                        || command == "shutdown" || command == "set_target"
+                        || command == "set_game_sensitivity" || command == "set_tracking_strength") {
+                    result["paused"] = command == "pause" || command == "get_status";
+                    result["running"] = command != "shutdown";
+                    result["aim_anchor_revision"] = std::uint64_t{9007199254740993ULL};
+                    if (scenario_ == QStringLiteral("revision-type")) result["aim_anchor_revision"] = 1.5;
+                    if (scenario_ == QStringLiteral("reject") && command != "get_status") {
+                        result["ok"] = false;
+                        result["message"] = "range rejected";
+                    }
+                } else throw std::runtime_error("Unexpected mutating request");
             }
             const auto framed = core_->response(route.request_id, result.dump());
             QByteArray response(framed.data(), static_cast<qsizetype>(framed.size()));
@@ -129,7 +140,7 @@ private slots:
             }
         });
     }
-    void init() { scenario_.clear(); commands_.clear(); createCore(); }
+    void init() { scenario_.clear(); commands_.clear(); payloads_.clear(); createCore(); }
     void cleanup() {
         server_.close();
         const auto sockets = server_.findChildren<QTcpSocket *>();
@@ -160,6 +171,101 @@ private slots:
         QVERIFY(rt::detail::objectFromJson(delivered.toStdString()).at("paused").get<bool>());
         QVERIFY(!client.isConnected()); QVERIFY(!client.refreshStatus());
         QVERIFY(client.statusJson().isEmpty() && client.identityJson().isEmpty());
+    }
+    void businessCommandsAndValidation() {
+        dt::ControlClient client;
+        QSignalSpy status(&client, &dt::ControlClient::statusReady);
+        QSignalSpy pending(&client, &dt::ControlClient::commandPending);
+        QSignalSpy ack(&client, &dt::ControlClient::commandAck);
+        QVERIFY(client.attach(context_));
+        QTRY_COMPARE_WITH_TIMEOUT(status.size(), 1, 3000);
+        QVERIFY(client.sendCommand(QStringLiteral("set_target"), QStringLiteral("ct_head")));
+        QVERIFY(client.sendCommand(QStringLiteral("set_game_sensitivity"), 1.250));
+        QVERIFY(client.sendCommand(QStringLiteral("set_tracking_strength"), 1.100));
+        QVERIFY(client.sendCommand(QStringLiteral("pause")));
+        QTRY_COMPARE_WITH_TIMEOUT(ack.size(), 4, 3000);
+        QCOMPARE(pending.size(), 4);
+        QCOMPARE(ack.at(0).at(0).toString(), QStringLiteral("set_target"));
+        QCOMPARE(ack.at(0).at(2).toBool(), true);
+        QCOMPARE(ack.at(1).at(0).toString(), QStringLiteral("pause"));
+        QCOMPARE(rt::detail::objectFromJson(payloads_.at(2).toStdString()), (Json{{"command", "set_target"}, {"value", "ct_head"}}));
+        QCOMPARE(rt::detail::objectFromJson(payloads_.at(4).toStdString()), (Json{{"command", "set_game_sensitivity"}, {"value", 1.25}}));
+        QCOMPARE(rt::detail::objectFromJson(payloads_.at(5).toStdString()), (Json{{"command", "set_tracking_strength"}, {"value", 1.1}}));
+        QVERIFY(!client.sendCommand(QStringLiteral("set_game_sensitivity"), 0.0009));
+        QVERIFY(!client.sendCommand(QStringLiteral("set_tracking_strength"), 1.501));
+        QVERIFY(!client.sendCommand(QStringLiteral("set_target"), 1.0));
+    }
+    void rejectedCommandIsAck() {
+        dt::ControlClient client; QSignalSpy status(&client, &dt::ControlClient::statusReady);
+        QSignalSpy ack(&client, &dt::ControlClient::commandAck); scenario_ = QStringLiteral("reject");
+        QVERIFY(client.attach(context_)); QTRY_COMPARE_WITH_TIMEOUT(status.size(), 1, 3000);
+        QVERIFY(client.sendCommand(QStringLiteral("set_target"), QStringLiteral("ct_head")));
+        QTRY_COMPARE_WITH_TIMEOUT(ack.size(), 1, 3000);
+        QCOMPARE(ack.at(0).at(2).toBool(), false); QVERIFY(client.isConnected());
+    }
+    void commandTimeoutIsUncertain() {
+        dt::ControlClient client; QSignalSpy status(&client, &dt::ControlClient::statusReady);
+        QSignalSpy uncertain(&client, &dt::ControlClient::commandUncertain);
+        scenario_.clear(); client.setTimeouts(100ms, 2000ms);
+        QVERIFY(client.attach(context_)); QTRY_COMPARE_WITH_TIMEOUT(status.size(), 1, 3000);
+        scenario_ = QStringLiteral("command-timeout");
+        bool writesBlocked = false;
+        connect(&client, &dt::ControlClient::commandUncertain, this, [&] {
+            writesBlocked = !client.sendCommand(QStringLiteral("resume"));
+        });
+        QVERIFY(client.sendCommand(QStringLiteral("pause")));
+        QVERIFY(client.sendCommand(QStringLiteral("set_target"), QStringLiteral("t")));
+        QTRY_COMPARE_WITH_TIMEOUT(uncertain.size(), 1, 1000);
+        QTRY_COMPARE_WITH_TIMEOUT(status.size(), 2, 1000);
+        QVERIFY(writesBlocked); QVERIFY(client.canWrite());
+        QCOMPARE(commands_.last(), QStringLiteral("get_status"));
+        QCOMPARE(commands_.count(QStringLiteral("pause")), 1);
+        QVERIFY(!commands_.contains(QStringLiteral("set_target")));
+        QCOMPARE(uncertain.at(0).at(0).toString(), QStringLiteral("pause"));
+    }
+    void frozenOriginalBusinessVectors() {
+        dt::ControlClient client; QSignalSpy status(&client, &dt::ControlClient::statusReady);
+        QSignalSpy ack(&client, &dt::ControlClient::commandAck);
+        QVERIFY(client.attach(context_)); QTRY_COMPARE_WITH_TIMEOUT(status.size(), 1, 3000);
+        const auto fixture = rt::detail::objectFromFile(rt::pathFromUtf8(AIME_CONTROL_VECTORS_FILE));
+        for (const auto &vector : fixture.at("vectors")) {
+            const auto command = QString::fromStdString(vector.at("command").get<std::string>());
+            QVariant value;
+            if (vector.at("value").is_string()) value = QString::fromStdString(vector.at("value").get<std::string>());
+            else if (vector.at("value").is_number()) value = vector.at("value").get<double>();
+            const auto before = ack.size();
+            QVERIFY(client.sendCommand(command, value));
+            QTRY_COMPARE_WITH_TIMEOUT(ack.size(), before + 1, 3000);
+            QVERIFY(rt::detail::objectFromJson(payloads_.last().toStdString()) == vector.at("payload"));
+        }
+    }
+    void queueBoundAndSensitiveInputs() {
+        dt::ControlClient client; QSignalSpy status(&client, &dt::ControlClient::statusReady);
+        QVERIFY(client.attach(context_)); QTRY_COMPARE_WITH_TIMEOUT(status.size(), 1, 3000);
+        for (const auto &value : {QVariant(true), QVariant(QStringLiteral("1")), QVariant(std::numeric_limits<double>::quiet_NaN()),
+                                  QVariant(std::numeric_limits<double>::infinity()), QVariant(-1.0), QVariant(1e100)})
+            QVERIFY(!client.sendCommand(QStringLiteral("set_game_sensitivity"), value));
+        QVERIFY(!client.sendCommand(QStringLiteral("pause"), 1.0));
+        QVERIFY(!client.sendCommand(QStringLiteral("set_target"), QStringLiteral("unknown")));
+        for (const auto *target : {"ct", "ct_head", "t", "t_head"})
+            QVERIFY(client.sendCommand(QStringLiteral("set_target"), QString::fromLatin1(target)));
+        for (int i = 0; i < 59; ++i) QVERIFY(client.sendCommand(QStringLiteral("set_tracking_strength"), 1.0));
+        QVERIFY(!client.sendCommand(QStringLiteral("set_tracking_strength"), 1.0));
+        QVERIFY(client.sendCommand(QStringLiteral("pause")));
+        QVERIFY(client.sendCommand(QStringLiteral("shutdown")));
+        QVERIFY(!client.sendCommand(QStringLiteral("pause")));
+        client.disconnectCore();
+    }
+    void ackReentrantDisconnectKeepsSnapshot() {
+        dt::ControlClient client; QSignalSpy status(&client, &dt::ControlClient::statusReady);
+        QVERIFY(client.attach(context_)); QTRY_COMPARE_WITH_TIMEOUT(status.size(), 1, 3000);
+        QByteArray delivered;
+        connect(&client, &dt::ControlClient::commandAck, &client, [&] { client.disconnectCore(); });
+        connect(&client, &dt::ControlClient::commandAck, this, [&](const QString &, const QByteArray &reply, bool) { delivered = reply; });
+        QVERIFY(client.sendCommand(QStringLiteral("pause")));
+        QTRY_VERIFY_WITH_TIMEOUT(!delivered.isEmpty(), 1000);
+        QVERIFY(rt::detail::objectFromJson(delivered.toStdString()).at("paused").get<bool>());
+        QVERIFY(!client.isConnected()); QCOMPARE(status.size(), 1);
     }
     void malformedReplies_data() {
         QTest::addColumn<QString>("scenario");

@@ -7,8 +7,10 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #pragma once
 #include "CoreSupervisor.hpp"
 #include <QByteArray>
+#include <QList>
 #include <QObject>
 #include <QString>
+#include <QVariant>
 #include <QTcpSocket>
 #include <QTimer>
 #include <chrono>
@@ -26,23 +28,32 @@ public:
     ~ControlClient() override;
     bool attach(const runtime::RuntimeContext &context);
     bool refreshStatus();
+    bool sendCommand(const QString &command, const QVariant &value = {});
     void disconnectCore();
     void setTimeouts(std::chrono::milliseconds interaction, std::chrono::milliseconds handshake);
     bool isConnected() const;
+    bool canWrite() const;
     QByteArray identityJson() const;
     QByteArray statusJson() const;
 signals:
     void identityReady(const QByteArray &identityJson);
     void statusReady(const QByteArray &statusJson);
     void operationFailed(const QString &code);
+    void commandPending(const QString &command);
+    void commandAck(const QString &command, const QByteArray &response, bool accepted);
+    void commandUncertain(const QString &command);
+    void commandCancelled(const QString &command, const QString &code);
 private:
-    enum class Request : unsigned char { Identity, Status, };
+    enum class Request : unsigned char { Identity, Status, Command, };
+    struct PendingCommand { QString command; QVariant value; };
     void requireThread() const;
     void startRequest(Request request);
     void readResponse(QTcpSocket *socket);
     void completeResponse(const QByteArray &frame);
     void closeSocket();
     void fail(const QString &code);
+    void pump();
+    void cancelQueued(const QString &code);
     runtime::RuntimeContext context_;
     CoreSupervisor *peer_;
     QTimer *deadline_;
@@ -50,6 +61,9 @@ private:
     QByteArray response_;
     QByteArray identity_;
     QByteArray status_;
+    QString command_;
+    QVariant command_value_;
+    QList<PendingCommand> command_queue_;
     std::string auth_;
     std::string request_id_;
     quint16 port_ = 0;
@@ -57,6 +71,7 @@ private:
     bool active_ = false;
     bool connected_ = false;
     bool status_pending_ = false;
+    bool reconciling_ = false;
     std::chrono::milliseconds interaction_timeout_ = interactionTimeout;
     std::chrono::milliseconds handshake_timeout_ = handshakeTimeout;
 };

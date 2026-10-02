@@ -1,0 +1,108 @@
+{
+  "schema": "aime.v2.basic-control-vectors.v1",
+  "source": "A01 frozen AIMeControlPanel.pyw ControlClient.request",
+  "source_sha256": "b7a3f6f8b1626db34708e077166031bfc48d5f59f6a7107669869495fb185024",
+  "vectors": [
+    {
+      "command": "pause",
+      "value": null,
+      "payload": {
+        "command": "pause"
+      }
+    },
+    {
+      "command": "resume",
+      "value": null,
+      "payload": {
+        "command": "resume"
+      }
+    },
+    {
+      "command": "shutdown",
+      "value": null,
+      "payload": {
+        "command": "shutdown"
+      }
+    },
+    {
+      "command": "set_target",
+      "value": "ct",
+      "payload": {
+        "command": "set_target",
+        "value": "ct"
+      }
+    },
+    {
+      "command": "set_target",
+      "value": "ct_head",
+      "payload": {
+        "command": "set_target",
+        "value": "ct_head"
+      }
+    },
+    {
+      "command": "set_target",
+      "value": "t",
+      "payload": {
+        "command": "set_target",
+        "value": "t"
+      }
+    },
+    {
+      "command": "set_target",
+      "value": "t_head",
+      "payload": {
+        "command": "set_target",
+        "value": "t_head"
+      }
+    },
+    {
+      "command": "set_game_sensitivity",
+      "value": 0.001,
+      "payload": {
+        "command": "set_game_sensitivity",
+        "value": 0.001
+      }
+    },
+    {
+      "command": "set_game_sensitivity",
+      "value": 1.25,
+      "payload": {
+        "command": "set_game_sensitivity",
+        "value": 1.25
+      }
+    },
+    {
+      "command": "set_game_sensitivity",
+      "value": 1500.0,
+      "payload": {
+        "command": "set_game_sensitivity",
+        "value": 1500.0
+      }
+    },
+    {
+      "command": "set_tracking_strength",
+      "value": 0.5,
+      "payload": {
+        "command": "set_tracking_strength",
+        "value": 0.5
+      }
+    },
+    {
+      "command": "set_tracking_strength",
+      "value": 1.1,
+      "payload": {
+        "command": "set_tracking_strength",
+        "value": 1.1
+      }
+    },
+    {
+      "command": "set_tracking_strength",
+      "value": 1.5,
+      "payload": {
+        "command": "set_tracking_strength",
+        "value": 1.5
+      }
+    }
+  ]
+}

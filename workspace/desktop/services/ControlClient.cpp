@@ -14,7 +14,10 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QUuid>
 #include <windows.h>
 #include <charconv>
+#include <cmath>
 #include <regex>
+#include <limits>
+#include <utility>
 #include <stdexcept>
 
 namespace aime::desktop {
@@ -27,11 +30,37 @@ QByteArray bytes(const Json &value) {
 std::string_view view(const QByteArray &value) {
     return {value.constData(), static_cast<std::size_t>(value.size())};
 }
+Json variantValue(const QVariant &value) {
+    if (value.metaType().id() == QMetaType::QString) return value.toString().toStdString();
+    return value.toDouble();
+}
+bool allowedCommand(const QString &command) {
+    return command == QStringLiteral("pause") || command == QStringLiteral("resume")
+        || command == QStringLiteral("shutdown") || command == QStringLiteral("set_target")
+        || command == QStringLiteral("set_game_sensitivity")
+        || command == QStringLiteral("set_tracking_strength");
+}
+bool urgentCommand(const QString &command) {
+    return command == QStringLiteral("pause") || command == QStringLiteral("shutdown");
+}
 }
 ControlClient::ControlClient(QObject *parent)
     : QObject(parent), peer_(new CoreSupervisor(this)), deadline_(new QTimer(this)) {
     deadline_->setSingleShot(true);
-    connect(deadline_, &QTimer::timeout, this, [this] { fail(QStringLiteral("CONTROL_TIMEOUT")); });
+    connect(deadline_, &QTimer::timeout, this, [this] {
+        if (request_ == Request::Command && active_ && connected_) {
+            const auto command = command_;
+            reconciling_ = true;
+            closeSocket(); command_.clear(); command_value_.clear();
+            QPointer<ControlClient> guard(this);
+            cancelQueued(QStringLiteral("CONTROL_RECONCILING"));
+            if (!guard) return;
+            emit commandUncertain(command);
+            if (guard && active_ && connected_ && !socket_) startRequest(Request::Status);
+            return;
+        }
+        fail(QStringLiteral("CONTROL_TIMEOUT"));
+    });
     connect(peer_, &CoreSupervisor::processExited, this, [this] { fail(QStringLiteral("CONTROL_CORE_EXITED")); });
     connect(peer_, &CoreSupervisor::operationFailed, this, [this] { fail(QStringLiteral("CONTROL_CORE_PROCESS")); });
 }
@@ -51,6 +80,7 @@ void ControlClient::setTimeouts(std::chrono::milliseconds interaction, std::chro
     interaction_timeout_ = interaction; handshake_timeout_ = handshake;
 }
 bool ControlClient::isConnected() const { requireThread(); return connected_; }
+bool ControlClient::canWrite() const { requireThread(); return connected_ && !status_.isEmpty() && !reconciling_; }
 QByteArray ControlClient::identityJson() const { requireThread(); return identity_; }
 QByteArray ControlClient::statusJson() const { requireThread(); return status_; }
 void ControlClient::closeSocket() {
@@ -68,12 +98,69 @@ void ControlClient::disconnectCore() {
     closeSocket(); peer_->detach();
     if (!auth_.empty()) SecureZeroMemory(auth_.data(), auth_.size());
     auth_.clear(); request_id_.clear(); identity_.clear(); status_.clear(); port_ = 0;
+    command_.clear(); command_value_.clear(); reconciling_ = false;
+    cancelQueued(QStringLiteral("CONTROL_DISCONNECTED"));
+}
+void ControlClient::cancelQueued(const QString &code) {
+    const auto cancelled = std::exchange(command_queue_, {});
+    QPointer<ControlClient> guard(this);
+    for (const auto &entry : cancelled) {
+        emit commandCancelled(entry.command, code);
+        if (!guard) return;
+    }
 }
 void ControlClient::fail(const QString &code) {
     if (!active_) return;
+    const auto uncertain = request_ == Request::Command ? command_ : QString{};
+    QPointer<ControlClient> guard(this);
     disconnectCore();
-    emit operationFailed(code);
+    if (!guard) return;
+    if (!uncertain.isEmpty()) emit commandUncertain(uncertain);
+    if (guard) emit operationFailed(code);
 }
+bool ControlClient::sendCommand(const QString &command, const QVariant &value) {
+    requireThread();
+    if (!active_ || !canWrite() || !allowedCommand(command)) return false;
+    if (command == QStringLiteral("set_target")) {
+        if (value.metaType().id() != QMetaType::QString
+                || !QStringList({QStringLiteral("ct"), QStringLiteral("ct_head"),
+                                 QStringLiteral("t"), QStringLiteral("t_head")}).contains(value.toString())) return false;
+    } else if (command.startsWith(QStringLiteral("set_"))) {
+        const auto type = value.metaType().id();
+        if (type != QMetaType::Double && type != QMetaType::Float && type != QMetaType::Int
+                && type != QMetaType::UInt && type != QMetaType::LongLong && type != QMetaType::ULongLong) return false;
+        const double number = value.toDouble();
+        if (!std::isfinite(number) || number > static_cast<double>((std::numeric_limits<float>::max)())) return false;
+        if (command == QStringLiteral("set_game_sensitivity") && number < 0.001) return false;
+        if (command == QStringLiteral("set_tracking_strength") && (number < 0.5 || number > 1.5)) return false;
+    } else if (value.isValid()) return false;
+    // Reserve two queue slots for pause/shutdown; total waiting requests never exceeds 64.
+    if (command_queue_.size() >= (urgentCommand(command) ? 64 : 62)) return false;
+    const PendingCommand pending = {command, value};
+    if (urgentCommand(command)) {
+        auto position = command_queue_.begin();
+        while (position != command_queue_.end() && urgentCommand(position->command)) ++position;
+        command_queue_.insert(position, pending);
+    } else command_queue_.append(pending);
+    QPointer<ControlClient> guard(this);
+    emit commandPending(command);
+    if (guard) pump();
+    return true;
+}
+void ControlClient::pump() {
+    if (socket_ || !active_ || !connected_) return;
+    if (reconciling_ || command_queue_.isEmpty()) {
+        if (status_pending_ || reconciling_) {
+            status_pending_ = false;
+            startRequest(Request::Status);
+        }
+        return;
+    }
+    const auto pending = command_queue_.takeFirst();
+    command_ = pending.command; command_value_ = pending.value;
+    startRequest(Request::Command);
+}
+
 bool ControlClient::attach(const runtime::RuntimeContext &context) {
     requireThread();
     if (active_) { emit operationFailed(QStringLiteral("CONTROL_ALREADY_ACTIVE")); return false; }
@@ -111,8 +198,13 @@ void ControlClient::startRequest(Request request) {
     request_ = request;
     request_id_ = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
     Json packet = {{"protocol_schema", runtime::controlProtocolSchema}, {"instance_id", context_.instance_id},
-                {"request_id", request_id_}, {"auth_token", auth_},
-                {"command", request == Request::Identity ? "get_identity" : "get_status"}};
+                {"request_id", request_id_}, {"auth_token", auth_}};
+    if (request == Request::Identity) packet["command"] = "get_identity";
+    else if (request == Request::Status) packet["command"] = "get_status";
+    else {
+        packet["command"] = command_.toStdString();
+        if (command_value_.isValid()) packet["value"] = variantValue(command_value_);
+    }
     auto body = bytes(packet); body.append('\n');
     auto &packetToken = packet.at("auth_token").get_ref<std::string &>();
     SecureZeroMemory(packetToken.data(), packetToken.size());
@@ -169,19 +261,33 @@ void ControlClient::completeResponse(const QByteArray &frame) {
         if (reply.contains("auth_token") || reply.at("protocol_schema").get<std::string>() != runtime::controlProtocolSchema
                 || reply.at("instance_id").get<std::string>() != context_.instance_id
                 || reply.at("request_id").get<std::string>() != request_id_
-                || !reply.at("ok").is_boolean() || !reply.at("ok").get<bool>())
+                || !reply.at("ok").is_boolean())
             throw std::runtime_error("CONTROL_RESPONSE_ROUTE");
         const auto kind = request_;
+        const bool accepted = reply.at("ok").get<bool>();
+        if (kind == Request::Identity && !accepted) throw std::runtime_error("CONTROL_RESPONSE_ROUTE");
         if (kind == Request::Identity) {
             const auto &identity = reply.at("identity");
             runtime::verifyCoreIdentityJson(identity.dump(), context_);
             if (identity.at("control_port") != port_) throw std::runtime_error("CONTROL_CORE_ENDPOINT");
             identity_ = bytes(identity);
         } else {
-            if (!reply.at("paused").is_boolean() || !reply.at("running").is_boolean()
-                    || !reply.at("aim_anchor_revision").is_number_unsigned())
+            if ((kind == Request::Status && !accepted) || !reply.at("paused").is_boolean()
+                    || !reply.at("running").is_boolean() || !reply.at("aim_anchor_revision").is_number_unsigned())
                 throw std::runtime_error("CONTROL_STATUS_FIELDS");
             status_ = bytes(reply);
+            if (kind == Request::Command) {
+                const auto command = command_;
+                const auto response = status_;
+                closeSocket(); command_.clear(); command_value_.clear();
+                QPointer<ControlClient> guard(this);
+                emit commandAck(command, response, accepted);
+                if (!guard || !active_) return;
+                // Business rejection is an acknowledged result and still contains authoritative state.
+                if (accepted) emit statusReady(response);
+                if (guard) pump();
+                return;
+            }
         }
         closeSocket();
         QPointer<ControlClient> guard(this);
@@ -191,11 +297,10 @@ void ControlClient::completeResponse(const QByteArray &frame) {
             emit identityReady(identity);
             if (guard && active_ && connected_ && !socket_) startRequest(Request::Status);
         } else {
-            const bool pending = status_pending_;
-            status_pending_ = false;
+            reconciling_ = false;
             const auto status = status_;
             emit statusReady(status);
-            if (guard && active_ && connected_ && pending && !socket_) startRequest(Request::Status);
+            if (guard) pump();
         }
     } catch (const std::exception &) { fail(QStringLiteral("CONTROL_RESPONSE_INVALID")); }
 }
@@ -203,7 +308,8 @@ bool ControlClient::refreshStatus() {
     requireThread();
     if (!active_ || !connected_) return false;
     if (socket_) { status_pending_ = true; return true; }
-    startRequest(Request::Status);
+    status_pending_ = true;
+    pump();
     return true;
 }
 }
