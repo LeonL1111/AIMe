@@ -8,7 +8,12 @@ function(aime_component_metadata target component)
         endif()
         list(APPEND source_inputs "${source}")
     endforeach()
-    file(GLOB headers CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/include/*.hpp")
+    if(component STREQUAL "core")
+        file(GLOB_RECURSE headers CONFIGURE_DEPENDS
+            "${PROJECT_SOURCE_DIR}/include/*.hpp" "${PROJECT_SOURCE_DIR}/include/*.h")
+    else()
+        set(headers "${PROJECT_SOURCE_DIR}/include/TrackingConfig.hpp")
+    endif()
     set(inputs ${source_inputs} ${headers} src/TrackingConfig.cpp common/BuildInfo.cpp common/BuildInfo.hpp
         common/RuntimeContext.cpp common/RuntimeContext.hpp
         common/CoreInstance.cpp common/CoreInstance.hpp

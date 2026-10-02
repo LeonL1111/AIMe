@@ -57,6 +57,10 @@ def verify(candidate):
                 for asset in (ROOT / 'workspace' / folder).glob('*.json'):
                     assert sha(tree / folder / asset.name) == sha(asset)
             if component == 'desktop':
+                assert 'workspace/include/TrackingConfig.hpp' in inputs['files']
+                assert not any(p in inputs['files'] for p in [
+                    'workspace/include/RuntimeControl.hpp', 'workspace/include/MouseController.hpp',
+                    'workspace/include/CoreRuntime.hpp', 'workspace/include/detector/Detector.hpp'])
                 assert all(p in inputs['files'] for p in [
                     'workspace/desktop/app/main.cpp', 'workspace/desktop/app/MainWindow.cpp',
                     'workspace/desktop/ui/Pages.cpp', 'workspace/desktop/ui/Theme.cpp',
@@ -66,6 +70,7 @@ def verify(candidate):
                     'workspace/desktop/services/DataMigration.cpp',
                     'workspace/desktop/services/DataMigration.hpp'])
             else:
+                assert 'workspace/include/AutoAim.h' in inputs['files']
                 declarations = (ROOT / 'workspace/common/InferenceSources.inc').read_text(encoding='utf-8').splitlines()
                 for declaration in declarations:
                     match = re.fullmatch(r'AIME_INFERENCE_SOURCE\("([A-Za-z0-9_./]+)"\)', declaration)

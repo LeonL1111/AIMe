@@ -1,5 +1,11 @@
 param(
-    [ValidateSet('build','version','sync')][string]$Action = 'version',
+    [ValidateSet('build','version','sync','dev-build','dev-prepare','dev-sync','dev-run')][string]$Action = 'version',
+    [ValidateSet('desktop','core','affected','python')][string]$Target = 'affected',
+    [switch]$Explain,
+    [string]$Channel = 'default',
+    [ValidateSet('desktop','core')][string]$Component = 'desktop',
+    [switch]$RestartGui,
+    [switch]$Smoke,
     [string]$Version,
     [string]$Inherit
 )
@@ -8,7 +14,13 @@ $root = Split-Path -Parent $PSScriptRoot
 $metadata = Get-Content -LiteralPath (Join-Path $root 'AIMe.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($metadata.runtime -notmatch '^r[0-9]+$') { throw 'Invalid runtime identifier' }
 $python = Join-Path $root "shared\runtime\$($metadata.runtime)\python\python.exe"
-$arguments = @('-B', (Join-Path $PSScriptRoot 'aime.py'), $Action)
+$arguments = @('-I', '-B', '-X', 'utf8', (Join-Path $PSScriptRoot 'aime.py'), $Action)
+if ($Action -eq 'dev-build') { $arguments += $Target }
+if ($Explain) { $arguments += '--explain' }
+if ($Action -in @('dev-build','dev-prepare','dev-sync','dev-run')) { $arguments += @('--channel', $Channel) }
+if ($Action -eq 'dev-run') { $arguments += @('--component', $Component) }
+if ($RestartGui) { $arguments += '--restart-gui' }
+if ($Smoke) { $arguments += '--smoke' }
 if ($Version) { $arguments += @('--version', $Version) }
 if ($Inherit) { $arguments += @('--inherit', $Inherit) }
 & $python @arguments
