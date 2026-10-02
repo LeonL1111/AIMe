@@ -566,6 +566,13 @@ TrackingConfig::SnapshotPtr TrackingConfig::snapshot() const noexcept {
 const std::vector<TrackingParameterDefinition> &TrackingConfig::definitions() const {
     return trackingRegistry().definitions;
 }
+std::string TrackingConfig::canonicalProfile(const Values &values) const {
+    return profileCanonical(trackingRegistry(), values);
+}
+
+std::string TrackingConfig::profileSha256(const Values &values) const {
+    return sha256Text(canonicalProfile(values));
+}
 
 TrackingConfig::Values TrackingConfig::defaultValues() const {
     return trackingRegistry().defaults;

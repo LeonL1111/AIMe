@@ -58,6 +58,8 @@ def verify(candidate):
                     assert sha(tree / folder / asset.name) == sha(asset)
             if component == 'desktop':
                 assert 'workspace/include/TrackingConfig.hpp' in inputs['files']
+                assert 'workspace/include/ProfileCodec.hpp' in inputs['files']
+                assert 'workspace/src/ProfileCodec.cpp' in inputs['files']
                 assert not any(p in inputs['files'] for p in [
                     'workspace/include/RuntimeControl.hpp', 'workspace/include/MouseController.hpp',
                     'workspace/include/CoreRuntime.hpp', 'workspace/include/detector/Detector.hpp'])

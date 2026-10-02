@@ -12,9 +12,9 @@ function(aime_component_metadata target component)
         file(GLOB_RECURSE headers CONFIGURE_DEPENDS
             "${PROJECT_SOURCE_DIR}/include/*.hpp" "${PROJECT_SOURCE_DIR}/include/*.h")
     else()
-        set(headers "${PROJECT_SOURCE_DIR}/include/TrackingConfig.hpp")
+        set(headers "${PROJECT_SOURCE_DIR}/include/TrackingConfig.hpp" "${PROJECT_SOURCE_DIR}/include/ProfileCodec.hpp")
     endif()
-    set(inputs ${source_inputs} ${headers} src/TrackingConfig.cpp common/BuildInfo.cpp common/BuildInfo.hpp
+    set(inputs ${source_inputs} ${headers} src/TrackingConfig.cpp src/ProfileCodec.cpp common/BuildInfo.cpp common/BuildInfo.hpp
         common/RuntimeContext.cpp common/RuntimeContext.hpp
         common/CoreInstance.cpp common/CoreInstance.hpp
         common/CacheCompatibility.cpp common/CacheCompatibility.hpp common/JsonSupport.hpp common/WindowsPath.hpp

@@ -164,6 +164,8 @@ public:
     [[nodiscard]] const std::vector<TrackingParameterDefinition> &definitions() const;
     [[nodiscard]] Values defaultValues() const;
     [[nodiscard]] TrackingConfigValidationResult validate(const Values &values) const;
+    [[nodiscard]] std::string canonicalProfile(const Values &values) const;
+    [[nodiscard]] std::string profileSha256(const Values &values) const;
 
     [[nodiscard]] TrackingConfigApplyResult replaceAll(
         const Values &values,

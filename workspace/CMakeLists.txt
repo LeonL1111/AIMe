@@ -66,8 +66,9 @@ add_custom_command(OUTPUT "${AIME_GENERATED_TRACKING_CONFIG}"
     DEPENDS "${AIME_TRACKING_PARAMETERS}" cmake/GenerateTrackingConfig.cmake
         include/GeneratedTrackingConfig.hpp.in
     VERBATIM)
-add_library(aime_config STATIC src/TrackingConfig.cpp "${AIME_GENERATED_TRACKING_CONFIG}")
-target_include_directories(aime_config PUBLIC include "${AIME_GENERATED_INCLUDE_DIR}")
+add_library(aime_config STATIC src/TrackingConfig.cpp src/ProfileCodec.cpp include/ProfileCodec.hpp "${AIME_GENERATED_TRACKING_CONFIG}")
+target_include_directories(aime_config PUBLIC include "${AIME_GENERATED_INCLUDE_DIR}"
+    PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
 target_link_libraries(aime_config PUBLIC Bcrypt)
 add_library(aime_runtime STATIC common/BuildInfo.cpp common/RuntimeContext.cpp common/RuntimeContext.hpp
     common/CacheCompatibility.cpp common/CacheCompatibility.hpp common/JsonSupport.hpp common/WindowsPath.hpp
@@ -135,6 +136,16 @@ if(BUILD_TESTING)
     add_test(NAME BenchmarkContractsTests
         COMMAND "${AIME_RUNTIME_ROOT}/python/python.exe" -I -B -X utf8
             "${PROJECT_SOURCE_DIR}/tests/BenchmarkContractsTests.py")
+    add_executable(ProfileCodecTests tests/ProfileCodecTests.cpp)
+    target_link_libraries(ProfileCodecTests PRIVATE aime_config)
+    target_include_directories(ProfileCodecTests PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
+    target_compile_definitions(ProfileCodecTests PRIVATE
+        "AIME_PROFILE_DEFAULT_FIXTURE=\"${AIME_PROJECT_ROOT}/docs/baseline/fixtures/default_profile.json\""
+        "AIME_PROFILE_CANONICAL_FIXTURE=\"${AIME_PROJECT_ROOT}/docs/baseline/fixtures/default_profile.canonical.txt\""
+        "AIME_PROFILE_VECTORS_FIXTURE=\"${AIME_PROJECT_ROOT}/docs/baseline/fixtures/profile_vectors.json\"")
+    set_target_properties(ProfileCodecTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    aime_compile_options(ProfileCodecTests)
+    add_test(NAME ProfileCodecTests COMMAND ProfileCodecTests)
 endif()
 include(cmake/ComponentMetadata.cmake)
 
