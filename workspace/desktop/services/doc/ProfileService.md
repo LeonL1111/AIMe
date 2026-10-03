@@ -1,0 +1,41 @@
+# ProfileService
+
+`aime::desktop::ProfileService` prepares and validates immutable tracking Profile files under the validated RuntimeContext data root. It links Qt Core, `aime_runtime` and `aime_config`; it uses the original `ProfileCodec` schema, version, 129 parameter constraints and canonical hash. Ordinary Profile operations require no Python process.
+
+## Public API
+
+| API | Behavior |
+| --- | --- |
+| `ProfileService(RuntimeContext context, const TrackingConfig &config, WriteObserver observer = {})` | Copies the context and borrows the parameter definitions; the config must outlive the service. Production leaves the observer empty. |
+| `ProfileReference prepare(std::string_view document) const` | Validates the original UTF-8 document, preserves its exact bytes, publishes an immutable file and reads it back. Returns the reference for a later Settings commit. |
+| `TrackingProfile load(const ProfileReference &reference) const` | Validates the restricted relative path, raw document SHA, native codec, canonical parameter SHA and manifest SHA. |
+| `static void validateReference(const ProfileReference &reference)` | Requires `profiles/<lowercase raw SHA>.json` and exact hash representations before filesystem access. |
+
+## ProfileReference
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `relative_profile_path` | `std::string` | Data-root-relative immutable file name, with no absolute path or parent traversal. |
+| `document_sha256` | `std::string` | Lowercase SHA-256 of the original UTF-8 document bytes. Whitespace and timestamp changes affect this identity. |
+| `profile_sha256` | `std::string` | Uppercase original canonical parameter SHA; equivalent parameters can share this identity across different documents. |
+| `manifest_sha256` | `std::string` | Uppercase frozen parameter definition identity. |
+
+## Publication and lifecycle
+
+The service uses `QSaveFile` with direct write fallback disabled to write a unique adjacent pending file. A Windows rename without replacement publishes the final immutable name. Existing final files are compared byte for byte and never overwritten. A competing publisher must have identical bytes. Failed or interrupted pending files are outside recovery discovery.
+
+Instances are plain C++ objects with no QObject affinity. Independent callers may prepare the same Profile concurrently; final publication is protected by the no-replacement rename. Callers must keep borrowed definitions alive and avoid mutating them concurrently. File and codec validation failures use `std::runtime_error` with the original error code. Preparing a Profile alone neither commits Settings nor applies parameters to Core.
+
+## Example
+
+```cpp
+#include "ProfileService.hpp"
+void prepareProfile(const aime::runtime::RuntimeContext &context,
+                    const aimer::TrackingConfig &config,
+                    std::string_view document) {
+    aime::desktop::ProfileService profiles(context, config);
+    const auto reference = profiles.prepare(document);
+    const auto verified = profiles.load(reference);
+    (void)verified;
+}
+```

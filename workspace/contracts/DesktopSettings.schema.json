@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "aime.v2.desktop-settings.v1",
+  "title": "AIMe desktop committed settings",
+  "type": "object", "additionalProperties": false,
+  "required": ["schema", "data_contract", "commit_sequence", "profile", "values"],
+  "properties": {
+    "schema": {"const": "aime.v2.desktop-settings.v1"},
+    "commit_sequence": {"type": "integer", "minimum": 1, "maximum": 18446744073709551615},
+    "data_contract": {
+      "type": "object", "additionalProperties": false,
+      "required": ["settings_schema", "settings_definition_sha256", "profile_schema", "parameters_manifest_sha256"],
+      "properties": {
+        "settings_schema": {"const": "aime.v2.desktop-settings.v1"},
+        "settings_definition_sha256": {"$ref": "#/$defs/rawHash"},
+        "profile_schema": {"const": "aimer.v1.23.tracking-profile.v1"},
+        "parameters_manifest_sha256": {"$ref": "#/$defs/rawHash"}
+      }
+    },
+    "profile": {
+      "type": "object", "additionalProperties": false,
+      "required": ["relative_profile_path", "document_sha256", "profile_sha256", "manifest_sha256"],
+      "properties": {
+        "relative_profile_path": {"type": "string", "pattern": "^profiles/[0-9a-f]{64}\\.json$"},
+        "document_sha256": {"$ref": "#/$defs/rawHash"},
+        "profile_sha256": {"$ref": "#/$defs/canonicalHash"},
+        "manifest_sha256": {"$ref": "#/$defs/canonicalHash"}
+      }
+    },
+    "values": {
+      "type": "object", "additionalProperties": false,
+      "required": ["target", "game_sensitivity", "tracking_strength", "hotkey_pause", "hotkey_resume", "hotkey_ct_head", "hotkey_t_head", "tracking_profile_name", "benchmark_draft", "window"],
+      "properties": {
+        "target": {"enum": ["ct", "ct_head", "t", "t_head"]},
+        "game_sensitivity": {"type": "number", "minimum": 0.001, "maximum": 3.4028234663852886e38},
+        "tracking_strength": {"type": "number", "minimum": 0.5, "maximum": 1.5},
+        "hotkey_pause": {"$ref": "#/$defs/hotkey"}, "hotkey_resume": {"$ref": "#/$defs/hotkey"},
+        "hotkey_ct_head": {"$ref": "#/$defs/hotkey"}, "hotkey_t_head": {"$ref": "#/$defs/hotkey"},
+        "tracking_profile_name": {"type": "string", "maxLength": 256},
+        "benchmark_draft": {
+          "type": "object", "additionalProperties": false,
+          "required": ["scenario", "target", "duration_minutes", "map_name", "weapon", "distance_m", "game_fps_cap", "resolution", "msaa", "fsr_profile"],
+          "properties": {
+            "scenario": {"$ref": "#/$defs/draftText"}, "target": {"$ref": "#/$defs/draftText"},
+            "duration_minutes": {"$ref": "#/$defs/draftText"}, "map_name": {"$ref": "#/$defs/draftText"},
+            "weapon": {"$ref": "#/$defs/draftText"}, "distance_m": {"$ref": "#/$defs/draftText"},
+            "game_fps_cap": {"$ref": "#/$defs/draftText"}, "resolution": {"$ref": "#/$defs/draftText"},
+            "msaa": {"$ref": "#/$defs/draftText"}, "fsr_profile": {"$ref": "#/$defs/draftText"}
+          }
+        },
+        "window": {
+          "type": "object", "additionalProperties": false, "required": ["width", "height"],
+          "properties": {
+            "width": {"type": "integer", "minimum": 1, "maximum": 32768},
+            "height": {"type": "integer", "minimum": 1, "maximum": 32768}
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "rawHash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "canonicalHash": {"type": "string", "pattern": "^[0-9A-F]{64}$"},
+    "hotkey": {"type": "string", "maxLength": 64},
+    "draftText": {"type": "string", "maxLength": 512}
+  },
+  "$comment": "Native codec additionally checks UTF-8 byte limits, duplicate keys/depth/size, finite numbers, canonical hotkey grammar/main-key conflicts, exact contract definition SHA and profile path/raw/canonical/manifest consistency. Benchmark fields are editable draft text; launch validation is separate."
+}

@@ -1,4 +1,16 @@
+set(AIME_SETTINGS_SOURCES
+    services/StoreFiles.cpp
+    services/StoreFiles.hpp
+    services/ProfileService.cpp
+    services/ProfileService.hpp
+    services/SettingsStore.cpp
+    services/SettingsStore.hpp)
+file(SHA256 "${PROJECT_SOURCE_DIR}/contracts/DesktopSettings.schema.json" AIME_SETTINGS_DEFINITION_SHA256)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/contracts/DesktopSettings.schema.json")
+add_compile_definitions("AIME_SETTINGS_DEFINITION_SHA256=\"${AIME_SETTINGS_DEFINITION_SHA256}\"")
+
 set(AIME_DESKTOP_UI_SOURCES
+    ${AIME_SETTINGS_SOURCES}
     app/AppController.cpp
     app/AppController.hpp
     app/MainWindow.cpp
@@ -45,6 +57,19 @@ qt_finalize_executable(AIMeDesktop)
 
 if(BUILD_TESTING)
     find_package(Qt6 6.11.3 EXACT REQUIRED COMPONENTS Test)
+    qt_add_executable(SettingsStoreTests MANUAL_FINALIZATION
+        "${PROJECT_SOURCE_DIR}/tests/desktop/SettingsStoreTests.cpp"
+        ${AIME_SETTINGS_SOURCES} services/DataMigration.cpp)
+    target_link_libraries(SettingsStoreTests PRIVATE Qt6::Core Qt6::Test aime_config aime_runtime)
+    target_include_directories(SettingsStoreTests PRIVATE services "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
+    target_compile_definitions(SettingsStoreTests PRIVATE
+        "AIME_PROFILE_TEMPLATE=\"${PROJECT_SOURCE_DIR}/defaults/profile.template.json\""
+        "AIME_SETTINGS_TEMPLATE=\"${PROJECT_SOURCE_DIR}/defaults/settings.template.json\"")
+    set_target_properties(SettingsStoreTests PROPERTIES WIN32_EXECUTABLE FALSE
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    aime_compile_options(SettingsStoreTests)
+    qt_finalize_executable(SettingsStoreTests)
+    add_test(NAME SettingsStoreTests COMMAND SettingsStoreTests -o -,txt)
     qt_add_executable(RuntimeStateModelTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/RuntimeStateModelTests.cpp"
         models/RuntimeStateModel.cpp models/RuntimeStateModel.hpp)

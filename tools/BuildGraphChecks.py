@@ -84,6 +84,14 @@ def verify(candidate):
                 assert all(p in inputs['files'] for p in [
                     'workspace/desktop/services/DataMigration.cpp',
                     'workspace/desktop/services/DataMigration.hpp'])
+                assert all(p in inputs['files'] for p in [
+                    'workspace/contracts/DesktopSettings.schema.json',
+                    'workspace/desktop/services/StoreFiles.cpp',
+                    'workspace/desktop/services/StoreFiles.hpp',
+                    'workspace/desktop/services/ProfileService.cpp',
+                    'workspace/desktop/services/ProfileService.hpp',
+                    'workspace/desktop/services/SettingsStore.cpp',
+                    'workspace/desktop/services/SettingsStore.hpp'])
             else:
                 assert 'workspace/include/AutoAim.h' in inputs['files']
                 declarations = (ROOT / 'workspace/common/InferenceSources.inc').read_text(encoding='utf-8').splitlines()

@@ -1,0 +1,339 @@
+/*
+Required Notice: Copyright (c) 2026 AIMe
+Full license: PolyForm Noncommercial License 1.0.0
+Complete license text located at repository root LICENSE
+https://polyformproject.org/licenses/noncommercial/1.0.0
+*/
+#include "SettingsStore.hpp"
+#include "JsonSupport.hpp"
+#include "WindowsPath.hpp"
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QtTest>
+#include <windows.h>
+#include <cmath>
+#include <limits>
+
+namespace dt = aime::desktop;
+namespace rt = aime::runtime;
+using rt::detail::Json;
+namespace {
+rt::RuntimeContext context(const QString &root) {
+    rt::RuntimeContext value;
+    value.mode = "test";
+    value.settings_schema = std::string(dt::desktopSettingsSchema);
+    value.data_root = rt::fs::path(root.toStdWString()) / L"数据 空格";
+    value.package_root = rt::fs::path(root.toStdWString()) / "package";
+    dt::storage::directory(value, value.data_root);
+    return value;
+}
+std::string templateBytes() {
+    QFile file(QString::fromUtf8(AIME_PROFILE_TEMPLATE));
+    if (!file.open(QIODevice::ReadOnly)) throw std::runtime_error("FIXTURE_READ");
+    return file.readAll().toStdString();
+}
+std::string secondBytes() {
+    auto json = Json::parse(templateBytes());
+    json["created_at"] = "2026-10-03T00:00:00Z";
+    return json.dump(2) + "\n";
+}
+template<class F> void rejects(F operation, std::string_view prefix) {
+    bool rejected = false;
+    try { operation(); }
+    catch (const std::runtime_error &error) {
+        rejected = true;
+        QVERIFY2(std::string_view(error.what()).starts_with(prefix), error.what());
+    }
+    QVERIFY2(rejected, "Invalid operation accepted");
+}
+dt::CommittedSettings initial(const rt::RuntimeContext &ctx, const aimer::TrackingConfig &config) {
+    const auto reference = dt::ProfileService(ctx, config).prepare(templateBytes());
+    return dt::SettingsStore(ctx, config).commit(reference, dt::SettingsStore::defaultValues(), "");
+}
+QString tempPattern() { return QCoreApplication::applicationDirPath() + "/a17-XXXXXX"; }
+}
+class SettingsStoreTests final : public QObject {
+    Q_OBJECT
+private slots:
+    void hashesAndImmutableBytes();
+    void strictSettingsAndDefaultCompatibility();
+    void committedHistoryAndOrphans();
+    void corruptionAndExplicitRestore();
+    void optimisticConflictAndOwnership();
+    void permissionAndWriteFailures();
+    void firstCommitTermination_data();
+    void firstCommitTermination();
+    void malformedProfileRecovery();
+    void historyLimitsKeepCurrent();
+    void historyAccessFailureKeepsCurrent();
+    void terminationAtEveryWritePoint_data();
+    void terminationAtEveryWritePoint();
+};
+void SettingsStoreTests::hashesAndImmutableBytes() {
+    QTemporaryDir temporary(tempPattern()); QVERIFY(temporary.isValid());
+    const auto ctx = context(temporary.path()); aimer::TrackingConfig config;
+    dt::ProfileService profiles(ctx, config);
+    const auto first = profiles.prepare(templateBytes());
+    const auto equivalent = profiles.prepare(Json::parse(templateBytes()).dump());
+    QCOMPARE(first.profile_sha256, equivalent.profile_sha256);
+    QCOMPARE(first.manifest_sha256, equivalent.manifest_sha256);
+    QVERIFY(first.document_sha256 != equivalent.document_sha256);
+    QCOMPARE(profiles.prepare(templateBytes()), first);
+    const auto file = ctx.data_root / rt::pathFromUtf8(first.relative_profile_path);
+    dt::storage::atomicWrite(ctx, file, QByteArrayLiteral("corrupt"), "fixture");
+    rejects([&] { (void)profiles.prepare(templateBytes()); }, "STORE_IMMUTABLE_CHANGED");
+    QCOMPARE(dt::storage::read(ctx, file), QByteArrayLiteral("corrupt"));
+    rejects([&] { (void)profiles.load(first); }, "STORE_PROFILE_RAW_HASH");
+    auto bad = equivalent; bad.relative_profile_path = "../" + bad.relative_profile_path;
+    rejects([&] { (void)profiles.load(bad); }, "STORE_PROFILE_REFERENCE");
+    bad = equivalent; bad.profile_sha256 = std::string(64, 'A');
+    rejects([&] { (void)profiles.load(bad); }, "STORE_PROFILE_HASH");
+}
+void SettingsStoreTests::strictSettingsAndDefaultCompatibility() {
+    QTemporaryDir temporary(tempPattern()); const auto ctx = context(temporary.path()); aimer::TrackingConfig config;
+    dt::SettingsStore store(ctx, config);
+    const auto saved = initial(ctx, config);
+    const auto document = store.encode(saved.settings);
+    QCOMPARE(store.decode(document).profile, saved.settings.profile);
+    QFile file(QString::fromUtf8(AIME_SETTINGS_TEMPLATE));
+    if (!file.open(QIODevice::ReadOnly)) QFAIL("Settings template open failed");
+    QCOMPARE(Json::parse(dt::SettingsStore::defaultValues()), Json::parse(file.readAll().toStdString()).at("values"));
+    auto json = Json::parse(document);
+    const auto invalid = [&](const Json &value, std::string_view code) {
+        rejects([&] { (void)store.decode(value.dump()); }, code);
+    };
+    auto changed = json; changed["token"] = "secret"; invalid(changed, "DATA_FIELDS");
+    changed = json; changed["values"]["core_pid"] = 123; invalid(changed, "DATA_FIELDS");
+    changed = json; changed["values"]["tracking_strength"] = 1.6; invalid(changed, "SETTINGS_RANGE");
+    changed = json; changed["values"]["window"]["width"] = 0; invalid(changed, "SETTINGS_WINDOW");
+    changed = json; changed["values"]["hotkey_pause"] = "F"; invalid(changed, "SETTINGS_HOTKEY");
+    changed = json; changed["values"]["hotkey_pause"] = "Alt+F4"; invalid(changed, "SETTINGS_HOTKEY");
+    changed = json; changed["values"]["hotkey_pause"] = "Ctrl+A";
+    changed["values"]["hotkey_resume"] = "Shift+A"; invalid(changed, "SETTINGS_HOTKEY_CONFLICT");
+    changed = json; changed["commit_sequence"] = -1; invalid(changed, "SETTINGS_SEQUENCE");
+    changed = json; changed["data_contract"]["settings_definition_sha256"] = std::string(64, 'a');
+    invalid(changed, "SETTINGS_CONTRACT");
+    rejects([&] { (void)store.decode("{\"schema\":1,\"schema\":2}"); }, "SETTINGS_JSON_DUPLICATE");
+    rejects([&] { (void)store.decode(std::string(1024 * 1024 + 1, ' ')); }, "SETTINGS_JSON_SIZE");
+    changed = json; changed["values"]["game_sensitivity"] = "1.0"; invalid(changed, "SETTINGS_TYPE");
+    changed = json; changed["values"]["game_sensitivity"] = 1e100; invalid(changed, "SETTINGS_RANGE");
+    changed = json; changed["values"]["game_sensitivity"] = static_cast<double>((std::numeric_limits<float>::max)());
+    QCOMPARE(store.decode(changed.dump()).values_json, changed["values"].dump());
+    changed["values"]["game_sensitivity"] = std::nextafter(static_cast<double>((std::numeric_limits<float>::max)()),
+        (std::numeric_limits<double>::max)());
+    invalid(changed, "SETTINGS_RANGE");
+    changed = json; changed["values"]["benchmark_draft"]["duration_minutes"] = "";
+    QCOMPARE(store.decode(changed.dump()).values_json, changed["values"].dump());
+    changed = json; changed["commit_sequence"] = (std::numeric_limits<std::uint64_t>::max)();
+    QCOMPARE(store.decode(changed.dump()).commit_sequence, (std::numeric_limits<std::uint64_t>::max)());
+}
+void SettingsStoreTests::committedHistoryAndOrphans() {
+    QTemporaryDir temporary(tempPattern()); const auto ctx = context(temporary.path()); aimer::TrackingConfig config;
+    dt::SettingsStore store(ctx, config); const auto first = initial(ctx, config);
+    const auto orphan = dt::ProfileService(ctx, config).prepare(secondBytes());
+    auto state = store.inspect(); QVERIFY(state.current.has_value()); QVERIFY(state.history.empty());
+    QCOMPARE(state.current->settings.profile, first.settings.profile);
+    const auto second = store.commit(orphan, dt::SettingsStore::defaultValues(), first.document_sha256);
+    QCOMPARE(second.settings.commit_sequence, std::uint64_t(2));
+    state = store.inspect(); QCOMPARE(state.history.size(), std::size_t(1));
+    QCOMPARE(state.history.front().document_sha256, first.document_sha256);
+    // Existing immutable history is byte-checked before any new Settings replacement.
+    dt::storage::atomicWrite(ctx, ctx.data_root / "history" / (second.document_sha256 + ".settings.json"),
+        QByteArrayLiteral("damaged history"), "fixture");
+    rejects([&] { (void)store.commit(first.settings.profile, dt::SettingsStore::defaultValues(), second.document_sha256); },
+        "STORE_IMMUTABLE_CHANGED");
+    QCOMPARE(store.inspect().current->document_sha256, second.document_sha256);
+}
+void SettingsStoreTests::corruptionAndExplicitRestore() {
+    QTemporaryDir temporary(tempPattern()); const auto ctx = context(temporary.path()); aimer::TrackingConfig config;
+    dt::SettingsStore store(ctx, config); const auto first = initial(ctx, config);
+    const auto secondRef = dt::ProfileService(ctx, config).prepare(secondBytes());
+    const auto second = store.commit(secondRef, dt::SettingsStore::defaultValues(), first.document_sha256);
+    dt::storage::atomicWrite(ctx, ctx.data_root / "settings.json", QByteArrayLiteral("broken"), "fixture");
+    const auto brokenHash = rt::sha256Text("broken");
+    auto state = store.inspect(); QVERIFY(!state.current); QVERIFY(!state.current_error.empty());
+    QCOMPARE(state.history.size(), std::size_t(1));
+    QCOMPARE(store.restore(first.document_sha256, brokenHash).document_sha256, first.document_sha256);
+    QVERIFY(QFile::exists(dt::storage::name(ctx.data_root / "history" / (brokenHash + ".invalid-settings.json"))));
+    QCOMPARE(store.inspect().current->settings.profile, first.settings.profile);
+    // An orphan never becomes a restoration candidate when current and history are unusable.
+    dt::storage::atomicWrite(ctx, ctx.data_root / rt::pathFromUtf8(first.settings.profile.relative_profile_path),
+        QByteArrayLiteral("damaged profile"), "fixture");
+    state = store.inspect(); QVERIFY(!state.current); QVERIFY(state.history.empty()); QVERIFY(!state.rejected_history.empty());
+    QVERIFY(QFile::exists(dt::storage::name(ctx.data_root / rt::pathFromUtf8(secondRef.relative_profile_path))));
+    rejects([&] { (void)store.restore(first.document_sha256, first.document_sha256); }, "STORE_PROFILE_RAW_HASH");
+    // Old/incompatible snapshots are reported, not silently reinterpreted under the new contract.
+    auto old = Json::parse(store.encode(first.settings)); old["schema"] = "aime.old.settings";
+    const auto oldText = old.dump(); const auto oldHash = rt::sha256Text(oldText);
+    dt::storage::atomicWrite(ctx, ctx.data_root / "history" / (oldHash + ".settings.json"), QByteArray::fromStdString(oldText), "fixture");
+    QVERIFY(store.inspect().history.empty());
+    rejects([&] { (void)store.restore(oldHash, first.document_sha256); }, "SETTINGS_CONTRACT");
+    (void)second;
+}
+void SettingsStoreTests::optimisticConflictAndOwnership() {
+    QTemporaryDir temporary(tempPattern()); const auto ctx = context(temporary.path()); aimer::TrackingConfig config;
+    dt::SettingsStore store(ctx, config); const auto first = initial(ctx, config);
+    rejects([&] { (void)store.commit(first.settings.profile, dt::SettingsStore::defaultValues(), ""); }, "STORE_SETTINGS_CHANGED");
+    rejects([&] { (void)store.commit(first.settings.profile, dt::SettingsStore::defaultValues(), std::string(64, '0')); },
+        "STORE_SETTINGS_CHANGED");
+    { dt::storage::SettingsOwner owner(ctx);
+        rejects([&] { (void)store.commit(first.settings.profile, dt::SettingsStore::defaultValues(), first.document_sha256); },
+            "STORE_SETTINGS_BUSY");
+    }
+    QCOMPARE(store.inspect().current->document_sha256, first.document_sha256);
+    auto forbidden = ctx; forbidden.data_root = ctx.package_root;
+    rejects([&] { (void)dt::ProfileService(forbidden, config).prepare(templateBytes()); }, "CTX_WRITE_BOUNDARY");
+}
+void SettingsStoreTests::permissionAndWriteFailures() {
+    QTemporaryDir temporary(tempPattern()); const auto ctx = context(temporary.path()); aimer::TrackingConfig config;
+    const auto first = initial(ctx, config); dt::SettingsStore store(ctx, config);
+    const auto file = ctx.data_root / "settings.json";
+    // A real Windows handle permits reading but denies replacement: QSaveFile commit must fail.
+    const auto handle = CreateFileW(rt::detail::windowsApiPath(file).c_str(), GENERIC_READ,
+        FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    QVERIFY(handle != INVALID_HANDLE_VALUE);
+    rejects([&] { (void)store.commit(first.settings.profile, dt::SettingsStore::defaultValues(), first.document_sha256); },
+        "STORE_WRITE");
+    CloseHandle(handle);
+    QCOMPARE(store.inspect().current->document_sha256, first.document_sha256);
+    // Inject disk/write failure after bytes reach QSaveFile's private temporary file.
+    dt::SettingsStore failure(ctx, config, [](std::string_view stage, QSaveFile *file) {
+        if (stage == "settings_partial") file->cancelWriting();
+    });
+    rejects([&] { (void)failure.commit(first.settings.profile, dt::SettingsStore::defaultValues(), first.document_sha256); },
+        "STORE_WRITE");
+    QCOMPARE(store.inspect().current->document_sha256, first.document_sha256);
+    QVERIFY(store.commit(first.settings.profile, dt::SettingsStore::defaultValues(), first.document_sha256).settings.commit_sequence == 2);
+}
+void SettingsStoreTests::firstCommitTermination_data() {
+    QTest::addColumn<QString>("stage");
+    for (const auto *kind : {"profile", "settings"}) {
+        for (const auto *phase : {"opened", "partial", "written", "committed", "published"}) {
+            if (std::string_view(kind) == "settings" && std::string_view(phase) == "published") continue;
+            const auto stage = QString::fromLatin1(kind) + '_' + QString::fromLatin1(phase);
+            QTest::newRow(stage.toUtf8().constData()) << stage;
+        }
+    }
+}
+void SettingsStoreTests::malformedProfileRecovery() {
+    QTemporaryDir temporary(tempPattern()); const auto ctx = context(temporary.path()); aimer::TrackingConfig config;
+    dt::SettingsStore store(ctx, config); const auto first = initial(ctx, config);
+    const auto second = store.commit(first.settings.profile, dt::SettingsStore::defaultValues(), first.document_sha256);
+    auto badProfile = Json::parse(templateBytes()); badProfile["schema"] = "invalid.profile";
+    const auto text = badProfile.dump(); const auto digest = rt::sha256Text(text);
+    auto bad = second.settings;
+    bad.profile.relative_profile_path = "profiles/" + digest + ".json";
+    bad.profile.document_sha256 = digest;
+    dt::storage::atomicWrite(ctx, ctx.data_root / rt::pathFromUtf8(bad.profile.relative_profile_path),
+        QByteArray::fromStdString(text), "fixture");
+    const auto badSettings = store.encode(bad);
+    dt::storage::atomicWrite(ctx, ctx.data_root / "settings.json", QByteArray::fromStdString(badSettings), "fixture");
+    const auto state = store.inspect(); QVERIFY(!state.current); QVERIFY(!state.current_error.empty());
+    QCOMPARE(state.history.size(), std::size_t(1));
+    QCOMPARE(store.restore(first.document_sha256, rt::sha256Text(badSettings)).document_sha256, first.document_sha256);
+    QVERIFY(store.inspect().current.has_value());
+}
+void SettingsStoreTests::historyLimitsKeepCurrent() {
+    QTemporaryDir temporary(tempPattern()); const auto ctx = context(temporary.path()); aimer::TrackingConfig config;
+    dt::SettingsStore store(ctx, config); const auto first = initial(ctx, config);
+    dt::storage::directory(ctx, ctx.data_root / "history");
+    for (std::uint64_t index = 1; index <= 1025; ++index) {
+        auto settings = first.settings; settings.commit_sequence = index;
+        const auto text = store.encode(settings); const auto hash = rt::sha256Text(text);
+        dt::storage::atomicWrite(ctx, ctx.data_root / "history" / (hash + ".settings.json"), QByteArray::fromStdString(text), "fixture");
+    }
+    auto state = store.inspect(); QVERIFY(state.current); QCOMPARE(state.current->document_sha256, first.document_sha256);
+    QCOMPARE(state.history_error, std::string("STORE_HISTORY_LIMIT")); QVERIFY(state.history.empty());
+    // Independent aggregate-size case with legal JSON whitespace, still under each file's 1 MiB bound.
+    QTemporaryDir largeTemporary(tempPattern()); const auto largeCtx = context(largeTemporary.path());
+    dt::SettingsStore largeStore(largeCtx, config); const auto largeFirst = initial(largeCtx, config);
+    dt::storage::directory(largeCtx, largeCtx.data_root / "history");
+    for (std::uint64_t index = 1; index <= 17; ++index) {
+        auto settings = largeFirst.settings; settings.commit_sequence = index;
+        auto text = largeStore.encode(settings); text.append(1024 * 1024 - text.size(), ' ');
+        const auto hash = rt::sha256Text(text);
+        dt::storage::atomicWrite(largeCtx, largeCtx.data_root / "history" / (hash + ".settings.json"), QByteArray::fromStdString(text), "fixture");
+    }
+    state = largeStore.inspect(); QVERIFY(state.current); QCOMPARE(state.current->document_sha256, largeFirst.document_sha256);
+    QCOMPARE(state.history_error, std::string("STORE_HISTORY_SIZE")); QVERIFY(state.history.empty());
+}
+void SettingsStoreTests::historyAccessFailureKeepsCurrent() {
+    QTemporaryDir temporary(tempPattern()); const auto ctx = context(temporary.path()); aimer::TrackingConfig config;
+    dt::SettingsStore store(ctx, config); const auto first = initial(ctx, config);
+    dt::storage::directory(ctx, ctx.data_root / "history");
+    const auto handle = CreateFileW(rt::detail::windowsApiPath(ctx.data_root / "history").c_str(), FILE_LIST_DIRECTORY,
+        0, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    QVERIFY(handle != INVALID_HANDLE_VALUE);
+    const auto state = store.inspect();
+    CloseHandle(handle);
+    QVERIFY(state.current); QCOMPARE(state.current->document_sha256, first.document_sha256);
+    QCOMPARE(state.history_error, std::string("STORE_HISTORY_READ"));
+    QVERIFY(state.history.empty());
+}
+void SettingsStoreTests::firstCommitTermination() {
+    QFETCH(QString, stage);
+    QTemporaryDir temporary(tempPattern()); const auto ctx = context(temporary.path()); aimer::TrackingConfig config;
+    QProcess child;
+    child.start(QCoreApplication::applicationFilePath(), {"--crash-writer", temporary.path(), stage, ""});
+    QVERIFY(child.waitForStarted(5000)); QVERIFY(child.waitForFinished(15000));
+    QCOMPARE(child.exitCode(), 73);
+    dt::SettingsStore store(ctx, config); const auto state = store.inspect();
+    QVERIFY(state.history.empty()); QVERIFY(state.current_error.empty());
+    QCOMPARE(state.current.has_value(), stage == "settings_committed");
+    if (state.current) QCOMPARE(state.current->settings.commit_sequence, std::uint64_t(1));
+    const auto profile = dt::ProfileService(ctx, config).prepare(secondBytes());
+    const auto retried = store.commit(profile, dt::SettingsStore::defaultValues(), state.current ? state.current->document_sha256 : "");
+    QCOMPARE(retried.settings.commit_sequence, state.current ? std::uint64_t(2) : std::uint64_t(1));
+}
+void SettingsStoreTests::terminationAtEveryWritePoint_data() {
+    QTest::addColumn<QString>("stage");
+    for (const auto *kind : {"profile", "history", "settings"}) {
+        for (const auto *phase : {"opened", "partial", "written", "committed", "published"}) {
+            if (std::string_view(kind) == "settings" && std::string_view(phase) == "published") continue;
+            const auto stage = QString::fromLatin1(kind) + '_' + QString::fromLatin1(phase);
+            QTest::newRow(stage.toUtf8().constData()) << stage;
+        }
+    }
+}
+void SettingsStoreTests::terminationAtEveryWritePoint() {
+    QFETCH(QString, stage);
+    QTemporaryDir temporary(tempPattern()); const auto ctx = context(temporary.path()); aimer::TrackingConfig config;
+    const auto first = initial(ctx, config);
+    QProcess child;
+    child.start(QCoreApplication::applicationFilePath(), {"--crash-writer", temporary.path(), stage,
+        QString::fromStdString(first.document_sha256)});
+    QVERIFY(child.waitForStarted(5000)); QVERIFY(child.waitForFinished(15000));
+    QCOMPARE(child.exitCode(), 73);
+    dt::SettingsStore store(ctx, config); const auto state = store.inspect();
+    QVERIFY2(state.current.has_value(), state.current_error.c_str());
+    if (stage == "settings_committed") {
+        QCOMPARE(state.current->settings.commit_sequence, std::uint64_t(2));
+        QVERIFY(state.current->settings.profile != first.settings.profile);
+    } else QCOMPARE(state.current->document_sha256, first.document_sha256);
+    // Both before and after a killed writer, the owner handle is released by Windows.
+    const auto retried = store.commit(first.settings.profile, dt::SettingsStore::defaultValues(), state.current->document_sha256);
+    QVERIFY(retried.settings.commit_sequence > state.current->settings.commit_sequence);
+}
+int main(int argc, char **argv) {
+    QCoreApplication app(argc, argv);
+    const auto arguments = app.arguments();
+    if (arguments.size() == 5 && arguments.at(1) == "--crash-writer") {
+        try {
+            const auto ctx = context(arguments.at(2)); aimer::TrackingConfig config;
+            const auto stage = arguments.at(3).toStdString();
+            const auto observer = [&](std::string_view actual, QSaveFile *) {
+                if (actual == stage) TerminateProcess(GetCurrentProcess(), 73);
+            };
+            const auto profile = dt::ProfileService(ctx, config, observer).prepare(secondBytes());
+            (void)dt::SettingsStore(ctx, config, observer).commit(profile, dt::SettingsStore::defaultValues(),
+                arguments.at(4).toStdString());
+            return 74;
+        } catch (const std::runtime_error &) { return 75; }
+    }
+    SettingsStoreTests tests;
+    return QTest::qExec(&tests, argc, argv);
+}
+#include "SettingsStoreTests.moc"

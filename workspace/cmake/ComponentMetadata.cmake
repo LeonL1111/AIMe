@@ -24,7 +24,7 @@ function(aime_component_metadata target component)
         cmake/GenerateTrackingConfig.cmake cmake/ComponentMetadata.cmake cmake/WriteComponentMetadata.cmake)
     if(component STREQUAL "desktop")
         list(APPEND inputs "${AIME_PROJECT_ROOT}/shared/native-dependencies.lock.json"
-            desktop/CMakeLists.txt desktop/resources/theme.qss)
+            desktop/CMakeLists.txt desktop/resources/theme.qss contracts/DesktopSettings.schema.json)
     else()
         list(APPEND inputs ${AIME_INFERENCE_SOURCE_FILES} "${AIME_PROJECT_ROOT}/shared/r2.lock.json" MODEL_CONTRACT.json
             common/InferenceSources.inc include/GeneratedInferenceInputs.hpp.in cmake/GenerateInferenceInputs.cmake

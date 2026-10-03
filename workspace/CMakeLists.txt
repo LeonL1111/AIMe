@@ -76,7 +76,7 @@ add_library(aime_runtime STATIC common/BuildInfo.cpp common/RuntimeContext.cpp c
 target_include_directories(aime_runtime PUBLIC common PRIVATE "${AIME_GENERATED_INCLUDE_DIR}")
 target_include_directories(aime_runtime PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
 target_link_libraries(aime_runtime PUBLIC Bcrypt Shell32 Ole32 Advapi32)
-foreach(contract IN ITEMS RuntimeContext.schema.json MODEL_CONTRACT.json TRACKING_PARAMETERS.json)
+foreach(contract IN ITEMS RuntimeContext.schema.json MODEL_CONTRACT.json TRACKING_PARAMETERS.json DesktopSettings.schema.json)
     configure_file("contracts/${contract}" "${CMAKE_BINARY_DIR}/contracts/${contract}" COPYONLY)
 endforeach()
 foreach(template IN ITEMS settings.template.json profile.template.json)
