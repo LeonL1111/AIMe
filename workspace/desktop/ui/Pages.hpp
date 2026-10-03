@@ -8,11 +8,12 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QString>
 class QWidget;
 class QPushButton;
+namespace aime::desktop { class ParameterEditModel; }
 namespace aime::desktop {
 QPushButton *unavailableAction(const QString &text, QWidget *parent);
 QWidget *createRunPage(QWidget *parent);
 QWidget *createPreviewPage(QWidget *parent);
-QWidget *createTrackingPage(QWidget *parent);
+QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model);
 QWidget *createBenchmarkPage(QWidget *parent);
 QWidget *createHotkeysLogPage(QWidget *parent);
 }

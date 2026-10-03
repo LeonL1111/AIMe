@@ -28,6 +28,7 @@ public:
     ~ControlClient() override;
     bool attach(const runtime::RuntimeContext &context);
     bool refreshStatus();
+    bool refreshParameters();
     bool sendCommand(const QString &command, const QVariant &value = {});
     void disconnectCore();
     void setTimeouts(std::chrono::milliseconds interaction, std::chrono::milliseconds handshake);
@@ -35,16 +36,18 @@ public:
     bool canWrite() const;
     QByteArray identityJson() const;
     QByteArray statusJson() const;
+    QByteArray parametersJson() const;
 signals:
     void identityReady(const QByteArray &identityJson);
     void statusReady(const QByteArray &statusJson);
+    void parametersReady(const QByteArray &parametersJson);
     void operationFailed(const QString &code);
     void commandPending(const QString &command);
     void commandAck(const QString &command, const QByteArray &response, bool accepted);
     void commandUncertain(const QString &command);
     void commandCancelled(const QString &command, const QString &code);
 private:
-    enum class Request : unsigned char { Identity, Status, Command, };
+    enum class Request : unsigned char { Identity, Status, Parameters, Command, };
     struct PendingCommand { QString command; QVariant value; };
     void requireThread() const;
     void startRequest(Request request);
@@ -61,6 +64,7 @@ private:
     QByteArray response_;
     QByteArray identity_;
     QByteArray status_;
+    QByteArray parameters_;
     QString command_;
     QVariant command_value_;
     QList<PendingCommand> command_queue_;
@@ -71,6 +75,7 @@ private:
     bool active_ = false;
     bool connected_ = false;
     bool status_pending_ = false;
+    bool parameters_pending_ = false;
     bool reconciling_ = false;
     std::chrono::milliseconds interaction_timeout_ = interactionTimeout;
     std::chrono::milliseconds handshake_timeout_ = handshakeTimeout;

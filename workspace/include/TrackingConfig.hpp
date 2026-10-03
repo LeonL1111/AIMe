@@ -55,6 +55,12 @@ struct TrackingParameterNameEqual {
     }
 };
 
+struct TrackingParameterModuleDefinition {
+    std::string id;
+    std::string labelZh;
+    bool editable = false;
+};
+
 struct TrackingParameterDefinition {
     std::string name;
     std::string labelZh;
@@ -71,6 +77,7 @@ struct TrackingParameterDefinition {
     std::string coordinateSpace;
     std::vector<std::string> constraints;
     bool readOnly{false};
+    bool derived = false;
     std::string source;
     std::string conversionReason;
     std::string auditStatus;
@@ -161,8 +168,12 @@ public:
     TrackingConfig();
 
     [[nodiscard]] SnapshotPtr snapshot() const noexcept;
+    [[nodiscard]] const std::vector<TrackingParameterModuleDefinition> &modules() const;
     [[nodiscard]] const std::vector<TrackingParameterDefinition> &definitions() const;
     [[nodiscard]] Values defaultValues() const;
+    void recalculateDerivedValues(Values &values) const;
+    [[nodiscard]] std::string parameterText(std::string_view name,
+                                           const TrackingParameterValue &value) const;
     [[nodiscard]] TrackingConfigValidationResult validate(const Values &values) const;
     [[nodiscard]] std::string canonicalProfile(const Values &values) const;
     [[nodiscard]] std::string profileSha256(const Values &values) const;

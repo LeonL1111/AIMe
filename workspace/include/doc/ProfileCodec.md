@@ -28,6 +28,10 @@ The stored profile schema and version remain `aimer.v1.23.tracking-profile.v1` a
 
 ## API
 
+### `ProfileCodec::decodeParameters(document, config)`
+
+Decodes the complete parameter object of an authenticated Core snapshot using the same strict parser, 129-name coverage, types, ranges, read-only and cross-field rules as stored profiles. The caller separately checks route, revision, manifest SHA and canonical profile SHA.
+
 ### `ProfileCodec::decode(document, config, sourceName)`
 
 Validates a bounded UTF-8 JSON object with exactly the six business fields. It rejects duplicate keys, unknown or missing parameters, wrong JSON number types, non-finite floats, int64 overflow, invalid ranges, read-only changes, failed derived constraints, wrong schema/version/manifest identity, bad timestamps, and canonical hash mismatches. The returned profile hash is normalized to uppercase.

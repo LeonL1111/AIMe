@@ -13,6 +13,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT / 'workspace/tools'))
 import aime
 
 
@@ -73,6 +74,16 @@ def main():
         assert live(), 'GUI closure must preserve the observed Core'
         if success:
             assert report['status']['paused'] is True and report['status']['running'] is True
+            from TrackingProfile import load_tracking_manifest, build_default_tracking_profile, validate_tracking_profile_document
+            snapshot = report['parameters']
+            manifest = load_tracking_manifest(ROOT / 'workspace/TRACKING_PARAMETERS.json')
+            document = build_default_tracking_profile(manifest).document()
+            document['parameters'] = snapshot['parameters']
+            document['profile_sha256'] = snapshot['profile_sha256']
+            profile = validate_tracking_profile_document(document, manifest, source_name='Core snapshot')
+            assert type(snapshot['revision']) is int and snapshot['revision'] >= 1
+            assert len(snapshot['parameters']) == 129 and snapshot['manifest_sha256'] == manifest.sha256
+            assert snapshot['profile_sha256'] == profile.profile_sha256
         evidence.append({'name': name, 'exit_code': result.returncode, 'report_file': str(output),
                          'result': report['result'], 'error_code': report.get('error_code')})
 
@@ -107,7 +118,7 @@ def main():
                                  stderr=subprocess.DEVNULL, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
         assert invalid.returncode == 1, 'An output option requires control-smoke'
         summary = {'result': 'passed', 'channel': channel, 'core_identity': live(), 'checks': evidence,
-                   'invalid_options_rejected': True, 'read_only_queries': ['get_identity', 'get_status']}
+                   'invalid_options_rejected': True, 'read_only_queries': ['get_identity', 'get_status', 'get_tracking_parameters']}
     finally:
         try:
             if original_credentials is not None:

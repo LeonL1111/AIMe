@@ -83,6 +83,7 @@ bool ControlClient::isConnected() const { requireThread(); return connected_; }
 bool ControlClient::canWrite() const { requireThread(); return connected_ && !status_.isEmpty() && !reconciling_; }
 QByteArray ControlClient::identityJson() const { requireThread(); return identity_; }
 QByteArray ControlClient::statusJson() const { requireThread(); return status_; }
+QByteArray ControlClient::parametersJson() const { requireThread(); return parameters_; }
 void ControlClient::closeSocket() {
     deadline_->stop();
     const auto socket = socket_;
@@ -94,10 +95,10 @@ void ControlClient::closeSocket() {
 }
 void ControlClient::disconnectCore() {
     requireThread();
-    active_ = false; connected_ = false; status_pending_ = false;
+    active_ = false; connected_ = false; status_pending_ = false; parameters_pending_ = false;
     closeSocket(); peer_->detach();
     if (!auth_.empty()) SecureZeroMemory(auth_.data(), auth_.size());
-    auth_.clear(); request_id_.clear(); identity_.clear(); status_.clear(); port_ = 0;
+    auth_.clear(); request_id_.clear(); identity_.clear(); status_.clear(); parameters_.clear(); port_ = 0;
     command_.clear(); command_value_.clear(); reconciling_ = false;
     cancelQueued(QStringLiteral("CONTROL_DISCONNECTED"));
 }
@@ -153,6 +154,9 @@ void ControlClient::pump() {
         if (status_pending_ || reconciling_) {
             status_pending_ = false;
             startRequest(Request::Status);
+        } else if (parameters_pending_) {
+            parameters_pending_ = false;
+            startRequest(Request::Parameters);
         }
         return;
     }
@@ -201,6 +205,7 @@ void ControlClient::startRequest(Request request) {
                 {"request_id", request_id_}, {"auth_token", auth_}};
     if (request == Request::Identity) packet["command"] = "get_identity";
     else if (request == Request::Status) packet["command"] = "get_status";
+    else if (request == Request::Parameters) packet["command"] = "get_tracking_parameters";
     else {
         packet["command"] = command_.toStdString();
         if (command_value_.isValid()) packet["value"] = variantValue(command_value_);
@@ -234,7 +239,7 @@ void ControlClient::startRequest(Request request) {
         }
         fail(QStringLiteral("CONTROL_SOCKET_ERROR"));
     });
-    deadline_->start(request == Request::Identity ? handshake_timeout_ : interaction_timeout_);
+    deadline_->start(request == Request::Identity || request == Request::Parameters ? handshake_timeout_ : interaction_timeout_);
     socket->connectToHost(QHostAddress::LocalHost, port_);
 }
 void ControlClient::readResponse(QTcpSocket *socket) {
@@ -271,6 +276,18 @@ void ControlClient::completeResponse(const QByteArray &frame) {
             runtime::verifyCoreIdentityJson(identity.dump(), context_);
             if (identity.at("control_port") != port_) throw std::runtime_error("CONTROL_CORE_ENDPOINT");
             identity_ = bytes(identity);
+        } else if (kind == Request::Parameters) {
+            if (!accepted || !reply.at("revision").is_number_unsigned() || reply.at("revision").get<std::uint64_t>() == 0
+                    || !reply.at("parameters").is_object() || !reply.at("manifest_sha256").is_string()
+                    || !reply.at("profile_sha256").is_string() || !reply.at("locked").is_boolean())
+                throw std::runtime_error("CONTROL_PARAMETER_FIELDS");
+            closeSocket();
+            parameters_ = bytes(reply);
+            QPointer<ControlClient> guard(this);
+            const auto snapshot = parameters_;
+            emit parametersReady(snapshot);
+            if (guard) pump();
+            return;
         } else {
             if ((kind == Request::Status && !accepted) || !reply.at("paused").is_boolean()
                     || !reply.at("running").is_boolean() || !reply.at("aim_anchor_revision").is_number_unsigned())
@@ -293,9 +310,10 @@ void ControlClient::completeResponse(const QByteArray &frame) {
         QPointer<ControlClient> guard(this);
         if (kind == Request::Identity) {
             connected_ = true;
+            status_pending_ = true;
             const auto identity = identity_;
             emit identityReady(identity);
-            if (guard && active_ && connected_ && !socket_) startRequest(Request::Status);
+            if (guard) pump();
         } else {
             reconciling_ = false;
             const auto status = status_;
@@ -309,6 +327,13 @@ bool ControlClient::refreshStatus() {
     if (!active_ || !connected_) return false;
     if (socket_) { status_pending_ = true; return true; }
     status_pending_ = true;
+    pump();
+    return true;
+}
+bool ControlClient::refreshParameters() {
+    requireThread();
+    if (!active_ || !connected_) return false;
+    parameters_pending_ = true;
     pump();
     return true;
 }

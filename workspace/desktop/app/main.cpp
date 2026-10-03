@@ -64,18 +64,22 @@ int main(int argc, char **argv) {
                     catch (const std::exception &) { app.exit(3); return; }
                     app.exit(code);
                 };
-                QObject::connect(&client, &aime::desktop::ControlClient::statusReady, &app,
-                    [&client, &window, finish](const QByteArray &status) {
+                const auto report = [&client, &window, finish](const QByteArray &) {
+                        if (client.statusJson().isEmpty() || client.parametersJson().isEmpty()
+                                || !window.parameterEditModel()->hasRuntimeSnapshot()) return;
                         const auto identity = aime::runtime::detail::objectFromJson(client.identityJson().toStdString());
-                        const auto value = aime::runtime::detail::objectFromJson(status.toStdString());
+                        const auto value = aime::runtime::detail::objectFromJson(client.statusJson().toStdString());
+                        const auto parameters = aime::runtime::detail::objectFromJson(client.parametersJson().toStdString());
                         auto groups = aime::runtime::detail::Json::array();
                         for (int index = 0; index < 8; ++index) groups.push_back(window.runtimeState()->groupText(index).toStdString());
                         finish({{"schema", "aime.v2.control-smoke.v1"}, {"result", "passed"},
-                                {"identity", identity}, {"status", value},
+                                {"identity", identity}, {"status", value}, {"parameters", parameters},
                                 {"ui_state", {{"connection", window.runtimeState()->connectionText().toStdString()},
                                               {"core", window.runtimeState()->coreText().toStdString()},
                                               {"fresh", window.runtimeState()->isFresh()}, {"groups", groups}}}}, 0);
-                    });
+                    };
+                QObject::connect(&client, &aime::desktop::ControlClient::statusReady, &app, report);
+                QObject::connect(&client, &aime::desktop::ControlClient::parametersReady, &app, report);
                 QObject::connect(&client, &aime::desktop::ControlClient::operationFailed, &app,
                     [finish](const QString &code) {
                         finish({{"schema", "aime.v2.control-smoke.v1"}, {"result", "failed"},

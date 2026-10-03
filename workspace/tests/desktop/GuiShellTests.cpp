@@ -5,6 +5,11 @@ Complete license text located at workspace/LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "../../desktop/app/MainWindow.hpp"
+#include "../../desktop/models/ParameterTableModel.hpp"
+#include <QSortFilterProxyModel>
+#include <QClipboard>
+#include <QComboBox>
+#include <QHeaderView>
 #include "../../desktop/ui/Theme.hpp"
 #include "../../desktop/services/PathService.hpp"
 #include <QAccessible>
@@ -72,8 +77,10 @@ private slots:
         auto status = fixture.at("status"); status["tracking_trace_recording"] = true;
         QVERIFY(model->acceptStatus(encode(status)));
         QCOMPARE(window.pollingInterval(), std::chrono::milliseconds(10000));
+        QCOMPARE(window.parameterPollingInterval(), std::chrono::milliseconds(10000));
         status["tracking_trace_recording"] = false; QVERIFY(model->acceptStatus(encode(status)));
         QCOMPARE(window.pollingInterval(), std::chrono::milliseconds(1000));
+        QCOMPARE(window.parameterPollingInterval(), std::chrono::milliseconds(2000));
         QElapsedTimer total; total.start(); qint64 maximum = 0;
         for (int i = 0; i < 100; ++i) {
             status["infer_fps"] = 55.5 + i; QElapsedTimer update; update.start();
@@ -137,10 +144,11 @@ private slots:
         const auto buttons = window.findChildren<QPushButton *>();
         QVERIFY(buttons.size() >= 20);
         for (const auto *button : buttons) {
-            QVERIFY(button->property("requiresCore").toBool());
             QVERIFY(!button->isEnabled());
             QVERIFY(!button->accessibleName().isEmpty());
             QVERIFY(!button->accessibleDescription().isEmpty());
+            if (button->objectName() != QStringLiteral("cancelDraftButton"))
+                QVERIFY(button->property("requiresCore").toBool());
         }
         for (const auto *box : window.findChildren<QCheckBox *>()) {
             QVERIFY(!box->isEnabled());
@@ -148,12 +156,123 @@ private slots:
         }
         auto *table = window.findChild<QTableView *>(QStringLiteral("parameterTable"));
         QVERIFY(table);
-        QCOMPARE(table->model()->rowCount(), 0);
+        QCOMPARE(table->model()->rowCount(), 129);
         QCOMPARE(table->model()->columnCount(), 5);
+        QVERIFY(window.findChild<QLineEdit *>(QStringLiteral("parameterSearch"))->isEnabled());
+        QCOMPARE(window.findChild<QComboBox *>(QStringLiteral("parameterModuleFilter"))->count(), 12);
         auto *accessible = QAccessible::queryAccessibleInterface(tabs);
         QVERIFY(accessible);
         QCOMPARE(accessible->text(QAccessible::Name), QStringLiteral("控制面板页面"));
     }
+    void parameterDraftEditingAndCopyRemainLocal() {
+        aime::desktop::MainWindow window;
+        auto *edits = window.parameterEditModel();
+        QVERIFY(edits);
+        auto *table = window.findChild<QTableView *>(QStringLiteral("parameterTable"));
+        QVERIFY(table);
+        auto *source = qobject_cast<aime::desktop::ParameterTableModel *>(
+            qobject_cast<QSortFilterProxyModel *>(table->model())->sourceModel());
+        QVERIFY(source);
+        const auto findRow = [source](const QString &name) {
+            for (int row = 0; row < source->rowCount(); ++row) {
+                if (source->index(row, 0).data(aime::desktop::ParameterTableModel::ParameterNameRole).toString() == name)
+                    return row;
+            }
+            return -1;
+        };
+        const auto gridRow = findRow(QStringLiteral("gmc.grid_size"));
+        QVERIFY(gridRow >= 0);
+        QVERIFY(source->setData(source->index(gridRow, aime::desktop::ParameterTableModel::DraftColumn),
+                                QVariant::fromValue<qlonglong>(5), Qt::EditRole));
+        QCOMPARE(edits->dirtyCount(), 2);
+        QCOMPARE(std::get<std::int64_t>(*edits->draftValue("gmc.max_features")), std::int64_t{250});
+        QVERIFY(window.findChild<QPushButton *>(QStringLiteral("cancelDraftButton"))->isEnabled());
+
+        const auto derivedRow = findRow(QStringLiteral("gmc.max_features"));
+        const auto derivedIndex = source->index(derivedRow, aime::desktop::ParameterTableModel::DraftColumn);
+        QVERIFY(!(source->flags(derivedIndex) & Qt::ItemIsEditable));
+        table->setCurrentIndex(qobject_cast<QSortFilterProxyModel *>(table->model())->mapFromSource(derivedIndex));
+        table->setFocus();
+        QAction *copyAction = nullptr;
+        for (auto *action : table->actions())
+            if (action->shortcut() == QKeySequence::Copy) copyAction = action;
+        QVERIFY(copyAction);
+        copyAction->trigger();
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("250"));
+
+        window.findChild<QPushButton *>(QStringLiteral("cancelDraftButton"))->click();
+        QCOMPARE(edits->dirtyCount(), 0);
+        QCOMPARE(std::get<std::int64_t>(*edits->draftValue("gmc.max_features")), std::int64_t{160});
+    }
+
+    void parameterPageKeyboardAndLayout() {
+        aimer::TrackingConfig config;
+        aime::desktop::MainWindow window;
+        auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs"));
+        tabs->setCurrentIndex(2);
+        window.show(); window.activateWindow();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QVERIFY(QTest::qWaitForWindowActive(&window));
+        auto *edits = window.parameterEditModel();
+        QVERIFY(edits->updateRuntimeSnapshot(QStringLiteral("controlled-parameter-fixture"), 1, config.defaultValues()));
+        auto *filter = window.findChild<QComboBox *>(QStringLiteral("parameterModuleFilter"));
+        filter->setCurrentIndex(filter->findData(QStringLiteral("gmc")));
+        auto *table = window.findChild<QTableView *>(QStringLiteral("parameterTable"));
+        QCOMPARE(table->horizontalHeader()->sectionResizeMode(0), QHeaderView::Interactive);
+        auto *proxy = qobject_cast<QSortFilterProxyModel *>(table->model()); QVERIFY(proxy);
+        QModelIndex grid;
+        for (int row = 0; row < proxy->rowCount(); ++row) {
+            const auto index = proxy->index(row, aime::desktop::ParameterTableModel::DraftColumn);
+            if (index.data(aime::desktop::ParameterTableModel::ParameterNameRole).toString() == QStringLiteral("gmc.grid_size")) grid = index;
+        }
+        QVERIFY(grid.isValid());
+        table->setCurrentIndex(grid); table->scrollTo(grid); table->setFocus();
+        QTest::keyClick(table, Qt::Key_F2);
+        QTRY_VERIFY(table->findChild<QLineEdit *>());
+        auto *editor = table->findChild<QLineEdit *>();
+        QTest::keyClicks(editor, "5"); QTest::keyClick(editor, Qt::Key_Return);
+        QTRY_COMPARE(std::get<std::int64_t>(*edits->draftValue("gmc.grid_size")), std::int64_t{5});
+        QCOMPARE(std::get<std::int64_t>(*edits->draftValue("gmc.max_features")), std::int64_t{250});
+        QTest::keyClick(table, Qt::Key_C, Qt::ControlModifier);
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("5"));
+        auto *gridEditor = table->findChild<QLineEdit *>();
+        if (gridEditor) QTest::qWait(10);
+        table->setCurrentIndex(grid); table->setFocus();
+        QTest::keyClick(table, Qt::Key_F2);
+        QTRY_VERIFY(table->findChild<QLineEdit *>());
+        gridEditor = table->findChild<QLineEdit *>();
+        gridEditor->selectAll(); QTest::keyClicks(gridEditor, "65");
+        QTest::keyClick(gridEditor, Qt::Key_Return); QTest::qWait(20);
+        QVERIFY(edits->hasInvalidText("gmc.grid_size"));
+        QCOMPARE(edits->invalidText("gmc.grid_size"), QStringLiteral("65"));
+        const auto errorBeforeRefresh = window.findChild<QLabel *>(QStringLiteral("parameterEditError"))->text();
+        QVERIFY(!errorBeforeRefresh.isEmpty());
+        auto newer = config.defaultValues();
+        QVERIFY(edits->updateRuntimeSnapshot(QStringLiteral("controlled-parameter-fixture"), 2, newer));
+        QCOMPARE(window.findChild<QLabel *>(QStringLiteral("parameterEditError"))->text(), errorBeforeRefresh);
+        QCOMPARE(edits->invalidText("gmc.grid_size"), QStringLiteral("65"));
+        QVERIFY(edits->setDraftValue("gmc.grid_size", std::int64_t{5}));
+        QVERIFY(window.findChild<QPushButton *>(QStringLiteral("cancelDraftButton"))->isEnabled());
+        QVERIFY(!window.findChild<QPushButton *>(QStringLiteral("applyParameterDraftButton"))->isEnabled());
+        QVERIFY(QAccessible::queryAccessibleInterface(table));
+        const auto save = [&window](const QString &name) {
+            return window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + QStringLiteral("/") + name + QStringLiteral(".png"));
+        };
+        QVERIFY(save(QStringLiteral("A16-parameters")));
+        if (qEnvironmentVariableIsSet("AIME_UI_CAPTURE_MS"))
+            QTest::qWait((std::min)(30000, (std::max)(0, qEnvironmentVariableIntValue("AIME_UI_CAPTURE_MS"))));
+        window.resize(760, 460); QCoreApplication::processEvents();
+        QVERIFY(table->isVisibleTo(&window));
+        QVERIFY(save(QStringLiteral("A16-parameters-compact")));
+        auto larger = window.font(); larger.setPointSizeF(larger.pointSizeF() * 1.5);
+        window.setFont(larger); QCoreApplication::processEvents();
+        QVERIFY(table->rowHeight(0) >= table->fontMetrics().height());
+        QVERIFY(save(QStringLiteral("A16-parameters-font")));
+        table->setCurrentIndex(grid); table->setFocus();
+        QTest::keyClick(table, Qt::Key_F2);
+        QCoreApplication::processEvents();
+    }
+
     void keyboardAndClose() {
         aime::desktop::MainWindow window;
         window.show();

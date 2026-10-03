@@ -7,6 +7,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #pragma once
 #include <QMainWindow>
 #include <QPointer>
+#include "../models/ParameterEditModel.hpp"
 #include "../models/RuntimeStateModel.hpp"
 #include <array>
 #include <optional>
@@ -28,7 +29,10 @@ public:
     void bindRuntime(ControlClient &client, const runtime::RuntimeContext &context, bool automaticPolling = true, const QString &contextFile = {}, const runtime::LoadOptions &options = {});
     RuntimeStateModel *runtimeState() noexcept;
     const RuntimeStateModel *runtimeState() const noexcept;
+    ParameterEditModel *parameterEditModel() noexcept;
+    const ParameterEditModel *parameterEditModel() const noexcept;
     std::chrono::milliseconds pollingInterval() const;
+    std::chrono::milliseconds parameterPollingInterval() const;
 protected:
     void closeEvent(QCloseEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
@@ -38,6 +42,8 @@ private:
     void connectActions();
     void renderControls();
     void updateSummary();
+    aimer::TrackingConfig parameter_config_;
+    ParameterEditModel *parameter_edit_model_;
     void renderRuntime();
     void updatePollingBudget();
     void pollRuntime();
@@ -49,6 +55,7 @@ private:
     bool close_confirmed_ = false;
     QTimer *poll_timer_;
     QTimer *freshness_timer_;
+    QTimer *parameter_timer_;
     QFileSystemWatcher *instance_watcher_;
     bool attaching_ = false;
     bool automatic_polling_ = false;

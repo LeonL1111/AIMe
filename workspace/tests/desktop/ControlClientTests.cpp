@@ -89,6 +89,13 @@ class ControlClientTests final : public QObject {
                         result["ok"] = false;
                         result["message"] = "range rejected";
                     }
+                } else if (command == "get_tracking_parameters") {
+                    result["revision"] = std::uint64_t{9007199254740993ULL};
+                    result["manifest_sha256"] = rt::sha256Text("controlled manifest");
+                    result["profile_sha256"] = rt::sha256Text("controlled profile");
+                    result["parameters"] = Json::object();
+                    result["locked"] = false;
+                    if (scenario_ == QStringLiteral("parameter-revision")) result["revision"] = 1.5;
                 } else throw std::runtime_error("Unexpected mutating request");
             }
             const auto framed = core_->response(route.request_id, result.dump());
@@ -266,6 +273,26 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!delivered.isEmpty(), 1000);
         QVERIFY(rt::detail::objectFromJson(delivered.toStdString()).at("paused").get<bool>());
         QVERIFY(!client.isConnected()); QCOMPARE(status.size(), 1);
+    }
+    void parameterReadsCoalesceAndKeepStatusSeparate() {
+        dt::ControlClient client;
+        QSignalSpy status(&client, &dt::ControlClient::statusReady);
+        QSignalSpy parameters(&client, &dt::ControlClient::parametersReady);
+        QSignalSpy failed(&client, &dt::ControlClient::operationFailed);
+        QVERIFY(client.attach(context_));
+        QTRY_COMPARE_WITH_TIMEOUT(status.size(), 1, 3000);
+        for (int i = 0; i < 100; ++i) QVERIFY(client.refreshParameters());
+        QTRY_COMPARE_WITH_TIMEOUT(parameters.size(), 2, 3000);
+        QCOMPARE(commands_.count(QStringLiteral("get_tracking_parameters")), 2);
+        QCOMPARE(status.size(), 1);
+        QCOMPARE(rt::detail::objectFromJson(client.parametersJson().toStdString()).at("revision").get<std::uint64_t>(),
+            std::uint64_t{9007199254740993ULL});
+        QCOMPARE(failed.size(), 0);
+        scenario_ = QStringLiteral("parameter-revision");
+        QVERIFY(client.refreshParameters());
+        QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 3000);
+        QCOMPARE(parameters.size(), 2);
+        QVERIFY(client.parametersJson().isEmpty());
     }
     void malformedReplies_data() {
         QTest::addColumn<QString>("scenario");

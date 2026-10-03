@@ -65,8 +65,11 @@ QFrame *statusCard(const QString &name, const QString &value, const QString &rea
 }
 }
 
-MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), state_(new RuntimeStateModel(this)),
-    controller_(new AppController(this)), poll_timer_(new QTimer(this)), freshness_timer_(new QTimer(this)), instance_watcher_(new QFileSystemWatcher(this)) {
+MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
+    parameter_edit_model_(new ParameterEditModel(parameter_config_, this)),
+    state_(new RuntimeStateModel(this)), controller_(new AppController(this)),
+    poll_timer_(new QTimer(this)), freshness_timer_(new QTimer(this)), parameter_timer_(new QTimer(this)),
+    instance_watcher_(new QFileSystemWatcher(this)) {
     setObjectName(QStringLiteral("mainWindow"));
     setWindowTitle(QStringLiteral("AIMe v2.0"));
     auto *root = new QWidget(this);
@@ -133,7 +136,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), state_(new Runtim
     tabs->setUsesScrollButtons(true);
     tabs->addTab(createRunPage(tabs), tr("运行与状态"));
     tabs->addTab(createPreviewPage(tabs), tr("实时预览"));
-    tabs->addTab(createTrackingPage(tabs), tr("跟踪诊断"));
+    tabs->addTab(createTrackingPage(tabs, parameter_edit_model_), tr("跟踪诊断"));
     tabs->addTab(createBenchmarkPage(tabs), QStringLiteral("Benchmark"));
     tabs->addTab(createHotkeysLogPage(tabs), tr("热键与日志"));
     layout->addWidget(tabs, 1);
@@ -159,7 +162,18 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), state_(new Runtim
     freshness_timer_->setInterval(std::chrono::seconds(1));
     connect(poll_timer_, &QTimer::timeout, this, &MainWindow::pollRuntime);
     connect(freshness_timer_, &QTimer::timeout, state_, &RuntimeStateModel::refreshFreshness);
+    connect(parameter_timer_, &QTimer::timeout, this, [this] {
+        if (client_ && client_->isConnected()) client_->refreshParameters();
+    });
+    connect(parameter_edit_model_, &ParameterEditModel::refreshRequested, this, [this] {
+        if (client_ && client_->isConnected()) client_->refreshParameters();
+    });
+    connect(tabs, &QTabWidget::currentChanged, this, [this] { updatePollingBudget(); });
     connect(state_, &RuntimeStateModel::changed, this, &MainWindow::renderRuntime);
+    connect(state_, &RuntimeStateModel::changed, this, [this] {
+        if (state_->connection() != RuntimeStateModel::Connection::Connected)
+            parameter_edit_model_->setRuntimeConnected(false);
+    });
     connect(instance_watcher_, &QFileSystemWatcher::directoryChanged, this, [this] { pollRuntime(); });
     connect(instance_watcher_, &QFileSystemWatcher::fileChanged, this, [this] { pollRuntime(); });
     connectActions();
@@ -167,6 +181,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), state_(new Runtim
 
 RuntimeStateModel *MainWindow::runtimeState() noexcept { return state_; }
 const RuntimeStateModel *MainWindow::runtimeState() const noexcept { return state_; }
+ParameterEditModel *MainWindow::parameterEditModel() noexcept { return parameter_edit_model_; }
+const ParameterEditModel *MainWindow::parameterEditModel() const noexcept { return parameter_edit_model_; }
+std::chrono::milliseconds MainWindow::parameterPollingInterval() const { return parameter_timer_->intervalAsDuration(); }
 std::chrono::milliseconds MainWindow::pollingInterval() const { return poll_timer_->intervalAsDuration(); }
 void MainWindow::connectActions() {
     const auto action = [this](const char *name, auto method) {
@@ -218,6 +235,7 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
     state_->beginConnecting(QString::fromStdString(context.instance_id));
     connect(&client, &ControlClient::identityReady, this, [this](const QByteArray &identity) {
         attaching_ = false; state_->acceptIdentity(identity);
+        if (client_) client_->refreshParameters();
     });
     connect(&client, &ControlClient::commandAck, this, [this](const QString &command, const QByteArray &, bool accepted) {
         if (!accepted) return;
@@ -226,12 +244,18 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
         if (!name.isEmpty()) findChild<QLineEdit *>(name)->setProperty("draftDirty", false);
     });
     connect(&client, &ControlClient::statusReady, this, [this](const QByteArray &status) { state_->acceptStatus(status); });
+    connect(&client, &ControlClient::parametersReady, this, [this](const QByteArray &response) {
+        if (!context_) return;
+        parameter_edit_model_->acceptRuntimeResponse(response, QString::fromStdString(context_->instance_id));
+    });
     connect(&client, &ControlClient::operationFailed, this, [this](const QString &code) {
         attaching_ = false;
+        parameter_edit_model_->setRuntimeConnected(false);
         state_->setConnection(state_->snapshot() ? RuntimeStateModel::Connection::ConnectionLost : RuntimeStateModel::Connection::Failed, code);
     });
     connect(&client, &QObject::destroyed, this, [this] {
-        poll_timer_->stop(); freshness_timer_->stop(); attaching_ = false;
+        poll_timer_->stop(); freshness_timer_->stop(); parameter_timer_->stop(); attaching_ = false;
+        parameter_edit_model_->setRuntimeConnected(false);
         state_->setConnection(RuntimeStateModel::Connection::ConnectionLost, QStringLiteral("CONTROL_CLIENT_DESTROYED"));
     });
     freshness_timer_->start(); renderControls();
@@ -298,6 +322,14 @@ void MainWindow::updatePollingBudget() {
             && snapshot->at("tracking_trace_recording").get<bool>()) interval = std::chrono::seconds(10);
     if (poll_timer_->intervalAsDuration() != interval) poll_timer_->setInterval(interval);
     state_->setFreshnessBudget(interval * 3);
+    const auto *tabs = findChild<QTabWidget *>(QStringLiteral("pageTabs"));
+    const auto parameterInterval = interval == std::chrono::seconds(10) ? interval : std::chrono::seconds(2);
+    if (parameter_timer_->intervalAsDuration() != parameterInterval) parameter_timer_->setInterval(parameterInterval);
+    if (automatic_polling_ && client_ && client_->isConnected() && !isMinimized()
+            && tabs && tabs->currentIndex() == 2) {
+        if (!parameter_timer_->isActive()) parameter_timer_->start();
+    }
+    else parameter_timer_->stop();
 }
 void MainWindow::changeEvent(QEvent *event) {
     QMainWindow::changeEvent(event);

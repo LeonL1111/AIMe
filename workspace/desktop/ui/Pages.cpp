@@ -5,8 +5,19 @@ Complete license text located at workspace/LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "Pages.hpp"
+#include "../models/ParameterTableModel.hpp"
+#include "ParameterValueDelegate.hpp"
+#include <QAction>
+#include <QApplication>
+#include <QClipboard>
+#include <QKeySequence>
+#include <QSignalBlocker>
+#include <algorithm>
+#include <stdexcept>
+#include <QSortFilterProxyModel>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDoubleValidator>
 #include <QLocale>
 #include <limits>
@@ -20,7 +31,6 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSplitter>
-#include <QStandardItemModel>
 #include <QTableView>
 #include <QVBoxLayout>
 
@@ -64,19 +74,6 @@ void actions(QVBoxLayout *layout, QWidget *parent, const QStringList &names) {
     layout->addLayout(row);
 }
 
-QTableView *readOnlyTable(QWidget *parent, const QStringList &columns) {
-    auto *table = new QTableView(parent);
-    auto *model = new QStandardItemModel(0, columns.size(), table);
-    model->setHorizontalHeaderLabels(columns);
-    table->setModel(model);
-    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
-    table->horizontalHeader()->setStretchLastSection(true);
-    table->verticalHeader()->setDefaultSectionSize(32);
-    table->setMinimumHeight(180);
-    return table;
-}
 }
 
 QPushButton *unavailableAction(const QString &text, QWidget *parent) {
@@ -185,24 +182,170 @@ QWidget *createPreviewPage(QWidget *parent) {
     return scroll;
 }
 
-QWidget *createTrackingPage(QWidget *parent) {
+QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
+    if (!model) throw std::invalid_argument("parameter edit model is required");
     QWidget *content;
     QVBoxLayout *layout;
     auto *scroll = page(QStringLiteral("trackingPage"), parent, content, layout);
-    layout->addWidget(description(QObject::tr("11 个模块 · 129 个参数。当前运行值和草稿尚未加载。"), content));
+    auto *runtimeStatus = description(
+        QObject::tr("当前运行值尚未从 Core 参数快照读取；草稿仅保存在本窗口会话中。"), content);
+    runtimeStatus->setObjectName(QStringLiteral("parameterRuntimeStatus"));
+    layout->addWidget(runtimeStatus);
+
+    auto *filters = new QHBoxLayout;
     auto *search = new QLineEdit(content);
-    search->setPlaceholderText(QObject::tr("搜索参数名称"));
-    search->setAccessibleName(QObject::tr("搜索参数名称"));
-    search->setEnabled(false);
-    layout->addWidget(search);
-    auto *table = readOnlyTable(content, {QObject::tr("名称"), QObject::tr("当前运行值"),
-        QObject::tr("草稿"), QObject::tr("单位或说明"), QObject::tr("状态")});
+    search->setObjectName(QStringLiteral("parameterSearch"));
+    search->setPlaceholderText(QObject::tr("搜索名称、模块、单位或来源"));
+    search->setAccessibleName(QObject::tr("搜索跟踪参数"));
+    search->setClearButtonEnabled(true);
+    search->setMaxLength(256);
+    filters->addWidget(search, 2);
+
+    auto *moduleFilter = new QComboBox(content);
+    moduleFilter->setObjectName(QStringLiteral("parameterModuleFilter"));
+    moduleFilter->setAccessibleName(QObject::tr("按模块筛选参数"));
+    moduleFilter->addItem(QObject::tr("全部模块"), QString{});
+    for (const auto &module : model->modules()) {
+        moduleFilter->addItem(QString::fromUtf8(module.labelZh), QString::fromStdString(module.id));
+    }
+    filters->addWidget(moduleFilter, 1);
+    layout->addLayout(filters);
+
+    auto *table = new QTableView(content);
     table->setObjectName(QStringLiteral("parameterTable"));
-    table->setAccessibleName(QObject::tr("跟踪参数"));
+    table->setAccessibleName(QObject::tr("跟踪参数表"));
+    table->setAccessibleDescription(QObject::tr("共129个参数。只读和派生值可选择并复制，草稿列按参数类型编辑。"));
+    table->setSelectionBehavior(QAbstractItemView::SelectItems);
+    table->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    table->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed |
+                           QAbstractItemView::AnyKeyPressed);
+    table->setWordWrap(false);
+    table->setAlternatingRowColors(true);
+    table->verticalHeader()->setDefaultSectionSize((std::max)(32, table->fontMetrics().height() + 12));
+    table->verticalHeader()->hide();
+    table->setMinimumHeight(280);
+    auto *sourceModel = new ParameterTableModel(*model, table);
+    auto *proxy = new ParameterFilterProxyModel(table);
+    proxy->setSourceModel(sourceModel);
+    table->setModel(proxy);
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    table->horizontalHeader()->setStretchLastSection(true);
+    table->setColumnWidth(ParameterTableModel::NameColumn, 360);
+    table->setColumnWidth(ParameterTableModel::CurrentColumn, 180);
+    table->setColumnWidth(ParameterTableModel::DraftColumn, 180);
+    table->setColumnWidth(ParameterTableModel::DetailsColumn, 150);
+    table->setColumnWidth(ParameterTableModel::StateColumn, 140);
+    table->verticalHeader()->setMinimumSectionSize(32);
+    table->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    table->setSortingEnabled(true);
+    table->sortByColumn(-1, Qt::AscendingOrder);
+    table->setItemDelegateForColumn(ParameterTableModel::DraftColumn,
+                                    new ParameterValueDelegate(*model, table));
     layout->addWidget(table, 1);
-    layout->addWidget(description(QObject::tr("参数尚未载入；应用、导入和重置操作暂不可用。"), content));
-    actions(layout, content, {QObject::tr("应用"), QObject::tr("取消草稿"), QObject::tr("导入"),
-        QObject::tr("导出"), QObject::tr("重置参数")});
+
+    auto *draftStatus = description({}, content);
+    draftStatus->setObjectName(QStringLiteral("parameterDraftStatus"));
+    layout->addWidget(draftStatus);
+    auto *actionRow = new QHBoxLayout;
+    auto *apply = unavailableAction(QObject::tr("应用到 Core"), content);
+    apply->setObjectName(QStringLiteral("applyParameterDraftButton"));
+    apply->setAccessibleDescription(QObject::tr("当前参数草稿仅支持本地编辑。"));
+    auto *discard = new QPushButton(QObject::tr("取消草稿"), content);
+    discard->setObjectName(QStringLiteral("cancelDraftButton"));
+    discard->setAccessibleName(discard->text());
+    discard->setAccessibleDescription(QObject::tr("丢弃本窗口中的参数草稿并恢复当前基线。"));
+    discard->setMinimumHeight(36);
+    discard->setEnabled(false);
+    actionRow->addWidget(apply);
+    actionRow->addWidget(discard);
+    auto *refresh = new QPushButton(QObject::tr("刷新运行值"), content);
+    refresh->setObjectName(QStringLiteral("refreshParametersButton"));
+    refresh->setAccessibleName(refresh->text());
+    refresh->setAccessibleDescription(QObject::tr("读取 Core 参数快照，保留当前草稿。"));
+    refresh->setProperty("requiresCore", true);
+    refresh->setEnabled(model->runtimeConnected());
+    actionRow->addWidget(refresh);
+    actionRow->addWidget(unavailableAction(QObject::tr("导入"), content));
+    actionRow->addWidget(unavailableAction(QObject::tr("导出"), content));
+    actionRow->addWidget(unavailableAction(QObject::tr("恢复默认值"), content));
+    actionRow->addStretch();
+    layout->addLayout(actionRow);
+
+    QObject::connect(search, &QLineEdit::textChanged, proxy, &ParameterFilterProxyModel::setSearchText);
+    QObject::connect(moduleFilter, qOverload<int>(&QComboBox::currentIndexChanged), proxy,
+                     [moduleFilter, proxy](const int index) {
+        proxy->setModuleId(moduleFilter->itemData(index).toString());
+    });
+    QObject::connect(discard, &QPushButton::clicked, model, &ParameterEditModel::discardDraft);
+    QObject::connect(refresh, &QPushButton::clicked, model, &ParameterEditModel::refreshRequested);
+    const auto renderSummary = [model, proxy, draftStatus, discard, runtimeStatus, refresh] {
+        const auto validation = model->validateDraft();
+        const bool constraintsInvalid = std::any_of(validation.errors.cbegin(), validation.errors.cend(),
+            [](const auto &error) { return error.code == TrackingConfigErrorCode::ConstraintViolation; });
+        const auto revision = model->currentRevision();
+        const auto baseRevision = model->baseRevision();
+        const auto baseText = baseRevision ? QString::number(static_cast<qulonglong>(*baseRevision)) : QObject::tr("未知");
+        const auto revisionText = revision ? QString::number(static_cast<qulonglong>(*revision)) : QObject::tr("未知");
+        QString status = QObject::tr("草稿 %1 项 · 显示 %2 / %3 项 · 基线版本 %4 · 当前版本 %5")
+            .arg(model->dirtyCount()).arg(proxy->rowCount()).arg(model->definitions().size()).arg(baseText, revisionText);
+        if (model->hasConflicts()) status += QObject::tr(" · Core 已更新，请先取消或核对草稿");
+        if (constraintsInvalid) status += QObject::tr(" · 部分跨参数约束待调整");
+        draftStatus->setText(status);
+        discard->setEnabled(model->dirtyCount() > 0);
+        refresh->setEnabled(model->runtimeConnected());
+        if (model->hasRuntimeSnapshot()) {
+            runtimeStatus->setText((model->runtimeConnected()
+                ? QObject::tr("Core 实例 %1 · 当前运行值已载入 · 草稿不会随刷新被覆盖。")
+                : QObject::tr("Core 实例 %1 · 连接已中断，表内运行值为历史快照。"))
+                .arg(model->currentInstanceId()));
+        } else {
+            runtimeStatus->setText(QObject::tr("当前运行值尚未从 Core 参数快照读取；草稿仅保存在本窗口会话中。"));
+        }
+    };
+    QObject::connect(model, &ParameterEditModel::changed, content, renderSummary);
+    auto *errorLabel = description({}, content);
+    errorLabel->setObjectName(QStringLiteral("parameterEditError"));
+    errorLabel->setTextFormat(Qt::PlainText);
+    layout->addWidget(errorLabel);
+    QObject::connect(model, &ParameterEditModel::editRejected, errorLabel,
+        [errorLabel](const QString &name, const QString &reason) { errorLabel->setText(name.isEmpty() ? reason : name + QStringLiteral("：") + reason); });
+    QObject::connect(sourceModel, &ParameterTableModel::editRejected, errorLabel,
+        [errorLabel](const QString &name, const QString &reason) { errorLabel->setText(name + QStringLiteral("：") + reason); });
+    QObject::connect(model, &ParameterEditModel::editAccepted, errorLabel, [errorLabel] { errorLabel->clear(); });
+    QObject::connect(proxy, &QAbstractItemModel::rowsInserted, content, renderSummary);
+    QObject::connect(proxy, &QAbstractItemModel::rowsRemoved, content, renderSummary);
+    QObject::connect(proxy, &QAbstractItemModel::modelReset, content, renderSummary);
+    renderSummary();
+
+    auto *copy = new QAction(table);
+    copy->setText(QObject::tr("复制选中单元格"));
+    copy->setShortcut(QKeySequence::Copy);
+    copy->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    copy->setStatusTip(copy->text());
+    table->addAction(copy);
+    QObject::connect(copy, &QAction::triggered, table, [table] {
+        auto selected = table->selectionModel()->selectedIndexes();
+        if (selected.isEmpty()) return;
+        std::sort(selected.begin(), selected.end(), [](const QModelIndex &left, const QModelIndex &right) {
+            return left.row() == right.row() ? left.column() < right.column() : left.row() < right.row();
+        });
+        QStringList lines;
+        int row = selected.front().row();
+        QStringList cells;
+        const int firstColumn = std::min_element(selected.cbegin(), selected.cend(),
+            [](const QModelIndex &left, const QModelIndex &right) { return left.column() < right.column(); })->column();
+        int previousColumn = firstColumn - 1;
+        for (const auto &index : selected) {
+            if (index.row() != row) {
+                lines.push_back(cells.join(QStringLiteral("\t")));
+                row = index.row(); cells.clear(); previousColumn = firstColumn - 1;
+            }
+            while (previousColumn + 1 < index.column()) { cells.push_back(QString{}); ++previousColumn; }
+            cells.push_back(index.data(Qt::DisplayRole).toString()); previousColumn = index.column();
+        }
+        lines.push_back(cells.join(QStringLiteral("\t")));
+        QApplication::clipboard()->setText(lines.join(QStringLiteral("\n")));
+    });
     return scroll;
 }
 

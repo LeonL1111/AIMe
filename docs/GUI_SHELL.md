@@ -1,5 +1,11 @@
 # Qt 桌面容器
 
+跟踪诊断页提供129参数/11模块、搜索、列排序、本地草稿、取消和复制。只读/派生值可选择和复制；当前值经认证通道读取完整Core快照。默认文本和非默认17位精度沿用原参数规范，失败输入、dirty及基线/当前版本冲突显式显示。无快照为“—”，断线保留标为历史的快照；刷新不改写草稿或活动编辑器。
+
+参数页可见时每2秒读取，trace保护时10秒，离开参数页或最小化时暂停参数轮询。普通状态遥测保持原节奏。草稿保存在窗口会话中，应用/导入/导出/默认重置当前有禁用说明。API见 [ParameterEditModel](../workspace/desktop/models/doc/ParameterEditModel.md)、[ParameterTableModel](../workspace/desktop/models/doc/ParameterTableModel.md) 和 [ParameterValueDelegate](../workspace/desktop/ui/doc/ParameterValueDelegate.md)。
+
+`--control-smoke` 等待身份、状态与完整参数快照，并把参数对象/精确revision/canonical SHA纳入只读报告；报告不包含认证凭据。实际集成检查使用原Python Profile oracle复核同一参数快照，不发送参数修改或resume。
+
 `workspace/desktop/app` 提供入口和 MainWindow，`ui/Pages` 组织五个页面，`ui/Theme` 使用 Fusion、QPalette 和嵌入的 QSS。源码和测试由 `desktop/CMakeLists.txt` 接入 workspace 的同一构建图。
 
 页面依次为运行与状态、实时预览、跟踪诊断、Benchmark、热键与日志。初始状态为 Disconnected，Core 状态未知，设置尚未加载；已有同一实例的 ready Core 时，正常面板自动校验并只读附着。连接、Core运行和保存状态分别显示，概要与原八组详情来自真实遥测。写操作按后续任务接入，当前仍禁用并保留说明。

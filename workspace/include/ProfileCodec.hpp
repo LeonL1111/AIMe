@@ -23,6 +23,8 @@ struct TrackingProfile {
 };
 class ProfileCodec final {
 public:
+    [[nodiscard]] static TrackingConfig::Values decodeParameters(std::string_view document,
+                                                               const TrackingConfig &config);
     [[nodiscard]] static TrackingProfile decode(std::string_view document,
         const TrackingConfig &config, std::string_view sourceName = "AIMeTrackingProfile");
     [[nodiscard]] static std::string encode(const TrackingProfile &profile,

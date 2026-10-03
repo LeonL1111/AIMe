@@ -75,6 +75,13 @@ def verify(candidate):
                     'workspace/desktop/models/RuntimeStateModel.cpp',
                     'workspace/desktop/models/RuntimeStateModel.hpp'])
                 assert all(p in inputs['files'] for p in [
+                    'workspace/desktop/models/ParameterEditModel.cpp',
+                    'workspace/desktop/models/ParameterEditModel.hpp',
+                    'workspace/desktop/models/ParameterTableModel.cpp',
+                    'workspace/desktop/models/ParameterTableModel.hpp',
+                    'workspace/desktop/ui/ParameterValueDelegate.cpp',
+                    'workspace/desktop/ui/ParameterValueDelegate.hpp'])
+                assert all(p in inputs['files'] for p in [
                     'workspace/desktop/services/DataMigration.cpp',
                     'workspace/desktop/services/DataMigration.hpp'])
             else:

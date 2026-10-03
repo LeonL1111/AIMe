@@ -26,6 +26,7 @@ using aimer::TrackingConfigError;
 using aimer::TrackingConfigErrorCode;
 using aimer::TrackingConfigValidationResult;
 using aimer::TrackingParameterDefinition;
+using aimer::TrackingParameterModuleDefinition;
 using aimer::TrackingParameterType;
 using aimer::TrackingParameterValue;
 using aimer::TrackingResetScope;
@@ -39,6 +40,7 @@ struct ConstraintDefinition {
 };
 
 struct TrackingRegistry {
+    std::vector<TrackingParameterModuleDefinition> modules;
     std::vector<TrackingParameterDefinition> definitions;
     std::unordered_map<std::string, std::size_t> definitionIndices;
     std::vector<ConstraintDefinition> constraints;
@@ -269,6 +271,26 @@ private:
     return false;
 }
 
+[[nodiscard]] std::int64_t checkedMultiply(const std::int64_t left,
+                                           const std::int64_t right) {
+    using Limits = std::numeric_limits<std::int64_t>;
+    if (left == 0 || right == 0) return 0;
+    if ((left == -1 && right == (Limits::min)()) ||
+        (right == -1 && left == (Limits::min)())) {
+        throw std::overflow_error("derived tracking value overflow");
+    }
+    if (left > 0) {
+        if ((right > 0 && left > (Limits::max)() / right) ||
+            (right < 0 && right < (Limits::min)() / left)) {
+            throw std::overflow_error("derived tracking value overflow");
+        }
+    } else if ((right > 0 && left < (Limits::min)() / right) ||
+               (right < 0 && left < (Limits::max)() / right)) {
+        throw std::overflow_error("derived tracking value overflow");
+    }
+    return left * right;
+}
+
 [[nodiscard]] double numericValue(const TrackingParameterValue &value) {
     if (const auto integer = std::get_if<std::int64_t>(&value)) {
         return static_cast<double>(*integer);
@@ -393,6 +415,18 @@ void addError(TrackingConfigValidationResult &result,
 
 [[nodiscard]] TrackingRegistry buildRegistry() {
     TrackingRegistry registry;
+    registry.modules.reserve(
+        aimer::generated_tracking_config::moduleDefinitions.size());
+    std::unordered_set<std::string> moduleIds;
+    for (const auto &raw : aimer::generated_tracking_config::moduleDefinitions) {
+        TrackingParameterModuleDefinition module = {
+            std::string(raw.id), std::string(raw.labelZh), raw.editable};
+        if (module.id.empty() || module.labelZh.empty() ||
+            !moduleIds.insert(module.id).second) {
+            throw std::runtime_error("invalid generated tracking module");
+        }
+        registry.modules.push_back(std::move(module));
+    }
     registry.definitions.reserve(
         aimer::generated_tracking_config::parameterDefinitions.size());
     registry.definitionIndices.reserve(
@@ -428,6 +462,10 @@ void addError(TrackingConfigValidationResult &result,
             throw std::runtime_error(
                 "duplicate generated tracking parameter: " + definition.name);
         }
+        if (!moduleIds.contains(definition.module)) {
+            throw std::runtime_error(
+                "tracking parameter references an unknown module: " + definition.module);
+        }
         registry.defaults.emplace(definition.name, definition.defaultValue);
         registry.definitions.push_back(std::move(definition));
     }
@@ -456,6 +494,7 @@ void addError(TrackingConfigValidationResult &result,
                     constraint.id);
             }
             registry.derivedParameters.insert(constraint.parameters.front());
+            registry.definitions.at(registry.definitionIndices.at(constraint.parameters.front())).derived = true;
         }
         registry.constraints.push_back(std::move(constraint));
     }
@@ -563,9 +602,68 @@ TrackingConfig::SnapshotPtr TrackingConfig::snapshot() const noexcept {
     return m_snapshot.load(std::memory_order_acquire);
 }
 
+const std::vector<TrackingParameterModuleDefinition> &TrackingConfig::modules() const {
+    return trackingRegistry().modules;
+}
+
 const std::vector<TrackingParameterDefinition> &TrackingConfig::definitions() const {
     return trackingRegistry().definitions;
 }
+
+void TrackingConfig::recalculateDerivedValues(Values &values) const {
+    Values updated = values;
+    const auto &registry = trackingRegistry();
+    for (const auto &constraint : registry.constraints) {
+        if (constraint.type != "derived_equals") continue;
+        if (constraint.parameters.size() != 3) {
+            throw std::logic_error("invalid derived tracking constraint");
+        }
+        const auto output = registry.definitionIndices.find(constraint.parameters[0]);
+        if (output == registry.definitionIndices.end() ||
+            !registry.definitions[output->second].readOnly) {
+            throw std::logic_error("derived tracking output must be read-only");
+        }
+        const auto first = updated.find(constraint.parameters[1]);
+        const auto second = updated.find(constraint.parameters[2]);
+        const auto result = updated.find(constraint.parameters[0]);
+        if (first == updated.end() || second == updated.end() || result == updated.end()) {
+            throw std::invalid_argument("derived tracking value is missing");
+        }
+        if (std::get_if<std::int64_t>(&result->second)) {
+            const auto *firstInteger = std::get_if<std::int64_t>(&first->second);
+            const auto *secondInteger = std::get_if<std::int64_t>(&second->second);
+            if (!firstInteger || !secondInteger) {
+                throw std::invalid_argument("derived integer inputs must be integers");
+            }
+            updated[constraint.parameters[0]] = checkedMultiply(
+                checkedMultiply(*firstInteger, *firstInteger), *secondInteger);
+        } else if (std::get_if<double>(&result->second)) {
+            const double value = numericValue(first->second) * numericValue(first->second) *
+                numericValue(second->second);
+            if (!std::isfinite(value)) {
+                throw std::overflow_error("derived tracking value is not finite");
+            }
+            updated[constraint.parameters[0]] = value;
+        } else {
+            throw std::invalid_argument("derived tracking output must be numeric");
+        }
+    }
+    values.swap(updated);
+}
+
+std::string TrackingConfig::parameterText(const std::string_view name,
+                                        const TrackingParameterValue &value) const {
+    const auto &registry = trackingRegistry();
+    const auto entry = registry.definitionIndices.find(std::string(name));
+    if (entry == registry.definitionIndices.end())
+        throw std::invalid_argument("unknown tracking parameter");
+    const auto &definition = registry.definitions[entry->second];
+    const auto *floating = std::get_if<double>(&value);
+    if (!hasExpectedVariant(definition.type, value) || (floating && !std::isfinite(*floating)))
+        throw std::invalid_argument("invalid tracking parameter value");
+    return canonicalValue(definition, value);
+}
+
 std::string TrackingConfig::canonicalProfile(const Values &values) const {
     return profileCanonical(trackingRegistry(), values);
 }

@@ -117,18 +117,7 @@ void exactFields(const Json &object, const std::set<std::string> &expected, std:
 [[nodiscard]] OrderedJson toJson(const TrackingParameterValue &value) {
     return std::visit([](const auto &item)->OrderedJson{return item;},value);
 }
-}
-TrackingProfile ProfileCodec::decode(std::string_view text, const TrackingConfig &config, std::string_view sourceName) {
-    const auto document=parseStrict(text);
-    exactFields(document,{"schema","version","manifest_sha256","profile_sha256","created_at","parameters"},"PROFILE_FIELDS");
-    if (!document.at("schema").is_string() || document.at("schema").get_ref<const std::string &>()!=trackingProfileSchema) fail("SCHEMA_MISMATCH");
-    if (!document.at("version").is_string() || document.at("version").get_ref<const std::string &>()!=trackingProfileVersion) fail("VERSION_MISMATCH");
-    const auto suppliedManifest=upperHash(document.at("manifest_sha256"),"manifest_sha256");
-    const auto expectedManifest=config.snapshot()->manifestSha256();
-    if (suppliedManifest!=expectedManifest) fail("MANIFEST_HASH_MISMATCH");
-    if (!document.at("created_at").is_string()) fail("INVALID_CREATED_AT");
-    const auto created=document.at("created_at").get<std::string>(); validateTimestamp(created);
-    const auto &parameters=document.at("parameters");
+TrackingConfig::Values valuesFromJson(const Json &parameters, const TrackingConfig &config) {
     if (!parameters.is_object()) fail("PARAMETERS_NOT_OBJECT");
     std::set<std::string> expected;
     for (const auto &definition:config.definitions()) expected.insert(definition.name);
@@ -156,6 +145,23 @@ TrackingProfile ProfileCodec::decode(std::string_view text, const TrackingConfig
     }
     const auto validation=config.validate(values);
     if(!validation.ok()) fail(errorCode(validation.errors.front().code));
+    return values;
+}
+}
+TrackingConfig::Values ProfileCodec::decodeParameters(std::string_view text, const TrackingConfig &config) {
+    return valuesFromJson(parseStrict(text), config);
+}
+TrackingProfile ProfileCodec::decode(std::string_view text, const TrackingConfig &config, std::string_view sourceName) {
+    const auto document=parseStrict(text);
+    exactFields(document,{"schema","version","manifest_sha256","profile_sha256","created_at","parameters"},"PROFILE_FIELDS");
+    if (!document.at("schema").is_string() || document.at("schema").get_ref<const std::string &>()!=trackingProfileSchema) fail("SCHEMA_MISMATCH");
+    if (!document.at("version").is_string() || document.at("version").get_ref<const std::string &>()!=trackingProfileVersion) fail("VERSION_MISMATCH");
+    const auto suppliedManifest=upperHash(document.at("manifest_sha256"),"manifest_sha256");
+    const auto expectedManifest=config.snapshot()->manifestSha256();
+    if (suppliedManifest!=expectedManifest) fail("MANIFEST_HASH_MISMATCH");
+    if (!document.at("created_at").is_string()) fail("INVALID_CREATED_AT");
+    const auto created=document.at("created_at").get<std::string>(); validateTimestamp(created);
+    auto values=valuesFromJson(document.at("parameters"),config);
     const auto calculated=config.profileSha256(values);
     const auto supplied=upperHash(document.at("profile_sha256"),"profile_sha256");
     if(supplied!=calculated) fail("PROFILE_HASH_MISMATCH");

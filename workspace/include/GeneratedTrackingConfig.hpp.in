@@ -25,6 +25,12 @@ struct RawParameterDefinition {
     std::string_view auditStatus;
 };
 
+struct RawModuleDefinition {
+    std::string_view id;
+    std::string_view labelZh;
+    bool editable;
+};
+
 struct RawConstraintDefinition {
     std::string_view id;
     std::string_view type;
@@ -37,6 +43,9 @@ inline constexpr std::string_view manifestSha256{
     "@TRACKING_PARAMETERS_SHA256@"};
 inline constexpr std::string_view defaultProfileSha256{
     "@DEFAULT_PROFILE_SHA256@"};
+inline constexpr std::array<RawModuleDefinition, @MODULE_COUNT@>
+    moduleDefinitions{{
+@MODULE_DEFINITION_ROWS@}};
 inline constexpr std::array<RawParameterDefinition, @PARAMETER_COUNT@>
     parameterDefinitions{{
 @PARAMETER_DEFINITION_ROWS@}};

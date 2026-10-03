@@ -360,6 +360,40 @@ void testReadOnlyDerivedValueFollowsEditableCapacity() {
             "invalid derived value must leave the valid snapshot unchanged");
 }
 
+void testGeneratedModulesAndDerivedValues() {
+    aimer::TrackingConfig config;
+    require(config.modules().size() == 11,
+            "generated tracking module catalog must contain 11 modules");
+    std::set<std::string> moduleIds;
+    for (const auto &module : config.modules()) {
+        require(!module.id.empty() && !module.labelZh.empty(),
+                "tracking modules need stable IDs and localized labels");
+        require(moduleIds.insert(module.id).second,
+                "tracking module IDs must be unique");
+    }
+    auto values = config.defaultValues();
+    values.at("gmc.grid_size") = std::int64_t{5};
+    config.recalculateDerivedValues(values);
+    require(std::get<std::int64_t>(values.at("gmc.max_features")) == 250,
+            "derived feature capacity must follow editable inputs");
+    require(config.validate(values).ok(),
+            "recalculated derived values must satisfy the generated constraints");
+    const auto beforeOverflow = values;
+    values.at("gmc.grid_size") = (std::numeric_limits<std::int64_t>::max)();
+    const auto invalid = values;
+    bool rejected = false;
+    try {
+        config.recalculateDerivedValues(values);
+    } catch (const std::overflow_error &) {
+        rejected = true;
+    }
+    require(rejected && values == invalid,
+            "derived overflow must reject atomically without partial mutation");
+    require(config.snapshot()->profileSha256() == config.profileSha256(config.defaultValues()),
+            "module and draft helpers must not mutate the active configuration");
+    static_cast<void>(beforeOverflow);
+}
+
 void testConcurrentReadersSeeWholeSnapshots() {
     aimer::TrackingConfig config;
     auto profileA = config.defaultValues();
@@ -414,6 +448,7 @@ int main() {
         testPythonProfileHashContract();
         testInvalidPackagesLeaveCurrentSnapshotUnchanged();
         testReadOnlyDerivedValueFollowsEditableCapacity();
+        testGeneratedModulesAndDerivedValues();
         testConcurrentReadersSeeWholeSnapshots();
         std::cout << "TrackingConfigTests passed\n";
         return 0;

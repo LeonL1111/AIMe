@@ -1,8 +1,14 @@
 # ControlClient
 
+## Parameter snapshots
+
+`refreshParameters()` queues a coalesced read of the original `get_tracking_parameters` command. At most one read is in flight and one further read is pending. It shares the authenticated route and 1 MiB frame limit; parameter reads use the separate 2000 ms default large-response/handshake budget. They do not overwrite status or acknowledge writes.
+
+`parametersReady(QByteArray)` carries a stable response copy; `parametersJson()` returns the last routed snapshot, cleared on disconnect. ParameterEditModel checks all129 values, manifest/canonical SHA and exact uint64 revision before adopting it. Status reconciliation and control commands retain priority.
+
 ## Class Overview
 
-`aime::desktop::ControlClient` provides an asynchronous, authenticated, read-only connection to an identified AIMe v2 Core. It verifies ready identity before reading status. Development contexts permit an independently rebuilt GUI; candidate and release contexts require frozen component identity.
+`aime::desktop::ControlClient` provides authenticated asynchronous identity/status/parameter reads and controlled runtime commands for an identified AIMe v2 Core. It verifies ready identity first. Development contexts permit an independently rebuilt GUI; candidate and release contexts require frozen component identity.
 
 ## Project Structure and Dependencies
 
