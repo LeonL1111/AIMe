@@ -11,6 +11,8 @@ add_compile_definitions("AIME_SETTINGS_DEFINITION_SHA256=\"${AIME_SETTINGS_DEFIN
 
 set(AIME_DESKTOP_UI_SOURCES
     ${AIME_SETTINGS_SOURCES}
+    services/ProfileCoordinator.cpp
+    services/ProfileCoordinator.hpp
     app/AppController.cpp
     app/AppController.hpp
     app/MainWindow.cpp
@@ -70,6 +72,17 @@ if(BUILD_TESTING)
     aime_compile_options(SettingsStoreTests)
     qt_finalize_executable(SettingsStoreTests)
     add_test(NAME SettingsStoreTests COMMAND SettingsStoreTests -o -,txt)
+    qt_add_executable(ProfileCoordinatorTests MANUAL_FINALIZATION
+        "${PROJECT_SOURCE_DIR}/tests/desktop/ProfileCoordinatorTests.cpp"
+        ${AIME_DESKTOP_UI_SOURCES})
+    target_link_libraries(ProfileCoordinatorTests PRIVATE Qt6::Widgets Qt6::Network Qt6::Test aime_runtime aime_config)
+    target_include_directories(ProfileCoordinatorTests PRIVATE services models "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
+    set_target_properties(ProfileCoordinatorTests PROPERTIES WIN32_EXECUTABLE FALSE
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    aime_compile_options(ProfileCoordinatorTests)
+    aime_desktop_resources(ProfileCoordinatorTests)
+    qt_finalize_executable(ProfileCoordinatorTests)
+    add_test(NAME ProfileCoordinatorTests COMMAND ProfileCoordinatorTests -o -,txt)
     qt_add_executable(RuntimeStateModelTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/RuntimeStateModelTests.cpp"
         models/RuntimeStateModel.cpp models/RuntimeStateModel.hpp)
@@ -91,11 +104,20 @@ if(BUILD_TESTING)
     aime_compile_options(AppControllerHarness)
     aime_desktop_resources(AppControllerHarness)
     qt_finalize_executable(AppControllerHarness)
+    qt_add_executable(ProfileStartupHarness MANUAL_FINALIZATION
+        "${PROJECT_SOURCE_DIR}/tests/desktop/ProfileStartupHarness.cpp" ${AIME_DESKTOP_UI_SOURCES})
+    target_link_libraries(ProfileStartupHarness PRIVATE Qt6::Widgets Qt6::Network Qt6::Test aime_runtime aime_config)
+    target_include_directories(ProfileStartupHarness PRIVATE app "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
+    set_target_properties(ProfileStartupHarness PROPERTIES WIN32_EXECUTABLE FALSE
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    aime_compile_options(ProfileStartupHarness)
+    aime_desktop_resources(ProfileStartupHarness)
+    qt_finalize_executable(ProfileStartupHarness)
     qt_add_executable(ControlClientTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/ControlClientTests.cpp"
         services/ControlClient.cpp services/ControlClient.hpp
         services/WindowsChildProcess.cpp services/CoreSupervisor.cpp services/CoreSupervisor.hpp)
-    target_link_libraries(ControlClientTests PRIVATE Qt6::Core Qt6::Network Qt6::Test aime_runtime)
+    target_link_libraries(ControlClientTests PRIVATE Qt6::Core Qt6::Network Qt6::Test aime_runtime aime_config)
     target_include_directories(ControlClientTests PRIVATE services "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     target_compile_definitions(ControlClientTests PRIVATE
         "AIME_CONTROL_FIXTURE_ROOT=\"${CMAKE_BINARY_DIR}/control-fixtures\""

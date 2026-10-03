@@ -6,6 +6,7 @@
 | [DataMigration](DataMigration.md) | Compatible Settings reuse and explicit atomic contract migration |
 | [ProfileService](ProfileService.md) | Immutable original Profile bytes with raw/canonical/manifest validation |
 | [SettingsStore](SettingsStore.md) | Single Settings commit point and explicit committed-history recovery |
+| [ProfileCoordinator](ProfileCoordinator.md) | Asynchronous CAS, complete configuration confirmation and save/retry/startup coordination |
 | [StoreFiles](StoreFiles.md) | Bounded Qt file operations and Windows ownership/publication primitives |
 | [WindowsChildProcess](WindowsChildProcess.md) | Explicit Windows launch, identity and retained process handles |
 | [CoreSupervisor](CoreSupervisor.md) | Asynchronous Qt handle observation and owned cancellation |

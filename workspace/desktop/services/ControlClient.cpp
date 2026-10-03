@@ -7,6 +7,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "ControlClient.hpp"
 #include "CoreInstance.hpp"
 #include "JsonSupport.hpp"
+#include "ProfileCodec.hpp"
 #include <QHostAddress>
 #include <QNetworkProxy>
 #include <QPointer>
@@ -38,7 +39,9 @@ bool allowedCommand(const QString &command) {
     return command == QStringLiteral("pause") || command == QStringLiteral("resume")
         || command == QStringLiteral("shutdown") || command == QStringLiteral("set_target")
         || command == QStringLiteral("set_game_sensitivity")
-        || command == QStringLiteral("set_tracking_strength");
+        || command == QStringLiteral("set_tracking_strength")
+        || command == QStringLiteral("set_hotkey_pause") || command == QStringLiteral("set_hotkey_resume")
+        || command == QStringLiteral("set_hotkey_ct_head") || command == QStringLiteral("set_hotkey_t_head");
 }
 bool urgentCommand(const QString &command) {
     return command == QStringLiteral("pause") || command == QStringLiteral("shutdown");
@@ -50,13 +53,15 @@ ControlClient::ControlClient(QObject *parent)
     connect(deadline_, &QTimer::timeout, this, [this] {
         if (request_ == Request::Command && active_ && connected_) {
             const auto command = command_;
+            const bool parameters = command == QStringLiteral("apply_tracking_parameters");
             reconciling_ = true;
             closeSocket(); command_.clear(); command_value_.clear();
             QPointer<ControlClient> guard(this);
             cancelQueued(QStringLiteral("CONTROL_RECONCILING"));
             if (!guard) return;
             emit commandUncertain(command);
-            if (guard && active_ && connected_ && !socket_) startRequest(Request::Status);
+            if (guard && active_ && connected_ && !socket_)
+                startRequest(parameters ? Request::Parameters : Request::Status);
             return;
         }
         fail(QStringLiteral("CONTROL_TIMEOUT"));
@@ -126,6 +131,9 @@ bool ControlClient::sendCommand(const QString &command, const QVariant &value) {
         if (value.metaType().id() != QMetaType::QString
                 || !QStringList({QStringLiteral("ct"), QStringLiteral("ct_head"),
                                  QStringLiteral("t"), QStringLiteral("t_head")}).contains(value.toString())) return false;
+    } else if (command.startsWith(QStringLiteral("set_hotkey_"))) {
+        if (value.metaType().id() != QMetaType::QString || value.toString().isEmpty()
+                || value.toString().toUtf8().size() > 64 || value.toString().contains(QChar{0})) return false;
     } else if (command.startsWith(QStringLiteral("set_"))) {
         const auto type = value.metaType().id();
         if (type != QMetaType::Double && type != QMetaType::Float && type != QMetaType::Int
@@ -135,6 +143,21 @@ bool ControlClient::sendCommand(const QString &command, const QVariant &value) {
         if (command == QStringLiteral("set_game_sensitivity") && number < 0.001) return false;
         if (command == QStringLiteral("set_tracking_strength") && (number < 0.5 || number > 1.5)) return false;
     } else if (value.isValid()) return false;
+    return enqueueCommand(command, value);
+}
+bool ControlClient::applyParameters(std::uint64_t baseRevision, const QByteArray &parametersJson) {
+    requireThread();
+    if (!baseRevision || !active_ || !canWrite() || parametersJson.size() > maximumRequestBytes - 1024) return false;
+    try {
+        const aimer::TrackingConfig config;
+        (void)aimer::ProfileCodec::decodeParameters(view(parametersJson), config);
+        const auto parameters = runtime::detail::objectFromJson(view(parametersJson));
+        const auto payload = bytes(Json{{"base_revision", baseRevision}, {"parameters", parameters}, {"source", "qt-profile"}});
+        return enqueueCommand(QStringLiteral("apply_tracking_parameters"), payload);
+    } catch (const std::invalid_argument &) { return false; }
+    catch (const std::runtime_error &) { return false; }
+}
+bool ControlClient::enqueueCommand(const QString &command, const QVariant &value) {
     // Reserve two queue slots for pause/shutdown; total waiting requests never exceeds 64.
     if (command_queue_.size() >= (urgentCommand(command) ? 64 : 62)) return false;
     const PendingCommand pending = {command, value};
@@ -208,7 +231,10 @@ void ControlClient::startRequest(Request request) {
     else if (request == Request::Parameters) packet["command"] = "get_tracking_parameters";
     else {
         packet["command"] = command_.toStdString();
-        if (command_value_.isValid()) packet["value"] = variantValue(command_value_);
+        if (command_ == QStringLiteral("apply_tracking_parameters")) {
+            const auto payload = runtime::detail::objectFromJson(view(command_value_.toByteArray()));
+            for (const auto *key : {"base_revision", "parameters", "source"}) packet[key] = payload.at(key);
+        } else if (command_value_.isValid()) packet["value"] = variantValue(command_value_);
     }
     auto body = bytes(packet); body.append('\n');
     auto &packetToken = packet.at("auth_token").get_ref<std::string &>();
@@ -239,7 +265,8 @@ void ControlClient::startRequest(Request request) {
         }
         fail(QStringLiteral("CONTROL_SOCKET_ERROR"));
     });
-    deadline_->start(request == Request::Identity || request == Request::Parameters ? handshake_timeout_ : interaction_timeout_);
+    deadline_->start(request == Request::Identity || request == Request::Parameters
+        || command_ == QStringLiteral("apply_tracking_parameters") ? handshake_timeout_ : interaction_timeout_);
     socket->connectToHost(QHostAddress::LocalHost, port_);
 }
 void ControlClient::readResponse(QTcpSocket *socket) {
@@ -276,13 +303,25 @@ void ControlClient::completeResponse(const QByteArray &frame) {
             runtime::verifyCoreIdentityJson(identity.dump(), context_);
             if (identity.at("control_port") != port_) throw std::runtime_error("CONTROL_CORE_ENDPOINT");
             identity_ = bytes(identity);
-        } else if (kind == Request::Parameters) {
-            if (!accepted || !reply.at("revision").is_number_unsigned() || reply.at("revision").get<std::uint64_t>() == 0
-                    || !reply.at("parameters").is_object() || !reply.at("manifest_sha256").is_string()
+        } else if (kind == Request::Parameters
+                || (kind == Request::Command && command_ == QStringLiteral("apply_tracking_parameters"))) {
+            if ((kind == Request::Parameters && (!accepted || !reply.at("parameters").is_object()))
+                    || !reply.at("revision").is_number_unsigned() || reply.at("revision").get<std::uint64_t>() == 0
+                    || !reply.at("manifest_sha256").is_string()
                     || !reply.at("profile_sha256").is_string() || !reply.at("locked").is_boolean())
                 throw std::runtime_error("CONTROL_PARAMETER_FIELDS");
             closeSocket();
+            if (kind == Request::Command) {
+                const auto command = command_;
+                command_.clear(); command_value_.clear();
+                parameters_pending_ = true;
+                QPointer<ControlClient> guard(this);
+                emit commandAck(command, frame, accepted);
+                if (guard) pump();
+                return;
+            }
             parameters_ = bytes(reply);
+            reconciling_ = false;
             QPointer<ControlClient> guard(this);
             const auto snapshot = parameters_;
             emit parametersReady(snapshot);

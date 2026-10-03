@@ -3436,6 +3436,25 @@ void testControlServerStopIsIdempotent() {
     require(rejected && legacyPort.boundPort() == 0, "The v1 control port must be rejected before binding");
 }
 
+void testBasicSettingsStatusPreservesFloatPrecision() {
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    FakeDetector detector;
+    auto server = ControlServerTestAccess::make(state, detector, 0);
+    for (const float value : {0.001234567f, 1.23456789f, (std::numeric_limits<float>::max)()}) {
+        const auto reply = controlJson(server, TestJson{{"command", "set_game_sensitivity"}, {"value", value}});
+        require(reply.at("ok").get<bool>() && reply.at("game_sensitivity").get<float>() == value,
+                "sensitivity ack must round-trip the native float");
+        require(state.getGameSensitivity() == value, "status formatting must preserve runtime sensitivity");
+    }
+    for (const float value : {0.50012345f, 1.123456789f, 1.49987654f}) {
+        const auto reply = controlJson(server, TestJson{{"command", "set_tracking_strength"}, {"value", value}});
+        require(reply.at("ok").get<bool>() && reply.at("tracking_strength").get<float>() == value,
+                "strength ack must round-trip the native float");
+        const auto status = controlJson(server, std::string("{\"command\":\"get_status\"}"));
+        require(status.at("tracking_strength").get<float>() == value && state.getTrackingStrength() == value,
+                "a subsequent read must preserve confirmed strength");
+    }
+}
 void testPreviewLifecycleStateAndErrorProjection() {
     RuntimeState state(
         {"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
@@ -5238,6 +5257,7 @@ int main() {
         RUN_TEST(testGlobalMotionEstimatorHandlesAffineMotionAndMasks);
         RUN_TEST(testControlServerBindFailsSynchronously);
         RUN_TEST(testControlServerStopIsIdempotent);
+        RUN_TEST(testBasicSettingsStatusPreservesFloatPrecision);
         RUN_TEST(testPreviewLifecycleStateAndErrorProjection);
         RUN_TEST(testRemovedDiagnosticRecordingCommandsAreUnsupported);
         RUN_TEST(testTrackingParameterControlProtocolAndLockLifecycle);

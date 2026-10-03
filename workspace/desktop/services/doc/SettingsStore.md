@@ -15,6 +15,7 @@ Settings hold only validated user preferences and a Profile reference. Target, f
 | `SettingsStore(RuntimeContext context, const TrackingConfig &config, WriteObserver observer = {})` | Copies the validated context and borrows config. Requires the desktop Settings schema. The observer is an optional synchronous test seam. |
 | `static DataContracts contracts(const TrackingConfig &config)` | Returns the Settings definition, Profile schema and manifest identities used by the existing migration layer. |
 | `static std::string defaultValues()` | Returns the original known PanelSettings defaults represented in the v2 template. |
+| `static std::string validateValues(std::string_view values)` | Validates and returns the complete canonical preference object using the same native rules as decode/commit. |
 | `DesktopSettings decode(std::string_view document) const` | Validates the complete contract and typed preferences. Files referenced by the result are verified by `inspect`, `commit` and `restore`. |
 | `std::string encode(const DesktopSettings &settings) const` | Validates and emits UTF-8/LF Settings with a positive exact uint64 commit sequence. |
 | `SettingsRecovery inspect() const` | Verifies current Settings and immutable history candidates. Returns independent current/history diagnostics; never scans Profiles for a replacement. |

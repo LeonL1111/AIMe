@@ -143,6 +143,35 @@ private slots:
         QCOMPARE(std::get<std::int64_t>(*edits.baseValue("motion.ocm_history_capacity")), std::int64_t{16});
     }
 
+    void acknowledgementsRebaseAndPreserveNewEdits() {
+        aimer::TrackingConfig config;
+        aime::desktop::ParameterEditModel edits(config);
+        const auto original = config.defaultValues();
+        QVERIFY(edits.updateRuntimeSnapshot(QStringLiteral("core-a"), 1, original));
+        QVERIFY(edits.currentValues() && *edits.currentValues() == original);
+        QVERIFY(edits.setDraftValue("association.low_max_cost", 0.7));
+        const auto submitted = edits.draftValues();
+        QCOMPARE(*edits.currentRevision(), std::uint64_t{1});
+        QVERIFY(*edits.currentValues() == original);
+        QVERIFY(edits.beginEditing("association.low_max_cost")); QVERIFY(edits.hasActiveEditor());
+        QVERIFY(edits.setDraftValue("association.low_max_cost", 0.8));
+        edits.setInvalidText("motion.ocm_history_capacity", QStringLiteral("bad"));
+        QVERIFY(edits.acknowledgeApplied(QStringLiteral("core-a"), 2, submitted));
+        QCOMPARE(*edits.currentRevision(), std::uint64_t{2});
+        QVERIFY(*edits.currentValues() == submitted);
+        QCOMPARE(std::get<double>(*edits.baseValue("association.low_max_cost")), 0.7);
+        QCOMPARE(std::get<double>(*edits.draftValue("association.low_max_cost")), 0.8);
+        QCOMPARE(edits.invalidText("motion.ocm_history_capacity"), QStringLiteral("bad"));
+        QVERIFY(edits.hasActiveEditor()); QVERIFY(!edits.hasConflicts());
+        QVERIFY(!edits.acknowledgeApplied(QStringLiteral("core-b"), 3, submitted));
+        QVERIFY(edits.updateRuntimeSnapshot(QStringLiteral("core-a"), 4, original));
+        QVERIFY(!edits.acknowledgeApplied(QStringLiteral("core-a"), 2, submitted));
+        QCOMPARE(*edits.currentRevision(), std::uint64_t{4});
+        edits.endEditing("association.low_max_cost"); QVERIFY(!edits.hasActiveEditor());
+        edits.setRuntimeConnected(false);
+        QVERIFY(!edits.acknowledgeApplied(QStringLiteral("core-a"), 5, submitted));
+    }
+
     void runtimeIdentityHashesAndIntegerRevisions() {
         using Json = aime::runtime::detail::Json;
         aimer::TrackingConfig config;
@@ -158,6 +187,10 @@ private slots:
         QVERIFY(edits.acceptRuntimeResponse(bytes(response), QStringLiteral("core-a")));
         QCOMPARE(*edits.currentRevision(), std::uint64_t{9007199254740993ULL});
         QCOMPARE(*edits.baseRevision(), *edits.currentRevision());
+        QVERIFY(!edits.runtimeLocked());
+        response["locked"] = true;
+        QVERIFY(edits.acceptRuntimeResponse(bytes(response), QStringLiteral("core-a")));
+        QVERIFY(edits.runtimeLocked());
         QVERIFY(edits.setDraftValue("association.low_max_cost", 0.7));
         for (const auto &field : {"revision", "manifest_sha256", "profile_sha256", "instance_id", "parameters"}) {
             auto wrong = response;

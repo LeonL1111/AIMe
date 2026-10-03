@@ -16,6 +16,9 @@
 | `baseRevision()` / `currentRevision()` | 可选 uint64 Core revision，整数不经 double |
 | `baseInstanceId()` / `currentInstanceId()` | 区分草稿来源与最新观察实例 |
 | `hasRuntimeSnapshot()` / `runtimeConnected()` / `setRuntimeConnected(bool)` | 历史快照与当前连接分开，断线保留草稿和历史值 |
+| `runtimeLocked()` | 返回最近接受的参数响应中的Core锁状态 |
+| `hasActiveEditor()` | 是否仍有打开的参数编辑器，供操作/安全启动检查 |
+| `draftValues()` / `currentValues()` | 提供完整只读值集合；运行快照未知时返回空指针。异步任务必须复制集合，不保留跨修改借用 |
 | `isDirty(name)` / `dirtyCount()` / `dirtyNames()` | 合并类型值差异、派生值差异和失败文本 |
 | `isReadOnly(name)` | 清单规定的只读状态 |
 | `isConflicted(name)` / `hasConflicts()` | 有待修改内容且基线实例/revision与当前快照不同，或尚无已确认基线 |
@@ -26,13 +29,15 @@
 | `validateDraft()` | 返回完整类型值/约束/失败文本校验，未修正输入不能应用 |
 | `updateRuntimeSnapshot(instance, revision, values)` | 校验完整快照，拒绝零revision、同实例倒退、同revision不同值；有草稿或打开编辑器时仅更新运行快照 |
 | `acceptRuntimeResponse(response, expectedInstance)` | 检查严格JSON、协议/实例、revision类型、清单和canonical SHA、129参数完整性，失败保留状态 |
+| `acknowledgeApplied(instance, revision, submittedValues)` | 调用方核对CAS ack后确认提交值并重设完整基线，保留请求期间产生的新草稿/失败文本/编辑器。拒绝断线、其他实例、旧revision或同revision不同值，不覆盖更高外部版本 |
+| `loadSavedDraft(values)` | 校验完整保存值并作为启动草稿载入；已有dirty、无效文本或活动编辑器时拒绝，不覆盖用户编辑 |
 | `discardDraft()` | 显式取消数值及失败文本草稿，采用当前完整快照或默认基线 |
 
 逐字段编辑允许暂时不满足跨字段组合约束；`validateDraft()` 会失败，完整 Profile 不能使用该组合。派生参数不能直接编辑。刷新不会把多个 revision 的值混合成基线，不会自动确认草稿。
 
 ## 信号和交互
 
-`changed()` 通知表格/页面刷新；`editRejected(parameter, reason)` 给出受控错误；`editAccepted()` 只在成功修改或显式取消时清除错误提示。页面的 `refreshRequested()` 交给 MainWindow 和 ControlClient 调度只读快照。类没有文件、网络或子进程接口。
+`changed()` 通知表格/页面刷新；`editRejected(parameter, reason)` 给出受控错误；`editAccepted()` 在成功修改、显式取消或确认后无剩余草稿时清除错误提示。存在新失败文本时，确认提交不会清除它。页面的 `refreshRequested()` 交给 MainWindow 和 ControlClient 调度只读快照。类没有文件、网络或子进程接口。
 
 ## 使用示例
 

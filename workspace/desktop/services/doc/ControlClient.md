@@ -6,13 +6,19 @@
 
 `parametersReady(QByteArray)` carries a stable response copy; `parametersJson()` returns the last routed snapshot, cleared on disconnect. ParameterEditModel checks all129 values, manifest/canonical SHA and exact uint64 revision before adopting it. Status reconciliation and control commands retain priority.
 
+`applyParameters(uint64_t baseRevision, const QByteArray &parametersJson)` validates all129 typed values with Native ProfileCodec, then queues the original CAS command on the same authenticated channel. It preserves exact integer revision and double encoding. The source is fixed to `qt-profile`; callers cannot inject route fields or bypass the queue through `sendCommand`.
+
+The original parameter ack has revision/manifest/profile/lock fields, independently of ordinary status. `commandAck` carries it without changing `statusJson` or inventing runtime values. A subsequent parameter read is coalesced automatically. Parameter CAS uses the separate large-response budget. After an unconfirmed CAS, writes are blocked until a parameter snapshot is read; the client does not retry the mutation. The operation coordinator must still verify expected hashes/revision and decide whether disk saving is permitted.
+
+`sendCommand` also carries the four original `set_hotkey_*` commands with nonempty, NUL-free strings of at most64 UTF-8 bytes. The coordinator validates the complete hotkey set with SettingsStore before submission; Core retains its original grammar and conflict validation. Each accepted response is still an authoritative status ack.
+
 ## Class Overview
 
 `aime::desktop::ControlClient` provides authenticated asynchronous identity/status/parameter reads and controlled runtime commands for an identified AIMe v2 Core. It verifies ready identity first. Development contexts permit an independently rebuilt GUI; candidate and release contexts require frozen component identity.
 
 ## Project Structure and Dependencies
 
-The class is defined in `ControlClient.hpp` and `ControlClient.cpp`. It uses Qt Core/Network, `CoreSupervisor`, the common `RuntimeContext`/`CoreInstance` validators and the frozen nlohmann/json parser. It links no inference runtime.
+The class is defined in `ControlClient.hpp` and `ControlClient.cpp`. It uses Qt Core/Network, `CoreSupervisor`, the common `RuntimeContext`/`CoreInstance` validators, Native ProfileCodec from `aime_config` and the frozen nlohmann/json parser. It links no inference runtime.
 
 ## Class Hierarchy and Role
 

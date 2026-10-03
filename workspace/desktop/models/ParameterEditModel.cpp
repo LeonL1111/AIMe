@@ -81,6 +81,12 @@ bool ParameterEditModel::runtimeConnected() const {
     requireThread();
     return runtime_connected_;
 }
+bool ParameterEditModel::runtimeLocked() const { requireThread(); return runtime_locked_; }
+bool ParameterEditModel::hasActiveEditor() const { requireThread(); return !editing_names_.empty(); }
+const TrackingConfig::Values &ParameterEditModel::draftValues() const { requireThread(); return draft_values_; }
+const TrackingConfig::Values *ParameterEditModel::currentValues() const {
+    requireThread(); return current_values_ ? &*current_values_ : nullptr;
+}
 
 void ParameterEditModel::setRuntimeConnected(const bool connected) {
     requireThread();
@@ -101,7 +107,11 @@ bool ParameterEditModel::acceptRuntimeResponse(const QByteArray &response, const
         const auto values = aimer::ProfileCodec::decodeParameters(document.at("parameters").dump(), config_);
         if (document.at("profile_sha256") != config_.profileSha256(values))
             throw std::invalid_argument("parameter snapshot hash mismatch");
-        return updateRuntimeSnapshot(expectedInstanceId, document.at("revision").get<std::uint64_t>(), values);
+        const auto previousLock = runtime_locked_;
+        runtime_locked_ = document.at("locked").get<bool>();
+        if (updateRuntimeSnapshot(expectedInstanceId, document.at("revision").get<std::uint64_t>(), values)) return true;
+        runtime_locked_ = previousLock;
+        return false;
     } catch (const std::exception &) {
         emit editRejected({}, tr("Core 参数快照校验失败，保留已有草稿"));
         return false;
@@ -318,6 +328,31 @@ bool ParameterEditModel::updateRuntimeSnapshot(const QString &instanceId,
     return true;
 }
 
+bool ParameterEditModel::loadSavedDraft(const TrackingConfig::Values &values) {
+    requireThread();
+    if (dirtyCount() || hasActiveEditor() || !invalid_text_.empty() || !config_.validate(values).ok()) return false;
+    draft_values_ = values;
+    updateDirtyState();
+    emit changed();
+    return true;
+}
+bool ParameterEditModel::acknowledgeApplied(const QString &instanceId, const std::uint64_t revision,
+                                           const TrackingConfig::Values &submittedValues) {
+    requireThread();
+    if (!runtime_connected_ || instanceId != current_instance_id_ || revision == 0
+            || !config_.validate(submittedValues).ok() || !current_revision_ || revision < *current_revision_
+            || (revision == *current_revision_ && current_values_ && *current_values_ != submittedValues)) return false;
+    current_values_ = submittedValues;
+    current_revision_ = revision;
+    // Rebase onto the acknowledged submission while retaining edits made during the request.
+    base_values_ = submittedValues;
+    base_revision_ = revision;
+    base_instance_id_ = instanceId;
+    updateDirtyState();
+    if (dirtyCount() == 0) emit editAccepted();
+    emit changed();
+    return true;
+}
 void ParameterEditModel::discardDraft() {
     requireThread();
     if (current_values_) {

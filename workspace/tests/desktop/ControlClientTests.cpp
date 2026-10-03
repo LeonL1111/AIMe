@@ -7,6 +7,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "ControlClient.hpp"
 #include "CoreInstance.hpp"
 #include "JsonSupport.hpp"
+#include "ProfileCodec.hpp"
 #include <QHostAddress>
 #include <QPointer>
 #include <QSignalSpy>
@@ -30,6 +31,11 @@ class ControlClientTests final : public QObject {
     QString scenario_;
     QStringList commands_;
     QList<QByteArray> payloads_;
+    static QByteArray validParameters() {
+        const aimer::TrackingConfig config;
+        const auto profile = aimer::ProfileCodec::defaults(config, "2026-10-03T00:00:00Z");
+        return QByteArray::fromStdString(Json::parse(aimer::ProfileCodec::encode(profile, config)).at("parameters").dump());
+    }
     void createCore(bool candidate = false) {
         context_.mode = candidate ? "test" : "dev";
         context_.artifact_origin = candidate ? "candidate" : "dev";
@@ -67,6 +73,7 @@ class ControlClientTests final : public QObject {
             commands_.append(QString::fromStdString(command));
             payloads_.append(QByteArray::fromStdString(payload.dump()));
             if (scenario_ == QStringLiteral("timeout") || (scenario_ == QStringLiteral("command-timeout") && command != "get_status")) return;
+            if (scenario_ == QStringLiteral("apply-timeout") && command == "apply_tracking_parameters") return;
             Json result = {{"ok", true}};
             if (command == "get_identity") {
                 auto identity = rt::detail::objectFromJson(core_->identityJson());
@@ -96,6 +103,17 @@ class ControlClientTests final : public QObject {
                     result["parameters"] = Json::object();
                     result["locked"] = false;
                     if (scenario_ == QStringLiteral("parameter-revision")) result["revision"] = 1.5;
+                } else if (command == "apply_tracking_parameters") {
+                    result["ok"] = scenario_ != QStringLiteral("apply-reject");
+                    const auto revision = payload.at("base_revision").get<std::uint64_t>();
+                    result["revision"] = revision + (result.at("ok").get<bool>() ? 1 : 0);
+                    const aimer::TrackingConfig config;
+                    const auto parameters = aimer::ProfileCodec::decodeParameters(payload.at("parameters").dump(), config);
+                    result["manifest_sha256"] = config.snapshot()->manifestSha256();
+                    result["profile_sha256"] = config.profileSha256(parameters);
+                    result["locked"] = false;
+                    if (scenario_ == QStringLiteral("apply-revision")) result["revision"] = 1.25;
+                    if (scenario_ == QStringLiteral("apply-missing-hash")) result.erase("profile_sha256");
                 } else throw std::runtime_error("Unexpected mutating request");
             }
             const auto framed = core_->response(route.request_id, result.dump());
@@ -229,6 +247,72 @@ private slots:
         QCOMPARE(commands_.count(QStringLiteral("pause")), 1);
         QVERIFY(!commands_.contains(QStringLiteral("set_target")));
         QCOMPARE(uncertain.at(0).at(0).toString(), QStringLiteral("pause"));
+    }
+    void parameterApplyUsesNativePayloadAndIndependentAck() {
+        dt::ControlClient client;
+        QSignalSpy status(&client, &dt::ControlClient::statusReady), ack(&client, &dt::ControlClient::commandAck);
+        QSignalSpy parameters(&client, &dt::ControlClient::parametersReady);
+        QVERIFY(client.attach(context_)); QTRY_COMPARE_WITH_TIMEOUT(status.size(), 1, 3000);
+        const auto before = client.statusJson();
+        constexpr auto revision = std::uint64_t{9007199254740993ULL};
+        QVERIFY(client.applyParameters(revision, validParameters()));
+        QTRY_COMPARE_WITH_TIMEOUT(ack.size(), 1, 3000);
+        QVERIFY(ack.at(0).at(2).toBool());
+        const auto response = rt::detail::objectFromJson(ack.at(0).at(1).toByteArray().toStdString());
+        QCOMPARE(response.at("revision").get<std::uint64_t>(), revision + 1);
+        QVERIFY(!response.contains("parameters") && !response.contains("paused"));
+        QTRY_COMPARE_WITH_TIMEOUT(parameters.size(), 1, 3000);
+        QCOMPARE(client.statusJson(), before); QCOMPARE(status.size(), 1);
+        const auto payload = rt::detail::objectFromJson(payloads_.at(2).toStdString());
+        QCOMPARE(payload.at("base_revision").get<std::uint64_t>(), revision);
+        QCOMPARE(payload.at("parameters"), Json::parse(validParameters().toStdString()));
+        QCOMPARE(payload.size(), std::size_t(4));
+        QVERIFY(!client.applyParameters(0, validParameters()));
+        QVERIFY(!client.applyParameters(revision, QByteArrayLiteral("{}")));
+        QVERIFY(!client.applyParameters(revision, QByteArrayLiteral("{\"x\":1,\"x\":2}")));
+        QVERIFY(!client.sendCommand(QStringLiteral("apply_tracking_parameters"), validParameters()));
+    }
+    void parameterApplyRejectionIsRoutedAck() {
+        dt::ControlClient client;
+        QSignalSpy status(&client, &dt::ControlClient::statusReady), ack(&client, &dt::ControlClient::commandAck);
+        QVERIFY(client.attach(context_)); QTRY_COMPARE_WITH_TIMEOUT(status.size(), 1, 3000);
+        scenario_ = QStringLiteral("apply-reject");
+        QVERIFY(client.applyParameters(42, validParameters()));
+        QTRY_COMPARE_WITH_TIMEOUT(ack.size(), 1, 3000);
+        QVERIFY(!ack.at(0).at(2).toBool()); QVERIFY(client.isConnected());
+        QCOMPARE(status.size(), 1);
+    }
+    void parameterApplyTimeoutReadsParametersWithoutRetry() {
+        dt::ControlClient client; client.setTimeouts(100ms, 200ms);
+        QSignalSpy status(&client, &dt::ControlClient::statusReady), uncertain(&client, &dt::ControlClient::commandUncertain);
+        QSignalSpy parameters(&client, &dt::ControlClient::parametersReady);
+        QVERIFY(client.attach(context_)); QTRY_COMPARE_WITH_TIMEOUT(status.size(), 1, 3000);
+        scenario_ = QStringLiteral("apply-timeout");
+        bool blocked = false;
+        connect(&client, &dt::ControlClient::commandUncertain, this, [&] { blocked = !client.sendCommand(QStringLiteral("resume")); });
+        QVERIFY(client.applyParameters(9007199254740993ULL, validParameters()));
+        QVERIFY(client.sendCommand(QStringLiteral("set_target"), QStringLiteral("t")));
+        QTRY_COMPARE_WITH_TIMEOUT(uncertain.size(), 1, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(parameters.size(), 1, 3000);
+        QVERIFY(blocked); QVERIFY(client.canWrite());
+        QCOMPARE(commands_.count(QStringLiteral("apply_tracking_parameters")), 1);
+        QCOMPARE(commands_.last(), QStringLiteral("get_tracking_parameters"));
+        QVERIFY(!commands_.contains(QStringLiteral("set_target"))); QCOMPARE(status.size(), 1);
+    }
+    void parameterApplyInvalidAck_data() {
+        QTest::addColumn<QString>("scenario");
+        QTest::newRow("revision-type") << QStringLiteral("apply-revision");
+        QTest::newRow("missing-hash") << QStringLiteral("apply-missing-hash");
+    }
+    void parameterApplyInvalidAck() {
+        QFETCH(QString, scenario);
+        dt::ControlClient client; QSignalSpy status(&client, &dt::ControlClient::statusReady);
+        QSignalSpy failure(&client, &dt::ControlClient::operationFailed), ack(&client, &dt::ControlClient::commandAck);
+        QVERIFY(client.attach(context_)); QTRY_COMPARE_WITH_TIMEOUT(status.size(), 1, 3000);
+        scenario_ = scenario;
+        QVERIFY(client.applyParameters(42, validParameters()));
+        QTRY_COMPARE_WITH_TIMEOUT(failure.size(), 1, 3000);
+        QCOMPARE(ack.size(), 0); QVERIFY(!client.isConnected());
     }
     void frozenOriginalBusinessVectors() {
         dt::ControlClient client; QSignalSpy status(&client, &dt::ControlClient::statusReady);

@@ -1,0 +1,377 @@
+/*
+Required Notice: Copyright (c) 2026 AIMe
+Full license: PolyForm Noncommercial License 1.0.0
+Complete license text located at repository root LICENSE
+https://polyformproject.org/licenses/noncommercial/1.0.0
+*/
+#include "ProfileCoordinator.hpp"
+#include "../../desktop/app/MainWindow.hpp"
+#include "../../desktop/app/AppController.hpp"
+#include "CoreInstance.hpp"
+#include "JsonSupport.hpp"
+#include <QFile>
+#include <QHostAddress>
+#include <QSignalSpy>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QTcpServer>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QUuid>
+#include <atomic>
+#include <fstream>
+#include <memory>
+
+namespace dt = aime::desktop;
+namespace rt = aime::runtime;
+using rt::detail::Json;
+class ProfileCoordinatorTests final : public QObject {
+    Q_OBJECT
+    QTemporaryDir root_;
+    QTcpServer server_;
+    rt::RuntimeContext context_;
+    std::unique_ptr<rt::CoreInstance> core_;
+    std::unique_ptr<aimer::TrackingConfig> runtime_;
+    Json preferences_;
+    QStringList commands_;
+    QString scenario_;
+    bool paused_ = true;
+    bool locked_ = false;
+    QByteArray frame(const Json &value) const { return QByteArray::fromStdString(value.dump()); }
+    Json parameterResult(bool full = true) const {
+        const auto snapshot = runtime_->snapshot();
+        Json result = {{"ok", true}, {"revision", snapshot->revision()}, {"locked", locked_},
+            {"manifest_sha256", snapshot->manifestSha256()}, {"profile_sha256", snapshot->profileSha256()}};
+        if (full) {
+            auto profile = aimer::ProfileCodec::defaults(*runtime_, "2026-10-03T00:00:00Z");
+            profile.parameters = snapshot->values(); profile.profileSha256 = snapshot->profileSha256();
+            result["parameters"] = Json::parse(aimer::ProfileCodec::encode(profile, *runtime_)).at("parameters");
+        }
+        return result;
+    }
+    Json statusResult() const {
+        auto result = preferences_;
+        result["ok"] = true; result["running"] = true; result["paused"] = paused_;
+        result["aim_anchor_revision"] = std::uint64_t{1};
+        return result;
+    }
+    void reply(QTcpSocket *socket, const QByteArray &request) {
+        try {
+            const auto route = core_->authorize(request.toStdString());
+            const auto payload = Json::parse(route.payload_json);
+            const auto command = payload.at("command").get<std::string>();
+            commands_.append(QString::fromStdString(command));
+            Json result;
+            if (command == "get_identity") result = {{"ok", true}, {"identity", Json::parse(core_->identityJson())}};
+            else if (command == "get_tracking_parameters") result = parameterResult();
+            else if (command == "apply_tracking_parameters") {
+                if (scenario_ == "external-before-cas") {
+                    auto external = runtime_->snapshot()->values(); external["motion.ocm_history_capacity"] = std::int64_t{12};
+                    (void)runtime_->replaceAll(external, runtime_->snapshot()->revision());
+                }
+                const auto values = aimer::ProfileCodec::decodeParameters(payload.at("parameters").dump(), *runtime_);
+                const auto applied = runtime_->replaceAll(values, payload.at("base_revision").get<std::uint64_t>());
+                result = parameterResult(false); result["ok"] = applied.ok() && !locked_;
+                if (scenario_ == "bad-ack") result["profile_sha256"] = std::string(64, 'A');
+                if (scenario_ == "external-after-cas") {
+                    auto external = runtime_->snapshot()->values(); external["motion.ocm_history_capacity"] = std::int64_t{14};
+                    (void)runtime_->replaceAll(external, runtime_->snapshot()->revision());
+                }
+                if (scenario_ == "lost-ack" || scenario_ == "lost-ack-external") {
+                    if (scenario_ == "lost-ack-external") {
+                        auto external = runtime_->snapshot()->values(); external["motion.ocm_history_capacity"] = std::int64_t{16};
+                        (void)runtime_->replaceAll(external, runtime_->snapshot()->revision());
+                    }
+                    return;
+                }
+            } else {
+                bool valid = true;
+                if (command.starts_with("set_")) {
+                    auto proposed = preferences_; proposed[command.substr(4)] = payload.at("value");
+                    try { (void)dt::SettingsStore::validateValues(proposed.dump()); }
+                    catch (const std::exception &) { valid = false; }
+                    if (valid) preferences_ = proposed;
+                }
+                if (command == "pause") paused_ = true;
+                if (command == "resume") paused_ = false;
+                result = statusResult();
+                result["ok"] = valid;
+                if (scenario_ == "basic-reject" && command == "set_game_sensitivity") result["ok"] = false;
+                if (scenario_ == "basic-mismatch" && command == "set_tracking_strength") result["tracking_strength"] = 1.5;
+            }
+            auto bytes = frame(Json::parse(core_->response(route.request_id, result.dump()))) + '\n';
+            socket->write(bytes); socket->disconnectFromHost();
+        } catch (const std::exception &) { socket->abort(); }
+    }
+    void createCore() {
+        QVERIFY(root_.isValid());
+        runtime_ = std::make_unique<aimer::TrackingConfig>();
+        preferences_ = Json::parse(dt::SettingsStore::defaultValues()); paused_ = true; locked_ = false;
+        context_ = {};
+        context_.mode = "dev"; context_.artifact_origin = "dev"; context_.application_id = "AIMe2";
+        context_.app_version = "v2.0"; context_.runtime_id = "r2"; context_.workspace_id = "controlled-workspace";
+        context_.dev_channel = "profile-tests"; context_.instance_id = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+        context_.namespace_id = "dev:controlled-workspace:profile-tests";
+        context_.build_id = rt::sha256Text("profile tests"); context_.settings_schema = std::string(dt::desktopSettingsSchema);
+        context_.core_exe = rt::currentExecutable(); context_.package_root = context_.core_exe.parent_path();
+        context_.data_root = rt::fs::path(root_.path().toStdWString()) / context_.instance_id;
+        context_.state_root = context_.data_root / "state/instances" / context_.instance_id;
+        context_.temp_root = context_.data_root / "temp"; context_.credentials_file = context_.state_root / "credentials.json";
+        context_.contracts_dir = context_.data_root / "contracts"; context_.model_file = context_.data_root / "model.bin";
+        context_.components["core"] = {rt::sha256Text("controlled Core"), rt::sha256File(context_.core_exe), context_.core_exe};
+        context_.components["desktop"] = {rt::sha256Text("controlled GUI"), "unused", context_.core_exe};
+        for (const auto &file : {context_.model_file, context_.contracts_dir / "MODEL_CONTRACT.json", context_.contracts_dir / "TRACKING_PARAMETERS.json"}) {
+            rt::requireWritablePath(context_, file); rt::fs::create_directories(file.parent_path());
+            std::ofstream stream(file, std::ios::binary); stream << "{}";
+            if (!stream) throw std::runtime_error("FIXTURE_WRITE");
+        }
+        do { server_.close(); QVERIFY(server_.listen(QHostAddress::LocalHost, 0)); } while (server_.serverPort() == 47639);
+        core_ = std::make_unique<rt::CoreInstance>(context_, context_.components.at("core").component_id,
+            R"({"schema":"aime.v2.capture-capabilities.v1"})");
+        core_->publish("ready", server_.serverPort());
+    }
+    void attach(dt::ControlClient &client, dt::ParameterEditModel &model) {
+        connect(&client, &dt::ControlClient::parametersReady, &model, [this, &model](const QByteArray &bytes) {
+            QVERIFY(model.acceptRuntimeResponse(bytes, QString::fromStdString(context_.instance_id)));
+        });
+        QVERIFY(client.attach(context_));
+        QTRY_VERIFY(client.isConnected());
+        QVERIFY(client.refreshParameters());
+        QTRY_VERIFY(model.runtimeConnected());
+    }
+    void saved(const aimer::TrackingConfig &config, const aimer::TrackingConfig::Values &values, const Json &preferences) {
+        auto profile = aimer::ProfileCodec::defaults(config, "2026-10-03T00:00:00Z");
+        profile.parameters = values; profile.profileSha256 = config.profileSha256(values);
+        dt::ProfileService profiles(context_, config);
+        const auto reference = profiles.prepare(aimer::ProfileCodec::encode(profile, config));
+        (void)dt::SettingsStore(context_, config).commit(reference, preferences.dump(), "");
+    }
+private slots:
+    void initTestCase() {
+        connect(&server_, &QTcpServer::newConnection, this, [this] {
+            while (auto *socket = server_.nextPendingConnection()) {
+                auto request = std::make_shared<QByteArray>();
+                connect(socket, &QTcpSocket::readyRead, this, [this, socket, request] {
+                    request->append(socket->readAll());
+                    if (request->contains('\n')) { auto bytes = *request; request->clear(); reply(socket, bytes); }
+                });
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+    }
+    void init() { scenario_.clear(); commands_.clear(); createCore(); }
+    void cleanup() { server_.close(); core_.reset(); }
+    void applyWaitsForConfirmationAndCommits() {
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client;
+        attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_);
+        QTRY_VERIFY(operation.isLoaded());
+        QVERIFY(model.setDraftValue("motion.ocm_history_capacity", std::int64_t{10}));
+        QVERIFY(operation.applyDraft());
+        QCOMPARE(std::get<std::int64_t>(*model.currentValue("motion.ocm_history_capacity")), std::int64_t{8});
+        QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
+        QCOMPARE(std::get<std::int64_t>(*model.currentValue("motion.ocm_history_capacity")), std::int64_t{10});
+        QCOMPARE(model.dirtyCount(), 0);
+        const auto disk = dt::SettingsStore(context_, config).inspect(); QVERIFY(disk.current);
+        QCOMPARE(dt::ProfileService(context_, config).load(disk.current->settings.profile).parameters, *model.currentValues());
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+    }
+    void saveFailureRetriesWithoutCasOrRollback() {
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        auto failSave = std::make_shared<std::atomic_bool>(true);
+        dt::ProfileCoordinator operation(model, config, nullptr, [failSave](std::string_view phase, QSaveFile *) {
+            if (*failSave && phase == "settings_opened") throw std::runtime_error("STORE_INJECTED_WRITE");
+        });
+        operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        QVERIFY(model.setDraftValue("motion.ocm_history_capacity", std::int64_t{10})); QVERIFY(operation.applyDraft());
+        QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::AppliedUnsaved);
+        QVERIFY(operation.canRetrySave()); QVERIFY(operation.stateText().contains("AppliedUnsaved"));
+        QVERIFY(!dt::SettingsStore(context_, config).inspect().current);
+        *failSave = false; QVERIFY(operation.retrySave()); QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+    }
+    void externalRevision_data() {
+        QTest::addColumn<QString>("scenario");
+        QTest::newRow("CAS conflict") << QStringLiteral("external-before-cas");
+        QTest::newRow("after ack") << QStringLiteral("external-after-cas");
+        QTest::newRow("uncertain and external") << QStringLiteral("lost-ack-external");
+        QTest::newRow("hash mismatch") << QStringLiteral("bad-ack");
+    }
+    void externalRevision() {
+        QFETCH(QString, scenario); scenario_ = scenario;
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client;
+        client.setTimeouts(std::chrono::milliseconds(100), std::chrono::milliseconds(150)); attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        QVERIFY(model.setDraftValue("motion.ocm_history_capacity", std::int64_t{10})); QVERIFY(operation.applyDraft());
+        QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Conflict);
+        QVERIFY(!dt::SettingsStore(context_, config).inspect().current);
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 1); QVERIFY(!operation.canResume());
+    }
+    void timeoutReconcilesWithoutResend() {
+        scenario_ = "lost-ack";
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client;
+        client.setTimeouts(std::chrono::milliseconds(100), std::chrono::milliseconds(150)); attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        QVERIFY(model.setDraftValue("motion.ocm_history_capacity", std::int64_t{10})); QVERIFY(operation.applyDraft());
+        QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+        QVERIFY(dt::SettingsStore(context_, config).inspect().current);
+    }
+    void timeoutWithQueuedPauseStillReconciles() {
+        scenario_ = "lost-ack";
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client;
+        client.setTimeouts(std::chrono::milliseconds(100), std::chrono::milliseconds(200)); attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        QVERIFY(model.setDraftValue("motion.ocm_history_capacity", std::int64_t{10})); QVERIFY(operation.applyDraft());
+        QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Applying);
+        QVERIFY(client.sendCommand("pause"));
+        QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+        QVERIFY(dt::SettingsStore(context_, config).inspect().current);
+    }
+    void hotkeySwapRestoresWithoutIntermediateConflict() {
+        aimer::TrackingConfig config;
+        auto desired = preferences_; desired["hotkey_pause"] = "F9"; desired["hotkey_resume"] = "F8";
+        saved(config, config.defaultValues(), desired);
+        preferences_["hotkey_pause"] = "F8"; preferences_["hotkey_resume"] = "F9";
+        dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        QVERIFY(operation.restoreSaved()); QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
+        QCOMPARE(preferences_, desired);
+        QCOMPARE(commands_.count("set_hotkey_pause"), 2); QCOMPARE(commands_.count("set_hotkey_resume"), 2);
+    }
+    void retryRefusesExternalRevisionAndExplicitRestoreUsesFreshCas() {
+        aimer::TrackingConfig config; auto stored = config.defaultValues(); stored["motion.ocm_history_capacity"] = std::int64_t{9};
+        saved(config, stored, preferences_);
+        dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        auto failSave = std::make_shared<std::atomic_bool>(true);
+        dt::ProfileCoordinator operation(model, config, nullptr, [failSave](std::string_view phase, QSaveFile *) {
+            if (*failSave && phase == "settings_opened") throw std::runtime_error("STORE_INJECTED_WRITE");
+        });
+        operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        QVERIFY(model.setDraftValue("motion.ocm_history_capacity", std::int64_t{10})); QVERIFY(operation.applyDraft());
+        QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::AppliedUnsaved);
+        auto external = runtime_->snapshot()->values(); external["motion.ocm_history_capacity"] = std::int64_t{14};
+        (void)runtime_->replaceAll(external, runtime_->snapshot()->revision()); QVERIFY(client.refreshParameters());
+        QTRY_COMPARE(std::get<std::int64_t>(*model.currentValue("motion.ocm_history_capacity")), std::int64_t{14});
+        QVERIFY(!operation.canRetrySave()); QVERIFY(!operation.retrySave());
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+        *failSave = false; QVERIFY(operation.restoreSaved()); QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 2);
+        QCOMPARE(std::get<std::int64_t>(*model.currentValue("motion.ocm_history_capacity")), std::int64_t{9});
+    }
+    void restartRestoresConfigurationBeforeResume() {
+        aimer::TrackingConfig config; auto stored = config.defaultValues(); stored["motion.ocm_history_capacity"] = std::int64_t{11};
+        auto preferences = preferences_; preferences["target"] = "t_head"; preferences["game_sensitivity"] = 1.75;
+        preferences["tracking_strength"] = 1.25; preferences["hotkey_pause"] = "F8"; preferences["hotkey_resume"] = "F9";
+        saved(config, stored, preferences);
+        dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        QSignalSpy completed(&operation, &dt::ProfileCoordinator::startupFinished);
+        QVERIFY(operation.configureStartup(context_)); QVERIFY(paused_);
+        QTRY_COMPARE(completed.size(), 1); QVERIFY(completed.at(0).at(0).toBool());
+        QCOMPARE(runtime_->snapshot()->values(), stored); QCOMPARE(preferences_, preferences);
+        QVERIFY(paused_); QVERIFY(!commands_.contains("resume"));
+        QVERIFY(operation.canResume()); QVERIFY(client.sendCommand("resume")); QTRY_VERIFY(!paused_);
+        QVERIFY(commands_.indexOf("resume") > commands_.indexOf("set_hotkey_resume"));
+        const auto current = dt::SettingsStore(context_, config).inspect().current; QVERIFY(current);
+        QCOMPARE(Json::parse(current->settings.values_json), preferences);
+    }
+    void invalidStartup_data() {
+        QTest::addColumn<QString>("scenario");
+        QTest::newRow("rejected basic") << QStringLiteral("basic-reject");
+        QTest::newRow("wrong basic ack") << QStringLiteral("basic-mismatch");
+    }
+    void invalidStartup() {
+        QFETCH(QString, scenario); scenario_ = scenario;
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        QSignalSpy completed(&operation, &dt::ProfileCoordinator::startupFinished);
+        QVERIFY(operation.configureStartup(context_)); QTRY_COMPARE(completed.size(), 1);
+        QVERIFY(!completed.at(0).at(0).toBool()); QVERIFY(paused_); QVERIFY(!commands_.contains("resume"));
+        QVERIFY(!dt::SettingsStore(context_, config).inspect().current);
+    }
+    void corruptSettingsAndActiveEditorKeepPaused() {
+        aimer::TrackingConfig config;
+        dt::storage::directory(context_, context_.data_root);
+        dt::storage::atomicWrite(context_, context_.data_root / "settings.json", "{}", "fixture");
+        dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        QCOMPARE(operation.state(), dt::ProfileCoordinator::State::RecoveryRequired);
+        QVERIFY(!operation.configureStartup(context_)); QVERIFY(!operation.applyDraft()); QVERIFY(paused_);
+    }
+    void activeEditorAndLockRefuseApplication() {
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        QVERIFY(model.beginEditing("motion.ocm_history_capacity")); QVERIFY(!operation.applyDraft());
+        QVERIFY(!operation.configureStartup(context_)); QVERIFY(!operation.canResume()); QVERIFY(paused_);
+        model.endEditing("motion.ocm_history_capacity"); locked_ = true; QVERIFY(client.refreshParameters());
+        QTRY_VERIFY(model.runtimeLocked()); QVERIFY(!operation.applyDraft());
+        QVERIFY(!commands_.contains("apply_tracking_parameters"));
+    }
+    void editsDuringApplicationSurvive() {
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        QVERIFY(model.setDraftValue("motion.ocm_history_capacity", std::int64_t{10})); QVERIFY(operation.applyDraft());
+        QVERIFY(model.setDraftValue("motion.ocm_history_capacity", std::int64_t{11}));
+        QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
+        QCOMPARE(std::get<std::int64_t>(*model.currentValue("motion.ocm_history_capacity")), std::int64_t{10});
+        QCOMPARE(std::get<std::int64_t>(*model.draftValue("motion.ocm_history_capacity")), std::int64_t{11});
+        QCOMPARE(model.dirtyCount(), 1); QVERIFY(!operation.canResume());
+    }
+    void externalChangeDuringSavePreventsStartupResume() {
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        dt::ProfileCoordinator operation(model, config, nullptr, [this](std::string_view phase, QSaveFile *) {
+            if (phase != "settings_committed") return;
+            QMetaObject::invokeMethod(this, [this] {
+                auto external = runtime_->snapshot()->values(); external["motion.ocm_history_capacity"] = std::int64_t{15};
+                (void)runtime_->replaceAll(external, runtime_->snapshot()->revision());
+            }, Qt::QueuedConnection);
+        });
+        operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        QSignalSpy completed(&operation, &dt::ProfileCoordinator::startupFinished);
+        QVERIFY(operation.configureStartup(context_)); QTRY_COMPARE(completed.size(), 1);
+        QVERIFY(!completed.at(0).at(0).toBool());
+        QCOMPARE(operation.state(), dt::ProfileCoordinator::State::Conflict);
+        QVERIFY(!operation.canResume()); QVERIFY(paused_); QVERIFY(!commands_.contains("resume"));
+        QVERIFY(dt::SettingsStore(context_, config).inspect().current);
+        QCOMPARE(std::get<std::int64_t>(*model.currentValue("motion.ocm_history_capacity")), std::int64_t{15});
+    }
+    void unfocusedInvalidBasicDraftKeepsStartupPaused() {
+        dt::MainWindow window; dt::ControlClient client; window.show();
+        window.bindRuntime(client, context_);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        QTRY_VERIFY(operation->isLoaded() && window.parameterEditModel()->runtimeConnected());
+        auto *editor = window.findChild<QLineEdit *>("gameSensitivityEditor"); QVERIFY(editor);
+        QTRY_VERIFY(editor->isEnabled()); editor->setFocus(); editor->selectAll(); QTest::keyClicks(editor, "1e");
+        window.findChild<QPushButton *>("refreshStatusButton")->setFocus();
+        QVERIFY(!editor->hasFocus()); QVERIFY(editor->property("draftDirty").toBool());
+        QVERIFY(!window.findChild<QPushButton *>("resumeCoreButton")->isEnabled());
+        QVERIFY(operation->configureStartup(context_)); QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+        QVERIFY(editor->property("draftDirty").toBool()); QCOMPARE(editor->text(), QStringLiteral("1e"));
+        QVERIFY(paused_); QVERIFY(!commands_.contains("resume")); window.close();
+    }
+    void closeDuringInitialLoadPreventsAutomaticStart() {
+        dt::MainWindow window; dt::ControlClient client; window.show();
+        window.bindRuntime(client, context_);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        auto *controller = window.findChild<dt::AppController *>(); QVERIFY(controller);
+        QSignalSpy starts(controller, &dt::AppController::instanceChanged);
+        window.close(); QTRY_VERIFY(operation->isLoaded()); QTRY_VERIFY(!window.isVisible());
+        QCOMPARE(starts.size(), 0); QVERIFY(!commands_.contains("resume")); QVERIFY(!client.isConnected());
+    }
+    void closeDuringStartupSavePreventsResume() {
+        dt::MainWindow window; dt::ControlClient client; window.show(); window.bindRuntime(client, context_);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        QTRY_VERIFY(operation->isLoaded() && window.parameterEditModel()->runtimeConnected());
+        bool requested = false;
+        connect(operation, &dt::ProfileCoordinator::changed, &window, [&] {
+            if (!requested && operation->state() == dt::ProfileCoordinator::State::Saving) { requested = true; window.close(); }
+        });
+        QVERIFY(operation->configureStartup(context_));
+        QTRY_VERIFY(requested); QTRY_VERIFY(!operation->isBusy()); QTRY_VERIFY(!window.isVisible());
+        QVERIFY(paused_); QVERIFY(!commands_.contains("resume")); QVERIFY(!client.isConnected());
+    }
+};
+QTEST_MAIN(ProfileCoordinatorTests)
+#include "ProfileCoordinatorTests.moc"

@@ -18,15 +18,17 @@ class QCloseEvent;
 class QShowEvent;
 class QTimer;
 class QFileSystemWatcher;
+class QVariant;
 namespace aime::desktop {
 class AppController;
 class ControlClient;
+class ProfileCoordinator;
 class MainWindow final : public QMainWindow {
     Q_OBJECT
 public:
     explicit MainWindow(QWidget *parent = nullptr);
     void setDataLocation(const QString &path);
-    void bindRuntime(ControlClient &client, const runtime::RuntimeContext &context, bool automaticPolling = true, const QString &contextFile = {}, const runtime::LoadOptions &options = {});
+    void bindRuntime(ControlClient &client, const runtime::RuntimeContext &context, bool automaticPolling = true, const QString &contextFile = {}, const runtime::LoadOptions &options = {}, bool automaticConfiguration = true);
     RuntimeStateModel *runtimeState() noexcept;
     const RuntimeStateModel *runtimeState() const noexcept;
     ParameterEditModel *parameterEditModel() noexcept;
@@ -41,6 +43,10 @@ protected:
 private:
     void connectActions();
     void renderControls();
+    void renderProfile();
+    void configureStartup();
+    void changePreference(const char *key, const QVariant &value);
+    bool basicDraftActive() const;
     void updateSummary();
     aimer::TrackingConfig parameter_config_;
     ParameterEditModel *parameter_edit_model_;
@@ -50,6 +56,12 @@ private:
     RuntimeStateModel *state_;
     QPointer<ControlClient> client_;
     AppController *controller_ = nullptr;
+    ProfileCoordinator *profiles_ = nullptr;
+    bool startup_pending_ = false;
+    bool startup_attempted_ = false;
+    bool automatic_start_attempted_ = false;
+    bool close_waiting_ = false;
+    bool close_requested_ = false;
     std::optional<runtime::RuntimeContext> context_ = std::nullopt;
     bool closing_ = false;
     bool close_confirmed_ = false;

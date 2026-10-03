@@ -44,3 +44,13 @@ ctest --preset test-release -R '^AIMeDesktopTests$' --output-on-failure
 该检查创建独立开发 channel，复用工具准备缓存，启动自有且初始暂停的真实 Core；验证当前 Qt GUI 的身份/状态读取、错误凭据拒绝、恢复和选项校验，最后认证 shutdown 关闭自有 Core。真实 GPU/输入初始化是该检查的环境要求；业务查询只读，测试不会发送 resume。每次运行的实例和日志留在该 channel 的开发数据目录，汇总证据位于 build/verification/A12-integration.json。
 
 正常面板可见时每秒读取状态，最小化时5秒，Core报告trace保护时10秒；同类读取合并。来源和更新时间随指标显示，超过三轮轮询预算的数据标为上次/已过期，Core运行状态改为未知。零有效样本的流水线P95、推理容量和抖动显示不可用；未锁定目标时不把目标年龄当有效测量。缺失值不填零，未来枚举原值可见，计数保留uint64精度。遥测刷新保留编辑内容、选择、焦点和保存状态。API见 [RuntimeStateModel](../workspace/desktop/models/doc/RuntimeStateModel.md) 与 [MainWindow](../workspace/desktop/app/doc/MainWindow.md)。
+
+参数页的“应用并保存”先准备不可变 Profile，再等待原 Core CAS 与完整快照确认，随后原子保存 Settings。`AppliedUnsaved` 显示应用成功但保存失败，可单独重试保存；“恢复已保存配置”使用当前 revision 发出新 CAS。运行页基础设置同样在 Core 确认后保存。新启动实例在完整配置、磁盘提交及再次运行确认后自动继续；编辑或恢复冲突时保持暂停，附着现有 Core 保留其状态。关闭时等待当前配置事务，再按自有/附着归属处理进程。
+
+有已构建 dev 桌面/Core 和 ProfileStartupHarness 时，可执行原生配置集成检查：
+
+```powershell
+& shared/runtime/r2/python/python.exe -I -B -X utf8 workspace/tests/desktop/ProfileCoordinatorIntegrationChecks.py
+```
+
+该检查在独立开发 channel 验证两次启动恢复和第二认证客户端的旧 revision 竞争。配置确认后短暂 resume 并立即 pause，最后认证停止精确自有 Core；不会模拟鼠标或键盘输入。`--observe-ui` 在第二轮已确认暂停时留出截图窗口。诊断模式 `--smoke-test`、`--control-smoke` 保持不自动配置/恢复运行。

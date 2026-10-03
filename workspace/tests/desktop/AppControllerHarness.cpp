@@ -53,7 +53,7 @@ int main(int argc, char **argv) {
         options.developer_root = rt::fs::path(parser.value(QStringLiteral("workspace")).toStdWString());
         const auto file = parser.value(QStringLiteral("context"));
         const auto context = rt::loadRuntimeContext(rt::fs::path(file.toStdWString()), options);
-        window.bindRuntime(client, context, true, file, options);
+        window.bindRuntime(client, context, true, file, options, false);
         QObject::connect(&controller, &dt::AppController::instanceChanged, &app, [&] {
             report["instances"].push_back(controller.context().instance_id);
         });

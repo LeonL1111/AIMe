@@ -35,12 +35,15 @@ public:
     bool canStart() const noexcept;
     bool hasPending(const QString &command) const;
     bool restoreDefaults();
+    void requireStartupConfiguration(bool required);
+    void setConfigurationReady(bool ready);
     const runtime::RuntimeContext &context() const;
     QString operationText() const;
 signals:
     void changed();
     void instanceChanged();
     void stopped(quint32 exitCode, bool forced);
+    void ownedReady();
     void actionUnavailable(const QString &action);
 private:
     bool command(const QString &name, const QVariant &value = {});
@@ -68,5 +71,7 @@ private:
     bool restart_pending_ = false;
     bool uncertain_ = false;
     bool forced_ = false;
+    bool configuration_required_ = false;
+    bool configuration_ready_ = true;
 };
 }

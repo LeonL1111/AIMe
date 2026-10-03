@@ -37,6 +37,10 @@ public:
     [[nodiscard]] const TrackingParameterValue *draftValue(std::string_view name) const;
     [[nodiscard]] bool hasRuntimeSnapshot() const;
     [[nodiscard]] bool runtimeConnected() const;
+    [[nodiscard]] bool runtimeLocked() const;
+    [[nodiscard]] bool hasActiveEditor() const;
+    [[nodiscard]] const TrackingConfig::Values &draftValues() const;
+    [[nodiscard]] const TrackingConfig::Values *currentValues() const;
     void setRuntimeConnected(bool connected);
     bool acceptRuntimeResponse(const QByteArray &response, const QString &expectedInstanceId);
     [[nodiscard]] bool isDirty(std::string_view name) const;
@@ -58,8 +62,11 @@ public:
     void endEditing(std::string_view name);
 
     bool setDraftValue(std::string_view name, TrackingParameterValue value);
+    bool loadSavedDraft(const TrackingConfig::Values &values);
     bool updateRuntimeSnapshot(const QString &instanceId, std::uint64_t revision,
                                const TrackingConfig::Values &values);
+    bool acknowledgeApplied(const QString &instanceId, std::uint64_t revision,
+                            const TrackingConfig::Values &submittedValues);
     void discardDraft();
 
 signals:
@@ -80,6 +87,7 @@ private:
     TrackingConfig::Values draft_values_;
     std::optional<TrackingConfig::Values> current_values_ = std::nullopt;
     bool runtime_connected_ = false;
+    bool runtime_locked_ = false;
     std::set<std::string, std::less<>> dirty_names_;
     std::set<std::string, std::less<>> editing_names_;
     std::map<std::string, QString, std::less<>> invalid_text_;

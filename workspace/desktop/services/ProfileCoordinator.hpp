@@ -1,0 +1,94 @@
+/*
+Required Notice: Copyright (c) 2026 AIMe
+Full license: PolyForm Noncommercial License 1.0.0
+Complete license text located at repository root LICENSE
+https://polyformproject.org/licenses/noncommercial/1.0.0
+*/
+#pragma once
+#include "ControlClient.hpp"
+#include "SettingsStore.hpp"
+#include "../models/ParameterEditModel.hpp"
+#include <QThreadPool>
+#include <QPointer>
+#include <QTimer>
+
+namespace aime::desktop {
+class ProfileCoordinator final : public QObject {
+    Q_OBJECT
+    Q_DISABLE_COPY_MOVE(ProfileCoordinator)
+public:
+    enum class State { Loading, Idle, Preparing, Applying, Confirming, Basics, Saving, AppliedUnsaved, Conflict, RecoveryRequired };
+    Q_ENUM(State)
+    explicit ProfileCoordinator(ParameterEditModel &model, const aimer::TrackingConfig &config,
+        QObject *parent = nullptr, storage::WriteObserver observer = {});
+    ~ProfileCoordinator() override;
+    void bind(ControlClient &client, const runtime::RuntimeContext &context);
+    bool applyDraft();
+    bool applyPreferences(const QByteArray &values);
+    bool restoreSaved();
+    bool retrySave();
+    bool configureStartup(const runtime::RuntimeContext &context);
+    [[nodiscard]] State state() const;
+    [[nodiscard]] bool isBusy() const;
+    [[nodiscard]] bool isLoaded() const;
+    [[nodiscard]] bool canApply() const;
+    [[nodiscard]] bool canRetrySave() const;
+    [[nodiscard]] bool canResume() const;
+    [[nodiscard]] QByteArray preferences() const;
+    [[nodiscard]] QString stateText() const;
+signals:
+    void changed();
+    void loaded(bool valid);
+    void startupFinished(bool confirmed);
+private:
+    enum class FileJob { Load, Prepare, Save };
+    struct FileResult {
+        std::optional<CommittedSettings> settings = std::nullopt;
+        std::optional<ProfileReference> reference = std::nullopt;
+        aimer::TrackingConfig::Values values;
+        QByteArray parameters;
+        QString error;
+    };
+    void requireThread() const;
+    bool begin(const aimer::TrackingConfig::Values &values, const std::string &preferences, bool basics);
+    void files(FileJob job);
+    void fileFinished(const FileResult &result);
+    void ack(const QString &command, const QByteArray &response, bool accepted);
+    void parameters(const QByteArray &response);
+    void status(const QByteArray &response);
+    void sendBasic();
+    bool matchingRuntime() const;
+    bool matchingPreferences(const QByteArray &response) const;
+    void fail(const QString &code, State state = State::Conflict);
+    void transition(State state);
+    ParameterEditModel &model_;
+    const aimer::TrackingConfig &config_;
+    storage::WriteObserver observer_;
+    QPointer<ControlClient> client_;
+    std::optional<runtime::RuntimeContext> context_ = std::nullopt;
+    QThreadPool *pool_;
+    bool file_running_ = false;
+    QTimer *deadline_;
+    FileJob file_job_ = FileJob::Load;
+    State state_ = State::Loading;
+    bool loaded_ = false;
+    bool startup_ = false;
+    bool apply_basics_ = false;
+    bool saving_confirmed_ = false;
+    bool snapshot_confirmed_ = false;
+    bool post_save_ = false;
+    int basic_index_ = 0;
+    QString error_;
+    QString instance_;
+    std::uint64_t base_revision_ = 0;
+    std::uint64_t expected_revision_ = 0;
+    std::optional<CommittedSettings> saved_ = std::nullopt;
+    aimer::TrackingConfig::Values saved_values_;
+    aimer::TrackingConfig::Values submitted_;
+    aimer::TrackingConfig::Values original_;
+    std::optional<ProfileReference> prepared_ = std::nullopt;
+    QByteArray parameters_;
+    std::string preferences_;
+    std::string submitted_preferences_;
+};
+}

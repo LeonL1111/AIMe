@@ -34,6 +34,7 @@ public:
         storage::WriteObserver observer = {});
     [[nodiscard]] static DataContracts contracts(const aimer::TrackingConfig &config);
     [[nodiscard]] static std::string defaultValues();
+    [[nodiscard]] static std::string validateValues(std::string_view values);
     [[nodiscard]] DesktopSettings decode(std::string_view document) const;
     [[nodiscard]] std::string encode(const DesktopSettings &settings) const;
     [[nodiscard]] SettingsRecovery inspect() const;

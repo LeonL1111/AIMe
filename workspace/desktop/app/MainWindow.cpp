@@ -7,6 +7,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "MainWindow.hpp"
 #include "../ui/Pages.hpp"
 #include "../services/ControlClient.hpp"
+#include "../services/ProfileCoordinator.hpp"
+#include "JsonSupport.hpp"
 #include "AppController.hpp"
 #include "BuildInfo.hpp"
 #include <QApplication>
@@ -177,6 +179,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     connect(instance_watcher_, &QFileSystemWatcher::directoryChanged, this, [this] { pollRuntime(); });
     connect(instance_watcher_, &QFileSystemWatcher::fileChanged, this, [this] { pollRuntime(); });
     connectActions();
+    connect(parameter_edit_model_, &ParameterEditModel::changed, this, [this] {
+        if (profiles_) { renderProfile(); configureStartup(); }
+    });
 }
 
 RuntimeStateModel *MainWindow::runtimeState() noexcept { return state_; }
@@ -190,6 +195,7 @@ void MainWindow::connectActions() {
         auto *button = findChild<QPushButton *>(QString::fromLatin1(name));
         if (!button) throw std::runtime_error("WINDOW_CONTROL_WIDGETS");
         connect(button, &QPushButton::clicked, this, [this, method] {
+            renderControls();
             if (!(controller_->*method)()) {
                 findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("当前操作不可用，请等待状态确认"));
             }
@@ -198,26 +204,34 @@ void MainWindow::connectActions() {
     action("startCoreButton", &AppController::start); action("pauseCoreButton", &AppController::pause);
     action("resumeCoreButton", &AppController::resume); action("stopCoreButton", &AppController::stop);
     action("restartCoreButton", &AppController::restart); action("refreshStatusButton", &AppController::refresh);
-    action("restoreDefaultsButton", &AppController::restoreDefaults);
+    connect(findChild<QPushButton *>(QStringLiteral("restoreDefaultsButton")), &QPushButton::clicked, this, [this] {
+        if (!profiles_) return;
+        auto values = runtime::detail::objectFromJson(profiles_->preferences().toStdString());
+        values["target"] = "ct_head"; values["game_sensitivity"] = 1.0; values["tracking_strength"] = 1.0;
+        profiles_->applyPreferences(QByteArray::fromStdString(values.dump()));
+    });
     connect(findChild<QPushButton *>(QStringLiteral("connectCoreButton")), &QPushButton::clicked, this, &MainWindow::pollRuntime);
     connect(findChild<QComboBox *>(QStringLiteral("targetEditor")), &QComboBox::activated, this, [this] {
-        controller_->setTarget(findChild<QComboBox *>(QStringLiteral("targetEditor"))->currentText());
+        changePreference("target", findChild<QComboBox *>(QStringLiteral("targetEditor"))->currentText());
     });
-    const auto numeric = [this](const char *name, auto method) {
+    const auto numeric = [this](const char *name, const char *key) {
         auto *editor = findChild<QLineEdit *>(QString::fromLatin1(name));
         if (!editor) throw std::runtime_error("WINDOW_CONTROL_WIDGETS");
-        connect(editor, &QLineEdit::textEdited, editor, [editor] { editor->setProperty("draftDirty", true); });
-        connect(editor, &QLineEdit::editingFinished, this, [this, editor, method] {
+        connect(editor, &QLineEdit::textEdited, this, [this, editor] { editor->setProperty("draftDirty", true); renderControls(); });
+        connect(editor, &QLineEdit::editingFinished, this, [this, editor, key] {
             bool ok = false;
             const auto number = editor->text().toDouble(&ok);
-            if (!editor->hasAcceptableInput() || !ok || !std::isfinite(number) || !(controller_->*method)(number))
+            if (!editor->hasAcceptableInput() || !ok || !std::isfinite(number))
                 findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("输入无效或请求尚未确认，草稿已保留"));
+            else changePreference(key, number);
         });
     };
-    numeric("gameSensitivityEditor", &AppController::setGameSensitivity);
-    numeric("trackingStrengthEditor", &AppController::setTrackingStrength);
+    numeric("gameSensitivityEditor", "game_sensitivity");
+    numeric("trackingStrengthEditor", "tracking_strength");
+    connect(controller_, &AppController::ownedReady, this, [this] { startup_pending_ = true; configureStartup(); });
     connect(controller_, &AppController::changed, this, &MainWindow::renderControls);
     connect(controller_, &AppController::instanceChanged, this, [this] {
+        startup_attempted_ = false;
         context_ = controller_->context(); attaching_ = false;
         if (!instance_watcher_->directories().isEmpty()) instance_watcher_->removePaths(instance_watcher_->directories());
         state_->beginConnecting(QString::fromStdString(context_->instance_id));
@@ -228,20 +242,29 @@ void MainWindow::connectActions() {
     });
 }
 void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContext &context, bool automaticPolling,
-                             const QString &contextFile, const runtime::LoadOptions &options) {
+                             const QString &contextFile, const runtime::LoadOptions &options, bool automaticConfiguration) {
     if (client_) throw std::runtime_error("WINDOW_RUNTIME_ALREADY_BOUND");
     client_ = &client; context_ = context; automatic_polling_ = automaticPolling;
     controller_->bind(client, context, contextFile, options);
+    controller_->requireStartupConfiguration(automaticPolling && automaticConfiguration);
     state_->beginConnecting(QString::fromStdString(context.instance_id));
     connect(&client, &ControlClient::identityReady, this, [this](const QByteArray &identity) {
         attaching_ = false; state_->acceptIdentity(identity);
         if (client_) client_->refreshParameters();
     });
-    connect(&client, &ControlClient::commandAck, this, [this](const QString &command, const QByteArray &, bool accepted) {
+    connect(&client, &ControlClient::commandAck, this, [this](const QString &command, const QByteArray &bytes, bool accepted) {
         if (!accepted) return;
         const auto name = command == QStringLiteral("set_game_sensitivity") ? QStringLiteral("gameSensitivityEditor")
             : command == QStringLiteral("set_tracking_strength") ? QStringLiteral("trackingStrengthEditor") : QString{};
-        if (!name.isEmpty()) findChild<QLineEdit *>(name)->setProperty("draftDirty", false);
+        if (!name.isEmpty()) {
+            auto *editor = findChild<QLineEdit *>(name);
+            bool valid = false; const auto number = editor->text().toDouble(&valid);
+            const auto key = command == QStringLiteral("set_game_sensitivity") ? "game_sensitivity" : "tracking_strength";
+            const auto response = runtime::detail::objectFromJson(bytes.toStdString());
+            if (valid && editor->hasAcceptableInput() && std::isfinite(number)
+                    && response.contains(key) && response.at(key).is_number()
+                    && static_cast<float>(number) == response.at(key).get<float>()) editor->setProperty("draftDirty", false);
+        }
     });
     connect(&client, &ControlClient::statusReady, this, [this](const QByteArray &status) { state_->acceptStatus(status); });
     connect(&client, &ControlClient::parametersReady, this, [this](const QByteArray &response) {
@@ -258,12 +281,91 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
         parameter_edit_model_->setRuntimeConnected(false);
         state_->setConnection(RuntimeStateModel::Connection::ConnectionLost, QStringLiteral("CONTROL_CLIENT_DESTROYED"));
     });
-    freshness_timer_->start(); renderControls();
+    if (automaticPolling && automaticConfiguration) {
+        profiles_ = new ProfileCoordinator(*parameter_edit_model_, parameter_config_, this);
+        profiles_->bind(client, context);
+        connect(profiles_, &ProfileCoordinator::changed, this, &MainWindow::renderProfile);
+        connect(profiles_, &ProfileCoordinator::loaded, this, [this](bool valid) {
+            if (valid) {
+                const auto values = runtime::detail::objectFromJson(profiles_->preferences().toStdString());
+                auto *editor = findChild<QLineEdit *>(QStringLiteral("gameSensitivityEditor"));
+                if (!editor->hasFocus() && !editor->property("draftDirty").toBool())
+                    editor->setText(QString::number(values.at("game_sensitivity").get<double>(), 'g', 17));
+                editor = findChild<QLineEdit *>(QStringLiteral("trackingStrengthEditor"));
+                if (!editor->hasFocus() && !editor->property("draftDirty").toBool())
+                    editor->setText(QString::number(values.at("tracking_strength").get<double>(), 'g', 17));
+                auto *target = findChild<QComboBox *>(QStringLiteral("targetEditor"));
+                if (!target->hasFocus()) target->setCurrentIndex(target->findText(QString::fromStdString(values.at("target").get<std::string>())));
+            }
+            renderProfile(); configureStartup(); pollRuntime();
+        });
+        connect(profiles_, &ProfileCoordinator::startupFinished, this, [this](bool confirmed) {
+            startup_pending_ = false;
+            renderProfile();
+            if (confirmed && !close_requested_ && state_->isFresh() && !basicDraftActive()) controller_->resume();
+        });
+        const auto profileAction = [this](const char *name, auto method) {
+            connect(findChild<QPushButton *>(QString::fromLatin1(name)), &QPushButton::clicked, this,
+                    [this, method] { (profiles_->*method)(); });
+        };
+        profileAction("applyParameterDraftButton", &ProfileCoordinator::applyDraft);
+        profileAction("retrySettingsButton", &ProfileCoordinator::retrySave);
+        profileAction("restoreSavedSettingsButton", &ProfileCoordinator::restoreSaved);
+    }
+    freshness_timer_->start(); renderControls(); renderProfile();
     if (automaticPolling) { poll_timer_->start(); QTimer::singleShot(0, this, &MainWindow::pollRuntime); }
+}
+void MainWindow::changePreference(const char *key, const QVariant &value) {
+    if (!profiles_) return;
+    auto preferences = runtime::detail::objectFromJson(profiles_->preferences().toStdString());
+    const auto status = state_->snapshot();
+    if (!status) return;
+    for (const auto *field : {"target", "game_sensitivity", "tracking_strength", "hotkey_pause", "hotkey_resume", "hotkey_ct_head", "hotkey_t_head"}) {
+        if (!status->contains(field)) return;
+        preferences[field] = status->at(field);
+    }
+    if (value.metaType().id() == QMetaType::QString) preferences[key] = value.toString().toStdString();
+    else preferences[key] = value.toDouble();
+    if (!profiles_->applyPreferences(QByteArray::fromStdString(preferences.dump())))
+        findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("设置未提交，请先核对参数冲突或输入"));
+}
+void MainWindow::configureStartup() {
+    if (close_requested_ || !startup_pending_ || startup_attempted_ || !profiles_ || !profiles_->isLoaded()
+            || profiles_->isBusy() || !parameter_edit_model_->runtimeConnected() || !state_->isFresh()) return;
+    startup_attempted_ = true;
+    if (!profiles_->configureStartup(controller_->context())) {
+        startup_pending_ = false;
+        findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("启动配置未确认，Core 保持暂停，请核对并恢复已保存配置"));
+    }
+}
+void MainWindow::renderProfile() {
+    if (!profiles_) return;
+    auto *label = findChild<QLabel *>(QStringLiteral("saveState"));
+    const auto text = profiles_->stateText();
+    label->setText(text); label->setAccessibleDescription(text);
+    findChild<QPushButton *>(QStringLiteral("applyParameterDraftButton"))->setEnabled(profiles_->canApply() && !startup_pending_ && !closing_ && !close_waiting_);
+    findChild<QPushButton *>(QStringLiteral("retrySettingsButton"))->setEnabled(profiles_->canRetrySave() && !closing_ && !close_waiting_);
+    findChild<QPushButton *>(QStringLiteral("restoreSavedSettingsButton"))->setEnabled(profiles_->isLoaded() && !profiles_->isBusy()
+        && client_ && client_->canWrite() && !parameter_edit_model_->runtimeLocked()
+        && !parameter_edit_model_->hasActiveEditor() && !startup_pending_ && !closing_ && !close_waiting_);
+    renderControls();
+    if (close_waiting_ && !profiles_->isBusy()) {
+        QTimer::singleShot(0, this, [this] { close_waiting_ = false; close(); });
+    }
+}
+bool MainWindow::basicDraftActive() const {
+    for (const auto *name : {"gameSensitivityEditor", "trackingStrengthEditor"}) {
+        const auto *editor = findChild<QLineEdit *>(QString::fromLatin1(name));
+        if (editor->hasFocus() || editor->property("draftDirty").toBool() || !editor->hasAcceptableInput()) return true;
+    }
+    return false;
 }
 void MainWindow::renderControls() {
     const bool ready = client_ && client_->canWrite() && state_->isFresh()
         && state_->connection() == RuntimeStateModel::Connection::Connected && !controller_->isBusy();
+    const bool editable = ready && (!profiles_ || (!profiles_->isBusy() && !startup_pending_
+        && profiles_->state() != ProfileCoordinator::State::AppliedUnsaved
+        && profiles_->state() != ProfileCoordinator::State::RecoveryRequired));
     const auto enable = [this](const char *name, bool value) {
         auto *widget = findChild<QWidget *>(QString::fromLatin1(name));
         if (!widget) throw std::runtime_error("WINDOW_CONTROL_WIDGETS");
@@ -273,18 +375,21 @@ void MainWindow::renderControls() {
         widget->setToolTip(explanation); widget->setAccessibleDescription(explanation);
     };
     enable("connectCoreButton", client_ && !client_->isConnected() && !controller_->isBusy() && !attaching_);
-    enable("startCoreButton", controller_->canStart() && !attaching_);
+    enable("startCoreButton", controller_->canStart() && !attaching_ && !close_requested_
+        && (!profiles_ || (profiles_->isLoaded() && !profiles_->isBusy() && profiles_->state() != ProfileCoordinator::State::RecoveryRequired)));
     enable("stopCoreButton", (ready || controller_->ownsCore()) && !closing_);
     enable("pauseCoreButton", ready && !controller_->hasPending(QStringLiteral("pause")));
     const bool settingsPending = controller_->hasPending(QStringLiteral("set_target"))
         || controller_->hasPending(QStringLiteral("set_game_sensitivity")) || controller_->hasPending(QStringLiteral("set_tracking_strength"));
-    enable("resumeCoreButton", ready && !settingsPending && !controller_->hasPending(QStringLiteral("resume")));
-    enable("restartCoreButton", ready && !settingsPending);
+    const bool profileReady = !profiles_ || (!startup_pending_ && profiles_->canResume() && !basicDraftActive() && !close_requested_);
+    controller_->setConfigurationReady(profileReady);
+    enable("resumeCoreButton", ready && profileReady && !settingsPending && !controller_->hasPending(QStringLiteral("resume")));
+    enable("restartCoreButton", editable && !settingsPending);
     enable("refreshStatusButton", ready);
-    enable("restoreDefaultsButton", ready && !settingsPending);
-    enable("targetEditor", ready && !controller_->hasPending(QStringLiteral("set_target")));
-    enable("gameSensitivityEditor", ready && !controller_->hasPending(QStringLiteral("set_game_sensitivity")));
-    enable("trackingStrengthEditor", ready && !controller_->hasPending(QStringLiteral("set_tracking_strength")));
+    enable("restoreDefaultsButton", editable && !settingsPending);
+    enable("targetEditor", editable && !controller_->hasPending(QStringLiteral("set_target")));
+    enable("gameSensitivityEditor", editable && !controller_->hasPending(QStringLiteral("set_game_sensitivity")));
+    enable("trackingStrengthEditor", editable && !controller_->hasPending(QStringLiteral("set_tracking_strength")));
     auto *operation = findChild<QLabel *>(QStringLiteral("operationState"));
     const auto text = controller_->operationText();
     if (!text.isEmpty()) operation->setText(text);
@@ -306,9 +411,15 @@ void MainWindow::renderControls() {
     }
 }
 void MainWindow::closeEvent(QCloseEvent *event) {
+    close_requested_ = true;
+    if (profiles_ && profiles_->isBusy()) {
+        close_waiting_ = true; event->ignore();
+        findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("正在等待配置事务结束后关闭"));
+        return;
+    }
     if (!close_confirmed_ && controller_->ownsCore()) {
         event->ignore();
-        if (!closing_) { closing_ = controller_->stop(); renderControls(); }
+        if (!closing_) { closing_ = true; controller_->stop(); renderControls(); }
         return;
     }
     if (client_) client_->disconnectCore();
@@ -336,7 +447,7 @@ void MainWindow::changeEvent(QEvent *event) {
     if (event->type() == QEvent::WindowStateChange) updatePollingBudget();
 }
 void MainWindow::pollRuntime() {
-    if (!automatic_polling_ || !client_ || !context_ || attaching_ || controller_->isBusy()) return;
+    if (close_requested_ || !automatic_polling_ || !client_ || !context_ || attaching_ || controller_->isBusy()) return;
     updatePollingBudget();
     if (client_->isConnected()) { client_->refreshStatus(); return; }
     try {
@@ -346,6 +457,10 @@ void MainWindow::pollRuntime() {
             instance_watcher_->addPath(directory);
         if (!runtime::fs::exists(file)) {
             state_->setConnection(RuntimeStateModel::Connection::Disconnected);
+            if (!automatic_start_attempted_ && profiles_ && profiles_->isLoaded() && !profiles_->isBusy()
+                    && profiles_->state() != ProfileCoordinator::State::RecoveryRequired) {
+                automatic_start_attempted_ = true; controller_->start();
+            }
             return;
         }
         const auto identity = runtime::detail::objectFromFile(file);
@@ -376,7 +491,7 @@ void MainWindow::renderRuntime() {
     };
     update(QStringLiteral("connectionState"), state_->connectionText());
     update(QStringLiteral("coreState"), state_->coreText());
-    update(QStringLiteral("runStateSummary"), state_->connectionText() + tr(" · ") + state_->coreText() + tr("。设置提交等待 Core ack；不会自动恢复运行。"));
+    update(QStringLiteral("runStateSummary"), state_->connectionText() + tr(" · ") + state_->coreText() + tr("。新启动的 Core 在配置确认后运行；编辑或恢复冲突时保持暂停。"));
     const auto source = state_->sourceText();
     for (int index = 0; index < 8; ++index) update(QStringLiteral("statusDetail%1").arg(index), state_->groupText(index));
     update(QStringLiteral("statusDataSource"), source);

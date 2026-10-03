@@ -70,7 +70,9 @@ def verify(candidate):
                 assert 'workspace/desktop/services/PathService.cpp' in inputs['files']
                 assert all(p in inputs['files'] for p in [
                     'workspace/desktop/services/ControlClient.cpp',
-                    'workspace/desktop/services/ControlClient.hpp'])
+                    'workspace/desktop/services/ControlClient.hpp',
+                    'workspace/desktop/services/ProfileCoordinator.cpp',
+                    'workspace/desktop/services/ProfileCoordinator.hpp'])
                 assert all(p in inputs['files'] for p in [
                     'workspace/desktop/models/RuntimeStateModel.cpp',
                     'workspace/desktop/models/RuntimeStateModel.hpp'])

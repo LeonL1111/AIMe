@@ -137,6 +137,7 @@ std::string SettingsStore::defaultValues() {
             {"resolution", "2048x1536"}, {"msaa", "4x"}, {"fsr_profile", "关闭"}}},
         {"window", {{"width", 1120}, {"height", 860}}}}.dump();
 }
+std::string SettingsStore::validateValues(std::string_view values) { return preferences(values).dump(); }
 DesktopSettings SettingsStore::decode(std::string_view bytes) const {
     const auto document = runtime::detail::objectFromJson(bytes, "SETTINGS");
     runtime::detail::keysExactly(document, {"schema", "data_contract", "commit_sequence", "profile", "values"});

@@ -1,0 +1,63 @@
+# ProfileCoordinator
+
+`aime::desktop::ProfileCoordinator` coordinates native Profile preparation, authenticated Core CAS confirmation and atomic Settings publication. It exposes runtime and disk progress separately to the Qt Widgets window.
+
+## Dependencies and ownership
+
+The QObject borrows one GUI-thread `ParameterEditModel` and `TrackingConfig`, observes a caller-owned `ControlClient` with `QPointer`, and owns a single-thread `QThreadPool` and a deadline timer. The model and configuration outlive it. Its optional `WriteObserver` is a file-fault test seam; production uses an empty observer.
+
+File jobs capture immutable values, context and references. They construct their own native configuration and file services, then deliver results through `QMetaObject::invokeMethod` with `Qt::QueuedConnection`. They never touch a widget or model. All public APIs and signals belong to the GUI thread. The window waits for active transactions before closing; destruction waits for the remaining file job before releasing the result receiver.
+
+## Public API
+
+| Method | Contract |
+| --- | --- |
+| Constructor `(model, config, parent, observer)` | Creates a coordinator with borrowed model/configuration and QObject ownership |
+| `bind(client, context)` | Binds once and asynchronously validates committed Settings and its exact Profile reference |
+| `applyDraft()` | Freezes a valid, conflict-free complete draft at its original base revision and applies/saves it |
+| `applyPreferences(values)` | Validates complete Settings preferences; confirms the current Profile and basic settings before saving |
+| `restoreSaved()` | Explicitly applies loaded committed configuration, or native defaults on first use, with the current revision |
+| `retrySave()` | Reconfirms the previously applied instance/revision/values/preferences and retries only Settings publication |
+| `configureStartup(context)` | Configures a newly owned, already paused instance in the same data domain; refuses active or invalid parameter editing |
+| `state()`, `stateText()` | Return transaction state and its user-facing description |
+| `isBusy()` | Includes pending file, CAS, confirmation and basic-setting work |
+| `isLoaded()` | Indicates that initial file validation has completed, including a recovery error |
+| `canApply()` | Requires writable authenticated Core, current base, no lock/conflict/active editor and valid draft |
+| `canRetrySave()` | Requires AppliedUnsaved and matching current runtime identity/revision/complete values |
+| `canResume()` | Requires settled configuration and clean, valid parameter editing; the window additionally checks basic editor drafts and close intent |
+| `preferences()` | Returns the loaded or successfully committed complete preferences as UTF-8 JSON |
+
+## States and signals
+
+`State` is registered with `Q_ENUM`: `Loading`, `Idle`, `Preparing`, `Applying`, `Confirming`, `Basics`, `Saving`, `AppliedUnsaved`, `Conflict`, `RecoveryRequired`.
+
+`changed()` reports state or model changes. `loaded(valid)` reports initial validation. `startupFinished(confirmed)` reports the startup configuration result; it does not send resume itself.
+
+## Operation sequence
+
+1. Validate and freeze the complete typed values and preferences. Prepare and read back an immutable original-format Profile in the file thread.
+2. Recheck the original instance/revision, then send the original `apply_tracking_parameters` command. Require the expected no-op or incremented revision and exact canonical/manifest hashes.
+3. Read the complete parameters and compare every typed value. Only confirmed values rebase the model; edits made while the request was in flight remain drafts.
+4. When applying basic preferences, clear the four current hotkeys to `none` with individual confirmations, then confirm target, sensitivity, strength and final hotkeys. Resume binding is assigned last, allowing valid key swaps without intermediate conflicts. Float preferences are compared at Core's original float precision.
+5. Confirm both parameters and status, then commit Settings with the loaded document's expected raw SHA. Reconfirm the complete live configuration after the file commit before settling or reporting successful startup.
+
+CAS uncertainty uses the client's full-parameter re-read and never resubmits CAS. A rejected/mismatched/external revision becomes Conflict, with no automatic rollback. A Settings failure becomes AppliedUnsaved; retry does not resend CAS or basic-setting commands. Explicit restoration is a new CAS against the latest revision.
+
+Initial corruption becomes RecoveryRequired, preserves the original files and holds startup paused. The coordinator never selects orphan Profiles as recovery candidates. File input/output remains subject to A17 size, path, ownership and atomic-publication limits. Operation codes are stable, input-free text; credentials are never surfaced.
+
+## External communication and example
+
+The client carries authenticated, routed UTF-8 JSON plus LF over loopback TCP, with one request in flight. The coordinator's transaction deadline is 30 seconds; individual network budgets remain the client's bounded command/large-response budgets. File work is local to the validated data domain.
+
+```cpp
+#include "ProfileCoordinator.hpp"
+#include <QDebug>
+
+void bindProfiles(aime::desktop::ProfileCoordinator &operations,
+                  aime::desktop::ControlClient &client,
+                  const aime::runtime::RuntimeContext &context) {
+    QObject::connect(&operations, &aime::desktop::ProfileCoordinator::changed,
+                     &operations, [&operations] { qInfo() << operations.stateText(); });
+    operations.bind(client, context);
+}
+```

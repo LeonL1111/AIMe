@@ -1845,8 +1845,8 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
         << ",\"head_candidate_count\":" << aimRegion.headCandidateCount
         << ",\"paired_person_count\":" << aimRegion.pairedPersonCount
         << ",\"ambiguous_pair_count\":" << aimRegion.ambiguousPairCount
-        << ",\"game_sensitivity\":" << m_runtimeState.getGameSensitivity()
-        << ",\"tracking_strength\":" << m_runtimeState.getTrackingStrength()
+        << ",\"game_sensitivity\":" << nlohmann::json(m_runtimeState.getGameSensitivity()).dump()
+        << ",\"tracking_strength\":" << nlohmann::json(m_runtimeState.getTrackingStrength()).dump()
         << ",\"conf_threshold\":" << m_detector.getConfidenceThreshold()
         << ",\"nms_threshold\":" << m_detector.getNmsThreshold()
         << ",\"driver\":\"" << escapeJson(m_runtimeState.getDriver()) << "\""

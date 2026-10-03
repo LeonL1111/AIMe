@@ -137,7 +137,8 @@ void AppController::acceptStatus(const QByteArray &bytes) {
             strength_ = value.at("tracking_strength").get<double>();
         if (starting_) {
             startup_timer_->stop(); startup_deadline_->stop(); starting_ = false; attaching_ = false;
-            operation_text_ = tr("Core 已就绪，保持默认暂停；继续操作由用户明确触发");
+            operation_text_ = tr("Core 已就绪，正在等待配置确认");
+            if (configuration_required_) emit ownedReady();
         }
         if (uncertain_) { uncertain_ = false; operation_text_ = tr("已重新读取 Core 状态，请确认后再操作"); }
         emit changed();
@@ -185,6 +186,7 @@ bool AppController::start() {
         launch.stderr_file = validated.logs_root / ("core-" + id + ".stderr.log");
         client_->disconnectCore(); context_ = validated;
         starting_ = true; attaching_ = false; forced_ = false;
+        configuration_ready_ = !configuration_required_;
         operation_text_ = tr("正在启动 Core，等待真实初始化阶段");
         emit instanceChanged(); emit changed();
         if (!supervisor_->start(launch)) { starting_ = false; return false; }
@@ -212,12 +214,17 @@ bool AppController::command(const QString &name, const QVariant &value) {
     return client_->sendCommand(name, value);
 }
 bool AppController::pause() { return command(QStringLiteral("pause")); }
-bool AppController::resume() { return command(QStringLiteral("resume")); }
+void AppController::requireStartupConfiguration(bool required) {
+    configuration_required_ = required; configuration_ready_ = !required;
+}
+void AppController::setConfigurationReady(bool ready) { configuration_ready_ = ready; }
+bool AppController::resume() { return configuration_ready_ && command(QStringLiteral("resume")); }
 bool AppController::setTarget(const QString &target) { return command(QStringLiteral("set_target"), target); }
 bool AppController::setGameSensitivity(double value) { return command(QStringLiteral("set_game_sensitivity"), value); }
 bool AppController::setTrackingStrength(double value) { return command(QStringLiteral("set_tracking_strength"), value); }
 bool AppController::refresh() { return client_ && client_->refreshStatus(); }
 bool AppController::stop() {
+    restart_pending_ = false;
     if (!client_ || stopping_ || !supervisor_->hasProcess()) return false;
     if (starting_) {
         startup_timer_->stop(); startup_deadline_->stop(); starting_ = false;
@@ -237,8 +244,8 @@ bool AppController::stop() {
 }
 bool AppController::restart() {
     if (isBusy()) return false;
+    if (!stop()) return false;
     restart_pending_ = true;
-    if (!stop()) { restart_pending_ = false; return false; }
     return true;
 }
 bool AppController::restoreDefaults() {

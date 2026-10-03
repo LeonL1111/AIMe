@@ -29,6 +29,7 @@ public:
     bool attach(const runtime::RuntimeContext &context);
     bool refreshStatus();
     bool refreshParameters();
+    bool applyParameters(std::uint64_t baseRevision, const QByteArray &parametersJson);
     bool sendCommand(const QString &command, const QVariant &value = {});
     void disconnectCore();
     void setTimeouts(std::chrono::milliseconds interaction, std::chrono::milliseconds handshake);
@@ -56,6 +57,7 @@ private:
     void closeSocket();
     void fail(const QString &code);
     void pump();
+    bool enqueueCommand(const QString &command, const QVariant &value);
     void cancelQueued(const QString &code);
     runtime::RuntimeContext context_;
     CoreSupervisor *peer_;
