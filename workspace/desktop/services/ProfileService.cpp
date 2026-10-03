@@ -7,6 +7,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "ProfileService.hpp"
 #include <stdexcept>
 #include <utility>
+#include <QFile>
 
 namespace aime::desktop {
 namespace {
@@ -46,5 +47,38 @@ aimer::TrackingProfile ProfileService::load(const ProfileReference &reference) c
     if (profile.profileSha256 != reference.profile_sha256 || profile.manifestSha256 != reference.manifest_sha256)
         throw std::runtime_error("STORE_PROFILE_HASH");
     return profile;
+}
+ImportedProfileDocument ProfileService::readImport(const runtime::fs::path &path,
+        const PackageCancellation &cancelled) const {
+    const auto cancel = [&] { if (cancelled && cancelled()) throw std::runtime_error("PACKAGE_CANCELLED"); };
+    cancel();
+    const auto selected = runtime::checkedAbsolutePath(path);
+    if (AnalysisPackageReader::isZip(selected)) {
+        try {
+            auto package = AnalysisPackageReader::read(selected, config_, cancelled);
+            return {std::move(package.profile_document), std::move(package.profile)};
+        } catch (const std::invalid_argument &error) { throw std::runtime_error(error.what()); }
+    }
+    if (QString::fromStdWString(selected.extension().native()).compare(QStringLiteral(".zip"), Qt::CaseInsensitive) == 0)
+        throw std::runtime_error("PACKAGE_ZIP_OPEN");
+    QFile file(storage::name(selected));
+    if (!file.open(QIODevice::ReadOnly) || file.size() < 0 || file.size() > 1024 * 1024)
+        throw std::runtime_error("PROFILE_IMPORT_READ");
+    const auto declared = file.size();
+    std::string bytes;
+    while (!file.atEnd()) {
+        cancel();
+        const auto chunk = file.read(64 * 1024);
+        if (chunk.isEmpty() || bytes.size() + static_cast<std::size_t>(chunk.size()) > 1024 * 1024)
+            throw std::runtime_error("PROFILE_IMPORT_READ");
+        bytes.append(chunk.constData(), static_cast<std::size_t>(chunk.size()));
+    }
+    if (file.error() != QFileDevice::NoError || static_cast<qint64>(bytes.size()) != declared || file.size() != declared)
+        throw std::runtime_error("PROFILE_IMPORT_READ");
+    cancel();
+    aimer::TrackingProfile profile;
+    try { profile = aimer::ProfileCodec::decode(bytes, config_, runtime::pathToUtf8(selected.stem())); }
+    catch (const std::invalid_argument &error) { throw std::runtime_error(error.what()); }
+    return {std::move(bytes), std::move(profile)};
 }
 }

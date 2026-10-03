@@ -7,6 +7,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #pragma once
 #include "ProfileCodec.hpp"
 #include "StoreFiles.hpp"
+#include "AnalysisPackageReader.hpp"
 
 namespace aime::desktop {
 struct ProfileReference {
@@ -16,12 +17,18 @@ struct ProfileReference {
     std::string manifest_sha256;
     bool operator==(const ProfileReference &) const = default;
 };
+struct ImportedProfileDocument {
+    std::string document;
+    aimer::TrackingProfile profile;
+};
 class ProfileService final {
 public:
     ProfileService(runtime::RuntimeContext context, const aimer::TrackingConfig &config,
         storage::WriteObserver observer = {});
     [[nodiscard]] ProfileReference prepare(std::string_view document) const;
     [[nodiscard]] aimer::TrackingProfile load(const ProfileReference &reference) const;
+    [[nodiscard]] ImportedProfileDocument readImport(const runtime::fs::path &path,
+        const PackageCancellation &cancelled = {}) const;
     static void validateReference(const ProfileReference &reference);
 private:
     runtime::RuntimeContext context_;

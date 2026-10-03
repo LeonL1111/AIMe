@@ -1,6 +1,6 @@
 # ProfileService
 
-`aime::desktop::ProfileService` prepares and validates immutable tracking Profile files under the validated RuntimeContext data root. It links Qt Core, `aime_runtime` and `aime_config`; it uses the original `ProfileCodec` schema, version, 129 parameter constraints and canonical hash. Ordinary Profile operations require no Python process.
+`aime::desktop::ProfileService` prepares and validates immutable tracking Profile files under the validated RuntimeContext data root. It links Qt Core, `aime_runtime`, `aime_config` and frozen minizip for native archive import; it uses the original `ProfileCodec` schema, version, 129 parameter constraints and canonical hash. Ordinary Profile operations require no Python process.
 
 ## Public API
 
@@ -9,6 +9,7 @@
 | `ProfileService(RuntimeContext context, const TrackingConfig &config, WriteObserver observer = {})` | Copies the context and borrows the parameter definitions; the config must outlive the service. Production leaves the observer empty. |
 | `ProfileReference prepare(std::string_view document) const` | Validates the original UTF-8 document, preserves its exact bytes, publishes an immutable file and reads it back. Returns the reference for a later Settings commit. |
 | `TrackingProfile load(const ProfileReference &reference) const` | Validates the restricted relative path, raw document SHA, native codec, canonical parameter SHA and manifest SHA. |
+| `ImportedProfileDocument readImport(path, cancelled = {}) const` | Reads bounded JSON or a fully verified native analysis ZIP, preserves original Profile bytes, and returns a decoded Profile for later confirmation/publication. |
 | `static void validateReference(const ProfileReference &reference)` | Requires `profiles/<lowercase raw SHA>.json` and exact hash representations before filesystem access. |
 
 ## ProfileReference
@@ -21,6 +22,8 @@
 | `manifest_sha256` | `std::string` | Uppercase frozen parameter definition identity. |
 
 ## Publication and lifecycle
+
+Imported documents contain `document` and `profile`. ZIP detection uses the native parser, independent of extension; a malformed `.zip` reports an archive error. JSON and ZIP source names both use ProfileCodec normalization. Cancellation is polled before/after validation and at bounded file reads. See [AnalysisPackageReader](AnalysisPackageReader.md) for format dispatch, integrity limits and cancellation ownership. Read-only import alone creates no Settings or immutable Profile files.
 
 The service uses `QSaveFile` with direct write fallback disabled to write a unique adjacent pending file. A Windows rename without replacement publishes the final immutable name. Existing final files are compared byte for byte and never overwritten. A competing publisher must have identical bytes. Failed or interrupted pending files are outside recovery discovery.
 

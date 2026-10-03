@@ -1,4 +1,6 @@
 set(AIME_SETTINGS_SOURCES
+    services/AnalysisPackageReader.cpp
+    services/AnalysisPackageReader.hpp
     services/ConfigurationService.cpp
     services/ConfigurationService.hpp
     services/DataMigration.cpp
@@ -61,10 +63,28 @@ qt_finalize_executable(AIMeDesktop)
 
 if(BUILD_TESTING)
     find_package(Qt6 6.11.3 EXACT REQUIRED COMPONENTS Test)
+    add_test(NAME AnalysisPackageFixtures COMMAND
+        "${AIME_PROJECT_ROOT}/shared/runtime/r2/python/python.exe" -I -B -X utf8
+        "${PROJECT_SOURCE_DIR}/tests/AnalysisPackageFixtures.py"
+        --native-reader-fixtures "${CMAKE_BINARY_DIR}/archive-fixtures"
+        --baseline "${AIME_PROJECT_ROOT}/docs/baseline/fixtures/default_profile.json")
+    set_tests_properties(AnalysisPackageFixtures PROPERTIES FIXTURES_SETUP AnalysisPackageFixtures)
+    qt_add_executable(AnalysisPackageReaderTests MANUAL_FINALIZATION
+        "${PROJECT_SOURCE_DIR}/tests/desktop/AnalysisPackageReaderTests.cpp" ${AIME_SETTINGS_SOURCES})
+    target_link_libraries(AnalysisPackageReaderTests PRIVATE Qt6::Core Qt6::Test aime_runtime aime_config MINIZIP::minizip)
+    target_include_directories(AnalysisPackageReaderTests PRIVATE services "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
+    target_compile_definitions(AnalysisPackageReaderTests PRIVATE
+        "AIME_ARCHIVE_FIXTURES=\"${CMAKE_BINARY_DIR}/archive-fixtures\"")
+    set_target_properties(AnalysisPackageReaderTests PROPERTIES WIN32_EXECUTABLE FALSE
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    aime_compile_options(AnalysisPackageReaderTests)
+    qt_finalize_executable(AnalysisPackageReaderTests)
+    add_test(NAME AnalysisPackageReaderTests COMMAND AnalysisPackageReaderTests -o -,txt)
+    set_tests_properties(AnalysisPackageReaderTests PROPERTIES FIXTURES_REQUIRED AnalysisPackageFixtures)
     qt_add_executable(SettingsStoreTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/SettingsStoreTests.cpp"
         ${AIME_SETTINGS_SOURCES})
-    target_link_libraries(SettingsStoreTests PRIVATE Qt6::Core Qt6::Test aime_config aime_runtime)
+    target_link_libraries(SettingsStoreTests PRIVATE Qt6::Core Qt6::Test aime_config aime_runtime MINIZIP::minizip)
     target_include_directories(SettingsStoreTests PRIVATE services "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     target_compile_definitions(SettingsStoreTests PRIVATE
         "AIME_PROFILE_TEMPLATE=\"${PROJECT_SOURCE_DIR}/defaults/profile.template.json\""
@@ -76,7 +96,7 @@ if(BUILD_TESTING)
     add_test(NAME SettingsStoreTests COMMAND SettingsStoreTests -o -,txt)
     qt_add_executable(ConfigurationServiceTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/ConfigurationServiceTests.cpp" ${AIME_SETTINGS_SOURCES})
-    target_link_libraries(ConfigurationServiceTests PRIVATE Qt6::Core Qt6::Test aime_runtime aime_config)
+    target_link_libraries(ConfigurationServiceTests PRIVATE Qt6::Core Qt6::Test aime_runtime aime_config MINIZIP::minizip)
     target_include_directories(ConfigurationServiceTests PRIVATE services "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     set_target_properties(ConfigurationServiceTests PROPERTIES WIN32_EXECUTABLE FALSE
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
@@ -86,7 +106,7 @@ if(BUILD_TESTING)
     qt_add_executable(ProfileCoordinatorTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/ProfileCoordinatorTests.cpp"
         ${AIME_DESKTOP_UI_SOURCES})
-    target_link_libraries(ProfileCoordinatorTests PRIVATE Qt6::Widgets Qt6::Network Qt6::Test aime_runtime aime_config)
+    target_link_libraries(ProfileCoordinatorTests PRIVATE Qt6::Widgets Qt6::Network Qt6::Test aime_runtime aime_config MINIZIP::minizip)
     target_include_directories(ProfileCoordinatorTests PRIVATE services models "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     set_target_properties(ProfileCoordinatorTests PROPERTIES WIN32_EXECUTABLE FALSE
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
@@ -108,7 +128,7 @@ if(BUILD_TESTING)
     add_test(NAME RuntimeStateModelTests COMMAND RuntimeStateModelTests -o -,txt)
     qt_add_executable(AppControllerHarness MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/AppControllerHarness.cpp" ${AIME_DESKTOP_UI_SOURCES})
-    target_link_libraries(AppControllerHarness PRIVATE Qt6::Widgets Qt6::Network Qt6::Test aime_runtime aime_config)
+    target_link_libraries(AppControllerHarness PRIVATE Qt6::Widgets Qt6::Network Qt6::Test aime_runtime aime_config MINIZIP::minizip)
     target_include_directories(AppControllerHarness PRIVATE app "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     set_target_properties(AppControllerHarness PROPERTIES WIN32_EXECUTABLE FALSE
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
@@ -117,7 +137,7 @@ if(BUILD_TESTING)
     qt_finalize_executable(AppControllerHarness)
     qt_add_executable(ProfileStartupHarness MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/ProfileStartupHarness.cpp" ${AIME_DESKTOP_UI_SOURCES})
-    target_link_libraries(ProfileStartupHarness PRIVATE Qt6::Widgets Qt6::Network Qt6::Test aime_runtime aime_config)
+    target_link_libraries(ProfileStartupHarness PRIVATE Qt6::Widgets Qt6::Network Qt6::Test aime_runtime aime_config MINIZIP::minizip)
     target_include_directories(ProfileStartupHarness PRIVATE app "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     set_target_properties(ProfileStartupHarness PROPERTIES WIN32_EXECUTABLE FALSE
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
@@ -158,7 +178,7 @@ if(BUILD_TESTING)
     add_test(NAME ProcessSupervisionTests COMMAND ProcessSupervisionTests)
     qt_add_executable(AIMeDesktopTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/GuiShellTests.cpp" ${AIME_DESKTOP_UI_SOURCES})
-    target_link_libraries(AIMeDesktopTests PRIVATE Qt6::Widgets Qt6::Network Qt6::Test aime_runtime aime_config)
+    target_link_libraries(AIMeDesktopTests PRIVATE Qt6::Widgets Qt6::Network Qt6::Test aime_runtime aime_config MINIZIP::minizip)
     target_include_directories(AIMeDesktopTests PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     target_compile_definitions(AIMeDesktopTests PRIVATE
         "AIME_GUI_TEST_ARTIFACT_DIR=\"${CMAKE_BINARY_DIR}/tests\"")

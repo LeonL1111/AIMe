@@ -94,6 +94,8 @@ def verify(candidate):
                     'workspace/desktop/services/ProfileService.hpp',
                     'workspace/desktop/services/ConfigurationService.cpp',
                     'workspace/desktop/services/ConfigurationService.hpp',
+                    'workspace/desktop/services/AnalysisPackageReader.cpp',
+                    'workspace/desktop/services/AnalysisPackageReader.hpp',
                     'workspace/desktop/services/SettingsStore.cpp',
                     'workspace/desktop/services/SettingsStore.hpp'])
             else:

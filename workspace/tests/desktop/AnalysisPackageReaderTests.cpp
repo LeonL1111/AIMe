@@ -1,0 +1,129 @@
+/*
+Required Notice: Copyright (c) 2026 AIMe
+Full license: PolyForm Noncommercial License 1.0.0
+Complete license text located at repository root LICENSE
+https://polyformproject.org/licenses/noncommercial/1.0.0
+*/
+#include "../../desktop/services/AnalysisPackageReader.hpp"
+#include "../../desktop/services/ProfileService.hpp"
+#include "JsonSupport.hpp"
+#include <QElapsedTimer>
+#include <QFile>
+#include <QTemporaryDir>
+#include <QtTest>
+#include <windows.h>
+
+namespace dt = aime::desktop;
+namespace rt = aime::runtime;
+using rt::detail::Json;
+namespace {
+rt::fs::path fixture(const std::string &name) { return rt::pathFromUtf8(AIME_ARCHIVE_FIXTURES) / rt::pathFromUtf8(name); }
+template<class F> void rejects(F operation, std::string_view expected) {
+    bool rejected = false;
+    try { operation(); }
+    catch (const std::exception &error) {
+        rejected = true;
+        QVERIFY2(std::string_view(error.what()).starts_with(expected), error.what());
+    }
+    QVERIFY2(rejected, "Invalid package accepted");
+}
+}
+class AnalysisPackageReaderTests final : public QObject {
+    Q_OBJECT
+private slots:
+    void packages_data() {
+        QTest::addColumn<QString>("name"); QTest::addColumn<QString>("error");
+        const auto index = rt::detail::objectFromFile(fixture("index.json"));
+        for (const auto &row : index["cases"]) {
+            const auto name = row["path"].get<std::string>();
+            QTest::newRow(name.c_str()) << QString::fromUtf8(name) << QString::fromUtf8(row["error"].get<std::string>());
+        }
+    }
+    void packages() {
+        QFETCH(QString, name); QFETCH(QString, error);
+        const aimer::TrackingConfig config;
+        const auto input = fixture(name.toStdString());
+        const auto before = rt::sha256File(input);
+        if (error.isEmpty()) {
+            const auto value = dt::AnalysisPackageReader::read(input, config);
+            const auto index = rt::detail::objectFromFile(fixture("index.json"));
+            QCOMPARE(value.format, dt::AnalysisPackageFormat::LegacyV123);
+            QCOMPARE(value.profile.profileSha256, index["profile_sha256"].get<std::string>());
+            QCOMPARE(rt::sha256Text(value.profile_document), index["profile_document_sha256"].get<std::string>());
+            QVERIFY(!value.members.empty());
+            QVERIFY(dt::AnalysisPackageReader::isZip(input));
+        } else rejects([&] { (void)dt::AnalysisPackageReader::read(input, config); }, error.toStdString());
+        QCOMPARE(rt::sha256File(input), before);
+    }
+    void importAndPublishOriginalBytes() {
+        const aimer::TrackingConfig config;
+        QTemporaryDir temporary; QVERIFY(temporary.isValid());
+        rt::RuntimeContext context;
+        context.mode = "test";
+        context.data_root = rt::fs::path(temporary.path().toStdWString()) / L"数据 空格";
+        context.package_root = rt::fs::path(temporary.path().toStdWString()) / "package";
+        dt::storage::directory(context, context.data_root);
+        const dt::ProfileService service(context, config);
+        const auto original = service.readImport(fixture("profile.json"));
+        const auto archive = service.readImport(fixture("valid-method-14.zip"));
+        QCOMPARE(original.document, archive.document);
+        const auto reference = service.prepare(archive.document);
+        QCOMPARE(service.load(reference).profileSha256, original.profile.profileSha256);
+        QCOMPARE(rt::sha256File(context.data_root / rt::pathFromUtf8(reference.relative_profile_path)), reference.document_sha256);
+        auto longName = QString(180, u'x') + QStringLiteral(".json");
+        const auto renamed = rt::fs::path(temporary.path().toStdWString()) / longName.toStdWString();
+        QVERIFY(QFile::copy(dt::storage::name(fixture("profile.json")), dt::storage::name(renamed)));
+        const auto imported = service.readImport(renamed);
+        QCOMPARE(imported.profile.sourceName, aimer::ProfileCodec::decode(original.document, config, std::string(180, 'x')).sourceName);
+        rejects([&] { (void)service.readImport(fixture("broken.zip")); }, "PACKAGE_ZIP_OPEN");
+        rejects([&] { (void)service.readImport(fixture("profile.json"), [] { return true; }); }, "PACKAGE_CANCELLED");
+    }
+    void streamingInputCancellationAndCleanup() {
+        const aimer::TrackingConfig config;
+        const auto path = fixture("valid-empty-blocks.zip");
+        std::size_t polls = 0;
+        (void)dt::AnalysisPackageReader::read(path, config, [&] { ++polls; return false; });
+        QVERIFY(polls > 600); // Empty Deflate blocks require input polls despite zero expanded bytes.
+        std::size_t current = 0;
+        QElapsedTimer timer; timer.start();
+        rejects([&] { (void)dt::AnalysisPackageReader::read(path, config, [&] { return ++current > polls / 2; }); }, "PACKAGE_CANCELLED");
+        QVERIFY(timer.elapsed() < 3000);
+        DWORD before = 0, after = 0;
+        QVERIFY(GetProcessHandleCount(GetCurrentProcess(), &before));
+        for (int i = 0; i < 50; ++i) {
+            int count = 0;
+            rejects([&] { (void)dt::AnalysisPackageReader::read(fixture("valid-stream.zip"), config,
+                [&] { return ++count > 150; }); }, "PACKAGE_CANCELLED");
+        }
+        QVERIFY(GetProcessHandleCount(GetCurrentProcess(), &after));
+        QVERIFY(after <= before + 2);
+        int exceptionPolls = 0;
+        rejects([&] { (void)dt::AnalysisPackageReader::read(path, config, [&]() -> bool {
+            if (++exceptionPolls > 150) throw std::runtime_error("CANCEL_CALLBACK");
+            return false;
+        }); }, "CANCEL_CALLBACK");
+    }
+    void sourceIsReadOnlyDuringStreaming() {
+        const aimer::TrackingConfig config;
+        const auto path = fixture("valid-stream.zip");
+        bool attempted = false;
+        (void)dt::AnalysisPackageReader::read(path, config, [&] {
+            if (!attempted && dt::AnalysisPackageReader::isZip(path)) {
+                // The outer read guard is already held by the time the callback observes the ZIP.
+                const auto writer = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+                if (writer != INVALID_HANDLE_VALUE) { CloseHandle(writer); return false; }
+                attempted = true;
+            }
+            return false;
+        });
+        QVERIFY(attempted);
+    }
+    void versionDispatch() {
+        QCOMPARE(dt::AnalysisPackageReader::dispatch("aimer.v1.23.analysis-package.v1"), dt::AnalysisPackageFormat::LegacyV123);
+        QCOMPARE(dt::AnalysisPackageReader::dispatch("aime.benchmark.analysis-package"), dt::AnalysisPackageFormat::Benchmark);
+        rejects([] { (void)dt::AnalysisPackageReader::dispatch("unknown"); }, "PACKAGE_SCHEMA");
+    }
+};
+QTEST_GUILESS_MAIN(AnalysisPackageReaderTests)
+#include "AnalysisPackageReaderTests.moc"
