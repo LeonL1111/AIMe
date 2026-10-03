@@ -4,6 +4,7 @@
 | --- | --- |
 | [PathService](PathService.md) | Qt adaptation of validated runtime paths |
 | [DataMigration](DataMigration.md) | Compatible Settings reuse and explicit atomic contract migration |
+| [ConfigurationService](ConfigurationService.md) | Explicit v1 import, validated release inheritance/catalog and approved dev adapters |
 | [ProfileService](ProfileService.md) | Immutable original Profile bytes with raw/canonical/manifest validation |
 | [SettingsStore](SettingsStore.md) | Single Settings commit point and explicit committed-history recovery |
 | [ProfileCoordinator](ProfileCoordinator.md) | Asynchronous CAS, complete configuration confirmation and save/retry/startup coordination |

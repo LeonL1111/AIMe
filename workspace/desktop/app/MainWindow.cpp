@@ -21,6 +21,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <tuple>
 #include <QFrame>
 #include <QFileSystemWatcher>
+#include <QFileDialog>
 #include <QGridLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -311,6 +312,12 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
         profileAction("applyParameterDraftButton", &ProfileCoordinator::applyDraft);
         profileAction("retrySettingsButton", &ProfileCoordinator::retrySave);
         profileAction("restoreSavedSettingsButton", &ProfileCoordinator::restoreSaved);
+        connect(findChild<QPushButton *>(QStringLiteral("importV1SettingsButton")), &QPushButton::clicked, this, [this] {
+            if (!profiles_->canImport() || basicDraftActive() || close_requested_) return;
+            const auto selected = QFileDialog::getOpenFileName(this, tr("选择 v1 settings.json"), {}, tr("JSON 配置 (*.json)"));
+            if (!selected.isEmpty() && !close_requested_ && !basicDraftActive())
+                profiles_->importV1(runtime::fs::path(selected.toStdWString()));
+        });
     }
     freshness_timer_->start(); renderControls(); renderProfile();
     if (automaticPolling) { poll_timer_->start(); QTimer::singleShot(0, this, &MainWindow::pollRuntime); }
@@ -383,6 +390,8 @@ void MainWindow::renderControls() {
         || controller_->hasPending(QStringLiteral("set_game_sensitivity")) || controller_->hasPending(QStringLiteral("set_tracking_strength"));
     const bool profileReady = !profiles_ || (!startup_pending_ && profiles_->canResume() && !basicDraftActive() && !close_requested_);
     controller_->setConfigurationReady(profileReady);
+    enable("importV1SettingsButton", profiles_ && profiles_->canImport() && !basicDraftActive()
+        && !startup_pending_ && !close_requested_ && !closing_ && !close_waiting_ && editable);
     enable("resumeCoreButton", ready && profileReady && !settingsPending && !controller_->hasPending(QStringLiteral("resume")));
     enable("restartCoreButton", editable && !settingsPending);
     enable("refreshStatusButton", ready);

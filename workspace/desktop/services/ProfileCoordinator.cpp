@@ -5,6 +5,7 @@ Complete license text located at repository root LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "ProfileCoordinator.hpp"
+#include "ConfigurationService.hpp"
 #include "JsonSupport.hpp"
 #include <QDateTime>
 #include <QThread>
@@ -98,10 +99,17 @@ bool ProfileCoordinator::canResume() const {
         && !model_.hasActiveEditor() && !model_.hasConflicts() && model_.validateDraft().ok();
 }
 QByteArray ProfileCoordinator::preferences() const { return QByteArray::fromStdString(preferences_); }
+bool ProfileCoordinator::canImport() const { return canApply() && !model_.dirtyCount(); }
 QString ProfileCoordinator::stateText() const {
     switch (state_) {
     case State::Loading: return tr("正在校验已提交设置");
-    case State::Idle: return saved_ ? tr("已保存 · 提交 %1").arg(saved_->settings.commit_sequence) : tr("默认设置 · 尚未保存");
+    case State::Idle: {
+        const auto saved = saved_ ? tr("已保存 · 提交 %1").arg(saved_->settings.commit_sequence) : tr("默认设置 · 尚未保存");
+        auto result = saved;
+        if (!load_notice_.isEmpty()) result += tr(" · 已采用默认模板，继承原因：%1").arg(load_notice_);
+        if (!notice_.isEmpty()) result += tr(" · 配置索引提示：%1").arg(notice_);
+        return result;
+    }
     case State::Preparing: return tr("正在校验并准备 Profile");
     case State::Applying: return tr("Pending · 等待 Core 参数确认");
     case State::Confirming: return tr("正在重读并核对 Core 配置");
@@ -131,29 +139,40 @@ void ProfileCoordinator::files(FileJob job) {
     const auto reference = prepared_;
     const auto expected = saved_ ? saved_->document_sha256 : std::string{};
     const auto observer = observer_;
-    pool_->start(QRunnable::create([this, context, values, preferences, reference, expected, observer, job] {
+    const auto importFile = import_file_;
+    const auto importedDocument = imported_document_;
+    pool_->start(QRunnable::create([this, context, values, preferences, reference, expected, observer, job, importFile, importedDocument] {
         FileResult result;
         try {
             const aimer::TrackingConfig config;
             SettingsStore store(context, config, observer);
             ProfileService profiles(context, config, observer);
+            ConfigurationService configuration(context, config, observer);
             if (job == FileJob::Load) {
-                const auto recovery = store.inspect();
-                if (!recovery.current_error.empty()) throw std::runtime_error(recovery.current_error);
-                result.settings = recovery.current;
+                const auto loaded = configuration.initialize();
+                result.settings = loaded.current;
+                if (loaded.current) result.notice = QString::fromStdString(loaded.notice);
+                else result.load_notice = QString::fromStdString(loaded.notice);
                 if (result.settings) result.values = profiles.load(result.settings->settings.profile).parameters;
                 else result.values = config.defaultValues();
             } else if (job == FileJob::Prepare) {
                 auto profile = aimer::ProfileCodec::defaults(config,
                     QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs).toStdString());
                 profile.parameters = values; profile.profileSha256 = config.profileSha256(values);
-                const auto document = aimer::ProfileCodec::encode(profile, config);
+                const auto document = importedDocument.empty() ? aimer::ProfileCodec::encode(profile, config) : importedDocument;
                 (void)SettingsStore::validateValues(preferences);
                 result.reference = profiles.prepare(document);
                 result.parameters = QByteArray::fromStdString(Json::parse(document).at("parameters").dump());
+            } else if (job == FileJob::Import) {
+                const auto imported = configuration.readV1(importFile);
+                result.profile_document = imported.profile_document;
+                result.preferences = imported.values_json;
+                result.values = aimer::ProfileCodec::decode(imported.profile_document, config).parameters;
             } else {
                 if (!reference) throw std::runtime_error("PROFILE_NOT_PREPARED");
                 result.settings = store.commit(*reference, preferences, expected);
+                try { configuration.recordCommitted(*result.settings); }
+                catch (const std::runtime_error &error) { result.notice = QString::fromLatin1(error.what()); }
             }
         } catch (const std::exception &e) {
             // Existing file/codec exceptions use stable codes. Do not surface parser input bytes.
@@ -166,10 +185,23 @@ void ProfileCoordinator::files(FileJob job) {
 }
 void ProfileCoordinator::fileFinished(const FileResult &result) {
     file_running_ = false;
+    if (file_job_ == FileJob::Import) {
+        if (state_ != State::Preparing) { emit changed(); return; }
+        if (!result.error.isEmpty()) { fail(result.error); return; }
+        if (!client_ || !client_->canWrite() || model_.currentInstanceId() != instance_
+                || model_.currentRevision() != base_revision_ || !model_.currentValues()
+                || *model_.currentValues() != original_ || model_.dirtyCount() || model_.hasActiveEditor()
+                || model_.runtimeLocked()) { fail(QStringLiteral("PROFILE_IMPORT_EDIT_CONFLICT")); return; }
+        state_ = State::Idle;
+        if (!begin(result.values, result.preferences, true, result.profile_document)) fail(QStringLiteral("PROFILE_IMPORT_UNAVAILABLE"));
+        return;
+    }
     if (file_job_ == FileJob::Load) {
         loaded_ = true;
         if (!result.error.isEmpty()) { fail(result.error, State::RecoveryRequired); emit loaded(false); return; }
         saved_ = result.settings; saved_values_ = result.values;
+        notice_ = result.notice;
+        load_notice_ = result.load_notice;
         if (saved_) preferences_ = saved_->settings.values_json;
         transition(State::Idle); emit loaded(true); return;
     }
@@ -193,6 +225,7 @@ void ProfileCoordinator::fileFinished(const FileResult &result) {
     }
     if (!result.error.isEmpty()) { fail(result.error, State::AppliedUnsaved); return; }
     saved_ = result.settings; saved_values_ = submitted_; preferences_ = submitted_preferences_;
+    notice_ = result.notice;
     // Saving can take longer than a telemetry interval. Reconfirm the live complete
     // configuration after publication before declaring the operation settled or resuming.
     if (!matchingRuntime()) { fail(QStringLiteral("PROFILE_EXTERNAL_REVISION")); return; }
@@ -200,7 +233,8 @@ void ProfileCoordinator::fileFinished(const FileResult &result) {
     transition(State::Confirming); deadline_->start(30000);
     if (!client_->refreshParameters()) fail(QStringLiteral("PROFILE_POST_SAVE_DISCONNECTED"));
 }
-bool ProfileCoordinator::begin(const aimer::TrackingConfig::Values &values, const std::string &preferences, bool basics) {
+bool ProfileCoordinator::begin(const aimer::TrackingConfig::Values &values, const std::string &preferences, bool basics,
+        const std::string &profileDocument) {
     if (!loaded_ || isBusy() || state_ == State::RecoveryRequired || !client_ || !client_->canWrite()
             || !model_.runtimeConnected() || model_.runtimeLocked() || !model_.currentRevision()
             || !config_.validate(values).ok()) return false;
@@ -209,6 +243,7 @@ bool ProfileCoordinator::begin(const aimer::TrackingConfig::Values &values, cons
     instance_ = model_.currentInstanceId(); base_revision_ = *model_.currentRevision(); expected_revision_ = base_revision_;
     if (!model_.currentValues()) return false;
     original_ = *model_.currentValues(); submitted_ = values; prepared_.reset(); error_.clear();
+    imported_document_ = profileDocument;
     apply_basics_ = basics; saving_confirmed_ = false; snapshot_confirmed_ = false; post_save_ = false;
     transition(State::Preparing); deadline_->start(30000); files(FileJob::Prepare); return true;
 }
@@ -231,6 +266,14 @@ bool ProfileCoordinator::restoreSaved() {
     if (isBusy() || !loaded_ || state_ == State::RecoveryRequired || !model_.runtimeConnected() || model_.hasActiveEditor()) return false;
     // Explicit recovery uses the latest revision, never the revision of the original failed save.
     return begin(saved_values_, saved_ ? saved_->settings.values_json : SettingsStore::defaultValues(), true);
+}
+bool ProfileCoordinator::importV1(const runtime::fs::path &settingsFile) {
+    requireThread();
+    if (!canImport() || !model_.currentValues()) return false;
+    import_file_ = settingsFile;
+    instance_ = model_.currentInstanceId(); base_revision_ = *model_.currentRevision(); original_ = *model_.currentValues();
+    transition(State::Preparing); deadline_->start(30000); files(FileJob::Import);
+    return true;
 }
 bool ProfileCoordinator::configureStartup(const runtime::RuntimeContext &context) {
     requireThread();

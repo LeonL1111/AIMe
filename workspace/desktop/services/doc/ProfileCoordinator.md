@@ -17,6 +17,8 @@ File jobs capture immutable values, context and references. They construct their
 | `applyDraft()` | Freezes a valid, conflict-free complete draft at its original base revision and applies/saves it |
 | `applyPreferences(values)` | Validates complete Settings preferences; confirms the current Profile and basic settings before saving |
 | `restoreSaved()` | Explicitly applies loaded committed configuration, or native defaults on first use, with the current revision |
+| `importV1(settingsFile)` | Reads an explicitly selected old configuration in the file worker, then confirms CAS/basic settings and saves only to the current slot |
+| `canImport()` | Requires applicable Core and settled parameter drafts; the window additionally gates basic editors |
 | `retrySave()` | Reconfirms the previously applied instance/revision/values/preferences and retries only Settings publication |
 | `configureStartup(context)` | Configures a newly owned, already paused instance in the same data domain; refuses active or invalid parameter editing |
 | `state()`, `stateText()` | Return transaction state and its user-facing description |
@@ -44,6 +46,8 @@ File jobs capture immutable values, context and references. They construct their
 CAS uncertainty uses the client's full-parameter re-read and never resubmits CAS. A rejected/mismatched/external revision becomes Conflict, with no automatic rollback. A Settings failure becomes AppliedUnsaved; retry does not resend CAS or basic-setting commands. Explicit restoration is a new CAS against the latest revision.
 
 Initial corruption becomes RecoveryRequired, preserves the original files and holds startup paused. The coordinator never selects orphan Profiles as recovery candidates. File input/output remains subject to A17 size, path, ownership and atomic-publication limits. Operation codes are stable, input-free text; credentials are never surfaced.
+
+ConfigurationService supplies compatible dev reuse and validated release first-use inheritance during Load. Import preserves original Profile bytes and rejects edits or runtime changes during reading. After successful Settings commit, release catalog publication is attempted independently: an index failure is a notice and does not misreport the committed Settings as unsaved. Initialization defaults caused by failed inheritance retain their reason after successful startup save.
 
 ## External communication and example
 

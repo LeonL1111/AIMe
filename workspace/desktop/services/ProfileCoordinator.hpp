@@ -26,6 +26,7 @@ public:
     bool applyDraft();
     bool applyPreferences(const QByteArray &values);
     bool restoreSaved();
+    bool importV1(const runtime::fs::path &settingsFile);
     bool retrySave();
     bool configureStartup(const runtime::RuntimeContext &context);
     [[nodiscard]] State state() const;
@@ -34,6 +35,7 @@ public:
     [[nodiscard]] bool canApply() const;
     [[nodiscard]] bool canRetrySave() const;
     [[nodiscard]] bool canResume() const;
+    [[nodiscard]] bool canImport() const;
     [[nodiscard]] QByteArray preferences() const;
     [[nodiscard]] QString stateText() const;
 signals:
@@ -41,16 +43,21 @@ signals:
     void loaded(bool valid);
     void startupFinished(bool confirmed);
 private:
-    enum class FileJob { Load, Prepare, Save };
+    enum class FileJob { Load, Prepare, Save, Import };
     struct FileResult {
         std::optional<CommittedSettings> settings = std::nullopt;
         std::optional<ProfileReference> reference = std::nullopt;
         aimer::TrackingConfig::Values values;
         QByteArray parameters;
         QString error;
+        QString notice;
+        QString load_notice;
+        std::string profile_document;
+        std::string preferences;
     };
     void requireThread() const;
-    bool begin(const aimer::TrackingConfig::Values &values, const std::string &preferences, bool basics);
+    bool begin(const aimer::TrackingConfig::Values &values, const std::string &preferences, bool basics,
+        const std::string &profileDocument = {});
     void files(FileJob job);
     void fileFinished(const FileResult &result);
     void ack(const QString &command, const QByteArray &response, bool accepted);
@@ -79,6 +86,10 @@ private:
     bool post_save_ = false;
     int basic_index_ = 0;
     QString error_;
+    QString notice_;
+    QString load_notice_;
+    runtime::fs::path import_file_;
+    std::string imported_document_;
     QString instance_;
     std::uint64_t base_revision_ = 0;
     std::uint64_t expected_revision_ = 0;

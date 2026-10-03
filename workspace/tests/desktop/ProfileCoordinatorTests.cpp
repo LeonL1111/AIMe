@@ -5,6 +5,7 @@ Complete license text located at repository root LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "ProfileCoordinator.hpp"
+#include "ConfigurationService.hpp"
 #include "../../desktop/app/MainWindow.hpp"
 #include "../../desktop/app/AppController.hpp"
 #include "CoreInstance.hpp"
@@ -175,6 +176,57 @@ private slots:
         const auto disk = dt::SettingsStore(context_, config).inspect(); QVERIFY(disk.current);
         QCOMPARE(dt::ProfileService(context_, config).load(disk.current->settings.profile).parameters, *model.currentValues());
         QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+    }
+    void v1ImportIsConfirmedBeforeSavingAndKeepsSource() {
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        auto profile = aimer::ProfileCodec::defaults(config, "2026-10-03T00:00:00Z");
+        profile.parameters["motion.ocm_history_capacity"] = std::int64_t{11}; profile.profileSha256 = config.profileSha256(profile.parameters);
+        const auto bytes = aimer::ProfileCodec::encode(profile, config);
+        const auto old = context_.data_root / "v1"; dt::storage::directory(context_, old);
+        dt::storage::atomicWrite(context_, old / "profile.json", QByteArray::fromStdString(bytes), "fixture");
+        const auto legacy = Json{{"target", "t_head"}, {"game_sensitivity", 1.23456789},
+            {"hotkey_pause", "F8"}, {"tracking_profile_path", "profile.json"}, {"tracking_profile_sha256", profile.profileSha256}}.dump();
+        dt::storage::atomicWrite(context_, old / "settings.json", QByteArray::fromStdString(legacy), "fixture");
+        const auto oldHash = rt::sha256File(old / "settings.json");
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        QVERIFY(operation.canImport()); QVERIFY(operation.importV1(old / "settings.json"));
+        QCOMPARE(std::get<std::int64_t>(*model.currentValue("motion.ocm_history_capacity")), std::int64_t{8});
+        QVERIFY(!dt::SettingsStore(context_, config).inspect().current);
+        QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
+        const auto saved = dt::SettingsStore(context_, config).inspect().current; QVERIFY(saved);
+        QCOMPARE(saved->settings.profile.document_sha256, rt::sha256Text(bytes));
+        QCOMPARE(std::get<std::int64_t>(*model.currentValue("motion.ocm_history_capacity")), std::int64_t{11});
+        QCOMPARE(model.dirtyCount(), 0); QCOMPARE(preferences_.at("target").get<std::string>(), std::string("t_head"));
+        QCOMPARE(rt::sha256File(old / "settings.json"), oldHash); QCOMPARE(rt::sha256File(old / "profile.json"), rt::sha256Text(bytes));
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 1); QVERIFY(paused_);
+    }
+    void v1ImportRejectsDraftsAndBadInputWithoutCas() {
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        QVERIFY(model.setDraftValue("motion.ocm_history_capacity", std::int64_t{10}));
+        QVERIFY(!operation.canImport()); QVERIFY(!operation.importV1(context_.data_root / "bad.json"));
+        model.discardDraft(); QVERIFY(operation.canImport());
+        dt::storage::atomicWrite(context_, context_.data_root / "bad.json", QByteArray("{\"tracking_strength\":false}"), "fixture");
+        QVERIFY(operation.importV1(context_.data_root / "bad.json"));
+        QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Conflict);
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 0); QVERIFY(!dt::SettingsStore(context_, config).inspect().current);
+    }
+    void defaultStartupKeepsInheritanceFailureNotice() {
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        auto release = context_; release.mode = "release"; release.namespace_id = "default"; release.release_id = "new-release";
+        release.data_root = rt::fs::path(root_.path().toStdWString()) / "user/AIMe2/releases/new-release";
+        auto catalog = release; catalog.data_root = release.data_root.parent_path().parent_path();
+        dt::storage::directory(catalog, catalog.data_root);
+        const auto document = Json{{"schema", "aime.v2.configuration-catalog.v1"}, {"latest_release_id", "old-release"},
+            {"releases", {{"old-release", {{"settings_document_sha256", rt::sha256Text("missing committed settings")},
+                {"data_contract", Json::parse(dt::dataContractsJson(dt::SettingsStore::contracts(config)))}}}}}}.dump();
+        dt::storage::atomicWrite(catalog, catalog.data_root / "catalog.json", QByteArray::fromStdString(document), "fixture");
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, release); QTRY_VERIFY(operation.isLoaded());
+        QVERIFY(operation.stateText().contains(QStringLiteral("STORE_READ")));
+        QVERIFY(operation.configureStartup(release)); QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
+        QVERIFY(dt::SettingsStore(release, config).inspect().current);
+        QVERIFY(operation.stateText().contains(QStringLiteral("STORE_READ")));
+        QVERIFY(operation.stateText().contains(QStringLiteral("默认模板")));
     }
     void saveFailureRetriesWithoutCasOrRollback() {
         aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
@@ -347,6 +399,7 @@ private slots:
         window.findChild<QPushButton *>("refreshStatusButton")->setFocus();
         QVERIFY(!editor->hasFocus()); QVERIFY(editor->property("draftDirty").toBool());
         QVERIFY(!window.findChild<QPushButton *>("resumeCoreButton")->isEnabled());
+        QVERIFY(!window.findChild<QPushButton *>("importV1SettingsButton")->isEnabled());
         QVERIFY(operation->configureStartup(context_)); QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
         QVERIFY(editor->property("draftDirty").toBool()); QCOMPARE(editor->text(), QStringLiteral("1e"));
         QVERIFY(paused_); QVERIFY(!commands_.contains("resume")); window.close();

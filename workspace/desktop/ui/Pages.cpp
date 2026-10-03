@@ -276,6 +276,13 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     actionRow->addStretch();
     layout->addLayout(actionRow);
     auto *otherActions = new QHBoxLayout;
+    auto *importV1 = new QPushButton(QObject::tr("导入 v1 配置"), content);
+    importV1->setObjectName(QStringLiteral("importV1SettingsButton"));
+    importV1->setAccessibleName(importV1->text());
+    importV1->setAccessibleDescription(QObject::tr("选择旧版 settings.json；校验 Profile，等待 Core 确认后保存到当前配置。请先完成或取消草稿。"));
+    importV1->setProperty("requiresCore", true);
+    importV1->setMinimumHeight(36); importV1->setEnabled(false);
+    otherActions->addWidget(importV1);
     auto *refresh = new QPushButton(QObject::tr("刷新运行值"), content);
     refresh->setObjectName(QStringLiteral("refreshParametersButton"));
     refresh->setAccessibleName(refresh->text());

@@ -1,4 +1,8 @@
 set(AIME_SETTINGS_SOURCES
+    services/ConfigurationService.cpp
+    services/ConfigurationService.hpp
+    services/DataMigration.cpp
+    services/DataMigration.hpp
     services/StoreFiles.cpp
     services/StoreFiles.hpp
     services/ProfileService.cpp
@@ -23,8 +27,6 @@ set(AIME_DESKTOP_UI_SOURCES
     ui/Theme.hpp
     services/PathService.cpp
     services/PathService.hpp
-    services/DataMigration.cpp
-    services/DataMigration.hpp
     services/WindowsChildProcess.cpp
     services/WindowsChildProcess.hpp
     services/CoreSupervisor.cpp
@@ -61,7 +63,7 @@ if(BUILD_TESTING)
     find_package(Qt6 6.11.3 EXACT REQUIRED COMPONENTS Test)
     qt_add_executable(SettingsStoreTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/SettingsStoreTests.cpp"
-        ${AIME_SETTINGS_SOURCES} services/DataMigration.cpp)
+        ${AIME_SETTINGS_SOURCES})
     target_link_libraries(SettingsStoreTests PRIVATE Qt6::Core Qt6::Test aime_config aime_runtime)
     target_include_directories(SettingsStoreTests PRIVATE services "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     target_compile_definitions(SettingsStoreTests PRIVATE
@@ -72,6 +74,15 @@ if(BUILD_TESTING)
     aime_compile_options(SettingsStoreTests)
     qt_finalize_executable(SettingsStoreTests)
     add_test(NAME SettingsStoreTests COMMAND SettingsStoreTests -o -,txt)
+    qt_add_executable(ConfigurationServiceTests MANUAL_FINALIZATION
+        "${PROJECT_SOURCE_DIR}/tests/desktop/ConfigurationServiceTests.cpp" ${AIME_SETTINGS_SOURCES})
+    target_link_libraries(ConfigurationServiceTests PRIVATE Qt6::Core Qt6::Test aime_runtime aime_config)
+    target_include_directories(ConfigurationServiceTests PRIVATE services "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
+    set_target_properties(ConfigurationServiceTests PROPERTIES WIN32_EXECUTABLE FALSE
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    aime_compile_options(ConfigurationServiceTests)
+    qt_finalize_executable(ConfigurationServiceTests)
+    add_test(NAME ConfigurationServiceTests COMMAND ConfigurationServiceTests -o -,txt)
     qt_add_executable(ProfileCoordinatorTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/ProfileCoordinatorTests.cpp"
         ${AIME_DESKTOP_UI_SOURCES})

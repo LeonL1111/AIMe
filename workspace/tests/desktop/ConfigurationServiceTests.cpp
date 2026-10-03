@@ -1,0 +1,279 @@
+/*
+Required Notice: Copyright (c) 2026 AIMe
+Full license: PolyForm Noncommercial License 1.0.0
+Complete license text located at repository root LICENSE
+https://polyformproject.org/licenses/noncommercial/1.0.0
+*/
+#include "ConfigurationService.hpp"
+#include "JsonSupport.hpp"
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
+#include <QScopeGuard>
+#include <QtTest>
+#include <windows.h>
+
+namespace dt = aime::desktop;
+namespace rt = aime::runtime;
+using rt::detail::Json;
+namespace {
+rt::RuntimeContext context(const QString &root, std::string mode = "dev", std::string release = "release-1") {
+    rt::RuntimeContext result;
+    result.mode = mode; result.release_id = release; result.namespace_id = mode == "release" ? "default" : "dev:test:default";
+    result.settings_schema = std::string(dt::desktopSettingsSchema);
+    const auto base = rt::fs::path(root.toStdWString());
+    result.package_root = base / "package";
+    result.data_root = mode == "release" ? base / "LocalAppData/AIMe2/releases" / rt::pathFromUtf8(release) : base / "dev-data";
+    result.protected_roots = {rt::fs::path(L"D:/AIMe")};
+    dt::storage::directory(result, result.data_root);
+    return result;
+}
+std::string profileBytes(const aimer::TrackingConfig &config, std::int64_t value = 11) {
+    auto profile = aimer::ProfileCodec::defaults(config, "2026-10-03T00:00:00Z");
+    profile.parameters["motion.ocm_history_capacity"] = value;
+    profile.profileSha256 = config.profileSha256(profile.parameters);
+    return aimer::ProfileCodec::encode(profile, config);
+}
+dt::CommittedSettings commit(const rt::RuntimeContext &ctx, const aimer::TrackingConfig &config, std::string_view expected = "") {
+    const auto profile = dt::ProfileService(ctx, config).prepare(profileBytes(config));
+    auto values = Json::parse(dt::SettingsStore::defaultValues()); values["game_sensitivity"] = 1.23456789;
+    values["tracking_profile_name"] = "继承配置";
+    return dt::SettingsStore(ctx, config).commit(profile, values.dump(), expected);
+}
+void write(const rt::RuntimeContext &ctx, const rt::fs::path &file, std::string_view text) {
+    dt::storage::directory(ctx, file.parent_path());
+    dt::storage::atomicWrite(ctx, file, QByteArray(text.data(), static_cast<qsizetype>(text.size())), "fixture");
+}
+template<class F> void rejects(F operation, std::string_view prefix) {
+    bool rejected = false;
+    try { operation(); }
+    catch (const std::runtime_error &error) { rejected = true; QVERIFY2(std::string_view(error.what()).starts_with(prefix), error.what()); }
+    QVERIFY(rejected);
+}
+QString pattern() { return QCoreApplication::applicationDirPath() + "/a19-XXXXXX"; }
+Json legacy(const aimer::TrackingConfig &config, std::string path) {
+    return {{"target", "t_head"}, {"game_sensitivity", 1.25}, {"tracking_strength", 1.125},
+        {"hotkey_pause", "F8"}, {"tracking_profile_name", "v1 显式配置"},
+        {"tracking_profile_path", std::move(path)}, {"tracking_profile_sha256", config.profileSha256(
+            aimer::ProfileCodec::decode(profileBytes(config), config).parameters)},
+        {"benchmark_draft", {{"scenario", "旧版场景"}, {"ignored", "not adopted"}}},
+        {"core_pid", 1234}, {"port", 47639}, {"unrelated", Json::object()}};
+}
+}
+class ConfigurationServiceTests final : public QObject {
+    Q_OBJECT
+private slots:
+    void compatibleBuildReusesBytes() {
+        QTemporaryDir temp(pattern()); QVERIFY(temp.isValid()); aimer::TrackingConfig config;
+        auto ctx = context(temp.path()); const auto saved = commit(ctx, config);
+        dt::ConfigurationService service(ctx, config); const auto first = service.initialize();
+        QVERIFY(first.current); QCOMPARE(first.current->document_sha256, saved.document_sha256);
+        ctx.build_id = rt::sha256Text("new GUI Core worker build"); ctx.instance_id = "new-instance";
+        const auto again = dt::ConfigurationService(ctx, config).initialize();
+        QVERIFY(again.current); QCOMPARE(again.current->document_sha256, saved.document_sha256);
+        QVERIFY(!QFile::exists(dt::storage::name(ctx.data_root / "history")));
+        QVERIFY(!QFile::exists(dt::storage::name(ctx.data_root / "catalog.json")));
+    }
+    void explicitV1ReadPreservesAllInputs() {
+        QTemporaryDir temp(pattern()); QVERIFY(temp.isValid()); aimer::TrackingConfig config;
+        const auto ctx = context(temp.path()); const auto old = ctx.data_root / "旧版 数据";
+        write(ctx, old / "AIMeTrackingProfile.json", profileBytes(config));
+        const auto source = old / "settings.json"; const auto document = legacy(config, rt::pathToUtf8(old / "AIMeTrackingProfile.json"));
+        write(ctx, source, document.dump()); const auto before = rt::sha256File(source);
+        const auto parsed = dt::ConfigurationService(ctx, config).readV1(source);
+        QCOMPARE(parsed.profile_document, profileBytes(config));
+        const auto values = Json::parse(parsed.values_json);
+        QCOMPARE(values.at("target").get<std::string>(), std::string("t_head"));
+        QCOMPARE(values.at("hotkey_pause").get<std::string>(), std::string("F8"));
+        QCOMPARE(values.at("benchmark_draft").at("scenario").get<std::string>(), std::string("旧版场景"));
+        QVERIFY(!values.contains("core_pid")); QVERIFY(!values.contains("port"));
+        QVERIFY(!values.at("benchmark_draft").contains("ignored"));
+        QCOMPARE(rt::sha256File(source), before);
+        QCOMPARE(rt::sha256File(old / "AIMeTrackingProfile.json"), rt::sha256Text(parsed.profile_document));
+        QVERIFY(!dt::SettingsStore(ctx, config).inspect().current);
+    }
+    void relocatedV1UsesOnlyNamedAdjacentProfile() {
+        QTemporaryDir temp(pattern()); aimer::TrackingConfig config; const auto ctx = context(temp.path());
+        auto source = ctx.data_root / "moved/settings.json";
+        write(ctx, source.parent_path() / "profile.json", profileBytes(config));
+        auto value = legacy(config, rt::pathToUtf8(ctx.data_root / "missing/profile.json"));
+        write(ctx, source, value.dump());
+        const auto parsed = dt::ConfigurationService(ctx, config).readV1(source);
+        QCOMPARE(parsed.profile_document, profileBytes(config));
+        value["tracking_profile_sha256"] = std::string(64, 'A'); write(ctx, source, value.dump());
+        rejects([&] { (void)dt::ConfigurationService(ctx, config).readV1(source); }, "CONFIG_IMPORT_PROFILE_HASH");
+        value = legacy(config, "../moved/profile.json"); write(ctx, source, value.dump());
+        rejects([&] { (void)dt::ConfigurationService(ctx, config).readV1(source); }, "CTX_PATH_COMPONENT");
+    }
+    void malformedImport_data() {
+        QTest::addColumn<QString>("document"); QTest::addColumn<QString>("code");
+        QTest::newRow("duplicate") << QStringLiteral("{\"target\":\"ct\",\"target\":\"t\"}") << QStringLiteral("IMPORT_JSON_DUPLICATE_KEY");
+        QTest::newRow("v2") << QStringLiteral("{\"schema\":\"v2\"}") << QStringLiteral("CONFIG_IMPORT_SCHEMA");
+        QTest::newRow("known type") << QStringLiteral("{\"game_sensitivity\":true}") << QStringLiteral("SETTINGS_TYPE");
+        QTest::newRow("known range") << QStringLiteral("{\"tracking_strength\":2}") << QStringLiteral("SETTINGS_RANGE");
+        QTest::newRow("partial reference") << QStringLiteral("{\"tracking_profile_path\":\"profile.json\"}") << QStringLiteral("CONFIG_IMPORT_PROFILE");
+        QTest::newRow("hotkey conflict") << QStringLiteral("{\"hotkey_pause\":\"F8\",\"hotkey_resume\":\"F8\"}") << QStringLiteral("SETTINGS_HOTKEY_CONFLICT");
+    }
+    void malformedImport() {
+        QFETCH(QString, document); QFETCH(QString, code); QTemporaryDir temp(pattern()); aimer::TrackingConfig config;
+        const auto ctx = context(temp.path()); const auto input = ctx.data_root / "old/settings.json";
+        write(ctx, input, document.toStdString()); const auto before = rt::sha256File(input);
+        rejects([&] { (void)dt::ConfigurationService(ctx, config).readV1(input); }, code.toStdString());
+        QCOMPARE(rt::sha256File(input), before); QVERIFY(!dt::SettingsStore(ctx, config).inspect().current);
+    }
+    void firstUseDefaultsAndLegacyAlias() {
+        QTemporaryDir temp(pattern()); aimer::TrackingConfig config; const auto ctx = context(temp.path());
+        const auto file = ctx.data_root / "v1/settings.json";
+        write(ctx, file, "{\"hotkey_pause_toggle\":\"F8\",\"core_pid\":9}");
+        const auto imported = dt::ConfigurationService(ctx, config).readV1(file);
+        QCOMPARE(aimer::ProfileCodec::decode(imported.profile_document, config).parameters, config.defaultValues());
+        QCOMPARE(Json::parse(imported.values_json).at("hotkey_pause").get<std::string>(), std::string("F8"));
+    }
+    void absentDriveFallbackStillChecksHash() {
+        QTemporaryDir temp(pattern()); aimer::TrackingConfig config; const auto ctx = context(temp.path());
+        wchar_t absent = L'\0';
+        for (wchar_t drive = L'Z'; drive >= L'A'; --drive) {
+            const std::wstring root = {drive, L':', L'\\'};
+            if (GetDriveTypeW(root.c_str()) == DRIVE_NO_ROOT_DIR) { absent = drive; break; }
+        }
+        QVERIFY(absent != L'\0');
+        const auto source = ctx.data_root / "old/settings.json";
+        write(ctx, source.parent_path() / "profile.json", profileBytes(config));
+        const auto unavailable = rt::fs::path(std::wstring(1, absent) + L":/removed/profile.json");
+        auto value = legacy(config, rt::pathToUtf8(unavailable)); write(ctx, source, value.dump());
+        QCOMPARE(dt::ConfigurationService(ctx, config).readV1(source).profile_document, profileBytes(config));
+        value["tracking_profile_sha256"] = std::string(64, 'A'); write(ctx, source, value.dump());
+        rejects([&] { (void)dt::ConfigurationService(ctx, config).readV1(source); }, "CONFIG_IMPORT_PROFILE_HASH");
+    }
+    void catalogPublicationLocksCurrentSlot() {
+        QTemporaryDir temp(pattern()); aimer::TrackingConfig config; const auto ctx = context(temp.path(), "release");
+        const auto saved = commit(ctx, config); bool attempted = false;
+        dt::ConfigurationService service(ctx, config, [&](std::string_view phase, QSaveFile *) {
+            if (phase != "catalog_opened") return;
+            attempted = true;
+            rejects([&] { (void)dt::SettingsStore(ctx, config).commit(saved.settings.profile, saved.settings.values_json,
+                saved.document_sha256); }, "STORE_SETTINGS_BUSY");
+        });
+        service.recordCommitted(saved); QVERIFY(attempted);
+        QCOMPARE(dt::SettingsStore(ctx, config).inspect().current->document_sha256, saved.document_sha256);
+        const auto next = context(temp.path(), "release", "next");
+        QVERIFY(dt::ConfigurationService(next, config).initialize().current);
+    }
+    void releaseInheritanceAndRollbackAreIsolated() {
+        QTemporaryDir temp(pattern()); aimer::TrackingConfig config; const auto old = context(temp.path(), "release", "old-release");
+        const auto saved = commit(old, config); dt::ConfigurationService(old, config).recordCommitted(saved);
+        write(old, old.data_root / "cache/marker", "cache"); write(old, old.data_root / "state/marker", "active");
+        write(old, old.data_root / "benchmarks/marker", "result");
+        const auto priorHash = rt::sha256File(old.data_root / "settings.json");
+        const auto settingsReadOnly = CreateFileW(rt::detail::windowsApiPath(old.data_root / "settings.json").c_str(),
+            GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        const auto profileReadOnly = CreateFileW(rt::detail::windowsApiPath(old.data_root / rt::pathFromUtf8(saved.settings.profile.relative_profile_path)).c_str(),
+            GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        const auto readOnlyGuard = qScopeGuard([settingsReadOnly, profileReadOnly] {
+            CloseHandle(settingsReadOnly); CloseHandle(profileReadOnly);
+        });
+        QVERIFY(settingsReadOnly != INVALID_HANDLE_VALUE && profileReadOnly != INVALID_HANDLE_VALUE);
+        const auto next = context(temp.path(), "release", "new-release");
+        const auto inherited = dt::ConfigurationService(next, config).initialize();
+        QVERIFY(inherited.current); QVERIFY(inherited.notice.empty());
+        QCOMPARE(inherited.current->settings.values_json, saved.settings.values_json);
+        QCOMPARE(inherited.current->settings.profile, saved.settings.profile);
+        QCOMPARE(dt::ProfileService(next, config).load(inherited.current->settings.profile).parameters,
+            dt::ProfileService(old, config).load(saved.settings.profile).parameters);
+        for (const auto *folder : {"cache", "state", "benchmarks", "logs", "history"})
+            QVERIFY(!QFile::exists(dt::storage::name(next.data_root / folder)));
+        QCOMPARE(rt::sha256File(old.data_root / "settings.json"), priorHash);
+        const auto catalog = next.data_root.parent_path().parent_path() / "catalog.json";
+        const auto catalogHash = rt::sha256File(catalog);
+        const auto rollback = dt::ConfigurationService(old, config).initialize(); QVERIFY(rollback.current);
+        QCOMPARE(rollback.current->document_sha256, saved.document_sha256);
+        QCOMPARE(rt::sha256File(catalog), catalogHash);
+        auto changed = Json::parse(inherited.current->settings.values_json); changed["target"] = "t";
+        const auto newSaved = dt::SettingsStore(next, config).commit(inherited.current->settings.profile, changed.dump(), inherited.current->document_sha256);
+        dt::ConfigurationService(next, config).recordCommitted(newSaved);
+        QCOMPARE(rt::sha256File(old.data_root / "settings.json"), priorHash);
+        QCOMPARE(dt::ConfigurationService(old, config).initialize().current->settings.values_json, saved.settings.values_json);
+    }
+    void inheritanceFailurePreservesSourceAndRetries() {
+        QTemporaryDir temp(pattern()); aimer::TrackingConfig config; const auto old = context(temp.path(), "release", "source");
+        const auto saved = commit(old, config); dt::ConfigurationService(old, config).recordCommitted(saved);
+        const auto next = context(temp.path(), "release", "destination"); const auto before = rt::sha256File(old.data_root / "settings.json");
+        dt::ConfigurationService broken(next, config, [](std::string_view phase, QSaveFile *) {
+            if (phase == "settings_written") throw std::runtime_error("INJECTED_TARGET_FAILURE");
+        });
+        rejects([&] { (void)broken.initialize(); }, "INJECTED_TARGET_FAILURE");
+        QVERIFY(!dt::SettingsStore(next, config).inspect().current);
+        QCOMPARE(rt::sha256File(old.data_root / "settings.json"), before);
+        const auto retried = dt::ConfigurationService(next, config).initialize(); QVERIFY(retried.current);
+        QCOMPARE(rt::sha256File(old.data_root / "settings.json"), before);
+    }
+    void interruptedIndexUpdateUsesOnlyIndexedCommittedHistory() {
+        QTemporaryDir temp(pattern()); aimer::TrackingConfig config; const auto old = context(temp.path(), "release", "source");
+        const auto indexed = commit(old, config); dt::ConfigurationService(old, config).recordCommitted(indexed);
+        auto values = Json::parse(indexed.settings.values_json); values["target"] = "t";
+        const auto current = dt::SettingsStore(old, config).commit(indexed.settings.profile, values.dump(), indexed.document_sha256);
+        const auto next = context(temp.path(), "release", "next");
+        const auto inherited = dt::ConfigurationService(next, config).initialize(); QVERIFY(inherited.current);
+        QCOMPARE(inherited.current->settings.values_json, indexed.settings.values_json);
+        QVERIFY(inherited.current->settings.values_json != current.settings.values_json);
+        QCOMPARE(rt::sha256File(old.data_root / "settings.json"), current.document_sha256);
+        QCOMPARE(rt::sha256File(old.data_root / "history" / (indexed.document_sha256 + ".settings.json")), indexed.document_sha256);
+    }
+    void damagedIndexOrReferenceDisclosesDefaults() {
+        QTemporaryDir temp(pattern()); aimer::TrackingConfig config; const auto old = context(temp.path(), "release", "source");
+        const auto saved = commit(old, config); dt::ConfigurationService(old, config).recordCommitted(saved);
+        const auto next = context(temp.path(), "release", "destination");
+        write(old, old.data_root / "settings.json", "{}");
+        const auto failed = dt::ConfigurationService(next, config).initialize();
+        QVERIFY(!failed.current); QCOMPARE(failed.notice, std::string("CONFIG_INHERIT_SETTINGS_HASH"));
+        QVERIFY(!dt::SettingsStore(next, config).inspect().current);
+        // Own-slot damage is a recovery error, never a fallback to another release.
+        rejects([&] { (void)dt::ConfigurationService(old, config).initialize(); }, "DATA_FIELDS");
+    }
+    void catalogFailureKeepsCommittedSettingsAndRepairs() {
+        QTemporaryDir temp(pattern()); aimer::TrackingConfig config; const auto ctx = context(temp.path(), "release");
+        const auto saved = commit(ctx, config);
+        dt::ConfigurationService failed(ctx, config, [](std::string_view phase, QSaveFile *) {
+            if (phase == "catalog_written") throw std::runtime_error("INJECTED_CATALOG_FAILURE");
+        });
+        const auto result = failed.initialize(); QVERIFY(result.current); QCOMPARE(result.notice, std::string("INJECTED_CATALOG_FAILURE"));
+        QCOMPARE(result.current->document_sha256, saved.document_sha256);
+        QVERIFY(dt::ConfigurationService(ctx, config).initialize().notice.empty());
+    }
+    void approvedContractMigrationIsOnceOnlyAndRecoverable() {
+        QTemporaryDir temp(pattern()); aimer::TrackingConfig config; const auto ctx = context(temp.path()); const auto saved = commit(ctx, config);
+        const auto file = ctx.data_root / "settings.json";
+        auto source = dt::SettingsStore::contracts(config); source.settings_definition_sha256 = rt::sha256Text("approved-prior-definition");
+        auto document = rt::detail::objectFromFile(file); document["data_contract"] = Json::parse(dt::dataContractsJson(source));
+        write(ctx, file, document.dump()); const auto before = rt::sha256File(file);
+        const auto validate = [&ctx, &config, &source](std::string_view bytes, const dt::DataContracts &contract) {
+            if (dt::dataCompatibilityId(contract) != dt::dataCompatibilityId(source)) throw std::runtime_error("SOURCE_CONTRACT");
+            auto doc = rt::detail::objectFromJson(bytes); doc["data_contract"] = Json::parse(dt::dataContractsJson(dt::SettingsStore::contracts(config)));
+            const auto checked = dt::SettingsStore(ctx, config).decode(doc.dump()); (void)dt::ProfileService(ctx, config).load(checked.profile);
+        };
+        dt::ConfigurationService service(ctx, config);
+        rejects([&] { (void)service.initialize(); }, "SETTINGS_CONTRACT");
+        rejects([&] { (void)service.migrateDev(source, {{"/values/game_sensitivity", "false"}}, validate); }, "SETTINGS_TYPE");
+        QCOMPARE(rt::sha256File(file), before);
+        const auto held = CreateFileW(rt::detail::windowsApiPath(file).c_str(), GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        QVERIFY(held != INVALID_HANDLE_VALUE);
+        {
+            const auto heldGuard = qScopeGuard([held] { CloseHandle(held); });
+            rejects([&] { (void)service.migrateDev(source, {{"/values/window/width", "1200"}}, validate); }, "DATA_WRITE_COMMIT");
+            QCOMPARE(rt::sha256File(file), before);
+            QCOMPARE(rt::sha256File(ctx.data_root / "history" / (before + ".settings.json")), before);
+        }
+        QVERIFY(service.migrateDev(source, {{"/values/window/width", "1200"}}, validate));
+        const auto after = rt::sha256File(file);
+        QVERIFY(!service.migrateDev(source, {{"/values/window/width", "1200"}}, validate));
+        QCOMPARE(rt::sha256File(file), after);
+        QCOMPARE(rt::sha256File(ctx.data_root / "history" / (before + ".settings.json")), before);
+        const auto loaded = service.initialize(); QVERIFY(loaded.current);
+        QCOMPARE(loaded.current->settings.profile, saved.settings.profile);
+        QCOMPARE(Json::parse(loaded.current->settings.values_json).at("window").at("width").get<int>(), 1200);
+    }
+};
+QTEST_GUILESS_MAIN(ConfigurationServiceTests)
+#include "ConfigurationServiceTests.moc"

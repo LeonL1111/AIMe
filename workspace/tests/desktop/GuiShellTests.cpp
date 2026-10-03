@@ -18,6 +18,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QFile>
 #include <QLabel>
 #include <QLineEdit>
+#include <QScrollArea>
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -259,8 +260,6 @@ private slots:
             return window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + QStringLiteral("/") + name + QStringLiteral(".png"));
         };
         QVERIFY(save(QStringLiteral("A16-parameters")));
-        if (qEnvironmentVariableIsSet("AIME_UI_CAPTURE_MS"))
-            QTest::qWait((std::min)(30000, (std::max)(0, qEnvironmentVariableIntValue("AIME_UI_CAPTURE_MS"))));
         window.resize(760, 460); QCoreApplication::processEvents();
         QVERIFY(table->isVisibleTo(&window));
         QVERIFY(save(QStringLiteral("A16-parameters-compact")));
@@ -268,6 +267,19 @@ private slots:
         window.setFont(larger); QCoreApplication::processEvents();
         QVERIFY(table->rowHeight(0) >= table->fontMetrics().height());
         QVERIFY(save(QStringLiteral("A16-parameters-font")));
+        auto *importButton = window.findChild<QPushButton *>(QStringLiteral("importV1SettingsButton"));
+        auto *page = qobject_cast<QScrollArea *>(tabs->widget(2));
+        QVERIFY(importButton && page);
+        QVERIFY(!importButton->isEnabled());
+        QVERIFY(!importButton->accessibleName().isEmpty());
+        page->ensureWidgetVisible(importButton);
+        QCoreApplication::processEvents();
+        QVERIFY(page->viewport()->rect().contains(QRect(importButton->mapTo(page->viewport(), QPoint{}), importButton->size())));
+        QVERIFY(save(QStringLiteral("A19-import-actions")));
+        if (qEnvironmentVariableIsSet("AIME_UI_CAPTURE_MS")) {
+            window.setWindowTitle(QStringLiteral("AIMe v2.0 A19 UI 验证"));
+            QTest::qWait((std::min)(30000, (std::max)(0, qEnvironmentVariableIntValue("AIME_UI_CAPTURE_MS"))));
+        }
         table->setCurrentIndex(grid); table->setFocus();
         QTest::keyClick(table, Qt::Key_F2);
         QCoreApplication::processEvents();

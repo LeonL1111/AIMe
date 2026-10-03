@@ -54,3 +54,7 @@ ctest --preset test-release -R '^AIMeDesktopTests$' --output-on-failure
 ```
 
 该检查在独立开发 channel 验证两次启动恢复和第二认证客户端的旧 revision 竞争。配置确认后短暂 resume 并立即 pause，最后认证停止精确自有 Core；不会模拟鼠标或键盘输入。`--observe-ui` 在第二轮已确认暂停时留出截图窗口。诊断模式 `--smoke-test`、`--control-smoke` 保持不自动配置/恢复运行。
+
+“导入 v1 配置”由用户选择旧 `settings.json`。原生服务校验已知 PanelSettings 字段和原 Profile SHA，只在旧绝对路径不可用时尝试所选文件邻接的同名 Profile；旧文件保持只读。参数及基础编辑器需先完成或取消草稿。导入随后走完整 Core 确认和当前槽保存流程。
+
+兼容 dev Build 复用稳定数据域中的原 Settings 字节；已声明的契约迁移使用 DataMigration 和严格源/目标校验，未知契约保持暂停。正式发行的 catalog 只索引已提交配置，新 release 槽校验后复制 Settings/Profile；旧槽独立用于回退，Cache 与活动实例/会话不继承。继承失败采用默认模板时保留原因，索引写失败提示与 Settings 保存状态独立。
