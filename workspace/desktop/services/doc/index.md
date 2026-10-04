@@ -14,3 +14,4 @@
 | [CoreSupervisor](CoreSupervisor.md) | Asynchronous Qt handle observation and owned cancellation |
 | [ControlClient](ControlClient.md) | Authenticated asynchronous Core identity and integer-preserving status reads |
 | [PreviewOptions](PreviewOptions.md) | Shared original preview fields, boolean commands and Widgets labels |
+| [HotkeyCodec](HotkeyCodec.md) | Bounded original hotkey normalization and four-action main-key conflict checks |

@@ -1,5 +1,7 @@
 # Qt 桌面容器
 
+热键页保留原四动作及按键格式，每行支持手动输入、录制和清除。明确按下“录制”后接收组合，Escape或失焦恢复原草稿；同主键冲突提示并阻止提交。刷新保留草稿。“应用并保存热键”等待Core和Settings确认，拒绝/保存失败保留草稿并显示状态；“取消热键草稿”恢复最近确认值。Core全局热键保持原检测行为。
+
 实时预览页提供 Core 原总开关及八项叠加选项、打开/关闭动作、原生窗口生命周期、错误、FPS和发布/覆盖/克隆计数。控件以新鲜且认证的 Core 状态为准；Pending保留确认值，未知字段、过期或失联显示三态和原因。参数编辑、tracking/Benchmark保护期间仍可调整预览。画面继续使用原Core Win32/OpenCV窗口；窗口用户关闭由状态轮询回显，Qt只承担控制和状态呈现。
 
 构建 dev 桌面/Core 和 AppControllerHarness 后，执行 `shared/runtime/r2/python/python.exe -I -B -X utf8 workspace/tests/desktop/AppControllerIntegrationChecks.py --preview-only`，验证真实 Qt→Core 18 次布尔请求、640×640 Win32窗口、实际DPI、窗口用户关闭回显、重开与Qt按钮关闭预览，以及自有 Core 正常退出。该模式保持 Core 暂停，证据写入 `build/verification/A21/preview-integration.json`。

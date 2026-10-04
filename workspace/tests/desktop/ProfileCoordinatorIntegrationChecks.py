@@ -18,7 +18,7 @@ import aime
 from AppControllerIntegrationChecks import cleanup
 
 
-def run_case(channel: str, conflict: bool, observe: bool) -> dict:
+def run_case(channel: str, conflict: bool, observe: bool, hotkeys: bool = False) -> dict:
     aime.dev_prepare(channel)
     aime.dev_sync(channel)
     package, _ = aime.dev_paths(channel)
@@ -46,6 +46,8 @@ def run_case(channel: str, conflict: bool, observe: bool) -> dict:
         command.append('--conflict')
     if observe:
         command.append('--observe-ui')
+    if hotkeys:
+        command.append('--hotkeys')
     output = aime.BUILD / 'verification' / (channel + '.json')
     try:
         result = subprocess.run(command, cwd=package, env=environment, stdin=subprocess.DEVNULL,
@@ -85,9 +87,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--channel', default='a18-check-' + uuid.uuid4().hex[:10])
     parser.add_argument('--observe-ui', action='store_true')
+    parser.add_argument('--hotkeys', action='store_true')
     args = parser.parse_args()
-    evidence = [run_case(args.channel, False, args.observe_ui), run_case(args.channel + '-conflict', True, False)]
-    output = aime.BUILD / 'verification/A18/Core-integration.json'
+    evidence = ([run_case(args.channel, False, args.observe_ui, True)] if args.hotkeys
+                else [run_case(args.channel, False, args.observe_ui), run_case(args.channel + '-conflict', True, False)])
+    output = aime.BUILD / ('verification/A22/Core-integration.json' if args.hotkeys else 'verification/A18/Core-integration.json')
     aime.write(output, {'result': 'passed', 'checks': evidence})
     print(json.dumps({'result': 'passed', 'evidence': str(output)}))
 

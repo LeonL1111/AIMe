@@ -1,5 +1,9 @@
 # MainWindow
 
+热键页使用HotkeyCodec/HotkeyEditor显示四个Core确认值，保留有焦点、已修改或录制中的草稿。显式应用复用ProfileCoordinator；只有Idle且新鲜Core与已提交Settings一致后清除dirty。运行保护、未知/过期状态、配置事务、参数草稿和关闭意图阻止提交；取消可在断线后恢复最近确认值。关闭录制先取消捕获，后续关闭沿用进程归属流程。
+
+首次显示以可用工作区与实际窗口边框的尺寸差居中定位，窗口恰好占满偶数高度时也保持顶边位于工作区内。
+
 ## Class Overview
 
 `aime::desktop::MainWindow` presents the five AIMe Qt Widgets pages, independent connection/Core/saved state, four cards and the original eight status groups.

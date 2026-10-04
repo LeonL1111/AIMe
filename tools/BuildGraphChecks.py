@@ -72,6 +72,10 @@ def verify(candidate):
                     'workspace/desktop/services/ControlClient.cpp',
                     'workspace/desktop/services/ControlClient.hpp',
                     'workspace/desktop/services/PreviewOptions.hpp',
+                    'workspace/desktop/services/HotkeyCodec.cpp',
+                    'workspace/desktop/services/HotkeyCodec.hpp',
+                    'workspace/desktop/ui/HotkeyEditor.cpp',
+                    'workspace/desktop/ui/HotkeyEditor.hpp',
                     'workspace/desktop/services/ProfileCoordinator.cpp',
                     'workspace/desktop/services/ProfileCoordinator.hpp'])
                 assert all(p in inputs['files'] for p in [

@@ -5,6 +5,8 @@ Complete license text located at workspace/LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "Pages.hpp"
+#include "HotkeyEditor.hpp"
+#include "../services/HotkeyCodec.hpp"
 #include "../services/PreviewOptions.hpp"
 #include "../models/ParameterTableModel.hpp"
 #include "ParameterValueDelegate.hpp"
@@ -14,6 +16,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QKeySequence>
 #include <QSignalBlocker>
 #include <algorithm>
+#include <tuple>
 #include <stdexcept>
 #include <QSortFilterProxyModel>
 #include <QCheckBox>
@@ -413,8 +416,59 @@ QWidget *createHotkeysLogPage(QWidget *parent) {
     auto *splitter = new QSplitter(Qt::Vertical, content);
     QVBoxLayout *hotkeys;
     auto *hotkeyBox = group(QObject::tr("热键"), splitter, hotkeys);
-    hotkeys->addWidget(description(QObject::tr("热键设置尚未加载；录制与应用暂不可用。"), hotkeyBox));
-    actions(hotkeys, hotkeyBox, {QObject::tr("录制热键"), QObject::tr("应用热键")});
+    hotkeys->addWidget(description(QObject::tr("支持 Ctrl、Alt、Shift，F1–F24、Mouse3/4/5 和数字小键盘；none 表示未设置。录制生成草稿，Escape 或失焦取消；应用后确认 Core 并保存。"), hotkeyBox));
+    auto *draftState = description(QObject::tr("等待加载设置与 Core 当前热键。"), hotkeyBox);
+    draftState->setObjectName(QStringLiteral("hotkeyDraftState"));
+    hotkeys->addWidget(draftState);
+    auto *form = new QFormLayout;
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    for (const auto &option : hotkeyOptions) {
+        const auto name = QString::fromLatin1(option.field);
+        const auto title = QString::fromUtf8(option.label);
+        auto *row = new QWidget(hotkeyBox);
+        auto *column = new QVBoxLayout(row);
+        column->setContentsMargins(0, 0, 0, 0);
+        auto *controls = new QHBoxLayout;
+        auto *editor = new HotkeyEditor(row);
+        editor->setObjectName(name + QStringLiteral("Editor"));
+        editor->setAccessibleName(title + QObject::tr("热键"));
+        editor->setProperty("requiresCore", true);
+        editor->setEnabled(false);
+        controls->addWidget(editor, 1);
+        for (const auto &[suffix, text] : {std::pair{"RecordButton", QObject::tr("录制")},
+                                          std::pair{"ClearButton", QObject::tr("清除")}}) {
+            auto *button = new QPushButton(text, row);
+            button->setObjectName(name + QString::fromLatin1(suffix));
+            button->setAccessibleName(title + text);
+            button->setAccessibleDescription(QObject::tr("编辑本地热键草稿，等待应用并保存。"));
+            button->setProperty("requiresCore", true);
+            button->setMinimumHeight(36);
+            button->setEnabled(false);
+            controls->addWidget(button);
+        }
+        column->addLayout(controls);
+        auto *current = description(QObject::tr("当前 Core：未知"), row);
+        current->setObjectName(name + QStringLiteral("Runtime"));
+        column->addWidget(current);
+        auto *label = new QLabel(title, hotkeyBox);
+        label->setBuddy(editor);
+        form->addRow(label, row);
+    }
+    hotkeys->addLayout(form);
+    auto *buttons = new QHBoxLayout;
+    for (const auto &[name, title, needsCore] : {
+            std::tuple{"applyHotkeysButton", QObject::tr("应用并保存热键"), true},
+            std::tuple{"cancelHotkeysButton", QObject::tr("取消热键草稿"), false}}) {
+        auto *button = new QPushButton(title, hotkeyBox);
+        button->setObjectName(QString::fromLatin1(name));
+        button->setAccessibleName(title);
+        button->setAccessibleDescription(needsCore ? QObject::tr("确认 Core 热键后原子保存设置。") : QObject::tr("恢复最近确认的热键。"));
+        button->setProperty("requiresCore", needsCore);
+        button->setMinimumHeight(36);
+        button->setEnabled(false);
+        buttons->addWidget(button);
+    }
+    hotkeys->addLayout(buttons);
     QVBoxLayout *logs;
     auto *logBox = group(QObject::tr("日志"), splitter, logs);
     logs->addWidget(description(QObject::tr("暂无日志来源。连接、运行与保存状态分别显示，不推定 Core 已停止。"), logBox));

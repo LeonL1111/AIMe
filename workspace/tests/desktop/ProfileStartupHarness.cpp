@@ -7,6 +7,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "AppController.hpp"
 #include "MainWindow.hpp"
 #include "../services/ProfileCoordinator.hpp"
+#include "../services/HotkeyCodec.hpp"
+#include "../ui/HotkeyEditor.hpp"
 #include "../ui/Theme.hpp"
 #include "JsonSupport.hpp"
 #include <QApplication>
@@ -15,6 +17,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QPushButton>
 #include <QTabWidget>
 #include <QTimer>
+#include <QTest>
+#include <QScrollArea>
 #include <iostream>
 
 namespace rt = aime::runtime;
@@ -27,6 +31,7 @@ int main(int argc, char **argv) {
     parser.addOption({"context", "Isolated context", "file"}); parser.addOption({"workspace", "Explicit workspace", "directory"});
     parser.addOption({"observe-ui", "Hold the confirmed paused UI for capture"});
     parser.addOption({"conflict", "Exercise a second authenticated CAS client"});
+    parser.addOption({"hotkeys", "Apply native hotkey drafts and verify restart restoration"});
     parser.process(app);
     Json report = {{"result", "failed"}, {"acks", Json::array()}, {"instances", Json::array()}};
     bool finished = false;
@@ -60,6 +65,8 @@ int main(int argc, char **argv) {
         bool conflict_pending = false;
         bool conflict_observed = false;
         bool stop_requested = false;
+        bool hotkeys_submitted = false;
+        bool hotkeys_confirmed = false;
         std::string conflict_disk_hash;
         QObject::connect(&controller, &dt::AppController::instanceChanged, &app, [&] {
             stop_requested = false;
@@ -88,6 +95,8 @@ int main(int argc, char **argv) {
                             || response.at("tracking_strength").get<float>() != preferences.at("tracking_strength").get<float>()) {
                         finish(4); return;
                     }
+                    for (const auto &option : dt::hotkeyOptions)
+                        if (response.at(option.field) != preferences.at(option.field)) { finish(23); return; }
                     if (!controller.pause()) finish(5);
                 } else if (command == "pause") {
                     if (response.at("paused") != true) { finish(6); return; }
@@ -101,6 +110,21 @@ int main(int argc, char **argv) {
                     const auto disk = dt::SettingsStore(controller.context(), config).inspect().current;
                     if (!disk || disk->settings.profile.profile_sha256 != profile.profileSha256) { finish(7); return; }
                     report["confirmed_paused_profile"] = profile.profileSha256;
+                    if (parser.isSet("hotkeys") && !hotkeys_submitted) {
+                        hotkeys_submitted = true;
+                        for (const auto *field : {"target", "game_sensitivity", "tracking_strength"}) preferences[field] = response.at(field);
+                        const dt::HotkeyValues bindings = {QStringLiteral("Ctrl+F20"), QStringLiteral("F21"), QStringLiteral("Mouse4"), QStringLiteral("Alt+Numpad8")};
+                        window.findChild<QTabWidget *>("pageTabs")->setCurrentIndex(4);
+                        for (std::size_t index = 0; index < dt::hotkeyOptions.size(); ++index) {
+                            auto *editor = window.findChild<dt::HotkeyEditor *>(QString::fromLatin1(dt::hotkeyOptions[index].field) + QStringLiteral("Editor"));
+                            editor->selectAll(); QTest::keyClicks(editor, bindings[index]);
+                            preferences[dt::hotkeyOptions[index].field] = bindings[index].toStdString();
+                        }
+                        auto *apply = window.findChild<QPushButton *>("applyHotkeysButton");
+                        apply->setFocus();
+                        if (!apply->isEnabled()) { finish(24); return; }
+                        apply->click(); return;
+                    }
                     if (cycle == 0) { cycle = 1; stop_requested = true; if (!controller.restart()) finish(8); }
                     else {
                         cycle = 2;
@@ -130,6 +154,27 @@ int main(int argc, char **argv) {
                     || !operation.applyDraft()) finish(12);
         });
         QObject::connect(&operation, &dt::ProfileCoordinator::changed, &app, [&] {
+            if (parser.isSet("hotkeys") && hotkeys_submitted && !hotkeys_confirmed
+                    && operation.state() == dt::ProfileCoordinator::State::Idle) {
+                const auto disk = dt::SettingsStore(controller.context(), config).inspect().current;
+                if (!disk || Json::parse(disk->settings.values_json) != preferences) { finish(25); return; }
+                hotkeys_confirmed = true; report["saved_hotkeys"] = preferences;
+                QTimer::singleShot(50, &app, [&] {
+                    auto *page = window.findChild<QScrollArea *>("hotkeysLogPage");
+                    auto *apply = window.findChild<QPushButton *>("applyHotkeysButton");
+                    if (!page || !apply) { finish(28); return; }
+                    page->ensureWidgetVisible(apply);
+                    QCoreApplication::processEvents();
+                    const QRect rect(apply->mapTo(page->viewport(), QPoint{}), apply->size());
+                    report["hotkey_apply_visible"] = page->viewport()->rect().contains(rect);
+                    if (!report.at("hotkey_apply_visible").get<bool>()) { finish(29); return; }
+                    const auto screenshot = controller.context().logs_root / "a22-hotkey-controls.png";
+                    rt::requireWritablePath(controller.context(), screenshot);
+                    if (!window.grab().save(QString::fromStdWString(screenshot.wstring()))) { finish(26); return; }
+                    cycle = 1; stop_requested = true; if (!controller.restart()) finish(27);
+                });
+                return;
+            }
             if (!parser.isSet("conflict") || conflict_observed || operation.state() != dt::ProfileCoordinator::State::Conflict) return;
             conflict_observed = true; client.refreshParameters();
         });

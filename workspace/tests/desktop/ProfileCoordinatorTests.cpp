@@ -7,6 +7,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "ProfileCoordinator.hpp"
 #include "ConfigurationService.hpp"
 #include "PreviewOptions.hpp"
+#include "HotkeyCodec.hpp"
+#include "../../desktop/ui/HotkeyEditor.hpp"
 #include "../../desktop/app/MainWindow.hpp"
 #include "../../desktop/app/AppController.hpp"
 #include "CoreInstance.hpp"
@@ -15,6 +17,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QHostAddress>
 #include <QSignalSpy>
 #include <QLineEdit>
+#include <QComboBox>
 #include <QCheckBox>
 #include <QLabel>
 #include <QTabWidget>
@@ -108,6 +111,7 @@ class ProfileCoordinatorTests final : public QObject {
                     auto proposed = preferences_; proposed[command.substr(4)] = payload.at("value");
                     try { (void)dt::SettingsStore::validateValues(proposed.dump()); }
                     catch (const std::exception &) { valid = false; }
+                    if (scenario_ == "hotkey-reject" && command == "set_hotkey_pause" && payload.at("value") != "none") valid = false;
                     if (valid) preferences_ = proposed;
                 }
                 if (command == "pause") paused_ = true;
@@ -182,6 +186,98 @@ private slots:
     }
     void init() { scenario_.clear(); protection_.clear(); commands_.clear(); createCore(); }
     void cleanup() { server_.close(); core_.reset(); }
+    void hotkeyDraftValidationApplyAndReload() {
+        aimer::TrackingConfig config; saved(config, config.snapshot()->values(), preferences_);
+        dt::MainWindow window; dt::ControlClient client; window.show(); window.bindRuntime(client, context_);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        auto *apply = window.findChild<QPushButton *>("applyHotkeysButton"); QVERIFY(apply);
+        auto *pause = window.findChild<dt::HotkeyEditor *>("hotkey_pauseEditor"); QVERIFY(pause);
+        auto *resume = window.findChild<dt::HotkeyEditor *>("hotkey_resumeEditor"); QVERIFY(resume);
+        window.findChild<QTabWidget *>("pageTabs")->setCurrentIndex(4);
+        QTRY_VERIFY(operation->isLoaded() && pause->isEnabled() && operation->canApply());
+        const auto before = dt::SettingsStore(context_, config).inspect().current->document_sha256;
+        pause->setFocus(); pause->selectAll(); QTest::keyClicks(pause, "ctrl+f9");
+        QTRY_VERIFY(apply->isEnabled()); QCOMPARE(commands_.count("set_hotkey_pause"), 0);
+        QVERIFY(client.refreshStatus()); QTest::qWait(80); QCOMPARE(pause->text(), QStringLiteral("ctrl+f9"));
+        resume->setFocus(); resume->selectAll(); QTest::keyClicks(resume, "Alt+F9");
+        QVERIFY(!apply->isEnabled()); QVERIFY(window.findChild<QLabel *>("hotkeyDraftState")->text().contains(QStringLiteral("主键")));
+        QVERIFY(QMetaObject::invokeMethod(apply, "clicked", Qt::DirectConnection));
+        QTest::qWait(30); QCOMPARE(commands_.count("set_hotkey_pause"), 0);
+        resume->selectAll(); QTest::keyClicks(resume, "F10"); QTRY_VERIFY(apply->isEnabled());
+        QTest::keyClick(resume, Qt::Key_Return);
+        QTRY_VERIFY(operation->isBusy()); QTRY_VERIFY(!operation->isBusy());
+        QTRY_VERIFY(!pause->property("draftDirty").toBool()); QCOMPARE(pause->text(), QStringLiteral("Ctrl+F9"));
+        QCOMPARE(preferences_.at("hotkey_pause").get<std::string>(), std::string("Ctrl+F9"));
+        QCOMPARE(preferences_.at("hotkey_resume").get<std::string>(), std::string("F10"));
+        const auto stored = dt::SettingsStore(context_, config).inspect().current; QVERIFY(stored);
+        QVERIFY(stored->document_sha256 != before); QCOMPARE(Json::parse(stored->settings.values_json), preferences_);
+        dt::MainWindow reopened; dt::ControlClient next; reopened.show(); reopened.bindRuntime(next, context_);
+        QTRY_COMPARE(reopened.findChild<dt::HotkeyEditor *>("hotkey_pauseEditor")->text(), QStringLiteral("Ctrl+F9"));
+    }
+    void hotkeyCaptureCancelAndCloseAreLocal() {
+        dt::MainWindow window; dt::ControlClient client; window.show(); window.activateWindow(); window.bindRuntime(client, context_);
+        window.findChild<QTabWidget *>("pageTabs")->setCurrentIndex(4);
+        auto *editor = window.findChild<dt::HotkeyEditor *>("hotkey_pauseEditor"); QVERIFY(editor);
+        QTRY_VERIFY(editor->isEnabled()); QTRY_VERIFY(window.isActiveWindow());
+        auto *record = window.findChild<QPushButton *>("hotkey_pauseRecordButton"); QVERIFY(record);
+        const auto before = commands_.size(); record->click(); QVERIFY(editor->isCapturing());
+        QTest::keyClick(editor, Qt::Key_Escape); QVERIFY(!editor->isCapturing()); QCOMPARE(editor->text(), QStringLiteral("none"));
+        record->click(); QVERIFY(editor->isCapturing()); window.close(); QVERIFY(window.isVisible()); QVERIFY(!editor->isCapturing());
+        QVERIFY(!commands_.mid(before).contains("shutdown")); QVERIFY(!commands_.mid(before).contains("resume"));
+        record->click(); QVERIFY(editor->isCapturing()); QTest::keyClick(editor, Qt::Key_F9, Qt::ControlModifier);
+        QCOMPARE(editor->text(), QStringLiteral("Ctrl+F9")); QVERIFY(editor->property("draftDirty").toBool());
+        QCOMPARE(commands_.count("set_hotkey_pause"), 0);
+        window.findChild<QPushButton *>("cancelHotkeysButton")->click();
+        QVERIFY(!editor->property("draftDirty").toBool()); QCOMPARE(editor->text(), QStringLiteral("none"));
+    }
+    void hotkeyRejectPreservesDraftAndSavedFile() {
+        aimer::TrackingConfig config; saved(config, config.snapshot()->values(), preferences_);
+        dt::MainWindow window; dt::ControlClient client; window.show(); window.bindRuntime(client, context_);
+        window.findChild<QTabWidget *>("pageTabs")->setCurrentIndex(4);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        auto *editor = window.findChild<dt::HotkeyEditor *>("hotkey_pauseEditor"); QVERIFY(editor);
+        QTRY_VERIFY(operation->canApply() && editor->isEnabled());
+        const auto before = dt::SettingsStore(context_, config).inspect().current->document_sha256;
+        editor->setFocus(); editor->selectAll(); QTest::keyClicks(editor, "F9"); scenario_ = "hotkey-reject";
+        auto *apply = window.findChild<QPushButton *>("applyHotkeysButton"); QTRY_VERIFY(apply->isEnabled()); apply->click();
+        QTRY_VERIFY(operation->isBusy()); QTRY_VERIFY(!operation->isBusy());
+        QVERIFY(editor->property("draftDirty").toBool()); QCOMPARE(editor->text(), QStringLiteral("F9"));
+        QCOMPARE(dt::SettingsStore(context_, config).inspect().current->document_sha256, before);
+        QCOMPARE(preferences_.at("hotkey_pause").get<std::string>(), std::string("none"));
+        scenario_.clear();
+        auto nextPreferences = preferences_; nextPreferences["target"] = "t_head";
+        QVERIFY(operation->applyPreferences(frame(nextPreferences))); QTRY_VERIFY(!operation->isBusy());
+        QCOMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+        QVERIFY(editor->property("draftDirty").toBool()); QCOMPARE(editor->text(), QStringLiteral("F9"));
+        QVERIFY(!window.findChild<QLabel *>("hotkeyDraftState")->text().contains(QStringLiteral("热键已确认并保存")));
+    }
+    void hotkeyApplyRechecksFreshnessAndParameterDraft() {
+        dt::MainWindow window; dt::ControlClient client; window.show(); window.bindRuntime(client, context_);
+        window.findChild<QTabWidget *>("pageTabs")->setCurrentIndex(4);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        auto *editor = window.findChild<dt::HotkeyEditor *>("hotkey_pauseEditor"); QVERIFY(editor);
+        QTRY_VERIFY(operation->canApply() && editor->isEnabled());
+        editor->setFocus(); editor->selectAll(); QTest::keyClicks(editor, "F9");
+        auto *apply = window.findChild<QPushButton *>("applyHotkeysButton"); QTRY_VERIFY(apply->isEnabled());
+        QVERIFY(window.parameterEditModel()->setDraftValue("motion.ocm_history_capacity", std::int64_t{12}));
+        QVERIFY(!apply->isEnabled()); QVERIFY(QMetaObject::invokeMethod(apply, "clicked", Qt::DirectConnection));
+        QTest::qWait(30); QCOMPARE(commands_.count("set_hotkey_pause"), 0);
+        window.runtimeState()->setFreshnessBudget(std::chrono::milliseconds(1)); QTest::qSleep(5);
+        QVERIFY(QMetaObject::invokeMethod(apply, "clicked", Qt::DirectConnection)); QTest::qWait(30);
+        QCOMPARE(commands_.count("set_hotkey_pause"), 0); QVERIFY(editor->property("draftDirty").toBool());
+    }
+    void hotkeyCaptureExpiryCancelsConsistently() {
+        dt::MainWindow window; dt::ControlClient client; window.show(); window.activateWindow(); window.bindRuntime(client, context_);
+        window.findChild<QTabWidget *>("pageTabs")->setCurrentIndex(4);
+        auto *editor = window.findChild<dt::HotkeyEditor *>("hotkey_pauseEditor"); QVERIFY(editor);
+        QTRY_VERIFY(editor->isEnabled()); QTRY_VERIFY(window.isActiveWindow());
+        QVERIFY(editor->beginCapture());
+        QTest::qSleep(3100);
+        window.runtimeState()->refreshFreshness();
+        QVERIFY(!editor->isCapturing());
+        QVERIFY(!window.findChild<QLabel *>("hotkeyDraftState")->text().contains(QStringLiteral("正在录制")));
+        QVERIFY(!window.findChild<QPushButton *>("cancelHotkeysButton")->isEnabled());
+    }
     void previewConfirmedMatrixAndProtection_data() {
         QTest::addColumn<QString>("protection");
         QTest::newRow("tracking-trace") << QStringLiteral("tracking");

@@ -44,6 +44,12 @@ private:
     void connectActions();
     void renderControls();
     void renderPreview();
+    void renderHotkeys();
+    void applyHotkeys();
+    void cancelHotkeyDraft();
+    bool hotkeyCaptureActive() const;
+    bool hotkeyDraftActive() const;
+    bool canEditHotkeys() const;
     void changePreview(const QString &command, bool enabled);
     void renderProfile();
     void configureStartup();
@@ -60,6 +66,9 @@ private:
     AppController *controller_ = nullptr;
     ProfileCoordinator *profiles_ = nullptr;
     bool startup_pending_ = false;
+    bool hotkey_apply_pending_ = false;
+    std::optional<std::array<QString, 4>> submitted_hotkeys_;
+    QString hotkey_message_;
     bool startup_attempted_ = false;
     bool automatic_start_attempted_ = false;
     bool close_waiting_ = false;

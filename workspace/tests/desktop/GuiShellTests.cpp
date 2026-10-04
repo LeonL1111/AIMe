@@ -13,6 +13,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "../../desktop/ui/Theme.hpp"
 #include "../../desktop/services/PathService.hpp"
 #include "../../desktop/services/PreviewOptions.hpp"
+#include "../../desktop/services/HotkeyCodec.hpp"
+#include "../../desktop/ui/HotkeyEditor.hpp"
 #include <QAccessible>
 #include <QApplication>
 #include <QCheckBox>
@@ -150,7 +152,8 @@ private slots:
             QVERIFY(!button->isEnabled());
             QVERIFY(!button->accessibleName().isEmpty());
             QVERIFY(!button->accessibleDescription().isEmpty());
-            if (button->objectName() != QStringLiteral("cancelDraftButton"))
+            if (button->objectName() != QStringLiteral("cancelDraftButton")
+                    && button->objectName() != QStringLiteral("cancelHotkeysButton"))
                 QVERIFY(button->property("requiresCore").toBool());
         }
         for (const auto *box : window.findChildren<QCheckBox *>()) {
@@ -327,7 +330,12 @@ private slots:
         aime::desktop::MainWindow window;
         window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
-        QVERIFY(window.screen()->availableGeometry().contains(window.frameGeometry()));
+        QVERIFY2(window.screen()->availableGeometry().contains(window.frameGeometry()),
+            qPrintable(QStringLiteral("frame=%1,%2 %3x%4 available=%5,%6 %7x%8")
+                .arg(window.frameGeometry().x()).arg(window.frameGeometry().y())
+                .arg(window.frameGeometry().width()).arg(window.frameGeometry().height())
+                .arg(window.screen()->availableGeometry().x()).arg(window.screen()->availableGeometry().y())
+                .arg(window.screen()->availableGeometry().width()).arg(window.screen()->availableGeometry().height())));
         window.activateWindow();
         QVERIFY(QTest::qWaitForWindowActive(&window));
         auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs"));
@@ -341,6 +349,38 @@ private slots:
         QVERIFY(QApplication::focusWidget()->isVisibleTo(&window));
         QVERIFY(window.close());
         QVERIFY(!window.isVisible());
+    }
+    void hotkeyLayoutAndAccessibility() {
+        aime::desktop::MainWindow window;
+        window.resize(760, 460); window.show(); QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *tabs = window.findChild<QTabWidget *>("pageTabs"); tabs->setCurrentIndex(4);
+        auto *page = qobject_cast<QScrollArea *>(tabs->widget(4)); QVERIFY(page);
+        QCoreApplication::processEvents();
+        for (const auto &option : aime::desktop::hotkeyOptions) {
+            const auto name = QString::fromLatin1(option.field);
+            auto *editor = window.findChild<aime::desktop::HotkeyEditor *>(name + QStringLiteral("Editor")); QVERIFY(editor);
+            QVERIFY(!editor->isEnabled()); QVERIFY(!editor->accessibleName().isEmpty());
+            auto *accessible = QAccessible::queryAccessibleInterface(editor); QVERIFY(accessible);
+            QCOMPARE(accessible->role(), QAccessible::EditableText);
+            page->ensureWidgetVisible(editor); QCoreApplication::processEvents();
+            QVERIFY(page->viewport()->rect().contains(QRect(editor->mapTo(page->viewport(), QPoint{}), editor->size())));
+        }
+        for (const auto *name : {"applyHotkeysButton", "cancelHotkeysButton"}) {
+            auto *button = window.findChild<QPushButton *>(QString::fromLatin1(name)); QVERIFY(button);
+            QVERIFY(!button->accessibleName().isEmpty()); page->ensureWidgetVisible(button); QCoreApplication::processEvents();
+            QVERIFY(page->viewport()->rect().contains(QRect(button->mapTo(page->viewport(), QPoint{}), button->size())));
+        }
+        window.resize(QSize(1120, 860).boundedTo(window.screen()->availableGeometry().size()
+            - (window.frameGeometry().size() - window.size())));
+        page->verticalScrollBar()->setValue(0); QTest::qWait(50);
+        const auto artifacts = QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR);
+        QVERIFY(window.grab().save(artifacts + QStringLiteral("/A22-hotkeys-top-%1.png").arg(window.screen()->devicePixelRatio())));
+        page->ensureWidgetVisible(window.findChild<QPushButton *>("applyHotkeysButton")); QTest::qWait(50);
+        QVERIFY(window.grab().save(artifacts + QStringLiteral("/A22-hotkeys-actions-%1.png").arg(window.screen()->devicePixelRatio())));
+        if (qEnvironmentVariableIsSet("AIME_UI_CAPTURE_MS")) {
+            window.setWindowTitle(QStringLiteral("AIMe v2.0 A22 UI 验证"));
+            QTest::qWait((std::min)(30000, (std::max)(0, qEnvironmentVariableIntValue("AIME_UI_CAPTURE_MS"))));
+        }
     }
     void responsiveSizes() {
         aime::desktop::MainWindow window;

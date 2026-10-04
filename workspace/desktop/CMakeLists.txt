@@ -1,4 +1,6 @@
 set(AIME_SETTINGS_SOURCES
+    services/HotkeyCodec.cpp
+    services/HotkeyCodec.hpp
     services/AnalysisPackageReader.cpp
     services/AnalysisPackageReader.hpp
     services/ConfigurationService.cpp
@@ -25,6 +27,8 @@ set(AIME_DESKTOP_UI_SOURCES
     app/MainWindow.hpp
     ui/Pages.cpp
     ui/Pages.hpp
+    ui/HotkeyEditor.cpp
+    ui/HotkeyEditor.hpp
     ui/Theme.cpp
     ui/Theme.hpp
     services/PathService.cpp
@@ -64,6 +68,18 @@ qt_finalize_executable(AIMeDesktop)
 
 if(BUILD_TESTING)
     find_package(Qt6 6.11.3 EXACT REQUIRED COMPONENTS Test)
+    qt_add_executable(HotkeyEditorTests MANUAL_FINALIZATION
+        "${PROJECT_SOURCE_DIR}/tests/desktop/HotkeyEditorTests.cpp"
+        services/HotkeyCodec.cpp services/HotkeyCodec.hpp ui/HotkeyEditor.cpp ui/HotkeyEditor.hpp)
+    target_link_libraries(HotkeyEditorTests PRIVATE Qt6::Widgets Qt6::Test)
+    target_compile_definitions(HotkeyEditorTests PRIVATE
+        "AIME_HOTKEY_BASELINE=\"${AIME_PROJECT_ROOT}/docs/baseline/fixtures/ui_vectors.json\"")
+    set_target_properties(HotkeyEditorTests PROPERTIES WIN32_EXECUTABLE FALSE
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    aime_compile_options(HotkeyEditorTests)
+    qt_finalize_executable(HotkeyEditorTests)
+    add_test(NAME HotkeyEditorTests COMMAND HotkeyEditorTests -o -,txt
+        -o "${CMAKE_BINARY_DIR}/tests/HotkeyEditorTests-results.xml,xunitxml")
     add_test(NAME AnalysisPackageFixtures COMMAND
         "${AIME_PROJECT_ROOT}/shared/runtime/r2/python/python.exe" -I -B -X utf8
         "${PROJECT_SOURCE_DIR}/tests/AnalysisPackageFixtures.py"
@@ -114,7 +130,8 @@ if(BUILD_TESTING)
     aime_compile_options(ProfileCoordinatorTests)
     aime_desktop_resources(ProfileCoordinatorTests)
     qt_finalize_executable(ProfileCoordinatorTests)
-    add_test(NAME ProfileCoordinatorTests COMMAND ProfileCoordinatorTests -o -,txt)
+    add_test(NAME ProfileCoordinatorTests COMMAND ProfileCoordinatorTests -o -,txt
+        -o "${CMAKE_BINARY_DIR}/tests/ProfileCoordinatorTests-results.xml,xunitxml")
     qt_add_executable(RuntimeStateModelTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/RuntimeStateModelTests.cpp"
         models/RuntimeStateModel.cpp models/RuntimeStateModel.hpp)
@@ -193,7 +210,8 @@ if(BUILD_TESTING)
     aime_compile_options(AIMeDesktopTests)
     aime_desktop_resources(AIMeDesktopTests)
     qt_finalize_executable(AIMeDesktopTests)
-    add_test(NAME AIMeDesktopTests COMMAND AIMeDesktopTests -platform windows)
+    add_test(NAME AIMeDesktopTests COMMAND AIMeDesktopTests -platform windows
+        -o "${CMAKE_BINARY_DIR}/tests/AIMeDesktopTests-results.xml,xunitxml")
     set_tests_properties(AIMeDesktopTests PROPERTIES FIXTURES_REQUIRED RuntimeContextFixtures)
     qt_add_executable(ParameterEditModelTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/ParameterEditModelTests.cpp"

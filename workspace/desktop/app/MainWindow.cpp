@@ -6,6 +6,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "MainWindow.hpp"
 #include "../ui/Pages.hpp"
+#include "../ui/HotkeyEditor.hpp"
+#include "../services/HotkeyCodec.hpp"
 #include "../services/ControlClient.hpp"
 #include "../services/ProfileCoordinator.hpp"
 #include "JsonSupport.hpp"
@@ -241,6 +243,37 @@ void MainWindow::connectActions() {
     };
     numeric("gameSensitivityEditor", "game_sensitivity");
     numeric("trackingStrengthEditor", "tracking_strength");
+    for (const auto &option : hotkeyOptions) {
+        const auto name = QString::fromLatin1(option.field);
+        auto *editor = findChild<HotkeyEditor *>(name + QStringLiteral("Editor"));
+        connect(editor, &QLineEdit::textEdited, this, [this, editor] {
+            editor->setProperty("draftDirty", true); hotkey_message_.clear(); renderControls();
+        });
+        connect(editor, &HotkeyEditor::recorded, this, [this, editor] {
+            editor->setProperty("draftDirty", true); hotkey_message_ = tr("录制完成，等待应用并保存。"); renderControls();
+        });
+        connect(editor, &HotkeyEditor::capturingChanged, this, [this] { renderControls(); });
+        connect(editor, &HotkeyEditor::captureRejected, this, [this](const QString &reason) {
+            hotkey_message_ = reason; renderControls();
+        });
+        connect(editor, &QLineEdit::returnPressed, this, &MainWindow::applyHotkeys);
+        connect(findChild<QPushButton *>(name + QStringLiteral("RecordButton")), &QPushButton::clicked, this, [this, editor] {
+            if (!canEditHotkeys() || hotkeyCaptureActive()) return;
+            QStringList others;
+            for (const auto &binding : hotkeyOptions) {
+                auto *other = findChild<HotkeyEditor *>(QString::fromLatin1(binding.field) + QStringLiteral("Editor"));
+                if (other != editor) others.append(other->text());
+            }
+            hotkey_message_.clear(); editor->beginCapture(others);
+        });
+        connect(findChild<QPushButton *>(name + QStringLiteral("ClearButton")), &QPushButton::clicked, this, [this, editor] {
+            if (!canEditHotkeys() || hotkeyCaptureActive()) return;
+            editor->setText(QStringLiteral("none")); editor->setProperty("draftDirty", true);
+            hotkey_message_.clear(); renderControls();
+        });
+    }
+    connect(findChild<QPushButton *>(QStringLiteral("applyHotkeysButton")), &QPushButton::clicked, this, &MainWindow::applyHotkeys);
+    connect(findChild<QPushButton *>(QStringLiteral("cancelHotkeysButton")), &QPushButton::clicked, this, &MainWindow::cancelHotkeyDraft);
     connect(controller_, &AppController::ownedReady, this, [this] { startup_pending_ = true; configureStartup(); });
     connect(controller_, &AppController::changed, this, &MainWindow::renderControls);
     connect(controller_, &AppController::instanceChanged, this, [this] {
@@ -309,6 +342,11 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
                     editor->setText(QString::number(values.at("tracking_strength").get<double>(), 'g', 17));
                 auto *target = findChild<QComboBox *>(QStringLiteral("targetEditor"));
                 if (!target->hasFocus()) target->setCurrentIndex(target->findText(QString::fromStdString(values.at("target").get<std::string>())));
+                for (const auto &option : hotkeyOptions) {
+                    auto *hotkey = findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"));
+                    if (!hotkey->hasFocus() && !hotkey->isCapturing() && !hotkey->property("draftDirty").toBool())
+                        hotkey->setText(QString::fromStdString(values.at(option.field).get<std::string>()));
+                }
             }
             renderProfile(); configureStartup(); pollRuntime();
         });
@@ -377,7 +415,169 @@ bool MainWindow::basicDraftActive() const {
         const auto *editor = findChild<QLineEdit *>(QString::fromLatin1(name));
         if (editor->hasFocus() || editor->property("draftDirty").toBool() || !editor->hasAcceptableInput()) return true;
     }
+    return hotkeyDraftActive();
+}
+bool MainWindow::hotkeyCaptureActive() const {
+    for (const auto &option : hotkeyOptions)
+        if (findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"))->isCapturing()) return true;
     return false;
+}
+bool MainWindow::hotkeyDraftActive() const {
+    for (const auto &option : hotkeyOptions) {
+        const auto *editor = findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"));
+        if (editor->isCapturing() || editor->hasFocus() || editor->property("draftDirty").toBool()) return true;
+    }
+    return false;
+}
+bool MainWindow::canEditHotkeys() const {
+    const bool available = profiles_ && profiles_->isLoaded() && !profiles_->isBusy()
+        && profiles_->state() != ProfileCoordinator::State::AppliedUnsaved
+        && profiles_->state() != ProfileCoordinator::State::RecoveryRequired
+        && client_ && client_->canWrite() && state_->isFresh()
+        && state_->connection() == RuntimeStateModel::Connection::Connected
+        && !controller_->isBusy() && !parameter_edit_model_->runtimeLocked()
+        && !startup_pending_ && !close_requested_ && !closing_ && !close_waiting_;
+    if (!available) return false;
+    const auto status = state_->snapshot();
+    if (!status) return false;
+    HotkeyValues values;
+    for (std::size_t index = 0; index < hotkeyOptions.size(); ++index) {
+        const auto *field = hotkeyOptions[index].field;
+        if (!status->contains(field) || !status->at(field).is_string()) return false;
+        values[index] = QString::fromStdString(status->at(field).get<std::string>());
+    }
+    try { return normalizeHotkeySet(values) == values; }
+    catch (const std::invalid_argument &) { return false; }
+}
+void MainWindow::renderHotkeys() {
+    const auto status = state_->snapshot();
+    const bool fresh = status && state_->isFresh()
+        && state_->connection() == RuntimeStateModel::Connection::Connected;
+    const auto saved = profiles_ && profiles_->isLoaded()
+        ? runtime::detail::objectFromJson(profiles_->preferences().toStdString()) : runtime::detail::Json::object();
+    bool allKnown = fresh;
+    bool savedMatches = fresh && profiles_ && profiles_->state() == ProfileCoordinator::State::Idle;
+    bool submissionMatches = hotkey_apply_pending_ && submitted_hotkeys_.has_value();
+    std::size_t hotkeyIndex = 0;
+    for (const auto &option : hotkeyOptions) {
+        auto *editor = findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"));
+        QString current;
+        bool known = false;
+        if (fresh && status->contains(option.field) && status->at(option.field).is_string()) {
+            current = QString::fromStdString(status->at(option.field).get<std::string>());
+            try { known = normalizeHotkey(current) == current; }
+            catch (const std::invalid_argument &) { known = false; }
+        }
+        allKnown = allKnown && known;
+        savedMatches = savedMatches && known && saved.contains(option.field)
+            && saved.at(option.field) == current.toStdString();
+        submissionMatches = submissionMatches && known && current == (*submitted_hotkeys_)[hotkeyIndex];
+        if (submissionMatches) {
+            try { submissionMatches = normalizeHotkey(editor->text()) == (*submitted_hotkeys_)[hotkeyIndex]; }
+            catch (const std::invalid_argument &) { submissionMatches = false; }
+        }
+        ++hotkeyIndex;
+        if (known) {
+            editor->setProperty("confirmedHotkey", current);
+            if (!editor->hasFocus() && !editor->isCapturing() && !editor->property("draftDirty").toBool())
+                editor->setText(current);
+        }
+        auto *label = findChild<QLabel *>(QString::fromLatin1(option.field) + QStringLiteral("Runtime"));
+        label->setText(known ? tr("当前 Core：%1").arg(current) : tr("当前 Core：未知或状态已过期"));
+        label->setAccessibleDescription(label->text());
+    }
+    if (hotkey_apply_pending_ && savedMatches && submissionMatches && !profiles_->isBusy()) {
+        hotkey_apply_pending_ = false; hotkey_message_ = tr("热键已确认并保存。");
+        submitted_hotkeys_.reset();
+        for (const auto &option : hotkeyOptions) {
+            auto *editor = findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"));
+            editor->setProperty("draftDirty", false);
+            editor->setText(QString::fromStdString(saved.at(option.field).get<std::string>()));
+        }
+    }
+    if (hotkey_apply_pending_ && profiles_ && (profiles_->state() == ProfileCoordinator::State::Conflict
+            || profiles_->state() == ProfileCoordinator::State::RecoveryRequired)) {
+        hotkey_apply_pending_ = false; submitted_hotkeys_.reset();
+        hotkey_message_ = profiles_->stateText() + tr("；热键草稿保留。");
+    }
+    const bool ready = canEditHotkeys() && allKnown;
+    if (!ready && hotkeyCaptureActive()) {
+        for (const auto &option : hotkeyOptions)
+            findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"))->cancelCapture();
+        return;
+    }
+    const bool capturing = hotkeyCaptureActive();
+    bool dirty = false;
+    HotkeyValues values;
+    for (std::size_t index = 0; index < hotkeyOptions.size(); ++index) {
+        const auto name = QString::fromLatin1(hotkeyOptions[index].field);
+        auto *editor = findChild<HotkeyEditor *>(name + QStringLiteral("Editor"));
+        dirty = dirty || editor->property("draftDirty").toBool(); values[index] = editor->text();
+        editor->setEnabled(ready && (!capturing || editor->isCapturing()));
+        findChild<QPushButton *>(name + QStringLiteral("RecordButton"))->setEnabled(ready && !capturing);
+        findChild<QPushButton *>(name + QStringLiteral("ClearButton"))->setEnabled(ready && !capturing);
+    }
+    QString validation;
+    if (!capturing) {
+        try { normalizeHotkeySet(values); }
+        catch (const std::invalid_argument &error) { validation = QString::fromUtf8(error.what()); }
+    }
+    bool numericDraft = false;
+    for (const auto *name : {"gameSensitivityEditor", "trackingStrengthEditor"}) {
+        const auto *editor = findChild<QLineEdit *>(QString::fromLatin1(name));
+        numericDraft = numericDraft || editor->hasFocus() || editor->property("draftDirty").toBool() || !editor->hasAcceptableInput();
+    }
+    findChild<QPushButton *>(QStringLiteral("applyHotkeysButton"))->setEnabled(ready && dirty && !capturing
+        && validation.isEmpty() && profiles_->canApply() && !numericDraft && parameter_edit_model_->dirtyCount() == 0);
+    findChild<QPushButton *>(QStringLiteral("cancelHotkeysButton"))->setEnabled((dirty || capturing)
+        && (!profiles_ || !profiles_->isBusy()));
+    const auto text = capturing ? tr("正在录制本地草稿，Escape 或失焦取消。")
+        : !validation.isEmpty() && dirty ? validation
+        : hotkey_apply_pending_ ? tr("%1；热键草稿保留至确认并保存。").arg(profiles_->stateText())
+        : !hotkey_message_.isEmpty() ? hotkey_message_
+        : dirty ? tr("热键草稿待应用；更新 Core 并确认后保存设置。")
+        : tr("编辑草稿后，使用“应用并保存热键”提交。");
+    auto *label = findChild<QLabel *>(QStringLiteral("hotkeyDraftState"));
+    label->setText(text); label->setAccessibleDescription(text);
+}
+void MainWindow::applyHotkeys() {
+    if (!canEditHotkeys() || hotkeyCaptureActive() || !profiles_->canApply() || parameter_edit_model_->dirtyCount()) return;
+    for (const auto *name : {"gameSensitivityEditor", "trackingStrengthEditor"}) {
+        const auto *editor = findChild<QLineEdit *>(QString::fromLatin1(name));
+        if (editor->hasFocus() || editor->property("draftDirty").toBool() || !editor->hasAcceptableInput()) return;
+    }
+    try {
+        HotkeyValues values;
+        for (std::size_t index = 0; index < hotkeyOptions.size(); ++index)
+            values[index] = findChild<HotkeyEditor *>(QString::fromLatin1(hotkeyOptions[index].field) + QStringLiteral("Editor"))->text();
+        values = normalizeHotkeySet(values);
+        auto preferences = runtime::detail::objectFromJson(profiles_->preferences().toStdString());
+        const auto status = state_->snapshot();
+        for (const auto *field : {"target", "game_sensitivity", "tracking_strength"}) {
+            if (!status || !status->contains(field)) throw std::invalid_argument("Core 基本设置尚未确认");
+            preferences[field] = status->at(field);
+        }
+        for (std::size_t index = 0; index < hotkeyOptions.size(); ++index)
+            preferences[hotkeyOptions[index].field] = values[index].toStdString();
+        if (profiles_->applyPreferences(QByteArray::fromStdString(preferences.dump()))) {
+            submitted_hotkeys_ = values; hotkey_apply_pending_ = true; hotkey_message_.clear();
+        } else hotkey_message_ = tr("热键未提交，请核对状态或草稿冲突。");
+    } catch (const std::invalid_argument &error) { hotkey_message_ = QString::fromUtf8(error.what()); }
+    renderControls();
+}
+void MainWindow::cancelHotkeyDraft() {
+    if (profiles_ && profiles_->isBusy()) return;
+    const auto saved = profiles_ && profiles_->isLoaded()
+        ? runtime::detail::objectFromJson(profiles_->preferences().toStdString()) : runtime::detail::Json::object();
+    for (const auto &option : hotkeyOptions) {
+        auto *editor = findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"));
+        editor->cancelCapture();
+        editor->setText(editor->property("confirmedHotkey").isValid() ? editor->property("confirmedHotkey").toString()
+            : saved.contains(option.field) ? QString::fromStdString(saved.at(option.field).get<std::string>()) : QString{});
+        editor->setProperty("draftDirty", false);
+    }
+    hotkey_apply_pending_ = false; submitted_hotkeys_.reset();
+    hotkey_message_ = tr("热键草稿已恢复为最近确认值。"); renderControls();
 }
 void MainWindow::changePreview(const QString &command, bool enabled) {
     const auto *option = previewOption(command.toStdString());
@@ -461,6 +661,7 @@ void MainWindow::renderPreview() {
 }
 void MainWindow::renderControls() {
     renderPreview();
+    renderHotkeys();
     const bool ready = client_ && client_->canWrite() && state_->isFresh()
         && state_->connection() == RuntimeStateModel::Connection::Connected && !controller_->isBusy();
     const bool editable = ready && (!profiles_ || (!profiles_->isBusy() && !startup_pending_
@@ -513,6 +714,11 @@ void MainWindow::renderControls() {
     }
 }
 void MainWindow::closeEvent(QCloseEvent *event) {
+    if (hotkeyCaptureActive()) {
+        for (const auto &option : hotkeyOptions)
+            findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"))->cancelCapture();
+        event->ignore(); return;
+    }
     close_requested_ = true;
     if (profiles_ && profiles_->isBusy()) {
         close_waiting_ = true; event->ignore();
@@ -634,7 +840,9 @@ void MainWindow::showEvent(QShowEvent *event) {
     const QSize limit((std::max)(1, available.width() - frameExtra.width()),
                       (std::max)(1, available.height() - frameExtra.height()));
     resize(size().boundedTo(limit));
-    move(available.center() - QPoint(frameGeometry().width() / 2, frameGeometry().height() / 2));
+    const auto frameSize = frameGeometry().size();
+    move(available.topLeft() + QPoint((std::max)(0, available.width() - frameSize.width()) / 2,
+                                     (std::max)(0, available.height() - frameSize.height()) / 2));
 }
 
 void MainWindow::updateSummary() {
