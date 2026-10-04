@@ -16,12 +16,19 @@ function(aime_component_metadata target component)
     endif()
     set(inputs ${source_inputs} ${headers} src/TrackingConfig.cpp src/ProfileCodec.cpp common/BuildInfo.cpp common/BuildInfo.hpp
         common/RuntimeContext.cpp common/RuntimeContext.hpp
+        common/RuntimeLog.cpp common/RuntimeLog.hpp
         common/CoreInstance.cpp common/CoreInstance.hpp
         common/CacheCompatibility.cpp common/CacheCompatibility.hpp common/JsonSupport.hpp common/WindowsPath.hpp
         contracts/RuntimeContext.schema.json contracts/MODEL_CONTRACT.json contracts/TRACKING_PARAMETERS.json
         defaults/settings.template.json defaults/profile.template.json
         CMakeLists.txt include/GeneratedProjectConfig.hpp.in include/GeneratedTrackingConfig.hpp.in
         cmake/GenerateTrackingConfig.cmake cmake/ComponentMetadata.cmake cmake/WriteComponentMetadata.cmake)
+    file(GLOB_RECURSE log_dependency_inputs CONFIGURE_DEPENDS
+        "${AIME_PROJECT_ROOT}/shared/third_party/spdlog/include/*"
+        "${AIME_PROJECT_ROOT}/shared/third_party/spdlog/src/*")
+    list(APPEND inputs ${log_dependency_inputs}
+        "${AIME_PROJECT_ROOT}/shared/third_party/spdlog/CMakeLists.txt"
+        "${AIME_PROJECT_ROOT}/shared/third_party/CMakeLists.txt")
     if(component STREQUAL "desktop")
         list(APPEND inputs "${AIME_PROJECT_ROOT}/shared/native-dependencies.lock.json"
             desktop/CMakeLists.txt desktop/resources/theme.qss contracts/DesktopSettings.schema.json)

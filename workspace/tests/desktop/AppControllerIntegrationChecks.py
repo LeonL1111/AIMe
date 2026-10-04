@@ -149,6 +149,31 @@ def run_peer(channel: str) -> dict:
             assert result.returncode == 0 and report['result'] == 'passed' and report['attached_peer']
             if mode == 'attach-only':
                 assert child.poll() is None and aime.process_info(child.pid) == original_identity
+                log = Path(context['paths']['logs_root']) / ('core-' + context['instance_id'] + '.log')
+                before = log.stat().st_size
+                identity = aime.read(state)
+                credentials = aime.read(state.with_name('credentials.json'))
+                for index in range(6):
+                    packet = {'protocol_schema': 'aime.v2.control.v1', 'instance_id': context['instance_id'],
+                              'request_id': 'log-' + uuid.uuid4().hex, 'auth_token': credentials['auth_token'], 'command': 'get_status'}
+                    with socket.create_connection(('127.0.0.1', identity['control_port']), timeout=5) as connection:
+                        connection.sendall(json.dumps(packet).encode('utf-8') + b'\n')
+                        status = json.loads(connection.makefile('rb').readline(1048577))
+                        assert status['ok'] and status['running'] and status['paused']
+                        assert type(status['runtime_log_overrun_count']) is int
+                        assert type(status['runtime_log_error_count']) is int and status['runtime_log_error_count'] == 0
+                    time.sleep(.05)
+                deadline = time.monotonic() + 5
+                while log.stat().st_size <= before and time.monotonic() < deadline:
+                    time.sleep(.05)
+                assert log.stat().st_size > before, 'Core must independently log after the actual GUI has closed'
+                assert child.poll() is None and aime.process_info(child.pid) == original_identity
+                logs = list(Path(context['paths']['logs_root']).glob('*.log'))
+                assert any(file.name.startswith('desktop-') for file in logs), 'Actual GUI must own its log producer'
+                for file in logs:
+                    assert credentials['auth_token'].encode('utf-8') not in file.read_bytes(), 'Credential leaked to a producer log'
+                report['independent_log_after_gui_close'] = {'before_bytes': before, 'after_bytes': log.stat().st_size,
+                    'requests': 6, 'io_errors': status['runtime_log_error_count'], 'producer_logs_scanned': len(logs)}
             else:
                 assert child.wait(timeout=10) == 0 and not report['forced']
             reports.append(report)
@@ -183,8 +208,40 @@ def main() -> None:
     parser.add_argument('--channel', default='a14-check-' + uuid.uuid4().hex[:10])
     parser.add_argument('--observe-ui', action='store_true')
     parser.add_argument('--preview-only', action='store_true')
+    parser.add_argument('--logs-only', action='store_true')
     args = parser.parse_args()
     verify_legacy_vectors()
+    if args.logs_only:
+        report = run_peer(args.channel + '-logs')
+        context_file, context, executable = aime.dev_context(args.channel + '-logs', 'core')
+        temporary = Path(context['paths']['temp_root']); temporary.mkdir(parents=True, exist_ok=True)
+        env = {key: os.environ[key] for key in ('SystemRoot', 'WINDIR', 'USERPROFILE', 'LOCALAPPDATA') if key in os.environ}
+        env.update(PATH=str(Path(os.environ['SystemRoot']) / 'System32'), TEMP=str(temporary), TMP=str(temporary))
+        smoke = subprocess.run([str(executable), '--context', str(context_file), '--workspace', str(ROOT),
+                                '--name', 'cs2', '--target', 'ct_head', '--inference-smoke'],
+                               cwd=executable.parent, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                               timeout=180, creationflags=subprocess.CREATE_NO_WINDOW)
+        assert smoke.returncode == 0, 'Owned Core inference smoke failed'
+        lines = smoke.stdout.decode('utf-8').splitlines()
+        marker = 'CoreInferenceSmoke:'
+        messages = [line for line in lines if line.startswith(marker)]
+        assert len(messages) == 1
+        payload = json.loads(messages[0][len(marker):])
+        assert payload['schema'] == 'aime.v2.inference-smoke.v1' and payload['result'] == 'passed'
+        assert payload['instance_id'] == context['instance_id']
+        credential_file = Path(context['paths']['state_root']) / 'credentials.json'
+        token = aime.read(credential_file)['auth_token'].encode('utf-8')
+        producer = Path(context['paths']['logs_root']) / ('core-' + context['instance_id'] + '.log')
+        data = producer.read_bytes()
+        assert token not in data and token not in smoke.stdout and token not in smoke.stderr
+        records = [json.loads(line) for line in data.splitlines() if line]
+        assert any(row['message'] == messages[0] for row in records), 'Smoke output must also reach the independent producer'
+        output = aime.BUILD / 'verification/A23/log-integration.json'
+        aime.write(output, {'result': 'passed', 'check': report, 'resume_sent': False,
+                           'inference_stdout_protocol': 'passed', 'stdout_bytes': len(smoke.stdout),
+                           'smoke_records': len(records), 'credential_scan': 'passed'})
+        print(json.dumps({'result': 'passed', 'evidence': str(output)}))
+        return
     if args.preview_only:
         report = run_case(args.channel, False, args.observe_ui, preview=True)
         output = aime.BUILD / 'verification/A21/preview-integration.json'

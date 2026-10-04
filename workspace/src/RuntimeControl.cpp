@@ -6,6 +6,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "RuntimeControl.hpp"
 #include "CoreInstance.hpp"
+#include "RuntimeLog.hpp"
 #include "JsonSupport.hpp"
 
 #include "ModelContract.hpp"
@@ -1669,8 +1670,8 @@ const aimer::TrackingConfig &RuntimeState::trackingConfig() const noexcept {
 ControlServer::ControlServer(RuntimeState &runtimeState,
                              Detector &detector,
                              aime::runtime::CoreInstance &instance,
-                             std::string modelRuntimeFields)
-    : ControlServer(runtimeState, detector, 0, std::move(modelRuntimeFields), &instance) {
+                             std::string modelRuntimeFields, aime::runtime::RuntimeLog *log)
+    : ControlServer(runtimeState, detector, 0, std::move(modelRuntimeFields), &instance, log) {
     if (!runtimeState.isPaused()) throw std::runtime_error("CORE_STARTUP_NOT_PAUSED");
 }
 
@@ -1678,11 +1679,11 @@ ControlServer::ControlServer(RuntimeState &runtimeState,
                              Detector &detector,
                              const unsigned short port,
                              std::string modelRuntimeFields,
-                             aime::runtime::CoreInstance *instance)
+                             aime::runtime::CoreInstance *instance, aime::runtime::RuntimeLog *log)
     : m_runtimeState(runtimeState),
       m_detector(detector),
       m_port(port), m_modelRuntimeFields(modelRuntimeFields.empty()
-          ? aimer::model_contract::runtimeStatusJsonFields() : std::move(modelRuntimeFields)), m_instance(instance) {
+          ? aimer::model_contract::runtimeStatusJsonFields() : std::move(modelRuntimeFields)), m_instance(instance), m_log(log) {
 }
 
 ControlServer::~ControlServer() {
@@ -1809,6 +1810,7 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
     const CaptureRuntimeStatus capture = m_runtimeState.getCaptureStatus();
     const AimRegionRuntimeStatus aimRegion =
         m_runtimeState.getAimRegionStatus();
+    const auto logHealth = m_log ? m_log->health() : aime::runtime::LogHealth{};
     std::ostringstream oss;
     oss.setf(std::ios::fixed);
     oss.precision(3);
@@ -1852,6 +1854,12 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
         << ",\"driver\":\"" << escapeJson(m_runtimeState.getDriver()) << "\""
         << ",\"uptime\":" << m_runtimeState.getUptimeSeconds()
         << ",\"last_error\":\"" << escapeJson(m_runtimeState.getLastError()) << "\""
+        << ",\"runtime_log_overrun_count\":" << logHealth.overrun
+        << ",\"runtime_log_error_count\":" << logHealth.errors
+        << ",\"runtime_log_truncated_count\":" << logHealth.truncated
+        << ",\"runtime_log_critical_count\":" << logHealth.critical
+        << ",\"runtime_log_last_error\":\"" << escapeJson(logHealth.last_error) << "\""
+        << ",\"runtime_log_last_critical_error\":\"" << escapeJson(logHealth.last_critical_error) << "\""
         << ",\"backend\":\"" << escapeJson(m_runtimeState.getBackend()) << "\""
         << m_modelRuntimeFields
         << ",\"capture_fps\":" << m_runtimeState.getCaptureFps()
@@ -2714,6 +2722,7 @@ std::string ControlServer::handleBusinessRequest(const std::string &request) {
     try {
         const Json parsed = parseStrictJsonObject(request);
         const std::string command = requireStringField(parsed, "command");
+        if (m_log) (void)m_log->write(aime::runtime::LogLevel::Debug, "core.control", "request: " + command);
         const auto isTrackingParametersCommand = [](const std::string &value) {
             return value == "get_tracking_parameters" ||
                 value == "apply_tracking_parameters" ||

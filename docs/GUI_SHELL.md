@@ -66,3 +66,15 @@ ctest --preset test-release -R '^AIMeDesktopTests$' --output-on-failure
 “导入 v1 配置”由用户选择旧 `settings.json`。原生服务校验已知 PanelSettings 字段和原 Profile SHA，只在旧绝对路径不可用时尝试所选文件邻接的同名 Profile；旧文件保持只读。参数及基础编辑器需先完成或取消草稿。导入随后走完整 Core 确认和当前槽保存流程。
 
 兼容 dev Build 复用稳定数据域中的原 Settings 字节；已声明的契约迁移使用 DataMigration 和严格源/目标校验，未知契约保持暂停。正式发行的 catalog 只索引已提交配置，新 release 槽校验后复制 Settings/Profile；旧槽独立用于回退，Cache 与活动实例/会话不继承。继承失败采用默认模板时保留原因，索引写失败提示与 Settings 保存状态独立。
+
+“热键与日志”页读取 Core 与 GUI 各自落盘的日志，每 200 ms 有界更新，显示最近 1000 条。最低级别和模块名称过滤只影响当前视图；“跟随最新”控制滚动，“暂停显示”暂停读取，各进程继续写盘；“复制所选”只复制筛选结果中的所选脱敏文本。轮转或长时间暂停后可能跳过历史，页面显示轮转、读取错误、界面淘汰及生产者丢弃/IO 错误计数。连接状态未知时，Core 日志健康状态也明确显示未知。
+
+生产者默认 8192 项异步队列、10 MiB×5 文件（含活动文件），关键错误同步写入并保留健康摘要。GUI 与 Core 的 stdout 管道不存在持续排空依赖。Core 首次认证后开始读取其独立日志，开发模式采用该 Core 实际 Build 身份。API 见 [RuntimeLog](../workspace/common/doc/RuntimeLog.md)、[LogService](../workspace/desktop/services/doc/LogService.md) 和 [LogModel](../workspace/desktop/models/doc/LogModel.md)。
+
+真实窗口关闭后 Core 持续写入验证复用控制器集成工具：
+
+```powershell
+& shared/runtime/r2/python/python.exe -I -B -X utf8 workspace/tests/desktop/AppControllerIntegrationChecks.py --logs-only
+```
+
+该检查创建独立 channel，关闭附着窗口后发送六次只读状态请求，检查同一 Core 身份仍存活、独立日志增长及实际 GUI 生产者日志存在，并扫描活动凭据。最后认证停止精确测试 Core。该场景保持暂停，不发送 resume；后台 Benchmark 的归属与生命周期由其工作流处理。

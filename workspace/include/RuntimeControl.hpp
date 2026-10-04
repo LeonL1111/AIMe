@@ -832,13 +832,13 @@ private:
     int m_outputIndex{0};
 };
 
-namespace aime::runtime { class CoreInstance; }
+namespace aime::runtime { class CoreInstance; class RuntimeLog; }
 class ControlServer {
 public:
     ControlServer(RuntimeState &runtimeState,
                   Detector &detector,
                   aime::runtime::CoreInstance &instance,
-                  std::string modelRuntimeFields = {});
+                  std::string modelRuntimeFields = {}, aime::runtime::RuntimeLog *log = nullptr);
     ~ControlServer();
 
     ControlServer(const ControlServer &) = delete;
@@ -851,7 +851,8 @@ public:
 private:
     friend struct ControlServerTestAccess;
     ControlServer(RuntimeState &runtimeState, Detector &detector, unsigned short port,
-                  std::string modelRuntimeFields, aime::runtime::CoreInstance *instance);
+                  std::string modelRuntimeFields, aime::runtime::CoreInstance *instance,
+                  aime::runtime::RuntimeLog *log = nullptr);
 
     void run();
     [[nodiscard]] std::string handleRequest(const std::string &request);
@@ -872,6 +873,7 @@ private:
     std::atomic<unsigned short> m_boundPort = 0;
     std::string m_modelRuntimeFields;
     aime::runtime::CoreInstance *m_instance;
+    aime::runtime::RuntimeLog *m_log;
     std::atomic<bool> m_running{false};
     std::thread m_thread;
     mutable std::mutex m_lifecycleMutex;

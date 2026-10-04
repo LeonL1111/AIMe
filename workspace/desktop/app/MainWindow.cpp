@@ -10,10 +10,16 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "../services/HotkeyCodec.hpp"
 #include "../services/ControlClient.hpp"
 #include "../services/ProfileCoordinator.hpp"
+#include "../services/LogService.hpp"
+#include "RuntimeLog.hpp"
+#include "CoreInstance.hpp"
 #include "JsonSupport.hpp"
 #include "AppController.hpp"
 #include "BuildInfo.hpp"
 #include <QApplication>
+#include <QClipboard>
+#include <QListView>
+#include <QItemSelectionModel>
 #include <QComboBox>
 #include <QLineEdit>
 #include <QSignalBlocker>
@@ -187,6 +193,34 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     connect(parameter_edit_model_, &ParameterEditModel::changed, this, [this] {
         if (profiles_) { renderProfile(); configureStartup(); }
     });
+    logs_ = new LogService(this); log_model_ = new LogModel(this); log_filter_ = new LogFilterModel(this);
+    log_filter_->setSourceModel(log_model_);
+    auto *logView = findChild<QListView *>(QStringLiteral("logView")); logView->setModel(log_filter_);
+    connect(logs_, &LogService::batchReady, log_model_, &LogModel::appendBatch);
+    connect(logs_, &LogService::changed, this, &MainWindow::renderLogs);
+    connect(findChild<QComboBox *>(QStringLiteral("logLevelFilter")), &QComboBox::currentIndexChanged,
+        log_filter_, &LogFilterModel::setMinimumLevel);
+    connect(findChild<QLineEdit *>(QStringLiteral("logModuleFilter")), &QLineEdit::textChanged,
+        log_filter_, &LogFilterModel::setModuleFilter);
+    connect(findChild<QCheckBox *>(QStringLiteral("logPause")), &QCheckBox::toggled, logs_, &LogService::setPaused);
+    const auto followLogs = [this, logView] {
+        if (findChild<QCheckBox *>(QStringLiteral("logFollow"))->isChecked()) logView->scrollToBottom();
+    };
+    connect(log_filter_, &QAbstractItemModel::rowsInserted, this, followLogs);
+    connect(findChild<QCheckBox *>(QStringLiteral("logFollow")), &QCheckBox::toggled, this, followLogs);
+    auto *copyLog = findChild<QPushButton *>(QStringLiteral("copyLogButton"));
+    connect(logView->selectionModel(), &QItemSelectionModel::selectionChanged, this, [copyLog, logView] {
+        copyLog->setEnabled(!logView->selectionModel()->selectedRows().isEmpty());
+    });
+    connect(copyLog, &QPushButton::clicked, this, [logView] {
+        auto rows = logView->selectionModel()->selectedRows();
+        std::sort(rows.begin(), rows.end(), [](const QModelIndex &left, const QModelIndex &right) { return left.row() < right.row(); });
+        QStringList text; for (const auto &row : std::as_const(rows)) text.append(row.data().toString());
+        if (!text.isEmpty()) QApplication::clipboard()->setText(text.join(QLatin1Char('\n')));
+    });
+}
+MainWindow::~MainWindow() {
+    if (log_writer_) (void)log_writer_->write(runtime::LogLevel::Info, "desktop.lifecycle", "GUI closing");
 }
 
 RuntimeStateModel *MainWindow::runtimeState() noexcept { return state_; }
@@ -279,6 +313,11 @@ void MainWindow::connectActions() {
     connect(controller_, &AppController::instanceChanged, this, [this] {
         startup_attempted_ = false;
         context_ = controller_->context(); attaching_ = false;
+        if (log_writer_) {
+            (void)log_writer_->refreshSecrets(*context_);
+            logs_->awaitCoreIdentity();
+            renderLogs();
+        }
         if (!instance_watcher_->directories().isEmpty()) instance_watcher_->removePaths(instance_watcher_->directories());
         state_->beginConnecting(QString::fromStdString(context_->instance_id));
     });
@@ -291,10 +330,28 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
                              const QString &contextFile, const runtime::LoadOptions &options, bool automaticConfiguration) {
     if (client_) throw std::runtime_error("WINDOW_RUNTIME_ALREADY_BOUND");
     client_ = &client; context_ = context; automatic_polling_ = automaticPolling;
+    if (!context.logs_root.empty()) {
+        try {
+            log_writer_ = std::make_unique<runtime::RuntimeLog>(context, "desktop");
+            if (!log_writer_->refreshSecrets()) log_error_ = QStringLiteral("LOG_CREDENTIAL_READ_FAILED");
+            logs_->bind(context, log_writer_->file());
+            (void)log_writer_->write(runtime::LogLevel::Info, "desktop.lifecycle", "GUI logger initialized");
+        } catch (const std::exception &) { log_error_ = QStringLiteral("LOG_INITIALIZATION_FAILED"); }
+        renderLogs();
+    }
     controller_->bind(client, context, contextFile, options);
     controller_->requireStartupConfiguration(automaticPolling && automaticConfiguration);
     state_->beginConnecting(QString::fromStdString(context.instance_id));
     connect(&client, &ControlClient::identityReady, this, [this](const QByteArray &identity) {
+        if (log_writer_ && context_) {
+            (void)log_writer_->refreshSecrets(*context_);
+            try {
+                runtime::verifyCoreIdentityJson(identity.toStdString(), *context_);
+                auto core = *context_;
+                core.build_id = runtime::detail::objectFromJson(identity.toStdString()).at("build_id").get<std::string>();
+                logs_->setCoreContext(core);
+            } catch (const std::exception &) { log_error_ = QStringLiteral("LOG_CORE_IDENTITY_INVALID"); }
+        }
         attaching_ = false; state_->acceptIdentity(identity);
         if (client_) client_->refreshParameters();
     });
@@ -318,6 +375,7 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
         parameter_edit_model_->acceptRuntimeResponse(response, QString::fromStdString(context_->instance_id));
     });
     connect(&client, &ControlClient::operationFailed, this, [this](const QString &code) {
+        if (log_writer_) (void)log_writer_->write(runtime::LogLevel::Error, "desktop.control", code.toStdString());
         attaching_ = false;
         parameter_edit_model_->setRuntimeConnected(false);
         state_->setConnection(state_->snapshot() ? RuntimeStateModel::Connection::ConnectionLost : RuntimeStateModel::Connection::Failed, code);
@@ -789,7 +847,35 @@ void MainWindow::pollRuntime() {
         if (!client_->attach(*context_)) attaching_ = false;
     } catch (const std::exception &) { state_->setConnection(RuntimeStateModel::Connection::Failed, QStringLiteral("STATE_INSTANCE_FILE_INVALID")); }
 }
+void MainWindow::renderLogs() {
+    if (!logs_) return;
+    auto text = logs_->stateText() + tr("；界面已移出 %1 条").arg(log_model_->evictedCount());
+    if (!log_error_.isEmpty()) text += tr("；%1").arg(log_error_);
+    if (log_writer_) {
+        const auto health = log_writer_->health();
+        text += tr("；GUI 丢弃 %1 / IO 错误 %2").arg(health.overrun).arg(health.errors);
+        if (!health.last_error.empty()) text += tr("；%1").arg(QString::fromStdString(health.last_error));
+    }
+    const auto status = state_->snapshot();
+    if (state_->isFresh() && status && status->contains("runtime_log_overrun_count")
+            && status->at("runtime_log_overrun_count").is_number_unsigned()
+            && status->contains("runtime_log_error_count") && status->at("runtime_log_error_count").is_number_unsigned()) {
+        text += tr("；Core 丢弃 %1 / IO 错误 %2")
+            .arg(status->at("runtime_log_overrun_count").get<std::uint64_t>())
+            .arg(status->at("runtime_log_error_count").get<std::uint64_t>());
+        for (const auto *key : {"runtime_log_last_error", "runtime_log_last_critical_error"}) {
+            if (status->contains(key) && status->at(key).is_string()) {
+                const auto value = QString::fromStdString(status->at(key).get<std::string>()).left(1024);
+                if (!value.isEmpty()) text += tr("；%1").arg(value);
+            }
+        }
+    } else text += tr("；Core 日志健康状态未知");
+    auto *label = findChild<QLabel *>(QStringLiteral("logState"));
+    label->setTextFormat(Qt::PlainText);
+    if (label->text() != text) { label->setText(text); label->setAccessibleDescription(text); }
+}
 void MainWindow::renderRuntime() {
+    renderLogs();
     const auto update = [this](const QString &name, const QString &text) {
         auto *label = findChild<QLabel *>(name);
         if (!label) throw std::runtime_error("WINDOW_STATE_LABEL");

@@ -38,6 +38,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "ModelContract.hpp"
 #include "CoreRuntime.hpp"
 #include "CoreInstance.hpp"
+#include "RuntimeLog.hpp"
 #include "GeneratedCoreIdentity.hpp"
 #include "JsonSupport.hpp"
 #include "RawInputMonitor.hpp"
@@ -2182,6 +2183,8 @@ void controlWorker(std::stop_token stopToken,
 }
 
 int wmain(const int argc, const wchar_t *const *argv) {
+    std::unique_ptr<aime::runtime::RuntimeLog> runtimeLog;
+    std::unique_ptr<aime::runtime::ConsoleLogBridge> logBridge;
     std::unique_ptr<aime::runtime::CoreInstance> instance;
     MouseController *input = nullptr;
     try {
@@ -2199,9 +2202,14 @@ int wmain(const int argc, const wchar_t *const *argv) {
         if (!workspace.empty()) options.developer_root = aime::runtime::pathFromUtf8(workspace);
         const auto context = aime::runtime::loadRuntimeContext(aime::runtime::pathFromUtf8(contextFile), options);
         const Args args = parse_args(argc, argv, &context);
+        runtimeLog = std::make_unique<aime::runtime::RuntimeLog>(context, "core");
         auto capabilities = aime::runtime::detail::objectFromJson(aime::core::adopted::captureCapabilities);
         capabilities["execution_mode"] = args.controlSmoke ? "control-smoke" : args.inferenceSmoke ? "inference-smoke" : "normal";
         instance = std::make_unique<aime::runtime::CoreInstance>(context, aime::core::adopted::componentId, capabilities.dump());
+        if (!runtimeLog->refreshSecrets()) throw std::runtime_error("CORE_LOG_CREDENTIALS");
+        logBridge = std::make_unique<aime::runtime::ConsoleLogBridge>(*runtimeLog, args.controlSmoke || args.inferenceSmoke);
+        if (!runtimeLog->write(aime::runtime::LogLevel::Info, "lifecycle", "Core logger initialized"))
+            throw std::runtime_error("CORE_LOG_INITIALIZATION");
         aime::core::CoreRuntime coreRuntime(context);
         instance->publish("self-test");
         auto detector = createDetector(coreRuntime);
@@ -2219,7 +2227,7 @@ int wmain(const int argc, const wchar_t *const *argv) {
             RuntimeState state(settings.targets, args.target, args.gameSensitivity, args.trackingStrength,
                                "gpu", args.outputIndex, args.settingsSource);
             state.setPaused(true);
-            ControlServer server(state, *detector, *instance, detector->runtimeIdentityJsonFields());
+            ControlServer server(state, *detector, *instance, detector->runtimeIdentityJsonFields(), runtimeLog.get());
             server.start();
             instance->publish("ready", server.boundPort());
             while (!state.isShutdownRequested()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -2282,7 +2290,7 @@ int wmain(const int argc, const wchar_t *const *argv) {
         RawInputMonitor rawInputMonitor(runtimeState);
         rawInputMonitor.start();
 
-        ControlServer controlServer(runtimeState, *detector, *instance, detector->runtimeIdentityJsonFields());
+        ControlServer controlServer(runtimeState, *detector, *instance, detector->runtimeIdentityJsonFields(), runtimeLog.get());
         controlServer.start();
 
         DebugPreviewRenderer previewRenderer(

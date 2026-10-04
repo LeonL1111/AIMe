@@ -48,6 +48,7 @@ def verify(candidate):
             inputs = json.loads(raw)
             assert all(p in inputs['files'] for p in [
                 'workspace/common/RuntimeContext.cpp', 'workspace/common/RuntimeContext.hpp',
+                'workspace/common/RuntimeLog.cpp', 'workspace/common/RuntimeLog.hpp',
                 'workspace/common/CacheCompatibility.cpp', 'workspace/common/CacheCompatibility.hpp',
                 'workspace/common/JsonSupport.hpp', 'workspace/common/WindowsPath.hpp',
                 'workspace/contracts/RuntimeContext.schema.json',
@@ -71,6 +72,10 @@ def verify(candidate):
                 assert all(p in inputs['files'] for p in [
                     'workspace/desktop/services/ControlClient.cpp',
                     'workspace/desktop/services/ControlClient.hpp',
+                    'workspace/desktop/services/LogService.cpp',
+                    'workspace/desktop/services/LogService.hpp',
+                    'workspace/desktop/models/LogModel.cpp',
+                    'workspace/desktop/models/LogModel.hpp',
                     'workspace/desktop/services/PreviewOptions.hpp',
                     'workspace/desktop/services/HotkeyCodec.cpp',
                     'workspace/desktop/services/HotkeyCodec.hpp',

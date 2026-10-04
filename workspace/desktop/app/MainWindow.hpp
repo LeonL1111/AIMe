@@ -11,6 +11,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "../models/RuntimeStateModel.hpp"
 #include <array>
 #include <optional>
+#include <memory>
+namespace aime::runtime { class RuntimeLog; }
 class QGridLayout;
 class QLabel;
 class QResizeEvent;
@@ -23,10 +25,14 @@ namespace aime::desktop {
 class AppController;
 class ControlClient;
 class ProfileCoordinator;
+class LogService;
+class LogModel;
+class LogFilterModel;
 class MainWindow final : public QMainWindow {
     Q_OBJECT
 public:
     explicit MainWindow(QWidget *parent = nullptr);
+    ~MainWindow() override;
     void setDataLocation(const QString &path);
     void bindRuntime(ControlClient &client, const runtime::RuntimeContext &context, bool automaticPolling = true, const QString &contextFile = {}, const runtime::LoadOptions &options = {}, bool automaticConfiguration = true);
     RuntimeStateModel *runtimeState() noexcept;
@@ -59,6 +65,12 @@ private:
     aimer::TrackingConfig parameter_config_;
     ParameterEditModel *parameter_edit_model_;
     void renderRuntime();
+    void renderLogs();
+    LogService *logs_ = nullptr;
+    LogModel *log_model_ = nullptr;
+    LogFilterModel *log_filter_ = nullptr;
+    std::unique_ptr<runtime::RuntimeLog> log_writer_;
+    QString log_error_;
     void updatePollingBudget();
     void pollRuntime();
     RuntimeStateModel *state_;

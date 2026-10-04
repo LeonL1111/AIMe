@@ -15,6 +15,10 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "../../desktop/services/PreviewOptions.hpp"
 #include "../../desktop/services/HotkeyCodec.hpp"
 #include "../../desktop/ui/HotkeyEditor.hpp"
+#include "../../desktop/models/LogModel.hpp"
+#include "../../desktop/services/LogService.hpp"
+#include <QListView>
+#include <QItemSelectionModel>
 #include <QAccessible>
 #include <QApplication>
 #include <QCheckBox>
@@ -41,6 +45,29 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 class GuiShellTests final : public QObject {
     Q_OBJECT
 private slots:
+    void logFiltersPauseCopyAndLayout() {
+        aime::desktop::MainWindow window; window.resize(1120, 860); window.show();
+        auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs")); tabs->setCurrentIndex(4);
+        auto *model = window.findChild<aime::desktop::LogModel *>(); QVERIFY(model);
+        model->appendBatch({{"time", "info", "core.stdout", "core", "one", "information row", false, false},
+            {"time", "error", "core.stderr", "core", "one", "failure row", false, false}});
+        auto *view = window.findChild<QListView *>(QStringLiteral("logView")); QVERIFY(view);
+        auto *level = window.findChild<QComboBox *>(QStringLiteral("logLevelFilter")); level->setCurrentIndex(3);
+        QCOMPARE(view->model()->rowCount(), 1);
+        auto *module = window.findChild<QLineEdit *>(QStringLiteral("logModuleFilter")); module->setText(QStringLiteral("STDERR"));
+        QCOMPARE(view->model()->rowCount(), 1);
+        view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        auto *copy = window.findChild<QPushButton *>(QStringLiteral("copyLogButton")); QVERIFY(copy->isEnabled());
+        copy->click(); const auto text = QApplication::clipboard()->text();
+        QVERIFY(text.contains(QStringLiteral("failure row"))); QVERIFY(!text.contains(QStringLiteral("information row")));
+        auto *pause = window.findChild<QCheckBox *>(QStringLiteral("logPause")); pause->setChecked(true);
+        QVERIFY(window.findChild<aime::desktop::LogService *>()->isPaused()); pause->setChecked(false);
+        auto *scroll = window.findChild<QScrollArea *>(QStringLiteral("hotkeysLogPage")); QVERIFY(scroll);
+        scroll->ensureWidgetVisible(copy); QCoreApplication::processEvents();
+        QVERIFY(copy->isVisibleTo(&window)); QVERIFY(view->height() >= 120);
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
+            + QStringLiteral("/GuiLogPage-%1.png").arg(window.screen()->devicePixelRatio())));
+    }
     void runtimeRenderingAndDraftPreservation() {
         using Json = aime::runtime::detail::Json;
         const auto fixture = aime::runtime::detail::objectFromFile(aime::runtime::pathFromUtf8(AIME_STATE_FIXTURE_FILE));
@@ -153,10 +180,14 @@ private slots:
             QVERIFY(!button->accessibleName().isEmpty());
             QVERIFY(!button->accessibleDescription().isEmpty());
             if (button->objectName() != QStringLiteral("cancelDraftButton")
-                    && button->objectName() != QStringLiteral("cancelHotkeysButton"))
+                    && button->objectName() != QStringLiteral("cancelHotkeysButton")
+                    && button->objectName() != QStringLiteral("copyLogButton"))
                 QVERIFY(button->property("requiresCore").toBool());
         }
         for (const auto *box : window.findChildren<QCheckBox *>()) {
+            if (box->objectName() == QStringLiteral("logFollow") || box->objectName() == QStringLiteral("logPause")) {
+                QVERIFY(box->isEnabled()); QVERIFY(!box->isTristate()); continue;
+            }
             QVERIFY(!box->isEnabled());
             QCOMPARE(box->checkState(), Qt::PartiallyChecked);
         }

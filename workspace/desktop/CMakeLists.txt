@@ -19,6 +19,10 @@ add_compile_definitions("AIME_SETTINGS_DEFINITION_SHA256=\"${AIME_SETTINGS_DEFIN
 
 set(AIME_DESKTOP_UI_SOURCES
     ${AIME_SETTINGS_SOURCES}
+    models/LogModel.cpp
+    models/LogModel.hpp
+    services/LogService.cpp
+    services/LogService.hpp
     services/ProfileCoordinator.cpp
     services/ProfileCoordinator.hpp
     app/AppController.cpp
@@ -68,6 +72,18 @@ qt_finalize_executable(AIMeDesktop)
 
 if(BUILD_TESTING)
     find_package(Qt6 6.11.3 EXACT REQUIRED COMPONENTS Test)
+    qt_add_executable(LogServiceTests MANUAL_FINALIZATION
+        "${PROJECT_SOURCE_DIR}/tests/desktop/LogServiceTests.cpp"
+        services/LogService.cpp services/LogService.hpp models/LogModel.cpp models/LogModel.hpp)
+    target_link_libraries(LogServiceTests PRIVATE Qt6::Widgets Qt6::Test aime_runtime)
+    target_include_directories(LogServiceTests PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
+    target_compile_definitions(LogServiceTests PRIVATE "AIME_LOG_GUI_FIXTURES=\"${CMAKE_BINARY_DIR}/log-gui-fixtures\"")
+    set_target_properties(LogServiceTests PROPERTIES WIN32_EXECUTABLE FALSE
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    aime_compile_options(LogServiceTests)
+    qt_finalize_executable(LogServiceTests)
+    add_test(NAME LogServiceTests COMMAND LogServiceTests -platform offscreen -o -,txt
+        -o "${CMAKE_BINARY_DIR}/tests/LogServiceTests-results.xml,xunitxml")
     qt_add_executable(HotkeyEditorTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/HotkeyEditorTests.cpp"
         services/HotkeyCodec.cpp services/HotkeyCodec.hpp ui/HotkeyEditor.cpp ui/HotkeyEditor.hpp)
