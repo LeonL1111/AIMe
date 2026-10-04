@@ -83,15 +83,11 @@ def canonical(value):
 
 
 def python_producer():
-    source = ROOT / 'workspace'
-    files = ['tools/AIMeBenchmark.py', 'tools/BenchmarkSession.py', 'tools/AIMePaths.py',
-             'tools/TrackingProfile.py', 'tools/RuntimeContext.py', 'benchmark/BenchmarkContracts.py']
-    files += [path.relative_to(source).as_posix()
-              for path in sorted((source / 'benchmark/contracts').rglob('*.json'))]
-    inputs = {file: sha(source / file) for file in files}
-    component = hashlib.sha256(canonical(inputs)).hexdigest()
+    sys.path.insert(0, str(ROOT / 'tools'))
+    from WorkerRuntime import source_manifest
+    value = source_manifest()
+    component = value['component_id']
     artifact = BUILD / 'metadata/benchmark/source-manifest.json'
-    value = {'schema': 'aime.v2.benchmark-source.v1', 'component_id': component, 'files': inputs}
     if not artifact.is_file() or read(artifact) != value:
         write(artifact, value)
     return {'component_id': component, 'artifact_sha256': sha(artifact), 'file': str(artifact)}
@@ -429,8 +425,8 @@ def synchronize_dev_artifacts(channel, artifacts):
 
 def dev_context(channel, role, instance_id=None):
     package, context = dev_paths(channel)
-    if role not in ('desktop', 'core'):
-        raise ValueError('Only prepared desktop/Core executables can be launched')
+    if role not in ('desktop', 'core', 'benchmark'):
+        raise ValueError('Unknown runtime-context consumer')
     status_file = package / 'dev-sync-status.json'
     if status_file.is_file() and read(status_file).get('result') != 'synchronized':
         raise RuntimeError('Development synchronization is incomplete; retry dev-sync before launching')

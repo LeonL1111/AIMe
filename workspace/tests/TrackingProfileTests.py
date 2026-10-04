@@ -16,6 +16,7 @@ from unittest.mock import patch
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
 TOOLS_DIR = SOURCE_ROOT / "tools"
 sys.path.insert(0, str(TOOLS_DIR))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.dont_write_bytecode = True
 
 import TrackingProfile as profile

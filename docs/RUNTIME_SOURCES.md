@@ -24,6 +24,8 @@ NVIDIA 库由专有许可覆盖，EP 的 Apache 许可不覆盖它们。`license
 
 ## 必要资源边界
 
+A24 的第一方隔离配置为 `workspace/benchmark/python314._pth`，准备工具安装到 `shared/runtime/r2/python/python314._pth`。它补充供应商文件集合，原 `r2.lock.json` 供应商记录保持；RuntimeChecks 精确校验该配置，worker 加载流程见 [WORKER_RUNTIME.md](WORKER_RUNTIME.md)。
+
 保持 Python 解释器、标准库和 Tcl/Tk 资源；按全局禁止复制私钥规则，仅排除 14 个包含私钥块的公开 CPython SSL 测试夹具。锁逐项记录原路径/SHA；需要这些文件的 CPython SSL 夹具测试不能在此副本执行，普通 SSL 模块可正常导入。
 
 未纳入历史模型、legacy GPU 库、转换专用 Python、驱动安装器、PDB、活动数据或缓存。SDK 头文件/导入库属于构建输入，Windows/NVIDIA 系统驱动属于平台前置；完整 CRT/Qt 部署由 A04 及发行任务处理。

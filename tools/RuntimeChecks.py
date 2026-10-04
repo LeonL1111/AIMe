@@ -33,9 +33,17 @@ def verify() -> dict:
     metadata = read(ROOT / 'AIMe.json')
     if lock['schema'] != 'aime.v2.runtime-lock.v1' or lock['runtime_id'] != metadata['runtime']:
         raise ValueError('Runtime lock identity mismatch')
-    expected = lock['files']
-    if not isinstance(expected, dict) or not expected:
+    if not isinstance(lock['files'], dict) or not lock['files']:
         raise ValueError('Runtime lock must contain a nonempty file map')
+    expected = dict(lock['files'])
+    # Exactly one first-party isolation file supplements the unchanged supplier lock.
+    isolation = ROOT / 'workspace/benchmark/python314._pth'
+    if isolation.read_bytes() != b'Lib\nDLLs\n':
+        raise ValueError('Private Python isolation configuration changed')
+    if 'shared/runtime/r2/python/python314._pth' in expected:
+        raise ValueError('First-party isolation path collides with a supplier file')
+    expected['shared/runtime/r2/python/python314._pth'] = {
+        'size': isolation.stat().st_size, 'sha256': sha(isolation)}
     actual = set()
     for directory in ('shared/runtime/r2', 'shared/models'):
         for base, dirs, names in os.walk(ROOT / directory):

@@ -9,14 +9,17 @@ from typing import Any, Mapping
 
 from AIMePaths import (ROOT, VERSION_ID, DATA_DIR, RUNTIME_ROOT, CONTRACT_DIR,
                        runtime_environment)
+import AIMePaths
 MODEL_ID = "cs2-v26m-320-mixed"
 MODEL_ADAPTER = "EndToEndTopK300"
 ACTIVE_GPU_MODE = "tensorrt-rtx-end-to-end-topk-300"
-MODEL_PATH = ROOT / json.loads((CONTRACT_DIR / "MODEL_CONTRACT.json").read_text(encoding="utf-8"))["model_path"]
+MODEL_PATH = getattr(AIMePaths, 'MODEL_FILE', None)
+if MODEL_PATH is None:
+    MODEL_PATH = ROOT / json.loads((CONTRACT_DIR / "MODEL_CONTRACT.json").read_text(encoding="utf-8"))["model_path"]
 MODEL_SHA256 = "7FFCBB6137AD9993832C58A58046ED32949EE3BEB1E29F5D48BA8CED11D593EF"
 MODEL_CONTRACT_SHA256 = hashlib.sha256((CONTRACT_DIR / "MODEL_CONTRACT.json").read_bytes()).hexdigest().upper()
 TRACKING_PARAMETERS_SHA256 = "5F9DFC1FDAE53F8DA073ED9B4B7656CA457BE9BCDA08DD12BDE97BEC802794CC"
-RUNTIME_CACHE_PATH = DATA_DIR / "tensorrt-rtx" / "runtime-cache" / MODEL_SHA256
+RUNTIME_CACHE_PATH = getattr(AIMePaths, 'CACHE_ROOT', DATA_DIR) / "tensorrt-rtx" / "runtime-cache" / MODEL_SHA256
 OPENCV_RUNTIME_BIN = RUNTIME_ROOT / "opencv" / "bin"
 
 MODEL_INPUT_NAME = "images"

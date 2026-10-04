@@ -66,3 +66,5 @@ Set-Location ..
 ```
 
 后者要求已有桌面和 Core 产物；在本根 build 下创建独立临时目录，验证缓存复用/单项修复、来源失配、Windows 文件锁、同步中断及重试，结束后删除测试目录。
+
+Benchmark 的私有 Python 准备、源码冻结及 probe 入口见 [WORKER_RUNTIME.md](WORKER_RUNTIME.md)。`WorkerRuntimeTests` 已注册到现有 CTest；它使用隔离 workspace 夹具验证 dev 源码编辑和冻结发行布局加载。
