@@ -25,7 +25,21 @@ producer_id 是文件路径到 SHA-256 映射的 canonical JSON SHA-256。闭包
 5. 从已验证的内存源码安装受限 `importlib` loader，调用冻结的 RuntimeContext 执行完整 A08 校验。仅指定的模块名可由此 loader 加载，payload 不进入 `sys.path`，cwd/PYTHONPATH/user-site 不能提供模块。
 6. WorkerContext 将已验证的 Core、模型、实例 state、benchmark、cache 和冻结契约路径适配到既有 AIMePaths 接口，再导入 Benchmark 业务模块。V123RuntimeContract 的维护入口保留原路径行为；受控 worker 使用明确的 context 模型和 cache 路径。
 
-loader 保存全部源码字节，因此延迟导入也使用同一 producer。当前 probe 只完成模块加载和身份输出；A25 接入 attach-only 的真实端口、namespace、会话和 lease 后再调用业务入口。
+loader 保存全部源码字节，因此延迟导入也使用同一 producer。传入 `--worker-context` 后，probe 还核验实际 Core 身份、模型与参数契约和 D01 cache generation；`--run -- <Benchmark 参数>` 调用业务入口。
+
+## 会话接入
+
+调用方为每次会话生成规范 UUID，将 `aime.v2.worker-context.v1` 写入当前数据域的 `state/benchmarks/<UUID>/worker-context.json`。字段为 `schema`、`session_id`、`owner`、`namespace_id`、`instance_id`、`producer_id`、`core_identity`、`output_dir`。owner 沿用 `external`/`control_panel`；输出固定为当前 `benchmark_root/<UUID>`。Core credentials 从 RuntimeContext 指定的私有文件读取，worker-context 和诊断不复制 token。
+
+worker 在加载业务模块前验证 namespace、producer、Core 组件/契约、实际 loopback 端口、PID/创建 FILETIME/镜像路径，再使用认证 `get_identity` 握手。dev 允许兼容的聚合 build 变化；冻结候选和 release 要求完整 build/component 一致。所有请求携带 v2 四个路由字段，响应验证三项关联字段后返回原扁平业务对象。请求 64 KiB、交互响应 1 MiB、三种 drain trace 响应 8 MiB，JSON 深度 32、严格 UTF-8、有限数和 int64/uint64 范围；超时由整个请求的截止时间约束。
+
+CLI 强制 attach-only、实际端口、既定 UUID/owner/output 和附着后保留 Core。连接失败不会另启 Core。控制状态使用 `aime.v2.benchmark-session.v1`，私有 session 内保存 `benchmark-session.json`、`benchmark-panel-authorization.json`、`benchmark-command.json` 和独立 `process.log`。mutex 为 `Local\AIMe2.Benchmark.<SID SHA256 前32位>.<namespace SHA256 前32位>`，同 namespace 排他。面板会话先校验授权；停止校验 owner、UUID、namespace、instance、producer、worker PID/创建时间、活动状态和整数时间戳。终态 UUID 不可复用。外部会话沿用面板只读语义。
+
+Core 资源采样在会话期间持有同一个 Win32 HANDLE，使用 GetProcessTimes/GetProcessMemoryInfo，保留原 CPU 差分及 WorkingSet MiB 算法。CS2 存活指示使用 Toolhelp 快照。可选 GPU 采样只执行 System32 的绝对 `nvidia-smi.exe`，持有只读文件句柄并校验 Windows Authenticode 与 NVIDIA Corporation 签名；支持系统工具与 DriverStore 的合法硬链接。环境只包含必要 Windows 变量，PATH 仅 System32。指标仍是设备级；失败使用空值和显式原因。
+
+认证 status 的 cache ID 与当前 cache_root 下 descriptor SHA、runtime/model 和 generation 记录一致后，worker 使用 Core 实际 rtx 目录。Profile 和本轮持久结果继续沿用 v1.23 格式及数值计算；会话控制与应用身份独立记录。四族版本化持久结果由 B02 接续。
+
+业务 stdout/stderr 进入 10 MiB × 5 文件的 session `process.log`，单条和缓冲区有界，token 跨 write/flush 仍脱敏；I/O 失败显式报错。Core/worker 日志独立于 GUI 管道。
 
 ## 冻结载荷
 
@@ -36,5 +50,9 @@ release 使用 Windows Known Folder 和已有 release context 规则。隔离 te
 ## 验证
 
 `WorkerRuntimeTests` 已接入 CTest：空 PATH 和污染 Python 环境/cwd、完整 Hash 和模块闭包、dev snapshot 不含 runtime/model、workspace 编辑与延迟导入、冻结契约并发写拒绝、篡改/额外文件/硬链接拒绝、发行载荷重复加载。测试编辑独立 workspace 夹具，保留真实源码。
+
+`WorkerControlTests` 同样接入 CTest，覆盖真实进程 HANDLE、fake TCP 身份/整数/限额/异常 JSON、会话授权/停止/PID 复用、旧 mutex 共存、cache 记录、租约异常、CPU 固定样本及日志轮转/脱敏/I/O 失败。B01 BenchmarkContractsTests 校验 A01 和 79 项指标黄金值。
+
+真实 GPU/Core 集成单独执行：`shared/runtime/r2/python/python.exe -I -B -X utf8 workspace/tests/WorkerControlIntegrationChecks.py`。它创建隔离 channel 和自有暂停 Core，验证冻结 bootstrap、129 参数/lease 过期、短时业务采样/报告/终态、附着 Core 保留和 UUID 复用拒绝；全程不 resume，最后只关闭该自有实例。暂停测试不替代真实场景性能验收。证据位于 `build/verification/A25-integration.json`。
 
 A08 的 RuntimeContextTests/RuntimeContextPythonTests 继续验证四种模式的 C++/Python 一致性。RuntimeChecks 仍严格拒绝供应商集合之外的历史 75 个 pyc；A24 不删除这些文件，worker 的独立 bytecode prefix 避开它们。该已有 inventory 门禁需在发行任务中单独闭环。

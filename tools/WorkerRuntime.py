@@ -21,6 +21,7 @@ MODULES = {
     'V123RuntimeContract': 'tools/V123RuntimeContract.py',
     'RuntimeContext': 'tools/RuntimeContext.py',
     'WorkerContext': 'benchmark/WorkerContext.py',
+    'WorkerControl': 'benchmark/WorkerControl.py',
     'WorkerBootstrap': 'benchmark/WorkerBootstrap.py',
     'BenchmarkContracts': 'benchmark/BenchmarkContracts.py',
 }

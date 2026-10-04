@@ -18,6 +18,8 @@ SESSION_SCHEMA = "aimer.v1.23.benchmark-session.v1"
 COMMAND_SCHEMA = "aimer.v1.23.benchmark-command.v1"
 PANEL_AUTHORIZATION_SCHEMA = "aimer.v1.23.benchmark-panel-authorization.v1"
 from AIMePaths import DATA_DIR as SESSION_DATA_DIR
+import AIMePaths
+_WORKER = getattr(AIMePaths, 'WORKER_LAUNCH', None)
 SESSION_PATH = SESSION_DATA_DIR / "benchmark-session.json"
 COMMAND_PATH = SESSION_DATA_DIR / "benchmark-command.json"
 PROCESS_LOG_PATH = SESSION_DATA_DIR / "benchmark-process.log"
@@ -25,6 +27,31 @@ PANEL_AUTHORIZATION_PATH = (
     SESSION_DATA_DIR / "benchmark-panel-authorization.json")
 SESSION_MUTEX_NAME = r"Local\AIMeV123BenchmarkSession"
 SESSION_UPDATE_INTERVAL_SEC = 0.5
+_active_runtime = None
+if _WORKER is not None:
+    import RuntimeContext
+    import WorkerControl
+    SESSION_SCHEMA = 'aime.v2.benchmark-session.v1'
+    COMMAND_SCHEMA = 'aime.v2.benchmark-command.v1'
+    PANEL_AUTHORIZATION_SCHEMA = 'aime.v2.benchmark-authorization.v1'
+    SESSION_MUTEX_NAME = WorkerControl.mutex_name(_WORKER['context']['namespace_id'])
+    PROCESS_LOG_PATH = SESSION_DATA_DIR / 'process.log'
+
+
+def session_identity():
+    if _WORKER is None:
+        return {}
+    return {key: _WORKER['launch'][key] for key in ('session_id', 'owner', 'namespace_id', 'instance_id', 'producer_id')}
+
+
+def require_identity(value):
+    if _WORKER is not None and any(value.get(key) != wanted for key, wanted in session_identity().items()):
+        raise BenchmarkSessionError('WORKER_SESSION_IDENTITY')
+
+
+def fail_active_session(reason):
+    if _active_runtime is not None and not _active_runtime._finished:
+        _active_runtime.finish('failed', error=reason)
 
 SESSION_STATES = {
     "starting", "preflight", "warmup", "recording", "finalizing",
@@ -107,6 +134,13 @@ def validate_session_id(value: str) -> str:
 
 
 def read_json_object(path: Path) -> dict[str, Any] | None:
+    if _WORKER is not None:
+        if not RuntimeContext.checked_absolute(path).exists():
+            return None
+        try:
+            return RuntimeContext.read_json(path)
+        except (OSError, ValueError) as error:
+            raise BenchmarkSessionError('WORKER_SESSION_DOCUMENT') from error
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
@@ -115,6 +149,11 @@ def read_json_object(path: Path) -> dict[str, Any] | None:
 
 
 def write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
+    if _WORKER is not None:
+        path = RuntimeContext.checked_absolute(path)
+        RuntimeContext.require_writable(_WORKER['context'], path)
+        if not RuntimeContext.within(path, _WORKER['session_root']):
+            raise BenchmarkSessionError('WORKER_SESSION_WRITE_SCOPE')
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(
         f"{path.name}.tmp.{os.getpid()}.{threading.get_ident()}")
@@ -183,6 +222,7 @@ def validate_session_snapshot(
             "Benchmark session payload must be a JSON object")
     if payload.get("schema") != SESSION_SCHEMA:
         raise BenchmarkSessionError("Benchmark session schema does not match")
+    require_identity(payload)
 
     session_id = validate_session_id(str(payload.get("session_id", "")))
     owner = str(payload.get("owner", ""))
@@ -194,7 +234,7 @@ def validate_session_snapshot(
         raise BenchmarkSessionError(
             f"invalid Benchmark session state: {state!r}")
     raw_pid = payload.get("pid")
-    if isinstance(raw_pid, bool):
+    if isinstance(raw_pid, bool) or (_WORKER is not None and type(raw_pid) is not int):
         raise BenchmarkSessionError("Benchmark session PID must be an integer")
     try:
         pid = int(raw_pid)
@@ -219,6 +259,11 @@ def validate_session_snapshot(
     validate_aim_region_result(payload.get("result", {}))
 
     if require_active_pid and state in ACTIVE_STATES:
+        if _WORKER is not None:
+            process = WorkerControl.NativeProcess({'core_pid': pid,
+                'process_creation_filetime': payload.get('process_creation_filetime'),
+                'core_exe': payload.get('python_exe')})
+            process.close()
         checker = pid_checker or is_pid_running
         if not checker(pid):
             raise BenchmarkSessionError(
@@ -264,12 +309,15 @@ def write_panel_authorization(
     data_dir: Path = SESSION_DATA_DIR,
 ) -> dict[str, Any]:
     normalized_session_id = validate_session_id(session_id)
+    if _WORKER is not None and normalized_session_id != session_identity()['session_id']:
+        raise BenchmarkSessionError('WORKER_SESSION_IDENTITY')
     payload = {
         "schema": PANEL_AUTHORIZATION_SCHEMA,
         "session_id": normalized_session_id,
         "created_at": utc_now(),
         "created_epoch_ms": int(time.time() * 1000.0),
     }
+    payload.update(session_identity())
     write_json_atomic(
         Path(data_dir) / PANEL_AUTHORIZATION_PATH.name, payload)
     return payload
@@ -280,6 +328,14 @@ def load_panel_authorization(
     data_dir: Path = SESSION_DATA_DIR,
 ) -> dict[str, Any] | None:
     path = Path(data_dir) / PANEL_AUTHORIZATION_PATH.name
+    if _WORKER is not None:
+        payload = read_json_object(path)
+        if payload is None:
+            return None
+        require_identity(payload)
+        if payload.get('schema') != PANEL_AUTHORIZATION_SCHEMA:
+            raise BenchmarkSessionError('WORKER_SESSION_AUTHORIZATION')
+        return payload
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -309,6 +365,12 @@ def panel_authorization_matches(
 ) -> bool:
     if not session or not authorization:
         return False
+    if _WORKER is not None:
+        try:
+            require_identity(session)
+            require_identity(authorization)
+        except BenchmarkSessionError:
+            return False
     return (
         session.get("schema") == SESSION_SCHEMA
         and str(session.get("owner", "")) == "control_panel"
@@ -428,6 +490,10 @@ class BenchmarkSessionRuntime:
         self._last_command_id = ""
         self._publisher_error = ""
         self._payload: dict[str, Any] = {}
+        if _WORKER is not None:
+            require_identity(dict(session_identity(), session_id=self.session_id, owner=self.owner))
+            if not RuntimeContext.checked_absolute(self.data_dir) == _WORKER['session_root']:
+                raise BenchmarkSessionError('WORKER_SESSION_LOCATION')
 
     @property
     def stop_requested(self) -> bool:
@@ -444,12 +510,15 @@ class BenchmarkSessionRuntime:
             return self._publisher_error
 
     def start(self) -> None:
+        global _active_runtime
         if self._started:
             raise BenchmarkSessionError("Benchmark session already started")
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self._mutex.acquire()
         try:
             previous = read_json_object(self.session_path)
+            if _WORKER is not None and previous is not None:
+                raise BenchmarkSessionError('WORKER_SESSION_UUID_USED')
             stale_recovered = False
             if previous and str(previous.get("state", "")) in ACTIVE_STATES:
                 previous_pid = int(previous.get("pid", 0) or 0)
@@ -491,6 +560,16 @@ class BenchmarkSessionRuntime:
                 "ignored_command_count": 0,
                 "stale_session_recovered": stale_recovered,
             }
+            if _WORKER is not None:
+                if self.owner == 'control_panel':
+                    authorization = load_panel_authorization(data_dir=self.data_dir)
+                    if not authorization:
+                        raise BenchmarkSessionError('WORKER_SESSION_AUTHORIZATION')
+                self._payload.update(session_identity())
+                self._payload.update(WorkerControl.own_identity())
+                self._payload['core_pid'] = _WORKER['launch']['core_identity']['core_pid']
+                self._payload['core_process_creation_filetime'] = _WORKER['launch']['core_identity']['process_creation_filetime']
+                _active_runtime = self
             self._started = True
             self._flush(force=True)
             self._thread = threading.Thread(
@@ -642,14 +721,24 @@ class BenchmarkSessionRuntime:
         if not command_id or command_id == self._last_command_id:
             return
         self._last_command_id = command_id
+        created = command.get('created_epoch_ms', 0)
+        if _WORKER is not None:
+            created = created if type(created) is int and 0 <= created < (1 << 63) else -1
+        else:
+            created = int(created or 0)
         matches = (
             command.get("schema") == COMMAND_SCHEMA
             and command.get("command") == "stop"
             and str(command.get("session_id", "")) == self.session_id
-            and int(command.get("created_epoch_ms", 0) or 0)
-                >= int(self._payload.get("started_epoch_ms", 0) or 0)
+            and created >= int(self._payload.get("started_epoch_ms", 0) or 0)
             and self.owner == "control_panel"
         )
+        if _WORKER is not None:
+            matches = (matches and command.get('requested_by') == self.owner
+                       and all(command.get(key) == wanted for key, wanted in session_identity().items())
+                       and command.get('process_creation_filetime') == self._payload.get('process_creation_filetime')
+                       and type(command.get('pid')) is int and command.get('pid') == self.pid
+                       and self._payload['state'] in ACTIVE_STATES)
         with self._state_lock:
             self._payload["last_command_id"] = command_id
             if matches:
@@ -730,6 +819,11 @@ def request_stop(
             "external Benchmark sessions are read-only in the control panel")
     if str(session.get("state", "")) not in ACTIVE_STATES:
         raise BenchmarkSessionError("Benchmark session is not active")
+    if _WORKER is not None:
+        require_identity(session)
+        if requested_by != session['owner']:
+            raise BenchmarkSessionError('WORKER_STOP_OWNER')
+        validate_session_snapshot(session)
     command = {
         "schema": COMMAND_SCHEMA,
         "command": "stop",
@@ -739,5 +833,8 @@ def request_stop(
         "created_at": utc_now(),
         "created_epoch_ms": int(wall_time() * 1000.0),
     }
+    if _WORKER is not None:
+        command.update(session_identity())
+        command.update(pid=session['pid'], process_creation_filetime=session['process_creation_filetime'])
     write_json_atomic(command_path, command)
     return command

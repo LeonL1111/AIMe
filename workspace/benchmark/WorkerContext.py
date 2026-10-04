@@ -43,3 +43,11 @@ def install_paths(context, payload):
     module.runtime_environment = runtime_environment
     sys.modules['AIMePaths'] = module
     return module
+
+
+def bind_session(value):
+    module = sys.modules['AIMePaths']
+    module.WORKER_LAUNCH = value
+    module.RUNTIME_CACHE_PATH = value['runtime_cache_path']
+    module.DATA_DIR = value['session_root']
+    module.BENCHMARK_ROOT = value['output_dir']

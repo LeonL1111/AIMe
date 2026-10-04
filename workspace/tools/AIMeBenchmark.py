@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from AIMePaths import ROOT, RUNTIME_ROOT, VERSION_ROOT, EXECUTABLE, BENCHMARK_ROOT
+import AIMePaths
 
 import argparse
 import csv
@@ -25,7 +26,7 @@ import time
 import unicodedata
 import uuid
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from statistics import mean, median
@@ -40,6 +41,7 @@ from TrackingProfile import (
     PACKAGE_MANIFEST_NAME,
     PROFILE_MEMBER_NAME,
     PROFILE_SCHEMA,
+    VERSION_ID as FIXED_VERSION_ID,
     TrackingParameterManifest,
     TrackingProfileError,
     encode_json_document,
@@ -53,7 +55,6 @@ from V123RuntimeContract import (
     MODEL_PATH as FIXED_MODEL_PATH,
     RUNTIME_CACHE_PATH as FIXED_RUNTIME_CACHE_PATH,
     TRACKING_PARAMETERS_SHA256,
-    VERSION_ID as FIXED_VERSION_ID,
     build_fixed_runtime_env,
     validate_fixed_model_file,
     validate_runtime_status,
@@ -483,12 +484,21 @@ class ManagedProcess:
 class ControlClient:
     def __init__(self, port: int) -> None:
         self.port = port
+        self._v2 = None
+        if getattr(AIMePaths, 'WORKER_LAUNCH', None) is not None:
+            import WorkerControl
+            value = WorkerControl.current()
+            WorkerControl.require(value is not None and port == value['launch']['core_identity']['control_port'],
+                                  'WORKER_CORE_PORT')
+            self._v2 = WorkerControl.ControlClient(value)
 
     def request_payload(
         self,
         payload: dict[str, Any],
         timeout: float = 0.6,
     ) -> dict[str, Any] | None:
+        if self._v2 is not None:
+            return self._v2.request_payload(payload, timeout)
         if not isinstance(payload, dict) or not isinstance(
             payload.get("command"), str
         ):
@@ -803,6 +813,12 @@ class ProcessSampler:
         self.previous_wall: float | None = None
         self.previous_cpu: float | None = None
         self.available = os.name == "nt" and pid is not None
+        self._pinned = None
+        launch = getattr(AIMePaths, 'WORKER_LAUNCH', None)
+        if launch is not None:
+            if pid != launch['launch']['core_identity']['core_pid']:
+                raise RuntimeError('WORKER_CORE_PID')
+            self._pinned = launch['process']
         if not self.available:
             return
 
@@ -833,6 +849,16 @@ class ProcessSampler:
         return ticks / 10_000_000.0
 
     def sample(self) -> dict[str, Any]:
+        if self._pinned is not None:
+            now = time.monotonic()
+            process_cpu, ram_mb = self._pinned.resource_values()
+            cpu_percent: float | str = ""
+            if self.previous_wall is not None and self.previous_cpu is not None:
+                wall_delta = max(1e-6, now - self.previous_wall)
+                cpu_delta = max(0.0, process_cpu - self.previous_cpu)
+                cpu_percent = min(100.0, 100.0 * cpu_delta / (wall_delta * self.cpu_count))
+            self.previous_wall, self.previous_cpu = now, process_cpu
+            return {'process_alive': True, 'process_cpu_percent': cpu_percent, 'process_ram_mb': ram_mb}
         if not self.available or self.pid is None:
             return {"process_alive": "", "process_cpu_percent": "", "process_ram_mb": ""}
 
@@ -1090,24 +1116,17 @@ def launch_process(paths: RuntimePaths, args: argparse.Namespace, log_path: Path
 
 
 def locate_aimer_pid() -> int | None:
-    if os.name != "nt":
-        return None
-    try:
-        result = run_hidden_subprocess(
-            ["powershell", "-NoProfile", "-Command",
-             "(Get-Process -Name AIMe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Id)"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            timeout=2.0,
-            check=False,
-        )
-        return next((int(token) for token in result.stdout.split() if token.isdigit()), None)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
+    launch = getattr(AIMePaths, 'WORKER_LAUNCH', None)
+    if launch is None:
+        raise RuntimeError('WORKER_CONTEXT_REQUIRED')
+    launch['process'].verify()
+    return launch['launch']['core_identity']['core_pid']
 
 
 def is_process_running(image_name: str) -> bool:
+    if getattr(AIMePaths, 'WORKER_LAUNCH', None) is not None:
+        import WorkerControl
+        return WorkerControl.is_image_running(image_name)
     if os.name != "nt":
         return False
     try:
@@ -1125,6 +1144,9 @@ def is_process_running(image_name: str) -> bool:
 
 
 def sample_nvidia() -> dict[str, Any]:
+    if getattr(AIMePaths, 'WORKER_LAUNCH', None) is not None:
+        import WorkerControl
+        return WorkerControl.sample_gpu()
     try:
         result = run_hidden_subprocess(
             ["nvidia-smi", "--query-gpu=utilization.gpu,memory.used", "--format=csv,noheader,nounits"],
@@ -1187,6 +1209,8 @@ class ResourceSampler:
         thread = self._thread
         if thread is not None:
             thread.join(timeout=3.0)
+            if thread.is_alive():
+                raise RuntimeError('WORKER_RESOURCE_THREAD_STOP_TIMEOUT')
         self._thread = None
 
     def latest(self) -> dict[str, Any]:
@@ -1203,13 +1227,15 @@ class ResourceSampler:
         while not self._stop_event.is_set():
             started = time.monotonic()
             try:
+                process_sample = self._process_sampler.sample()
+                gpu_sample = self._gpu_sampler()
                 sample = {
-                    **self._process_sampler.sample(),
-                    **self._gpu_sampler(),
+                    **process_sample,
+                    **gpu_sample,
                     "resource_sample_time": datetime.now().isoformat(
                         timespec="milliseconds"),
                     "resource_sample_monotonic": time.monotonic(),
-                    "resource_sample_error": "",
+                    "resource_sample_error": gpu_sample.get('resource_sample_error', ''),
                 }
             except Exception as exc:
                 sample = {
@@ -4284,7 +4310,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--msaa", default="4x")
     parser.add_argument("--game-sensitivity", type=float, default=1.0)
     parser.add_argument("--tracking-strength", type=float, default=1.0)
-    parser.add_argument("--control-port", type=int, default=DEFAULT_CONTROL_PORT)
+    launch = getattr(AIMePaths, 'WORKER_LAUNCH', None)
+    parser.add_argument("--control-port", type=int,
+                        default=launch['launch']['core_identity']['control_port'] if launch else DEFAULT_CONTROL_PORT)
     parser.add_argument("--report-root", type=Path, default=None)
     parser.add_argument(
         "--offline-run-dir", type=Path, default=None,
@@ -4305,6 +4333,19 @@ def parse_args() -> argparse.Namespace:
         help=argparse.SUPPRESS,
     )
     args = parser.parse_args()
+    if launch is not None:
+        if any(isinstance(value, float) and not math.isfinite(value) for value in vars(args).values()):
+            parser.error('WORKER_NONFINITE_ARGUMENT')
+        if (args.control_port != launch['launch']['core_identity']['control_port']
+                or args.offline_run_dir is not None
+                or args.report_root is not None and args.report_root != launch['output_dir']
+                or args.benchmark_session_id and args.benchmark_session_id != launch['launch']['session_id']):
+            parser.error('WORKER_ROUTING_OVERRIDE')
+        args.attach_only = True
+        args.leave_running = True
+        args.report_root = launch['output_dir']
+        args.benchmark_session_owner = launch['launch']['owner']
+        args.benchmark_session_id = launch['launch']['session_id']
 
     if args.duration_sec <= 0:
         parser.error("--duration-sec must be positive")
@@ -4333,6 +4374,9 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
+    if args.offline_run_dir is None and getattr(AIMePaths, 'WORKER_LAUNCH', None) is None:
+        print('WORKER_CONTEXT_REQUIRED', file=sys.stderr)
+        return 2
     args.resolved_target = ""
     paths = resolve_paths()
     default_report_root = Path(os.environ.get("AIME_BENCHMARK_ROOT", str(BENCHMARK_ROOT)))
@@ -4446,7 +4490,10 @@ def main() -> int:
             graceful_stop(client, managed)
         return abort_before_measurement(
             run_dir, metadata, reason, detail, code, session_runtime)
-    parameter_path = resolve_tracking_parameters_path(paths)
+    # Preserve the frozen resolver while routing its first candidate to the verified producer.
+    parameter_paths = (replace(paths, root_dir=AIMePaths.CONTRACT_DIR)
+                       if getattr(AIMePaths, 'WORKER_LAUNCH', None) is not None else paths)
+    parameter_path = resolve_tracking_parameters_path(parameter_paths)
     try:
         parameter_snapshot = build_parameter_snapshot(parameter_path)
         write_json_atomic(run_dir / "parameter_snapshot.json", parameter_snapshot)

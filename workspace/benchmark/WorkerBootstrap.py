@@ -22,6 +22,7 @@ MODULES = {
     'V123RuntimeContract': 'tools/V123RuntimeContract.py',
     'RuntimeContext': 'tools/RuntimeContext.py',
     'WorkerContext': 'benchmark/WorkerContext.py',
+    'WorkerControl': 'benchmark/WorkerControl.py',
     'WorkerBootstrap': 'benchmark/WorkerBootstrap.py',
     'BenchmarkContracts': 'benchmark/BenchmarkContracts.py',
 }
@@ -168,7 +169,7 @@ class ProducerLoader(importlib.abc.MetaPathFinder, importlib.abc.Loader):
         exec(compile(self.contents[name], module.__file__, 'exec'), module.__dict__)
 
 
-def load_worker(context_file, frozen, *, developer_root=None):
+def load_worker(context_file, frozen, *, developer_root=None, worker_context=None):
     if (sys.version_info[:3] != (3, 14, 3) or not sys.flags.isolated
             or not sys.dont_write_bytecode or 'site' in sys.modules):
         raise ValueError('WORKER_ISOLATION')
@@ -233,6 +234,10 @@ def load_worker(context_file, frozen, *, developer_root=None):
             raise ValueError('WORKER_CONTRACT_HASH')
     import WorkerContext
     paths = WorkerContext.install_paths(context, payload)
+    if worker_context is not None:
+        import WorkerControl
+        value = WorkerControl.load_launch(worker_context, context, producer)
+        WorkerContext.bind_session(value)
     import AIMeBenchmark
     import BenchmarkContracts
     return context, producer, paths, loader
@@ -242,12 +247,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--context', required=True, type=Path)
     parser.add_argument('--developer-root', type=Path, help='Workspace owner for isolated test contexts')
-    # A24 loads and verifies modules. A25 supplies the attach-only business entry point.
+    parser.add_argument('--worker-context', type=Path)
+    parser.add_argument('--run', action='store_true')
     parser.add_argument('--wait-for-probe', action='store_true', help=argparse.SUPPRESS)
-    args = parser.parse_args()
+    args, benchmark_arguments = parser.parse_known_args()
+    if args.run and args.worker_context is None:
+        parser.error('--run requires --worker-context')
+    if not args.run and benchmark_arguments:
+        parser.error('Benchmark arguments require --run')
+    if benchmark_arguments and benchmark_arguments[0] == '--':
+        benchmark_arguments = benchmark_arguments[1:]
     frozen = FrozenFiles()
     try:
-        context, producer, paths, loader = load_worker(args.context, frozen, developer_root=args.developer_root)
+        context, producer, paths, loader = load_worker(args.context, frozen, developer_root=args.developer_root,
+                                                       worker_context=args.worker_context)
+        if args.run:
+            import WorkerControl
+            return WorkerControl.run_benchmark(benchmark_arguments)
         result = {'schema': 'aime.v2.worker-probe.v1', 'producer_id': producer,
                   'context': context, 'python': sys.executable, 'isolated': sys.flags.isolated,
                   'dont_write_bytecode': sys.dont_write_bytecode, 'site_loaded': 'site' in sys.modules,
@@ -256,6 +272,16 @@ def main():
                   'contracts_dir': str(paths.CONTRACT_DIR),
                   'module_sha256': {name: hashlib.sha256(loader.contents[file]).hexdigest()
                                     for name, file in MODULES.items()}}
+        if args.worker_context is not None:
+            import WorkerControl
+            import V123RuntimeContract
+            status = WorkerControl.ControlClient(WorkerControl.current()).request('get_status', timeout=2.0)
+            if status is None or status.get('ok') is not True:
+                raise RuntimeError('WORKER_CORE_STATUS')
+            V123RuntimeContract.validate_runtime_status(status)
+            result['attachment'] = {'session_id': WorkerControl.current()['launch']['session_id'],
+                                    'runtime_contract_verified': True,
+                                    'cache_path': str(paths.RUNTIME_CACHE_PATH)}
         print(json.dumps(result, ensure_ascii=False), flush=True)
         if args.wait_for_probe:
             if sys.stdin.readline().strip() != 'verify':
@@ -266,12 +292,14 @@ def main():
             print(json.dumps({'deferred_module_sha256': hashlib.sha256(
                 loader.contents[MODULES['TrackingProfile']]).hexdigest()}), flush=True)
     finally:
+        if 'WorkerControl' in sys.modules:
+            sys.modules['WorkerControl'].close_launch()
         frozen.close()
 
 
 if __name__ == '__main__':
     try:
-        main()
-    except (OSError, ValueError, KeyError, TypeError, RecursionError) as error:
+        raise SystemExit(main())
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, RuntimeError) as error:
         print('Worker bootstrap failed: ' + str(error), file=sys.stderr)
         raise SystemExit(1)
