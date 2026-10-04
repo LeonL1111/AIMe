@@ -1,0 +1,49 @@
+# BenchmarkResultsView
+
+## Class overview and dependencies
+
+`aime::desktop::BenchmarkResultsView` is the QWidget report viewer embedded in the Benchmark page. It uses Qt Widgets/Core, BenchmarkMetricModel, BenchmarkResultReader and the native minizip-backed AnalysisPackageReader. Opening a report is available independently of a live Core connection.
+
+The viewer provides an open action, read cancellation/progress, version/definition/terminal-state labels, generic metric filtering, source/original-verdict text and an original-data preview. Native widgets retain keyboard navigation and accessible names/descriptions; file paths and imported text use plain-text rendering.
+
+## Public methods and signals
+
+| API | Contract |
+| --- | --- |
+| `BenchmarkResultsView(QWidget *parent = nullptr)` | Creates a parent-owned viewer with its owned model, proxy and controls. |
+| `~BenchmarkResultsView()` | Cancels and joins an outstanding owned reader thread before destroying child objects. |
+| `loadPath(const QString &path)` | Starts one asynchronous read; calls while a read is active are ignored. Supports ZIP, JSON, CSV and Markdown. |
+| `displayResult(BenchmarkResult result, const QString &path = {}, const QString &preview = {})` | GUI-thread delivery of an owned report. Null preview selects original JSON; a supplied preview is explicitly labeled as bounded historical text. |
+| `loading() const noexcept` | Reports whether an owned read is active. |
+| `metricModel() const noexcept` | Borrows the owned model for GUI-thread access. |
+| `reportLoaded()` | Emitted after a successful GUI delivery; observers may update dependent display state or destroy the view. |
+| `reportFailed(const QString &error)` | Emitted with the explicit read error; prior content/path remain displayed. |
+
+## File handling and compatibility
+
+ZIPs use the existing exclusive-handle path/member/hash/CRC validation. JSON is limited to 1 MiB; a supported result may load the adjacent metrics_spec.json under the same limit. Standalone CSV/Markdown is classified unversioned, hashed in full with a 2 GiB limit and previewed up to 64 KiB. Preview bytes are never used to reconstruct metrics. Files are opened read-only; the viewer neither extracts files nor launches a worker/Core process.
+
+Unknown majors display only safe source/unsupported status, with the raw-data tab disabled by content policy. Recognized and unverified definitions are explicitly distinguished. Original pass/fail text is shown as the report's recorded decision, never recalculated. Optional legacy-result parse errors remain visible while an independently validated old Profile can still be imported through ProfileService.
+
+## Ownership, lifecycle and thread safety
+
+All public methods and signals belong to the GUI thread. A single QThread reads into a shared-owned private job; cancellation is atomic and polled every 64 KiB. A queued finished callback transfers the DTO to the GUI. The old thread is scheduled for deletion before reentrant model notifications, a QPointer checks receiver lifetime, and terminal signals are the last callback actions. File reading never touches widgets or models.
+
+## Usage example
+
+```cpp
+#include "BenchmarkResultsView.hpp"
+#include <QApplication>
+#include <QDebug>
+
+int main(int argc, char **argv) {
+    QApplication app(argc, argv);
+    aime::desktop::BenchmarkResultsView view;
+    QObject::connect(&view, &aime::desktop::BenchmarkResultsView::reportFailed,
+                     &view, [](const QString &error) { qWarning() << error; });
+    view.resize(1120, 700);
+    view.show();
+    if (argc == 2) view.loadPath(QString::fromLocal8Bit(argv[1]));
+    return app.exec();
+}
+```

@@ -1,6 +1,6 @@
 # AnalysisPackageReader
 
-`aime::desktop::AnalysisPackageReader` reads existing v1.23 analysis ZIPs through frozen minizip-ng 4.0.10 and validates their original Profile with `aimer::ProfileCodec`. It is synchronous, has no QObject affinity, and runs on a caller's file worker. It creates no extracted files and launches no Python process.
+`aime::desktop::AnalysisPackageReader` reads current Benchmark and existing v1.23 analysis ZIPs through frozen minizip-ng 4.0.10. Supported layouts validate the original Profile with `aimer::ProfileCodec`. It is synchronous, has no QObject affinity, and runs on a caller's file worker. It creates no extracted files and launches no Python process.
 
 ## Public API
 
@@ -10,7 +10,7 @@
 | `read(path, config, cancelled = {})` | Returns original package/Profile bytes, decoded Profile and verified member metadata only after complete validation. |
 | `dispatch(schema)` | Separates `LegacyV123` from independent `Benchmark` package schemas; unknown schemas fail explicitly. |
 
-`AnalysisPackage` contains `format`, `package_document`, `profile_document`, `profile` and `members`. Each `VerifiedPackageMember` contains exact normalized UTF-8 `path`, lowercase SHA-256 and actual expanded `size`. Only package.json and parameter_profile.json are retained; other payloads pass through a fixed 64 KiB buffer into SHA-256 and CRC validation.
+`AnalysisPackage` contains `format`, original `package_document`/`profile_document`, optional decoded `profile`, verified `members` and optional typed Benchmark `result`. Unsupported majors have no decoded Profile. Each `VerifiedPackageMember` contains exact normalized UTF-8 `path`, lowercase SHA-256 and actual expanded `size`. Known metadata/definitions/results are retained under the JSON limit; CSV and other payloads pass through a fixed 64 KiB buffer into SHA-256 and CRC validation.
 
 The config is borrowed for the synchronous call and must outlive it. Cancellation is a synchronous predicate, not retained. It must not access GUI objects from a file worker. The reader checks it during metadata, compressed input and expanded output. Exceptions from an input callback are captured at the C ABI boundary and rethrown in C++ after the library call.
 
@@ -18,7 +18,11 @@ The config is borrowed for the synchronous call and must outlive it. Cancellatio
 
 The legacy branch requires schema `aimer.v1.23.analysis-package.v1`, version `v1.23`, the current frozen parameter-manifest SHA and package.json `files`. File paths/hashes and optional nonnegative integer sizes must match every regular ZIP member exactly; package.json cannot list itself. Original Profile schema, value types, ranges, read-only/derived values, timestamp and canonical hash remain controlled by ProfileCodec.
 
-`aime.benchmark.analysis-package` is recognized as the distinct Benchmark family. Its typed member/version/metric reader belongs to B03; A20 returns `PACKAGE_BENCHMARK_READER_REQUIRED` rather than interpreting it as a v1.23 package. This preserves an explicit version dispatch boundary.
+`aime.benchmark.analysis-package` dispatches four independent family versions and definition pins. Published 1.0.0 requires the fixed 19-member role/schema map, run artifact references, six CSV sidecars, samples/metrics definitions, source/collection/terminal-state agreement and original Profile raw/canonical/manifest SHA. Supported minor extensions retain fields and generic new metrics; optional CSV streams require declared data roles, a samples definition, matching collection fields and a hash-verified sidecar. Unknown extra files remain rejected.
+
+An unknown major receives generic safe member/path/hash validation and an unsupported result with safe source fields. Its future body and Profile layout are not parsed as current schemas. ProfileService explicitly returns `PACKAGE_PROFILE_UNSUPPORTED` for such packages; old v1.23 Profile extraction remains supported.
+
+Legacy run/performance interpretation is optional and bounded. Invalid or oversized historical result JSON records a visible `result.read_error` after complete member integrity checks; it does not invalidate an independently verified old Profile. Versioned results use [BenchmarkResultReader](BenchmarkResultReader.md); imported definition expressions are never executed.
 
 ## Resource and integrity limits
 
@@ -46,4 +50,6 @@ An exclusive read-sharing Windows handle protects the selected regular file thro
 
 ## Verification
 
-`AnalysisPackageFixtures.py` generates deterministic build-tree fixtures and cross-checks positive documents against the original Python oracle. `AnalysisPackageReaderTests` covers all five compression methods, both ZIP64 forms, Unicode/CP437, original byte publication, source-name normalization, paths, duplicates, links, encryption, unsupported methods, declared/actual sizes, JSON limits, ratio, damaged records, CRC/hash, decoder memory and cancellation during long empty Deflate input. Cancel/error iterations check native handle cleanup. Fixture generation is a CTest fixture dependency and uses the locked isolated Python solely for tests.
+`AnalysisPackageFixtures.py` generates deterministic build-tree fixtures and cross-checks positive documents against the original Python oracle. `AnalysisPackageReaderTests` covers all five compression methods, both ZIP64 forms, Unicode/CP437, original byte publication, source-name normalization, paths, duplicates, links, encryption, unsupported methods, declared/actual sizes, JSON limits, ratio, damaged records, CRC/hash, decoder memory and cancellation during long empty Deflate input. B02 writer-generated packages cover current/minor/new-stream/opaque-major/definition/sidecar/role cases. Cancel/error iterations check native handle cleanup. Fixture generation is a CTest fixture dependency and uses the locked isolated Python solely for tests.
+
+Optional `AIME_B03_REAL_PACKAGES` selects an existing isolated worker benchmark directory for `realWorkerPackageReadback`; it verifies complete/interrupted/failed packages and unchanged source digests without starting Core.

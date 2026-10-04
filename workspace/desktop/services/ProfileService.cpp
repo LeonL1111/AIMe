@@ -56,7 +56,8 @@ ImportedProfileDocument ProfileService::readImport(const runtime::fs::path &path
     if (AnalysisPackageReader::isZip(selected)) {
         try {
             auto package = AnalysisPackageReader::read(selected, config_, cancelled);
-            return {std::move(package.profile_document), std::move(package.profile)};
+            if (!package.profile) throw std::runtime_error("PACKAGE_PROFILE_UNSUPPORTED");
+            return {std::move(package.profile_document), std::move(*package.profile)};
         } catch (const std::invalid_argument &error) { throw std::runtime_error(error.what()); }
     }
     if (QString::fromStdWString(selected.extension().native()).compare(QStringLiteral(".zip"), Qt::CaseInsensitive) == 0)

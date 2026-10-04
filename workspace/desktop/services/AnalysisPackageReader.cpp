@@ -257,6 +257,145 @@ ReadMember readMember(Archive &archive, const Member &member, bool retain, const
     result.sha256 = hash.result().toHex().toStdString();
     return result;
 }
+AnalysisPackage readBenchmarkPackage(Archive &archive, const std::map<std::string, Member> &members,
+        std::string packageBytes, const Json &package, const aimer::TrackingConfig &config,
+        const runtime::fs::path &path, const PackageCancellation &cancelled) {
+    const auto references = BenchmarkResultReader::references(packageBytes);
+    if (!package.contains("schema_version") || package["schema_version"] != references.at("package").version)
+        fail("PACKAGE_BENCHMARK_VERSION");
+    const bool current = std::all_of(references.begin(), references.end(),
+        [](const auto &item) { return item.second.version.starts_with("1."); });
+    std::map<std::string, std::pair<std::string, Json>> descriptions = {
+        {"run.json", {"result", "aime.benchmark.result"}},
+        {"parameter_profile.json", {"profile", "aimer.v1.23.tracking-profile.v1"}},
+        {"parameter_snapshot.json", {"parameter-snapshot", "original"}},
+        {"samples_spec.json", {"samples-definition", "aime.benchmark.samples"}},
+        {"metrics_spec.json", {"metrics-definition", "aime.benchmark.metrics"}},
+        {"performance_telemetry.json", {"performance", "aimer.v1.16.performance.v1"}},
+        {"summary.md", {"derived-summary", nullptr}}};
+    for (const auto *stream : {"metrics", "tracking_trace", "tracking_episodes", "selection_candidates", "acquisition_trace", "raw_input_trace"}) {
+        const std::string csv = std::string(stream) + ".csv";
+        descriptions.emplace(csv, std::pair<std::string, Json>{"csv", nullptr});
+        descriptions.emplace(csv + ".meta.json", std::pair<std::string, Json>{"csv-meta", "aime.benchmark.samples"});
+    }
+    if (!package.contains("members") || !package["members"].is_array()) fail("PACKAGE_FILES");
+    std::set<QString> seen;
+    std::map<std::string, std::pair<std::string, std::uint64_t>> expected;
+    for (const auto &entry : package["members"]) {
+        if (!entry.is_object() || !entry.contains("path") || !entry["path"].is_string()
+                || !entry.contains("sha256") || !entry.contains("size") || !entry["size"].is_number_integer()
+                || (!entry["size"].is_number_unsigned() && entry["size"].get<std::int64_t>() < 0)) fail("PACKAGE_FILES");
+        const auto name = safeName(QString::fromUtf8(entry["path"].get<std::string>()));
+        if (name == "package.json" || (current && name.find('/') != std::string::npos) || !seen.insert(collisionKey(name)).second)
+            fail("PACKAGE_FILES");
+        if (current) {
+            if (!references.at("package").recognized && !descriptions.contains(name)) {
+                if (name.ends_with(".csv") && entry.value("role", Json{}) == "csv" && entry.value("schema", Json{}) == nullptr)
+                    descriptions.emplace(name, std::pair<std::string, Json>{"csv", nullptr});
+                else if (name.ends_with(".csv.meta.json") && entry.value("role", Json{}) == "csv-meta"
+                        && entry.value("schema", Json{}) == "aime.benchmark.samples")
+                    descriptions.emplace(name, std::pair<std::string, Json>{"csv-meta", "aime.benchmark.samples"});
+            }
+            if (!descriptions.contains(name) || entry.value("role", Json{}) != descriptions.at(name).first
+                    || entry.value("schema", Json{}) != descriptions.at(name).second) fail("PACKAGE_MEMBER_ROLE");
+        }
+        expected.emplace(name, std::pair{digest(entry["sha256"]), entry["size"].get<std::uint64_t>()});
+    }
+    if (current && expected.size() != descriptions.size()) fail("PACKAGE_FILE_SET");
+    if (current) {
+        for (const auto &[name, description] : descriptions) {
+            if (description.first == "csv" && !expected.contains(name + ".meta.json")) fail("PACKAGE_CSV_METADATA");
+            if (description.first == "csv-meta" && !expected.contains(name.substr(0, name.size() - 10)))
+                fail("PACKAGE_CSV_METADATA");
+        }
+    }
+    if (expected.size() + 1 != members.size()) fail("PACKAGE_FILE_SET");
+    std::map<std::string, std::string> documents;
+    std::vector<VerifiedPackageMember> verified;
+    for (const auto &[name, specification] : expected) {
+        if (!members.contains(name) || members.at(name).size != specification.second) fail("PACKAGE_FILE_SIZE");
+        const bool retain = current && descriptions.contains(name) && name.ends_with(".json");
+        auto value = readMember(archive, members.at(name), retain, cancelled);
+        if (value.sha256 != specification.first) fail("PACKAGE_FILE_HASH");
+        if (retain) documents.emplace(name, std::move(value.bytes));
+        verified.push_back({name, value.sha256, value.size});
+    }
+    if (!current) {
+        auto result = BenchmarkResultReader::unsupportedPackage(packageBytes);
+        return {AnalysisPackageFormat::Benchmark, std::move(packageBytes), {}, std::nullopt,
+                std::move(verified), std::move(result)};
+    }
+    if (!documents.contains("parameter_profile.json")) fail("PACKAGE_PROFILE_MISSING");
+    if (!documents.contains("run.json")) fail("PACKAGE_RESULT_MISSING");
+    auto result = BenchmarkResultReader::read(documents.at("run.json"),
+        current ? documents.at("metrics_spec.json") : std::string{});
+    const auto run = runtime::detail::objectFromJson(documents.at("run.json"), "BENCH");
+    if (package.value("benchmark_versions", Json{}) != run.value("benchmark_versions", Json{})
+            || package.value("source", Json{}) != run.value("source", Json{})) fail("PACKAGE_RESULT_IDENTITY");
+    if (current) {
+        if (package.value("state", Json{}) != run.value("state", Json{})) fail("PACKAGE_RESULT_STATE");
+        if (!run.contains("artifacts") || !run["artifacts"].is_array() || run["artifacts"].size() + 2 != expected.size())
+            fail("PACKAGE_RESULT_ARTIFACTS");
+        std::set<std::string> artifactNames;
+        for (const auto &artifact : run["artifacts"]) {
+            if (!artifact.is_object() || !artifact.contains("path") || !artifact["path"].is_string()) fail("PACKAGE_RESULT_ARTIFACTS");
+            const auto name = artifact["path"].get<std::string>();
+            if (name == "run.json" || name == "summary.md" || !expected.contains(name) || !artifactNames.insert(name).second
+                    || artifact.value("role", Json{}) != descriptions.at(name).first
+                    || artifact.value("sha256", Json{}) != expected.at(name).first
+                    || artifact.value("size", Json{}) != expected.at(name).second) fail("PACKAGE_RESULT_ARTIFACTS");
+        }
+        const auto samples = runtime::detail::objectFromJson(documents.at("samples_spec.json"), "BENCH");
+        if (samples.value("schema", Json{}) != "aime.benchmark.samples"
+                || samples.value("schema_version", Json{}) != references.at("samples").version) fail("PACKAGE_SAMPLES_DEFINITION");
+        if (references.at("samples").recognized && runtime::sha256Text(documents.at("samples_spec.json"))
+                != "2ca2ac4c1135c9d131e3230cc1faf786ebdd626926567a76bb98cf6e5e70515c") fail("PACKAGE_SAMPLES_DEFINITION_HASH");
+        if (!samples.contains("streams") || !samples["streams"].is_array()) fail("PACKAGE_SAMPLES_DEFINITION");
+        std::set<std::string> streams, streamFiles;
+        for (const auto &stream : samples["streams"]) {
+            if (!stream.is_object() || !stream.contains("file") || !stream["file"].is_string()
+                    || !stream.contains("stream_id") || !stream["stream_id"].is_string() || !stream.contains("fields"))
+                fail("PACKAGE_SAMPLES_DEFINITION");
+            const auto csv = stream["file"].get<std::string>();
+            const auto id = stream["stream_id"].get<std::string>();
+            if (!streams.insert(id).second || !streamFiles.insert(csv).second
+                    || !documents.contains(csv + ".meta.json") || !expected.contains(csv))
+                fail("PACKAGE_SAMPLES_DEFINITION");
+            const auto sidecar = runtime::detail::objectFromJson(documents.at(csv + ".meta.json"), "BENCH");
+            if (sidecar.value("benchmark_versions", Json{}) != package["benchmark_versions"]
+                    || sidecar.value("source", Json{}) != package["source"] || sidecar.value("schema", Json{}) != "aime.benchmark.samples"
+                    || sidecar.value("schema_version", Json{}) != references.at("samples").version
+                    || sidecar.value("file", Json{}) != csv || sidecar.value("stream_id", Json{}) != id
+                    || sidecar.value("fields", Json{}) != stream["fields"]
+                    || sidecar.value("csv_sha256", Json{}) != expected.at(csv).first
+                    || sidecar.value("csv_size", Json{}) != expected.at(csv).second
+                    || sidecar.value("state", Json{}) != package["state"]) fail("PACKAGE_CSV_METADATA");
+            if (!run.contains("collection") || run["collection"].value("samples_schema_version", Json{}) != references.at("samples").version
+                    || !run["collection"].contains("fields") || run["collection"]["fields"].value(id, Json{}) != stream["fields"])
+                fail("PACKAGE_COLLECTION");
+        }
+        const auto csvCount = std::count_if(descriptions.begin(), descriptions.end(),
+            [](const auto &item) { return item.second.first == "csv"; });
+        if (streams.size() != static_cast<std::size_t>(csvCount)) fail("PACKAGE_SAMPLES_DEFINITION");
+        const auto performance = runtime::detail::objectFromJson(documents.at("performance_telemetry.json"), "BENCH");
+        if (performance.value("schema", Json{}) != "aimer.v1.16.performance.v1"
+                || performance.value("benchmark_versions", Json{}) != package["benchmark_versions"]
+                || performance.value("source", Json{}) != package["source"]
+                || performance.value("collection", Json{}) != run["collection"]) fail("PACKAGE_PERFORMANCE_IDENTITY");
+    }
+    checkCancel(cancelled);
+    auto profileBytes = documents.at("parameter_profile.json");
+    auto profile = aimer::ProfileCodec::decode(profileBytes, config, runtime::pathToUtf8(path.stem()));
+    if (current) {
+        const auto &source = package.at("source");
+        if (source.value("profile_document_sha256", Json{}) != runtime::sha256Text(profileBytes)
+                || !source.contains("profile_canonical_sha256") || digest(source["profile_canonical_sha256"]) != digest(Json(profile.profileSha256))
+                || !source.contains("parameter_manifest_sha256") || digest(source["parameter_manifest_sha256"]) != digest(Json(profile.manifestSha256)))
+            fail("PACKAGE_PROFILE_IDENTITY");
+    }
+    return {AnalysisPackageFormat::Benchmark, std::move(packageBytes), std::move(profileBytes),
+            std::move(profile), std::move(verified), std::move(result)};
+}
 }
 AnalysisPackageFormat AnalysisPackageReader::dispatch(std::string_view schema) {
     if (schema == "aimer.v1.23.analysis-package.v1") return AnalysisPackageFormat::LegacyV123;
@@ -280,7 +419,8 @@ AnalysisPackage AnalysisPackageReader::read(const runtime::fs::path &path,
     const auto package = runtime::detail::objectFromJson(packageBytes, "PACKAGE");
     if (!package.contains("schema") || !package["schema"].is_string()) fail("PACKAGE_SCHEMA");
     const auto format = dispatch(package["schema"].get<std::string>());
-    if (format == AnalysisPackageFormat::Benchmark) fail("PACKAGE_BENCHMARK_READER_REQUIRED");
+    if (format == AnalysisPackageFormat::Benchmark)
+        return readBenchmarkPackage(archive, members, std::move(packageBytes), package, config, path, cancelled);
     if (!package.contains("version") || package["version"] != Json("v1.23")) fail("PACKAGE_VERSION");
     if (!package.contains("manifest_sha256") || digest(package["manifest_sha256"]) != digest(Json(config.snapshot()->manifestSha256())))
         fail("PACKAGE_PARAMETER_MANIFEST");
@@ -306,19 +446,34 @@ AnalysisPackage AnalysisPackageReader::read(const runtime::fs::path &path,
     }
     if (expected.size() + 1 != members.size()) fail("PACKAGE_FILE_SET");
     for (const auto &[name, spec] : expected) if (!members.contains(name)) fail("PACKAGE_FILE_SET");
-    std::string profileBytes;
+    std::string profileBytes, runBytes, performanceBytes, resultError;
     std::vector<VerifiedPackageMember> verified;
     for (const auto &[name, spec] : expected) {
         const auto &member = members.at(name);
         if (spec.second && *spec.second != member.size) fail("PACKAGE_FILE_SIZE");
-        auto value = readMember(archive, member, name == "parameter_profile.json", cancelled);
+        const bool historicalResult = name == "run.json" || name == "performance_telemetry.json";
+        const bool retainResult = historicalResult && member.size <= 1024 * 1024;
+        if (historicalResult && !retainResult) resultError = "BENCH_LEGACY_JSON_SIZE";
+        auto value = readMember(archive, member, name == "parameter_profile.json" || retainResult, cancelled);
         if (value.sha256 != spec.first) fail("PACKAGE_FILE_HASH");
         if (name == "parameter_profile.json") profileBytes = std::move(value.bytes);
+        else if (name == "run.json") runBytes = std::move(value.bytes);
+        else if (name == "performance_telemetry.json") performanceBytes = std::move(value.bytes);
         verified.push_back({name, value.sha256, value.size});
     }
     if (!expected.contains("parameter_profile.json")) fail("PACKAGE_PROFILE_MISSING");
     checkCancel(cancelled);
     auto profile = aimer::ProfileCodec::decode(profileBytes, config, runtime::pathToUtf8(path.stem()));
-    return {format, std::move(packageBytes), std::move(profileBytes), std::move(profile), std::move(verified)};
+    std::optional<BenchmarkResult> result = std::nullopt;
+    if (resultError.empty() && (!runBytes.empty() || !performanceBytes.empty())) {
+        try { result = BenchmarkResultReader::read(runBytes.empty() ? "{}" : runBytes, {}, performanceBytes); }
+        catch (const Json::exception &error) { resultError = error.what(); }
+        catch (const std::runtime_error &error) { resultError = error.what(); }
+    }
+    if (!resultError.empty()) {
+        result = BenchmarkResultReader::read("{}");
+        result->read_error = std::move(resultError);
+    }
+    return {format, std::move(packageBytes), std::move(profileBytes), std::move(profile), std::move(verified), std::move(result)};
 }
 }

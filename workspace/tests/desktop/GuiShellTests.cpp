@@ -6,6 +6,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "../../desktop/app/MainWindow.hpp"
 #include "../../desktop/models/ParameterTableModel.hpp"
+#include "../../desktop/ui/BenchmarkResultsView.hpp"
 #include <QSortFilterProxyModel>
 #include <QClipboard>
 #include <QComboBox>
@@ -45,6 +46,29 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 class GuiShellTests final : public QObject {
     Q_OBJECT
 private slots:
+    void benchmarkResultsPageLayout() {
+        aime::desktop::MainWindow window;
+        window.resize(1120, 860); window.show();
+        auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs"));
+        QVERIFY(tabs); tabs->setCurrentIndex(3);
+        auto *view = window.findChild<aime::desktop::BenchmarkResultsView *>();
+        QVERIFY(view); QVERIFY(view->isVisibleTo(&window));
+        aime::desktop::BenchmarkResult result;
+        result.metrics = {{"future_metric", 22.5, "available", "ms", std::uint64_t{10}, "Imported definition"}};
+        view->displayResult(result, QStringLiteral("历史报告.zip"));
+        auto *open = view->findChild<QPushButton *>(QStringLiteral("benchmarkOpenReportButton"));
+        auto *table = view->findChild<QTableView *>(QStringLiteral("benchmarkMetricTable"));
+        QVERIFY(open->isEnabled()); QVERIFY(QAccessible::queryAccessibleInterface(table));
+        auto *scroll = window.findChild<QScrollArea *>(QStringLiteral("benchmarkPage"));
+        QVERIFY(scroll); scroll->ensureWidgetVisible(table);
+        QCoreApplication::processEvents();
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + QStringLiteral("/B03-BenchmarkPage.png")));
+        window.resize(760, 460); QCoreApplication::processEvents();
+        auto *filter = view->findChild<QLineEdit *>(QStringLiteral("benchmarkMetricFilter"));
+        filter->setFocus(); QTest::keyClicks(filter, "future_metric");
+        QCOMPARE(table->model()->rowCount(), 1);
+        QCOMPARE(table->model()->data(table->model()->index(0, 0)).toString(), QStringLiteral("future_metric"));
+    }
     void logFiltersPauseCopyAndLayout() {
         aime::desktop::MainWindow window; window.resize(1120, 860); window.show();
         auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs")); tabs->setCurrentIndex(4);
@@ -176,6 +200,14 @@ private slots:
         const auto buttons = window.findChildren<QPushButton *>();
         QVERIFY(buttons.size() >= 20);
         for (const auto *button : buttons) {
+            if (button->objectName() == QStringLiteral("benchmarkOpenReportButton")
+                    || button->objectName() == QStringLiteral("benchmarkCancelReadButton")) {
+                QCOMPARE(button->isEnabled(), button->objectName() == QStringLiteral("benchmarkOpenReportButton"));
+                QVERIFY(!button->accessibleName().isEmpty());
+                QVERIFY(!button->accessibleDescription().isEmpty());
+                QVERIFY(!button->property("requiresCore").toBool());
+                continue;
+            }
             QVERIFY(!button->isEnabled());
             QVERIFY(!button->accessibleName().isEmpty());
             QVERIFY(!button->accessibleDescription().isEmpty());

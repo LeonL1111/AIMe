@@ -6,7 +6,8 @@
 | [DataMigration](DataMigration.md) | Compatible Settings reuse and explicit atomic contract migration |
 | [ConfigurationService](ConfigurationService.md) | Explicit v1 import, validated release inheritance/catalog and approved dev adapters |
 | [ProfileService](ProfileService.md) | Immutable original Profile bytes with raw/canonical/manifest validation |
-| [AnalysisPackageReader](AnalysisPackageReader.md) | Native bounded legacy ZIP validation, cancellation and explicit Benchmark format dispatch |
+| [AnalysisPackageReader](AnalysisPackageReader.md) | Native bounded current/legacy ZIP integrity and version dispatch |
+| [BenchmarkResultReader](BenchmarkResultReader.md) | Independent family versions, definition recognition and original typed metrics |
 | [SettingsStore](SettingsStore.md) | Single Settings commit point and explicit committed-history recovery |
 | [ProfileCoordinator](ProfileCoordinator.md) | Asynchronous CAS, complete configuration confirmation and save/retry/startup coordination |
 | [StoreFiles](StoreFiles.md) | Bounded Qt file operations and Windows ownership/publication primitives |

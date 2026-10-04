@@ -7,6 +7,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #pragma once
 #include "ProfileCodec.hpp"
 #include "RuntimeContext.hpp"
+#include "BenchmarkResultReader.hpp"
 #include <functional>
 #include <vector>
 
@@ -22,8 +23,9 @@ struct AnalysisPackage {
     AnalysisPackageFormat format;
     std::string package_document;
     std::string profile_document;
-    aimer::TrackingProfile profile;
+    std::optional<aimer::TrackingProfile> profile = std::nullopt;
     std::vector<VerifiedPackageMember> members;
+    std::optional<BenchmarkResult> result = std::nullopt;
 };
 // Synchronous file-only reader. Invoke on a file worker; cancellation is polled every 64 KiB.
 class AnalysisPackageReader final {

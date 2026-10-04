@@ -1,4 +1,6 @@
 set(AIME_SETTINGS_SOURCES
+    services/BenchmarkResultReader.cpp
+    services/BenchmarkResultReader.hpp
     services/HotkeyCodec.cpp
     services/HotkeyCodec.hpp
     services/AnalysisPackageReader.cpp
@@ -19,6 +21,10 @@ add_compile_definitions("AIME_SETTINGS_DEFINITION_SHA256=\"${AIME_SETTINGS_DEFIN
 
 set(AIME_DESKTOP_UI_SOURCES
     ${AIME_SETTINGS_SOURCES}
+    models/BenchmarkMetricModel.cpp
+    models/BenchmarkMetricModel.hpp
+    ui/BenchmarkResultsView.cpp
+    ui/BenchmarkResultsView.hpp
     models/LogModel.cpp
     models/LogModel.hpp
     services/LogService.cpp
@@ -72,6 +78,32 @@ qt_finalize_executable(AIMeDesktop)
 
 if(BUILD_TESTING)
     find_package(Qt6 6.11.3 EXACT REQUIRED COMPONENTS Test)
+    qt_add_executable(BenchmarkResultReaderTests MANUAL_FINALIZATION
+        "${PROJECT_SOURCE_DIR}/tests/desktop/BenchmarkResultReaderTests.cpp"
+        services/BenchmarkResultReader.cpp services/BenchmarkResultReader.hpp)
+    target_link_libraries(BenchmarkResultReaderTests PRIVATE Qt6::Core Qt6::Test aime_runtime)
+    target_include_directories(BenchmarkResultReaderTests PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
+    target_compile_definitions(BenchmarkResultReaderTests PRIVATE
+        "AIME_BENCHMARK_FIXTURES=\"${PROJECT_SOURCE_DIR}/benchmark\"")
+    set_target_properties(BenchmarkResultReaderTests PROPERTIES WIN32_EXECUTABLE FALSE
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    aime_compile_options(BenchmarkResultReaderTests)
+    qt_finalize_executable(BenchmarkResultReaderTests)
+    add_test(NAME BenchmarkResultReaderTests COMMAND BenchmarkResultReaderTests -o -,txt)
+    qt_add_executable(BenchmarkResultsViewTests MANUAL_FINALIZATION
+        "${PROJECT_SOURCE_DIR}/tests/desktop/BenchmarkResultsViewTests.cpp"
+        ${AIME_SETTINGS_SOURCES} models/BenchmarkMetricModel.cpp models/BenchmarkMetricModel.hpp
+        ui/BenchmarkResultsView.cpp ui/BenchmarkResultsView.hpp)
+    target_link_libraries(BenchmarkResultsViewTests PRIVATE Qt6::Widgets Qt6::Test aime_runtime aime_config MINIZIP::minizip)
+    target_include_directories(BenchmarkResultsViewTests PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
+    target_compile_definitions(BenchmarkResultsViewTests PRIVATE
+        "AIME_ARCHIVE_FIXTURES=\"${CMAKE_BINARY_DIR}/archive-fixtures\"")
+    set_target_properties(BenchmarkResultsViewTests PROPERTIES WIN32_EXECUTABLE FALSE
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    aime_compile_options(BenchmarkResultsViewTests)
+    qt_finalize_executable(BenchmarkResultsViewTests)
+    add_test(NAME BenchmarkResultsViewTests COMMAND BenchmarkResultsViewTests -o "${CMAKE_BINARY_DIR}/tests/BenchmarkResultsViewTests.txt,txt")
+    set_tests_properties(BenchmarkResultsViewTests PROPERTIES FIXTURES_REQUIRED AnalysisPackageFixtures)
     qt_add_executable(LogServiceTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/LogServiceTests.cpp"
         services/LogService.cpp services/LogService.hpp models/LogModel.cpp models/LogModel.hpp)

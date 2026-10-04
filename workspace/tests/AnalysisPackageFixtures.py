@@ -10,6 +10,7 @@ import random
 import struct
 import sys
 import zipfile
+import csv
 from pathlib import Path
 
 if __name__ == "__main__":
@@ -175,6 +176,8 @@ def create_native_reader_fixtures(directory: Path, baseline: Path) -> None:
     path.write_bytes(path.read_bytes().replace(b"x.txt", b"\x82.txt")); record(path, oracle=True)
     large = random.Random(20261004).randbytes(2 * 1024 * 1024)
     record(write("valid-stream.zip", {"blob.bin": large}, zipfile.ZIP_DEFLATED), oracle=True)
+    record(write("legacy-large-result.zip", {"run.json": large}), oracle=True)
+    record(write("legacy-malformed-result.zip", {"performance_telemetry.json": b'{not JSON'}), oracle=True)
     path = write("valid-empty-blocks.zip", {"zz-empty.bin": b""})
     data = bytearray(path.read_bytes())
     central = data.index(b"PK\x01\x02"); local = data.rfind(b"PK\x03\x04", 0, central)
@@ -231,7 +234,7 @@ def create_native_reader_fixtures(directory: Path, baseline: Path) -> None:
     record(write("size-bool.zip", change=lambda p: p["files"][0].update(size=True)), "PACKAGE_FILE_SIZE")
     record(write("version.zip", change=lambda p: p.update(version="v1.22")), "PACKAGE_VERSION")
     record(write("schema.zip", change=lambda p: p.update(schema="unknown")), "PACKAGE_SCHEMA")
-    record(write("benchmark.zip", change=lambda p: p.update(schema="aime.benchmark.analysis-package", schema_version="1.0.0")), "PACKAGE_BENCHMARK_READER_REQUIRED")
+    record(write("benchmark.zip", change=lambda p: p.update(schema="aime.benchmark.analysis-package", schema_version="1.0.0")), "BENCH_VERSIONS")
     record(write("duplicate-json.zip", package_bytes=b'{"schema":"a","schema":"b"}'), "PACKAGE_JSON_DUPLICATE_KEY")
     bad = json.loads(raw); bad["profile_sha256"] = "0" * 64
     record(write("profile-hash.zip", profile_bytes=profile.encode_json_document(bad)), "PROFILE_PROFILE_HASH_MISMATCH")
@@ -241,9 +244,138 @@ def create_native_reader_fixtures(directory: Path, baseline: Path) -> None:
     print(json.dumps({"result": "passed", "fixtures": len(index), "oracle_positive": sum(bool(i["oracle"]) for i in index)}))
 
 
+def create_benchmark_reader_fixtures(directory: Path, baseline: Path) -> None:
+    root = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(root / 'benchmark'))
+    import BenchmarkContracts as contracts
+    from BenchmarkResult import ResultWriter, SessionContractSnapshot
+    snapshot = SessionContractSnapshot({'scenario': 'synthetic-reader-fixture'})
+    source = contracts.read_document(root / 'benchmark/fixtures/result_1.0.0.json')['source']
+    raw_profile = baseline.read_bytes()
+    profile_document = contracts.decode_document(raw_profile)
+    source.update(profile_document_sha256=contracts.sha256(raw_profile),
+                  profile_canonical_sha256=profile_document['profile_sha256'].lower(),
+                  parameter_manifest_sha256=profile_document['manifest_sha256'].lower())
+    source['components']['benchmark'] = source['producer_id']
+    streams = snapshot.definition('samples')['streams']
+    collection = {'samples_schema_version': '1.0.0', 'stream_ids': [item['stream_id'] for item in streams],
+                  'fields': {item['stream_id']: item['fields'] for item in streams}}
+    writer = ResultWriter(directory / 'benchmark-writer', snapshot, source, collection, raw_profile)
+    for stream in streams:
+        with writer.path(stream['file']).open('w', encoding='utf-8-sig', newline='') as handle:
+            csv.DictWriter(handle, fieldnames=stream['fields'], extrasaction='raise').writeheader()
+    writer.write_json('parameter_snapshot.json', {'schema': 'aimer.v1.23.parameter-snapshot.v1', 'status': 'unavailable'})
+    writer.publish_package({'status': 'complete', 'synthetic': True})
+    names = [member['path'] for member in snapshot.definition('package')['members']]
+    original = {name: writer.path(name).read_bytes() for name in names}
+    manifest = contracts.read_document(writer.path('package.json'))
+    cases = []
+
+    def publish(name, change=None, error='', state='current', verified=True, metric_count=79):
+        files = dict(original)
+        package = copy.deepcopy(manifest)
+        if change:
+            change(files, package)
+        if 'run.json' in files:
+            run = json.loads(files['run.json'])
+            for artifact in run.get('artifacts', []):
+                data = files[artifact['path']]
+                artifact.update(sha256=contracts.sha256(data), size=len(data))
+            files['run.json'] = contracts.canonical(run)
+            files['summary.md'] = ('# Synthetic Benchmark fixture\n\nsource run.json SHA: `' + contracts.sha256(files['run.json']) + '`\n').encode()
+        for member in package['members']:
+            data = files[member['path']]
+            member.update(sha256=contracts.sha256(data), size=len(data))
+        path = directory / name
+        with zipfile.ZipFile(path, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr('package.json', contracts.canonical(package))
+            for file, data in files.items():
+                archive.writestr(file, data)
+        cases.append({'path': name, 'error': error, 'state': state, 'verified': verified, 'metric_count': metric_count})
+
+    def future(files, package, major=False):
+        versions = copy.deepcopy(package['benchmark_versions'])
+        for family, reference in versions.items():
+            reference.update(schema_version='2.0.0' if major else '1.1.0', definition_sha256='a' * 64)
+        package.update(schema_version='2.0.0' if major else '1.1.0', benchmark_versions=versions)
+        for name, data in list(files.items()):
+            if not name.endswith('.json') or name in ('parameter_profile.json', 'parameter_snapshot.json'):
+                continue
+            value = json.loads(data)
+            if 'benchmark_versions' in value:
+                value['benchmark_versions'] = versions
+            if 'schema_version' in value:
+                value['schema_version'] = '2.0.0' if major else '1.1.0'
+            if 'collection' in value:
+                value['collection']['samples_schema_version'] = '2.0.0' if major else '1.1.0'
+            if name == 'run.json':
+                if major:
+                    value['metrics'] = 'opaque future metrics'
+                else:
+                    value['optional_extension'] = {'retained': True}
+                    value['metrics']['future_metric'] = {'value': 22.5, 'status': 'available', 'unit': 'ms', 'valid_sample_count': None}
+            if name == 'metrics_spec.json' and not major:
+                value['metrics'].append({'metric_id': 'future_metric', 'unit': 'ms',
+                    'expression': '__import__("pathlib").Path("' + str(directory / 'executed-marker').replace('\\', '/') + '").touch()'})
+            files[name] = contracts.canonical(value)
+
+    publish('b03-current.zip')
+    publish('b03-minor.zip', lambda files, package: future(files, package), verified=False, metric_count=80)
+    def optional_stream(files, package):
+        future(files, package)
+        samples = json.loads(files['samples_spec.json'])
+        stream = {'stream_id': 'future_trace', 'file': 'future_trace.csv', 'fields': ['sample', 'value']}
+        samples['streams'].append(stream)
+        files['samples_spec.json'] = contracts.canonical(samples)
+        files['future_trace.csv'] = b'\xef\xbb\xbfsample,value\r\n1,2\r\n'
+        run = json.loads(files['run.json'])
+        run['collection']['stream_ids'].append('future_trace')
+        run['collection']['fields']['future_trace'] = stream['fields']
+        run['artifacts'].extend([{'path': 'future_trace.csv', 'role': 'csv', 'sha256': None, 'size': None},
+                                {'path': 'future_trace.csv.meta.json', 'role': 'csv-meta', 'sha256': None, 'size': None}])
+        files['run.json'] = contracts.canonical(run)
+        performance = json.loads(files['performance_telemetry.json'])
+        performance['collection'] = run['collection']
+        files['performance_telemetry.json'] = contracts.canonical(performance)
+        sidecar = json.loads(files['metrics.csv.meta.json'])
+        sidecar.update(stream_id='future_trace', file='future_trace.csv', fields=stream['fields'],
+                       csv_sha256=contracts.sha256(files['future_trace.csv']), csv_size=len(files['future_trace.csv']))
+        files['future_trace.csv.meta.json'] = contracts.canonical(sidecar)
+        package['members'].extend([{'path': 'future_trace.csv', 'role': 'csv', 'schema': None},
+                                  {'path': 'future_trace.csv.meta.json', 'role': 'csv-meta', 'schema': 'aime.benchmark.samples'}])
+    publish('b03-minor-stream.zip', optional_stream, verified=False, metric_count=80)
+    def orphan_sidecar(files, package):
+        future(files, package)
+        name = 'orphan.csv.meta.json'
+        files[name] = b'not JSON'
+        package['members'].append({'path': name, 'role': 'csv-meta', 'schema': 'aime.benchmark.samples'})
+        run = json.loads(files['run.json'])
+        run['artifacts'].append({'path': name, 'role': 'csv-meta', 'sha256': None, 'size': None})
+        files['run.json'] = contracts.canonical(run)
+    publish('b03-orphan-sidecar.zip', orphan_sidecar, error='PACKAGE_CSV_METADATA', verified=False)
+    publish('b03-major.zip', lambda files, package: future(files, package, True), state='unsupported', verified=False, metric_count=0)
+    def opaque_major(files, package):
+        future(files, package, True)
+        files.clear()
+        files['result-v2.json'] = b'opaque future format'
+        package['members'] = [{'path': 'result-v2.json', 'role': 'future', 'schema': 'future.result',
+                               'sha256': contracts.sha256(files['result-v2.json']), 'size': len(files['result-v2.json'])}]
+    publish('b03-major-layout.zip', opaque_major, state='unsupported', verified=False, metric_count=0)
+    publish('b03-version-hash.zip', lambda files, package: package['benchmark_versions']['result'].update(definition_sha256='0' * 64), error='BENCH_DEFINITION_HASH')
+    publish('b03-definition-bytes.zip', lambda files, package: files.update({'metrics_spec.json': files['metrics_spec.json'] + b' '}), error='BENCH_METRIC_DEFINITION_HASH')
+    def bad_sidecar(files, package):
+        value = json.loads(files['metrics.csv.meta.json'])
+        value['csv_sha256'] = '0' * 64
+        files['metrics.csv.meta.json'] = contracts.canonical(value)
+    publish('b03-sidecar.zip', bad_sidecar, error='PACKAGE_CSV_METADATA')
+    publish('b03-role.zip', lambda files, package: package['members'][0].update(role='csv'), error='PACKAGE_MEMBER_ROLE')
+    (directory / 'benchmark-index.json').write_bytes(contracts.canonical({'cases': cases}))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Generate native-reader regression fixtures")
     parser.add_argument("--native-reader-fixtures", type=Path, required=True)
     parser.add_argument("--baseline", type=Path, required=True)
     args = parser.parse_args()
     create_native_reader_fixtures(args.native_reader_fixtures, args.baseline)
+    create_benchmark_reader_fixtures(args.native_reader_fixtures, args.baseline)

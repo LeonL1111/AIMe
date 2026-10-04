@@ -11,6 +11,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QFile>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <set>
 #include <windows.h>
 
 namespace dt = aime::desktop;
@@ -31,6 +32,68 @@ template<class F> void rejects(F operation, std::string_view expected) {
 class AnalysisPackageReaderTests final : public QObject {
     Q_OBJECT
 private slots:
+    void realWorkerPackageReadback() {
+        const auto directory = qEnvironmentVariable("AIME_B03_REAL_PACKAGES");
+        if (directory.isEmpty()) QSKIP("Real worker packages are verified in the integration environment");
+        const aimer::TrackingConfig config;
+        unsigned packages = 0;
+        std::set<std::string> states;
+        const auto root = rt::pathFromUtf8(directory.toUtf8().toStdString());
+        for (const auto &entry : rt::fs::recursive_directory_iterator(root)) {
+            if (!entry.is_regular_file() || entry.path().filename() != "analysis_package.zip") continue;
+            const auto before = rt::sha256File(entry.path());
+            const auto package = dt::AnalysisPackageReader::read(entry.path(), config);
+            QVERIFY(package.result.has_value());
+            QCOMPARE(package.result->read_state, dt::BenchmarkReadState::Current);
+            QVERIFY(package.result->definition_verified);
+            QCOMPARE(package.result->metrics.size(), std::size_t{79});
+            QCOMPARE(package.members.size(), std::size_t{19});
+            QCOMPARE(rt::sha256Text(package.profile_document),
+                Json::parse(package.result->source_document).at("profile_document_sha256").get<std::string>());
+            QCOMPARE(rt::sha256File(entry.path()), before);
+            states.insert(package.result->state); ++packages;
+        }
+        QVERIFY(packages >= 3);
+        QCOMPARE(states, (std::set<std::string>{"complete", "interrupted", "failed"}));
+    }
+    void benchmarkPackages_data() {
+        QTest::addColumn<QString>("name"); QTest::addColumn<QString>("error");
+        QTest::addColumn<QString>("state"); QTest::addColumn<bool>("verified"); QTest::addColumn<int>("metricCount");
+        const auto index = rt::detail::objectFromFile(fixture("benchmark-index.json"));
+        for (const auto &row : index["cases"]) {
+            const auto name = row["path"].get<std::string>();
+            QTest::newRow(name.c_str()) << QString::fromStdString(name) << QString::fromStdString(row["error"].get<std::string>())
+                << QString::fromStdString(row["state"].get<std::string>()) << row["verified"].get<bool>() << row["metric_count"].get<int>();
+        }
+    }
+    void benchmarkPackages() {
+        QFETCH(QString, name); QFETCH(QString, error); QFETCH(QString, state); QFETCH(bool, verified); QFETCH(int, metricCount);
+        const aimer::TrackingConfig config;
+        const auto input = fixture(name.toStdString());
+        const auto before = rt::sha256File(input);
+        if (error.isEmpty()) {
+            const auto package = dt::AnalysisPackageReader::read(input, config);
+            QCOMPARE(package.format, dt::AnalysisPackageFormat::Benchmark);
+            QCOMPARE(package.members.size(), name == QStringLiteral("b03-major-layout.zip") ? std::size_t{1}
+                : name == QStringLiteral("b03-minor-stream.zip") ? std::size_t{21} : std::size_t{19});
+            QVERIFY(package.result.has_value());
+            QCOMPARE(package.result->definition_verified, verified);
+            QCOMPARE(package.result->metrics.size(), static_cast<std::size_t>(metricCount));
+            QCOMPARE(package.result->read_state, state == QStringLiteral("unsupported")
+                ? dt::BenchmarkReadState::UnsupportedMajor : dt::BenchmarkReadState::Current);
+            const auto baseline = rt::detail::objectFromFile(fixture("index.json"));
+            if (state == QStringLiteral("unsupported")) QVERIFY(!package.profile);
+            else {
+                QVERIFY(package.profile.has_value());
+                QCOMPARE(package.profile->profileSha256, baseline["profile_sha256"].get<std::string>());
+                QCOMPARE(rt::sha256Text(package.profile_document), baseline["profile_document_sha256"].get<std::string>());
+            }
+            QVERIFY(!rt::fs::exists(fixture("executed-marker")));
+            if (name == QStringLiteral("b03-current.zip"))
+                for (const auto &metric : package.result->metrics) QVERIFY(!metric.value);
+        } else rejects([&] { (void)dt::AnalysisPackageReader::read(input, config); }, error.toStdString());
+        QCOMPARE(rt::sha256File(input), before);
+    }
     void packages_data() {
         QTest::addColumn<QString>("name"); QTest::addColumn<QString>("error");
         const auto index = rt::detail::objectFromFile(fixture("index.json"));
@@ -48,10 +111,16 @@ private slots:
             const auto value = dt::AnalysisPackageReader::read(input, config);
             const auto index = rt::detail::objectFromFile(fixture("index.json"));
             QCOMPARE(value.format, dt::AnalysisPackageFormat::LegacyV123);
-            QCOMPARE(value.profile.profileSha256, index["profile_sha256"].get<std::string>());
+            QVERIFY(value.profile.has_value());
+            QCOMPARE(value.profile->profileSha256, index["profile_sha256"].get<std::string>());
             QCOMPARE(rt::sha256Text(value.profile_document), index["profile_document_sha256"].get<std::string>());
             QVERIFY(!value.members.empty());
             QVERIFY(dt::AnalysisPackageReader::isZip(input));
+            if (name == QStringLiteral("legacy-large-result.zip") || name == QStringLiteral("legacy-malformed-result.zip")) {
+                QVERIFY(value.result.has_value()); QVERIFY(!value.result->read_error.empty());
+                dt::ProfileService profiles(rt::RuntimeContext{}, config);
+                QCOMPARE(profiles.readImport(input).document, value.profile_document);
+            }
         } else rejects([&] { (void)dt::AnalysisPackageReader::read(input, config); }, error.toStdString());
         QCOMPARE(rt::sha256File(input), before);
     }
