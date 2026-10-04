@@ -5,6 +5,7 @@ Complete license text located at workspace/LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "ControlClient.hpp"
+#include "PreviewOptions.hpp"
 #include "CoreInstance.hpp"
 #include "JsonSupport.hpp"
 #include "ProfileCodec.hpp"
@@ -87,10 +88,14 @@ class ControlClientTests final : public QObject {
             } else {
                 if (command == "get_status" || command == "pause" || command == "resume"
                         || command == "shutdown" || command == "set_target"
-                        || command == "set_game_sensitivity" || command == "set_tracking_strength") {
+                        || command == "set_game_sensitivity" || command == "set_tracking_strength" || dt::previewOption(command)) {
                     result["paused"] = command == "pause" || command == "get_status";
                     result["running"] = command != "shutdown";
                     result["aim_anchor_revision"] = std::uint64_t{9007199254740993ULL};
+                    if (const auto *option = dt::previewOption(command)) {
+                        if (!payload.at("value").is_boolean()) throw std::runtime_error("PREVIEW_BOOL_REQUIRED");
+                        result[option->field] = payload.at("value");
+                    }
                     if (scenario_ == QStringLiteral("revision-type")) result["aim_anchor_revision"] = 1.5;
                     if (scenario_ == QStringLiteral("reject") && command != "get_status") {
                         result["ok"] = false;
@@ -219,6 +224,38 @@ private slots:
         QVERIFY(!client.sendCommand(QStringLiteral("set_game_sensitivity"), 0.0009));
         QVERIFY(!client.sendCommand(QStringLiteral("set_tracking_strength"), 1.501));
         QVERIFY(!client.sendCommand(QStringLiteral("set_target"), 1.0));
+    }
+    void previewBooleanCommandMatrix() {
+        dt::ControlClient client; QSignalSpy status(&client, &dt::ControlClient::statusReady);
+        QSignalSpy ack(&client, &dt::ControlClient::commandAck);
+        QVERIFY(client.attach(context_)); QTRY_COMPARE(status.size(), 1);
+        for (const auto &option : dt::previewOptions) {
+            const auto name = QString::fromLatin1(option.command);
+            QVERIFY(!client.sendCommand(name, QVariant{}));
+            QVERIFY(!client.sendCommand(name, QStringLiteral("true")));
+            QVERIFY(!client.sendCommand(name, 1));
+            QVERIFY(!client.sendCommand(name, 0.0));
+            for (bool enabled : {true, false}) {
+                const auto before = ack.size();
+                QVERIFY(client.sendCommand(name, enabled)); QTRY_COMPARE(ack.size(), before + 1);
+                const auto request = Json::parse(payloads_.last().toStdString());
+                QVERIFY(request.at("value").is_boolean()); QCOMPARE(request.at("value").get<bool>(), enabled);
+                const auto response = Json::parse(ack.last().at(1).toByteArray().toStdString());
+                QCOMPARE(response.at(option.field).get<bool>(), enabled);
+            }
+        }
+        QCOMPARE(ack.size(), 18);
+        QVERIFY(!client.sendCommand(QStringLiteral("set_preview_show_unknown"), true));
+    }
+    void previewTimeoutReadsStatusWithoutRetry() {
+        dt::ControlClient client; client.setTimeouts(100ms, 2000ms);
+        QSignalSpy status(&client, &dt::ControlClient::statusReady), uncertain(&client, &dt::ControlClient::commandUncertain);
+        QVERIFY(client.attach(context_)); QTRY_COMPARE(status.size(), 1);
+        scenario_ = QStringLiteral("command-timeout");
+        QVERIFY(client.sendCommand(QStringLiteral("set_preview_enabled"), true));
+        QTRY_COMPARE(uncertain.size(), 1); QTRY_COMPARE(status.size(), 2);
+        QCOMPARE(commands_.count(QStringLiteral("set_preview_enabled")), 1);
+        QCOMPARE(commands_.last(), QStringLiteral("get_status")); QVERIFY(client.canWrite());
     }
     void rejectedCommandIsAck() {
         dt::ControlClient client; QSignalSpy status(&client, &dt::ControlClient::statusReady);

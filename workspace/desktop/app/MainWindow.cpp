@@ -22,6 +22,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QFrame>
 #include <QFileSystemWatcher>
 #include <QFileDialog>
+#include "../services/PreviewOptions.hpp"
+#include <QCheckBox>
 #include <QGridLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -205,6 +207,16 @@ void MainWindow::connectActions() {
     action("startCoreButton", &AppController::start); action("pauseCoreButton", &AppController::pause);
     action("resumeCoreButton", &AppController::resume); action("stopCoreButton", &AppController::stop);
     action("restartCoreButton", &AppController::restart); action("refreshStatusButton", &AppController::refresh);
+    for (const auto &option : previewOptions) {
+        auto *check = findChild<QCheckBox *>(QString::fromLatin1(option.field));
+        connect(check, &QCheckBox::clicked, this, [this, command = QString::fromLatin1(option.command)](bool enabled) {
+            changePreview(command, enabled);
+        });
+    }
+    for (const auto &[name, enabled] : {std::pair{"openPreviewButton", true}, std::pair{"closePreviewButton", false}})
+        connect(findChild<QPushButton *>(QString::fromLatin1(name)), &QPushButton::clicked, this, [this, enabled] {
+            changePreview(QStringLiteral("set_preview_enabled"), enabled);
+        });
     connect(findChild<QPushButton *>(QStringLiteral("restoreDefaultsButton")), &QPushButton::clicked, this, [this] {
         if (!profiles_) return;
         auto values = runtime::detail::objectFromJson(profiles_->preferences().toStdString());
@@ -367,7 +379,88 @@ bool MainWindow::basicDraftActive() const {
     }
     return false;
 }
+void MainWindow::changePreview(const QString &command, bool enabled) {
+    const auto *option = previewOption(command.toStdString());
+    const auto status = state_->snapshot();
+    const bool available = option && status && state_->isFresh()
+        && state_->connection() == RuntimeStateModel::Connection::Connected
+        && client_ && client_->canWrite() && !controller_->isBusy()
+        && !close_requested_ && !closing_ && !close_waiting_
+        && status->contains(option->field) && status->at(option->field).is_boolean()
+        && !controller_->hasPending(command);
+    if (!available || !controller_->setPreview(command, enabled))
+        findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("预览请求不可用，请等待状态确认"));
+    renderPreview();
+}
+void MainWindow::renderPreview() {
+    const auto status = state_->snapshot();
+    const bool fresh = status && state_->isFresh()
+        && state_->connection() == RuntimeStateModel::Connection::Connected;
+    const bool ready = fresh && client_ && client_->canWrite() && !controller_->isBusy()
+        && !close_requested_ && !closing_ && !close_waiting_;
+    const auto updateLabel = [this](const char *name, const QString &text) {
+        auto *label = findChild<QLabel *>(QString::fromLatin1(name));
+        if (!label) throw std::runtime_error("WINDOW_PREVIEW_LABEL");
+        if (label->text() != text) label->setText(text);
+        label->setAccessibleDescription(text);
+    };
+    for (const auto &option : previewOptions) {
+        auto *check = findChild<QCheckBox *>(QString::fromLatin1(option.field));
+        if (!check) throw std::runtime_error("WINDOW_PREVIEW_OPTION");
+        const bool known = fresh && status->contains(option.field) && status->at(option.field).is_boolean();
+        const bool pending = controller_->hasPending(QString::fromLatin1(option.command));
+        const QSignalBlocker blocker(check);
+        check->setTristate(!known);
+        check->setCheckState(known ? (status->at(option.field).get<bool>() ? Qt::Checked : Qt::Unchecked) : Qt::PartiallyChecked);
+        check->setEnabled(ready && known && !pending);
+        const auto reason = !fresh ? tr("等待当前实例的新鲜状态")
+            : !known ? tr("Core 未返回有效布尔状态") : pending ? tr("请求已发送，等待 Core 确认")
+            : !ready ? tr("等待连接或运行操作结束") : tr("已由 Core 确认；预览可在运行保护期间调整");
+        check->setToolTip(reason); check->setAccessibleDescription(reason);
+    }
+    const bool enabledKnown = fresh && status->contains("preview_enabled") && status->at("preview_enabled").is_boolean();
+    for (const auto &[name, desired] : {std::pair{"openPreviewButton", true}, std::pair{"closePreviewButton", false}}) {
+        auto *button = findChild<QPushButton *>(QString::fromLatin1(name));
+        if (!button) throw std::runtime_error("WINDOW_PREVIEW_BUTTON");
+        const bool available = ready && enabledKnown && !controller_->hasPending(QStringLiteral("set_preview_enabled"))
+            && status->at("preview_enabled").get<bool>() != desired;
+        button->setEnabled(available);
+        const auto reason = available ? tr("控制 Core 的独立 Win32 预览窗口")
+            : !enabledKnown ? tr("等待 Core 确认预览开关") : tr("当前状态或待确认请求不允许此操作");
+        button->setToolTip(reason); button->setAccessibleDescription(reason);
+    }
+    QString lifecycle = tr("未知");
+    if (fresh && status->contains("preview_state") && status->at("preview_state").is_string()) {
+        const auto value = status->at("preview_state").get<std::string>();
+        if (value == "disabled") lifecycle = tr("已关闭");
+        else if (value == "opening") lifecycle = tr("正在打开");
+        else if (value == "waiting_frame") lifecycle = tr("等待画面");
+        else if (value == "rendering") lifecycle = tr("正在渲染");
+        else if (value == "error") lifecycle = tr("预览错误");
+        else lifecycle = tr("未知状态：%1").arg(QString::fromStdString(value));
+    }
+    const auto metric = [&status, fresh](const char *field, bool floating = false) {
+        if (!fresh || !status->contains(field)) return QStringLiteral("未知");
+        const auto &value = status->at(field);
+        if (value.is_number_unsigned()) return QString::number(value.get<std::uint64_t>());
+        if (value.is_number_integer() && value.get<std::int64_t>() >= 0) return QString::number(value.get<std::int64_t>());
+        if (floating && value.is_number_float() && std::isfinite(value.get<double>()) && value.get<double>() >= 0.0)
+            return QString::number(value.get<double>(), 'f', 1);
+        return QStringLiteral("未知");
+    };
+    auto text = tr("原生窗口：%1 · 帧率 %2 FPS\n发布 %3 · 覆盖 %4 · 克隆 %5\n%6")
+        .arg(lifecycle, metric("preview_fps", true), metric("preview_publish_count"), metric("preview_overwrite_count"),
+             metric("preview_clone_count"), state_->sourceText());
+    if (fresh && status->contains("preview_error") && status->at("preview_error").is_string()
+            && !status->at("preview_error").get_ref<const std::string &>().empty())
+        text += tr("\n错误：%1").arg(QString::fromStdString(status->at("preview_error").get<std::string>()));
+    if (!fresh) text += tr("\n预览控制不可用：等待已验证连接和新鲜状态。");
+    else if (!ready) text += tr("\n预览控制不可用：等待运行操作或关闭流程结束。");
+    updateLabel("previewState", text);
+    updateLabel("previewCaptureState", tr("捕获状态：%1").arg(state_->groupText(5)));
+}
 void MainWindow::renderControls() {
+    renderPreview();
     const bool ready = client_ && client_->canWrite() && state_->isFresh()
         && state_->connection() == RuntimeStateModel::Connection::Connected && !controller_->isBusy();
     const bool editable = ready && (!profiles_ || (!profiles_->isBusy() && !startup_pending_
@@ -423,6 +516,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     close_requested_ = true;
     if (profiles_ && profiles_->isBusy()) {
         close_waiting_ = true; event->ignore();
+        renderControls();
         findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("正在等待配置事务结束后关闭"));
         return;
     }

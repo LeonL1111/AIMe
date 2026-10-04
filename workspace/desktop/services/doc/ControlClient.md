@@ -1,5 +1,7 @@
 # ControlClient
 
+The nine original preview commands are whitelisted through PreviewOptions. `sendCommand` requires a QVariant Bool, rejects numeric/string coercion and emits a JSON boolean. Preview responses remain complete status acknowledgements. Existing pending, rejection, uncertainty and status reconciliation rules apply; an uncertain write is never automatically retried.
+
 ## Parameter snapshots
 
 `refreshParameters()` queues a coalesced read of the original `get_tracking_parameters` command. At most one read is in flight and one further read is pending. It shares the authenticated route and 1 MiB frame limit; parameter reads use the separate 2000 ms default large-response/handshake budget. They do not overwrite status or acknowledge writes.

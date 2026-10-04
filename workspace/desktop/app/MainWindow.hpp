@@ -43,6 +43,8 @@ protected:
 private:
     void connectActions();
     void renderControls();
+    void renderPreview();
+    void changePreview(const QString &command, bool enabled);
     void renderProfile();
     void configureStartup();
     void changePreference(const char *key, const QVariant &value);

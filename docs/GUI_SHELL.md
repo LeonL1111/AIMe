@@ -1,5 +1,11 @@
 # Qt 桌面容器
 
+实时预览页提供 Core 原总开关及八项叠加选项、打开/关闭动作、原生窗口生命周期、错误、FPS和发布/覆盖/克隆计数。控件以新鲜且认证的 Core 状态为准；Pending保留确认值，未知字段、过期或失联显示三态和原因。参数编辑、tracking/Benchmark保护期间仍可调整预览。画面继续使用原Core Win32/OpenCV窗口；窗口用户关闭由状态轮询回显，Qt只承担控制和状态呈现。
+
+构建 dev 桌面/Core 和 AppControllerHarness 后，执行 `shared/runtime/r2/python/python.exe -I -B -X utf8 workspace/tests/desktop/AppControllerIntegrationChecks.py --preview-only`，验证真实 Qt→Core 18 次布尔请求、640×640 Win32窗口、实际DPI、窗口用户关闭回显、重开与Qt按钮关闭预览，以及自有 Core 正常退出。该模式保持 Core 暂停，证据写入 `build/verification/A21/preview-integration.json`。
+
+ProfileCoordinatorTests 分别覆盖 tracking trace 和 Benchmark 参数保护期间的预览矩阵，Core拒绝/丢失回执、缺失/错误字段、过期、点击瞬间门禁和关闭流程。AIMeDesktopTests 验证9项辅助技术信息、最小窗口滚动可达性，并将预览页顶部/操作区渲染截图写入构建测试目录。原 DebugPreviewTests 继续验证渲染、分辨率适配、窗口资源、WM_DPICHANGED、捕获区域避让和用户关闭/重开行为。
+
 跟踪诊断页提供129参数/11模块、搜索、列排序、本地草稿、取消和复制。只读/派生值可选择和复制；当前值经认证通道读取完整Core快照。默认文本和非默认17位精度沿用原参数规范，失败输入、dirty及基线/当前版本冲突显式显示。无快照为“—”，断线保留标为历史的快照；刷新不改写草稿或活动编辑器。
 
 参数页可见时每2秒读取，trace保护时10秒，离开参数页或最小化时暂停参数轮询。普通状态遥测保持原节奏。草稿保存在窗口会话中，应用/导入/导出/默认重置当前有禁用说明。API见 [ParameterEditModel](../workspace/desktop/models/doc/ParameterEditModel.md)、[ParameterTableModel](../workspace/desktop/models/doc/ParameterTableModel.md) 和 [ParameterValueDelegate](../workspace/desktop/ui/doc/ParameterValueDelegate.md)。

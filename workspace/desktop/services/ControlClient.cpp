@@ -8,6 +8,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "CoreInstance.hpp"
 #include "JsonSupport.hpp"
 #include "ProfileCodec.hpp"
+#include "PreviewOptions.hpp"
 #include <QHostAddress>
 #include <QNetworkProxy>
 #include <QPointer>
@@ -33,10 +34,11 @@ std::string_view view(const QByteArray &value) {
 }
 Json variantValue(const QVariant &value) {
     if (value.metaType().id() == QMetaType::QString) return value.toString().toStdString();
+    if (value.metaType().id() == QMetaType::Bool) return value.toBool();
     return value.toDouble();
 }
 bool allowedCommand(const QString &command) {
-    return command == QStringLiteral("pause") || command == QStringLiteral("resume")
+    return previewOption(command.toStdString()) || command == QStringLiteral("pause") || command == QStringLiteral("resume")
         || command == QStringLiteral("shutdown") || command == QStringLiteral("set_target")
         || command == QStringLiteral("set_game_sensitivity")
         || command == QStringLiteral("set_tracking_strength")
@@ -134,6 +136,8 @@ bool ControlClient::sendCommand(const QString &command, const QVariant &value) {
     } else if (command.startsWith(QStringLiteral("set_hotkey_"))) {
         if (value.metaType().id() != QMetaType::QString || value.toString().isEmpty()
                 || value.toString().toUtf8().size() > 64 || value.toString().contains(QChar{0})) return false;
+    } else if (previewOption(command.toStdString())) {
+        if (value.metaType().id() != QMetaType::Bool) return false;
     } else if (command.startsWith(QStringLiteral("set_"))) {
         const auto type = value.metaType().id();
         if (type != QMetaType::Double && type != QMetaType::Float && type != QMetaType::Int

@@ -35,6 +35,7 @@ set(AIME_DESKTOP_UI_SOURCES
     services/CoreSupervisor.hpp
     services/ControlClient.cpp
     services/ControlClient.hpp
+    services/PreviewOptions.hpp
     models/RuntimeStateModel.cpp
     models/RuntimeStateModel.hpp
     models/ParameterEditModel.cpp

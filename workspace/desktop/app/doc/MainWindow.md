@@ -65,3 +65,9 @@ void showPanel(aime::desktop::MainWindow &window,
 启动使用显式 v2 上下文和 `CoreSupervisor` 的自有句柄。新 Core 初始暂停；Profile、基础值和热键全部确认且 Settings 提交后，再重读运行配置，按原启动习惯继续运行。129参数编辑、基本设置草稿/无效输入、恢复冲突或关闭意图都会阻止自动继续和手动继续。Apply、保存重试和显式恢复均委托 ProfileCoordinator，页面不直接写文件或发 TCP。诊断绑定关闭自动配置，用于原只读/暂停控制矩阵。
 
 参数页的 v1 导入动作使用原生 QFileDialog 选择旧 Settings；打开前和选择后均核对草稿、操作及关闭状态。文件读取和原 Profile 校验委托 ProfileCoordinator 的单文件线程，再走原 CAS/基础设置确认/保存。页面显示 Settings 保存、catalog 失败提示与继承默认模板原因。
+
+## A21 实时预览控制
+
+实时预览页复用 PreviewOptions 的总开关及八项显示选项，经 AppController/ControlClient 发原布尔命令。打开/关闭按钮操作同一总开关；直接关闭原生窗口后，下一次 Core 状态同步复选框和按钮。Widgets 不持有帧、GPU纹理或原生窗口句柄。
+
+各选项只显示新鲜 Core 确认值；Pending期间保留原值并禁用该选项。缺失/错误类型、失联或过期呈现三态“未知”，附禁用原因。状态标签显示原生命周期、错误文本、FPS与发布/覆盖/克隆计数，缺失或无效计数显示未知，捕获状态复用 RuntimeStateModel。参数草稿、tracking/Benchmark保护锁不阻止预览，但连接、状态新鲜度、启动/停止和关闭流程仍是门禁。

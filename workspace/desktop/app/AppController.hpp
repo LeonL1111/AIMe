@@ -28,6 +28,7 @@ public:
     bool setTarget(const QString &target);
     bool setGameSensitivity(double value);
     bool setTrackingStrength(double value);
+    bool setPreview(const QString &command, bool enabled);
     bool refresh();
     bool restart();
     bool ownsCore() const noexcept;

@@ -5,6 +5,7 @@ Complete license text located at workspace/LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "AppController.hpp"
+#include "../services/PreviewOptions.hpp"
 #include "CoreInstance.hpp"
 #include "JsonSupport.hpp"
 #include <QProcessEnvironment>
@@ -68,7 +69,6 @@ void AppController::bind(ControlClient &client, const runtime::RuntimeContext &c
     });
     connect(&client, &ControlClient::commandAck, this, [this](const QString &name, const QByteArray &, bool accepted) {
         settle(name, accepted ? tr("Core 已确认") : tr("Core 拒绝请求"));
-        if (name == QStringLiteral("shutdown") && accepted && stopping_) stop_deadline_->start(1000);
     });
     connect(&client, &ControlClient::commandCancelled, this, [this](const QString &name, const QString &) {
         settle(name, tr("请求已取消，等待状态确认"));
@@ -222,6 +222,9 @@ bool AppController::resume() { return configuration_ready_ && command(QStringLit
 bool AppController::setTarget(const QString &target) { return command(QStringLiteral("set_target"), target); }
 bool AppController::setGameSensitivity(double value) { return command(QStringLiteral("set_game_sensitivity"), value); }
 bool AppController::setTrackingStrength(double value) { return command(QStringLiteral("set_tracking_strength"), value); }
+bool AppController::setPreview(const QString &name, bool enabled) {
+    return previewOption(name.toStdString()) && command(name, enabled);
+}
 bool AppController::refresh() { return client_ && client_->refreshStatus(); }
 bool AppController::stop() {
     restart_pending_ = false;

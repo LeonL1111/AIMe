@@ -43,7 +43,7 @@ def cleanup(channel: str) -> None:
                 raise RuntimeError('Exact test Core refused cleanup')
 
 
-def run_case(channel: str, cancellation: bool, observe_ui: bool) -> dict:
+def run_case(channel: str, cancellation: bool, observe_ui: bool, preview: bool = False) -> dict:
     aime.dev_prepare(channel)
     aime.dev_sync(channel)
     package, _ = aime.dev_paths(channel)
@@ -73,6 +73,8 @@ def run_case(channel: str, cancellation: bool, observe_ui: bool) -> dict:
     command = [str(executable), '--context', str(file), '--workspace', str(ROOT)]
     if cancellation:
         command.append('--cancel-start')
+    if preview:
+        command.append('--preview-check')
     if observe_ui:
         command.append('--observe-ui')
     try:
@@ -87,7 +89,7 @@ def run_case(channel: str, cancellation: bool, observe_ui: bool) -> dict:
         if result.returncode != 0 or report['result'] != 'passed':
             raise RuntimeError(f'Controller lifecycle check exited {result.returncode}; see {report_file}')
         instances = report['instances']
-        assert len(instances) == (1 if cancellation else 2)
+        assert len(instances) == (1 if cancellation or preview else 2)
         assert len(set(instances)) == len(instances) and context['instance_id'] not in instances
         for instance in instances:
             uuid.UUID(instance)
@@ -95,7 +97,16 @@ def run_case(channel: str, cancellation: bool, observe_ui: bool) -> dict:
             if state.is_file():
                 identity = aime.read(state)
                 assert aime.process_info(identity['core_pid']) is None, 'Test Core remains live after confirmed exit'
-        if not cancellation:
+        if preview:
+            assert len(report['preview_checks']) == 18
+            assert all(item['ui_confirmed'] and type(item['value']) is bool for item in report['preview_checks'])
+            assert all(ack['accepted'] and ack['paused'] for ack in report['acks'])
+            assert not report['forced'] and report['exit_code'] == 0
+            assert 0 <= report['shutdown_ack_ms'] <= report['shutdown_to_exit_ms'] < 4500
+            assert report['native_user_close_confirmed'] and report['native_reopen_confirmed']
+            assert report['native_window']['width'] > 0 and report['native_window']['dpi'] > 0
+            assert [ack['command'] for ack in report['acks']].count('shutdown') == 1
+        elif not cancellation:
             assert report['ui_ready'] and report['draft_preserved'] and not report['forced']
             assert all(ack['accepted'] and ack['paused'] for ack in report['acks'])
             assert [ack['command'] for ack in report['acks']].count('shutdown') == 2
@@ -171,8 +182,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--channel', default='a14-check-' + uuid.uuid4().hex[:10])
     parser.add_argument('--observe-ui', action='store_true')
+    parser.add_argument('--preview-only', action='store_true')
     args = parser.parse_args()
     verify_legacy_vectors()
+    if args.preview_only:
+        report = run_case(args.channel, False, args.observe_ui, preview=True)
+        output = aime.BUILD / 'verification/A21/preview-integration.json'
+        aime.write(output, {'result': 'passed', 'check': report, 'resume_sent': False})
+        print(json.dumps({'result': 'passed', 'evidence': str(output)}))
+        return
     evidence = [run_case(args.channel, False, args.observe_ui), run_case(args.channel + '-cancel', True, False),
                 run_peer(args.channel + '-peer')]
     output = aime.BUILD / 'verification/A14-controller-integration.json'

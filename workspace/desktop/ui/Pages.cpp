@@ -5,6 +5,7 @@ Complete license text located at workspace/LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "Pages.hpp"
+#include "../services/PreviewOptions.hpp"
 #include "../models/ParameterTableModel.hpp"
 #include "ParameterValueDelegate.hpp"
 #include <QAction>
@@ -167,16 +168,29 @@ QWidget *createPreviewPage(QWidget *parent) {
     auto *scroll = page(QStringLiteral("previewPage"), parent, content, layout);
     QVBoxLayout *options;
     auto *box = group(QObject::tr("原生实时预览"), content, options);
-    options->addWidget(description(QObject::tr("预览由 Core 的独立窗口显示。Core 未连接，预览选项与捕获状态尚不可用。"), box));
-    auto *enabled = new QCheckBox(QObject::tr("启用实时预览"), box);
-    enabled->setTristate(true);
-    enabled->setCheckState(Qt::PartiallyChecked);
-    enabled->setAccessibleName(enabled->text());
-    enabled->setAccessibleDescription(QObject::tr("Core 未连接，预览状态未知。"));
-    enabled->setProperty("requiresCore", true);
-    enabled->setEnabled(false);
-    options->addWidget(enabled);
-    actions(options, box, {QObject::tr("打开预览窗口"), QObject::tr("关闭预览窗口")});
+    options->addWidget(description(QObject::tr("预览由 Core 的独立窗口显示。开关和选项以 Core 确认的状态为准；关闭原生窗口会同步关闭预览。"), box));
+    auto *state = description(QObject::tr("Core 未连接，预览状态未知。"), box);
+    state->setObjectName(QStringLiteral("previewState")); options->addWidget(state);
+    auto *capture = description(QObject::tr("捕获状态未知。"), box);
+    capture->setObjectName(QStringLiteral("previewCaptureState")); options->addWidget(capture);
+    for (const auto &option : previewOptions) {
+        auto *check = new QCheckBox(QObject::tr(option.label), box);
+        check->setObjectName(QString::fromLatin1(option.field));
+        check->setTristate(true); check->setCheckState(Qt::PartiallyChecked);
+        check->setAccessibleName(check->text());
+        check->setAccessibleDescription(QObject::tr("Core 未连接，状态未知。"));
+        check->setProperty("requiresCore", true); check->setEnabled(false); check->setMinimumHeight(32);
+        options->addWidget(check);
+    }
+    auto *buttons = new QHBoxLayout;
+    for (const auto &[name, text] : {std::pair{"openPreviewButton", "打开预览窗口"}, std::pair{"closePreviewButton", "关闭预览窗口"}}) {
+        auto *button = new QPushButton(QObject::tr(text), box);
+        button->setObjectName(QString::fromLatin1(name)); button->setAccessibleName(button->text());
+        button->setAccessibleDescription(QObject::tr("Core 未连接，等待预览开关状态。"));
+        button->setProperty("requiresCore", true); button->setEnabled(false); button->setMinimumHeight(36);
+        buttons->addWidget(button);
+    }
+    options->addLayout(buttons);
     layout->addWidget(box);
     layout->addStretch();
     return scroll;

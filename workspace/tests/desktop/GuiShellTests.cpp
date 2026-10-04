@@ -12,6 +12,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QHeaderView>
 #include "../../desktop/ui/Theme.hpp"
 #include "../../desktop/services/PathService.hpp"
+#include "../../desktop/services/PreviewOptions.hpp"
 #include <QAccessible>
 #include <QApplication>
 #include <QCheckBox>
@@ -19,6 +20,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QLabel>
 #include <QLineEdit>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -285,6 +287,42 @@ private slots:
         QCoreApplication::processEvents();
     }
 
+    void previewUnknownLayoutAndAccessibility() {
+        aime::desktop::MainWindow window;
+        window.resize(760, 460); window.show(); QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs"));
+        tabs->setCurrentIndex(1);
+        auto *page = qobject_cast<QScrollArea *>(tabs->widget(1)); QVERIFY(page);
+        for (const auto &option : aime::desktop::previewOptions) {
+            auto *check = window.findChild<QCheckBox *>(QString::fromLatin1(option.field)); QVERIFY(check);
+            QCOMPARE(check->checkState(), Qt::PartiallyChecked); QVERIFY(!check->isEnabled());
+            QVERIFY(!check->accessibleName().isEmpty()); QVERIFY(!check->accessibleDescription().isEmpty());
+            auto *accessible = QAccessible::queryAccessibleInterface(check); QVERIFY(accessible);
+            QCOMPARE(accessible->role(), QAccessible::CheckBox); QVERIFY(accessible->state().disabled);
+            page->ensureWidgetVisible(check); QCoreApplication::processEvents();
+            QVERIFY(page->viewport()->rect().contains(QRect(check->mapTo(page->viewport(), QPoint{}), check->size())));
+        }
+        for (const auto *name : {"openPreviewButton", "closePreviewButton"}) {
+            auto *button = window.findChild<QPushButton *>(QString::fromLatin1(name)); QVERIFY(button);
+            QVERIFY(!button->isEnabled()); page->ensureWidgetVisible(button); QCoreApplication::processEvents();
+            QVERIFY(page->viewport()->rect().contains(QRect(button->mapTo(page->viewport(), QPoint{}), button->size())));
+        }
+        window.resize(QSize(1120, 860).boundedTo(window.screen()->availableGeometry().size()
+            - (window.frameGeometry().size() - window.size())));
+        window.move(window.screen()->availableGeometry().center()
+            - QPoint(window.frameGeometry().width() / 2, window.frameGeometry().height() / 2));
+        page->verticalScrollBar()->setValue(0); QCoreApplication::processEvents();
+        const auto artifacts = QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR);
+        QVERIFY(window.grab().save(artifacts + QStringLiteral("/A21-preview-top-%1.png").arg(window.screen()->devicePixelRatio())));
+        page->ensureWidgetVisible(window.findChild<QPushButton *>(QStringLiteral("closePreviewButton")));
+        QCoreApplication::processEvents();
+        QVERIFY(window.grab().save(artifacts + QStringLiteral("/A21-preview-actions-%1.png").arg(window.screen()->devicePixelRatio())));
+        page->verticalScrollBar()->setValue(0); QCoreApplication::processEvents();
+        if (qEnvironmentVariableIsSet("AIME_UI_CAPTURE_MS")) {
+            window.setWindowTitle(QStringLiteral("AIMe v2.0 A21 UI 验证"));
+            QTest::qWait((std::min)(30000, (std::max)(0, qEnvironmentVariableIntValue("AIME_UI_CAPTURE_MS"))));
+        }
+    }
     void keyboardAndClose() {
         aime::desktop::MainWindow window;
         window.show();

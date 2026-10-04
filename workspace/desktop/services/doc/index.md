@@ -13,3 +13,4 @@
 | [WindowsChildProcess](WindowsChildProcess.md) | Explicit Windows launch, identity and retained process handles |
 | [CoreSupervisor](CoreSupervisor.md) | Asynchronous Qt handle observation and owned cancellation |
 | [ControlClient](ControlClient.md) | Authenticated asynchronous Core identity and integer-preserving status reads |
+| [PreviewOptions](PreviewOptions.md) | Shared original preview fields, boolean commands and Widgets labels |

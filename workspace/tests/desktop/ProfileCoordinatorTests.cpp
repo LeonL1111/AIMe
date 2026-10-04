@@ -6,6 +6,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "ProfileCoordinator.hpp"
 #include "ConfigurationService.hpp"
+#include "PreviewOptions.hpp"
 #include "../../desktop/app/MainWindow.hpp"
 #include "../../desktop/app/AppController.hpp"
 #include "CoreInstance.hpp"
@@ -14,6 +15,9 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QHostAddress>
 #include <QSignalSpy>
 #include <QLineEdit>
+#include <QCheckBox>
+#include <QLabel>
+#include <QTabWidget>
 #include <QPushButton>
 #include <QTcpServer>
 #include <QTemporaryDir>
@@ -34,10 +38,12 @@ class ProfileCoordinatorTests final : public QObject {
     std::unique_ptr<rt::CoreInstance> core_;
     std::unique_ptr<aimer::TrackingConfig> runtime_;
     Json preferences_;
+    Json preview_;
     QStringList commands_;
     QString scenario_;
     bool paused_ = true;
     bool locked_ = false;
+    QString protection_;
     QByteArray frame(const Json &value) const { return QByteArray::fromStdString(value.dump()); }
     Json parameterResult(bool full = true) const {
         const auto snapshot = runtime_->snapshot();
@@ -54,6 +60,9 @@ class ProfileCoordinatorTests final : public QObject {
         auto result = preferences_;
         result["ok"] = true; result["running"] = true; result["paused"] = paused_;
         result["aim_anchor_revision"] = std::uint64_t{1};
+        result.update(preview_);
+        result["tracking_trace_recording"] = protection_ == "tracking";
+        result["benchmark_session_active"] = protection_ == "benchmark";
         return result;
     }
     void reply(QTcpSocket *socket, const QByteArray &request) {
@@ -85,6 +94,14 @@ class ProfileCoordinatorTests final : public QObject {
                     }
                     return;
                 }
+            } else if (const auto *option = dt::previewOption(command)) {
+                const bool accepted = scenario_ != "preview-reject";
+                if (!payload.at("value").is_boolean()) throw std::runtime_error("PREVIEW_BOOL_REQUIRED");
+                if (accepted) preview_[option->field] = payload.at("value");
+                preview_["preview_state"] = preview_.at("preview_enabled").get<bool>() ? "waiting_frame" : "disabled";
+                result = statusResult(); result["ok"] = accepted;
+                if (!accepted) result["message"] = "controlled preview rejection";
+                if (scenario_ == "preview-lost-ack") return;
             } else {
                 bool valid = true;
                 if (command.starts_with("set_")) {
@@ -108,6 +125,9 @@ class ProfileCoordinatorTests final : public QObject {
         QVERIFY(root_.isValid());
         runtime_ = std::make_unique<aimer::TrackingConfig>();
         preferences_ = Json::parse(dt::SettingsStore::defaultValues()); paused_ = true; locked_ = false;
+        preview_ = {{"preview_state", "disabled"}, {"preview_error", ""}, {"preview_fps", 0.0},
+            {"preview_publish_count", 0}, {"preview_overwrite_count", 0}, {"preview_clone_count", 0}};
+        for (const auto &option : dt::previewOptions) preview_[option.field] = false;
         context_ = {};
         context_.mode = "dev"; context_.artifact_origin = "dev"; context_.application_id = "AIMe2";
         context_.app_version = "v2.0"; context_.runtime_id = "r2"; context_.workspace_id = "controlled-workspace";
@@ -160,8 +180,90 @@ private slots:
             }
         });
     }
-    void init() { scenario_.clear(); commands_.clear(); createCore(); }
+    void init() { scenario_.clear(); protection_.clear(); commands_.clear(); createCore(); }
     void cleanup() { server_.close(); core_.reset(); }
+    void previewConfirmedMatrixAndProtection_data() {
+        QTest::addColumn<QString>("protection");
+        QTest::newRow("tracking-trace") << QStringLiteral("tracking");
+        QTest::newRow("benchmark-session") << QStringLiteral("benchmark");
+    }
+    void previewConfirmedMatrixAndProtection() {
+        QFETCH(QString, protection); protection_ = protection;
+        dt::MainWindow window; dt::ControlClient client;
+        window.bindRuntime(client, context_, false, {}, {}, false);
+        QVERIFY(client.attach(context_)); QTRY_VERIFY(window.runtimeState()->isFresh());
+        locked_ = true; QVERIFY(client.refreshParameters()); QTRY_VERIFY(window.parameterEditModel()->runtimeLocked());
+        for (const auto &option : dt::previewOptions) {
+            auto *check = window.findChild<QCheckBox *>(QString::fromLatin1(option.field)); QVERIFY(check);
+            for (bool desired : {true, false}) {
+                QVERIFY(check->isEnabled()); QCOMPARE(check->isChecked(), !desired);
+                if (desired) QTest::keyClick(check, Qt::Key_Space);
+                else check->click();
+                QCOMPARE(check->isChecked(), !desired); QVERIFY(!check->isEnabled());
+                QTRY_COMPARE(check->isChecked(), desired); QTRY_VERIFY(check->isEnabled());
+                QCOMPARE(preview_.at(option.field).get<bool>(), desired);
+            }
+            QCOMPARE(commands_.count(QString::fromLatin1(option.command)), 2);
+        }
+        QVERIFY(window.parameterEditModel()->runtimeLocked());
+        QVERIFY(!commands_.contains("apply_tracking_parameters"));
+        QVERIFY(!commands_.contains("resume"));
+        auto *open = window.findChild<QPushButton *>("openPreviewButton");
+        auto *close = window.findChild<QPushButton *>("closePreviewButton"); QVERIFY(open && close);
+        QVERIFY(open->isEnabled()); QVERIFY(!close->isEnabled()); open->click();
+        QTRY_VERIFY(close->isEnabled()); QVERIFY(!open->isEnabled());
+        preview_["preview_enabled"] = false; preview_["preview_state"] = "disabled";
+        QVERIFY(client.refreshStatus()); QTRY_VERIFY(open->isEnabled()); QVERIFY(!close->isEnabled());
+        open->click(); QTRY_VERIFY(close->isEnabled()); close->click(); QTRY_VERIFY(open->isEnabled());
+    }
+    void previewDraftAndRejectedAck() {
+        dt::MainWindow window; dt::ControlClient client;
+        window.bindRuntime(client, context_, false, {}, {}, false);
+        QVERIFY(client.attach(context_)); QTRY_VERIFY(window.parameterEditModel()->runtimeConnected());
+        QVERIFY(window.parameterEditModel()->setDraftValue("motion.ocm_history_capacity", std::int64_t{12}));
+        auto *check = window.findChild<QCheckBox *>("preview_show_detections"); QVERIFY(check && check->isEnabled());
+        scenario_ = "preview-reject"; QSignalSpy ack(&client, &dt::ControlClient::commandAck); check->click();
+        QTRY_COMPARE(ack.size(), 1); QVERIFY(!ack.last().at(2).toBool());
+        QVERIFY(!check->isChecked()); QTRY_VERIFY(check->isEnabled());
+        QCOMPARE(std::get<std::int64_t>(window.parameterEditModel()->draftValues().at("motion.ocm_history_capacity")), std::int64_t{12});
+    }
+    void previewLostAckRetainsConfirmedStateAndReconciles() {
+        dt::MainWindow window; dt::ControlClient client; client.setTimeouts(std::chrono::milliseconds(100), std::chrono::seconds(2));
+        window.bindRuntime(client, context_, false, {}, {}, false);
+        QVERIFY(client.attach(context_)); QTRY_VERIFY(window.runtimeState()->isFresh());
+        auto *check = window.findChild<QCheckBox *>("preview_enabled"); QVERIFY(check && check->isEnabled());
+        scenario_ = "preview-lost-ack"; QSignalSpy uncertain(&client, &dt::ControlClient::commandUncertain);
+        check->click(); QVERIFY(!check->isChecked()); QVERIFY(!check->isEnabled());
+        QTRY_COMPARE(uncertain.size(), 1); QTRY_VERIFY(check->isChecked()); QTRY_VERIFY(check->isEnabled());
+        QCOMPARE(commands_.count("set_preview_enabled"), 1); QCOMPARE(commands_.last(), QStringLiteral("get_status"));
+    }
+    void previewExpiredAtClickRejectsWithoutTimerRefresh() {
+        dt::MainWindow window; dt::ControlClient client;
+        window.bindRuntime(client, context_, false, {}, {}, false);
+        QVERIFY(client.attach(context_)); QTRY_VERIFY(window.runtimeState()->isFresh());
+        auto *check = window.findChild<QCheckBox *>("preview_enabled"); QVERIFY(check && check->isEnabled());
+        QTest::qSleep(3100); QVERIFY(!window.runtimeState()->isFresh()); QVERIFY(check->isEnabled());
+        check->click(); QVERIFY(!check->isEnabled()); QCOMPARE(check->checkState(), Qt::PartiallyChecked);
+        QCoreApplication::processEvents(); QCOMPARE(commands_.count("set_preview_enabled"), 0);
+    }
+    void previewUnknownMalformedStaleAndDisconnected() {
+        dt::MainWindow window; dt::ControlClient client;
+        window.bindRuntime(client, context_, false, {}, {}, false);
+        QVERIFY(client.attach(context_)); QTRY_VERIFY(window.runtimeState()->isFresh());
+        auto *check = window.findChild<QCheckBox *>("preview_show_raw_aim"); QVERIFY(check);
+        preview_.erase("preview_show_raw_aim"); preview_["preview_state"] = "error"; preview_["preview_error"] = "WINDOW_CREATE_FAILED";
+        preview_["preview_fps"] = -1.0; preview_["preview_publish_count"] = "invalid";
+        QVERIFY(client.refreshStatus()); QTRY_COMPARE(check->checkState(), Qt::PartiallyChecked); QVERIFY(!check->isEnabled());
+        auto *label = window.findChild<QLabel *>("previewState"); QVERIFY(label);
+        QVERIFY(label->text().contains("WINDOW_CREATE_FAILED")); QVERIFY(label->text().contains(QStringLiteral("帧率 未知")));
+        preview_["preview_show_raw_aim"] = 1; QVERIFY(client.refreshStatus()); QTest::qWait(50);
+        QCOMPARE(check->checkState(), Qt::PartiallyChecked); QVERIFY(!check->isEnabled());
+        auto *known = window.findChild<QCheckBox *>("preview_enabled"); QVERIFY(known->isEnabled());
+        QTest::qWait(3100); window.runtimeState()->refreshFreshness();
+        QCOMPARE(known->checkState(), Qt::PartiallyChecked); QVERIFY(!known->isEnabled());
+        QVERIFY(label->text().contains(QStringLiteral("已过期")));
+        client.disconnectCore(); QVERIFY(!window.findChild<QPushButton *>("openPreviewButton")->isEnabled());
+    }
     void applyWaitsForConfirmationAndCommits() {
         aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client;
         attach(client, model);
@@ -419,11 +521,22 @@ private slots:
         QTRY_VERIFY(operation->isLoaded() && window.parameterEditModel()->runtimeConnected());
         bool requested = false;
         connect(operation, &dt::ProfileCoordinator::changed, &window, [&] {
-            if (!requested && operation->state() == dt::ProfileCoordinator::State::Saving) { requested = true; window.close(); }
+            if (!requested && operation->state() == dt::ProfileCoordinator::State::Saving) {
+                requested = true;
+                auto *check = window.findChild<QCheckBox *>("preview_enabled"); QVERIFY(check && check->isEnabled());
+                window.close();
+                QVERIFY(!check->isEnabled());
+                // Invoke the already-connected action to exercise the guard independently of widget repaint.
+                QVERIFY(QMetaObject::invokeMethod(check, "clicked", Qt::DirectConnection, Q_ARG(bool, true)));
+                auto *open = window.findChild<QPushButton *>("openPreviewButton"); QVERIFY(open);
+                QVERIFY(QMetaObject::invokeMethod(open, "clicked", Qt::DirectConnection));
+                QVERIFY(!client.sendCommand(QStringLiteral("set_preview_show_unknown"), true));
+            }
         });
         QVERIFY(operation->configureStartup(context_));
         QTRY_VERIFY(requested); QTRY_VERIFY(!operation->isBusy()); QTRY_VERIFY(!window.isVisible());
         QVERIFY(paused_); QVERIFY(!commands_.contains("resume")); QVERIFY(!client.isConnected());
+        QVERIFY(!commands_.contains("set_preview_enabled"));
     }
 };
 QTEST_MAIN(ProfileCoordinatorTests)
