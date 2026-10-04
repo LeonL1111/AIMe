@@ -24,10 +24,12 @@ package定义19个明确成员，含六CSV、六sidecar、run、原Profile/snaps
 
 BenchmarkContracts.py提供有界、重复键/深度/非有限数检查、定义束完整性、明确版本分派和只读legacy识别。仅精确本地可信artifact SHA映射能授予legacy定义身份；schema、软件版本、路径和列名均不能补造1.0.0。当前可信样例是A01合成性能黄金值，不是实机结果。其他结果标为unversioned/definition_unverified、metrics_version=null；原字节和原Profile提取格式保持。
 
-support_matrix.json和registry只列已实现能力：四束身份与离线schema校验、精确legacy摘要识别。B02 writer、B03 Qt typed Reader、B04结构迁移/重新分析、A24会话运行与A26 ZIP消费尚未接入。格式迁移保留旧值；重新分析明确新定义/配置、检查原始数据、生成新analysis_id，二者不互相冒充。
+support_matrix.json和registry列已实现能力：四束身份与离线schema校验、精确legacy摘要识别、B02四族版本化writer。A24/A25提供冻结源码与认证会话运行；Qt typed Reader、结构迁移/重新分析和完整工作流按B03、B04、A26继续实现。格式迁移保留旧值；重新分析明确新定义/配置、检查原始数据、生成新analysis_id，二者使用独立入口。
 
 ## 验证
 
 test-release注册BenchmarkContractsTests。标准库检查原列序、唯一ID、文件/束摘要、源函数SHA、79指标×3组合成黄金值及拒绝用例；统计分位数、Raw Input时段、覆盖比例、内存端点差和滚动峰值另做独立核对。审计钩子拒绝子进程/联网及D1/真实用户数据访问。
 
-在项目根运行私有Python，附 `workspace/tests/BenchmarkContractsTests.py --schema-tools D:/DevTools/Python/validation-packages` 可执行维护用Draft2020-12 meta-schema/完整正例/负例校验。jsonschema工具旁路安装，不属于产品依赖；所有URI在本地注册，不请求网络。fixture中的来源/包摘要用于schema形状验证，未生成完整ZIP，不能当成实际采集或包完整性证明。真实writer/Reader/ZIP验证在对应任务完成。
+在项目根运行私有Python，附 `workspace/tests/BenchmarkContractsTests.py --schema-tools D:/DevTools/Python/validation-packages` 可执行维护用Draft2020-12 meta-schema/完整正例/负例校验。jsonschema工具旁路安装，不属于产品依赖；所有URI在本地注册，不请求网络。fixture中的来源/包摘要用于schema形状验证，未生成完整ZIP，不能当成实际采集或包完整性证明。
+
+BenchmarkResultTests生成并读回真实writer产物，核对79指标×3黄金组合、六sidecar、冻结定义/来源/评价配置、失败/取消、列错误、I/O失败及20成员ZIP完整性；同样可附--schema-tools执行离线完整schema校验。WorkerControlIntegrationChecks在自有暂停Core上验证实际采样、取消和失败产物，入口见WORKER_RUNTIME.md。

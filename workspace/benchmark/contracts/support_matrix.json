@@ -1,10 +1,10 @@
 {
   "schema": "aime.benchmark.support-matrix.v1",
   "contract_validation": [
-    {"family": "samples", "version": "1.0.0", "bundle_identity": true, "offline_schema": true, "python_writer": false, "qt_reader": false},
-    {"family": "result", "version": "1.0.0", "bundle_identity": true, "offline_schema": true, "python_writer": false, "qt_reader": false},
-    {"family": "metrics_spec", "version": "1.0.0", "bundle_identity": true, "offline_schema": true, "python_writer": false, "qt_reader": false},
-    {"family": "package", "version": "1.0.0", "bundle_identity": true, "offline_schema": true, "python_writer": false, "qt_reader": false}
+    {"family": "samples", "version": "1.0.0", "bundle_identity": true, "offline_schema": true, "python_writer": true, "qt_reader": false},
+    {"family": "result", "version": "1.0.0", "bundle_identity": true, "offline_schema": true, "python_writer": true, "qt_reader": false},
+    {"family": "metrics_spec", "version": "1.0.0", "bundle_identity": true, "offline_schema": true, "python_writer": true, "qt_reader": false},
+    {"family": "package", "version": "1.0.0", "bundle_identity": true, "offline_schema": true, "python_writer": true, "qt_reader": false}
   ],
   "legacy_recognition": [
     {"schema": "aimer.v1.23.analysis-package.v1", "read_only_recognition": true, "schema_alone_proves_definition": false, "v2_archive_reader": false},

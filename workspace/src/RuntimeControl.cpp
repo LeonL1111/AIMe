@@ -2016,8 +2016,10 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
 }
 
 std::string ControlServer::buildTrackingTraceResponse(const size_t maxRecords) {
-    const TrackingTraceDrainResult drain =
-        m_runtimeState.drainTrackingTrace(maxRecords);
+    return serializeTrackingTrace(m_runtimeState.drainTrackingTrace(maxRecords));
+}
+
+std::string ControlServer::serializeTrackingTrace(const TrackingTraceDrainResult &drain) {
     const auto finite = [](const double value) {
         return std::isfinite(value) ? value : 0.0;
     };
@@ -2420,8 +2422,10 @@ std::string ControlServer::buildTrackingTraceResponse(const size_t maxRecords) {
 
 std::string ControlServer::buildAcquisitionTraceResponse(
     const size_t maxRecords) {
-    const AcquisitionTraceDrainResult drain =
-        m_runtimeState.drainAcquisitionTrace(maxRecords);
+    return serializeAcquisitionTrace(m_runtimeState.drainAcquisitionTrace(maxRecords));
+}
+
+std::string ControlServer::serializeAcquisitionTrace(const AcquisitionTraceDrainResult &drain) {
     const auto finite = [](const double value) {
         return std::isfinite(value) ? value : 0.0;
     };
@@ -2623,8 +2627,10 @@ std::string ControlServer::buildAcquisitionTraceResponse(
 
 std::string ControlServer::buildRawInputTraceResponse(
     const size_t maxRecords) {
-    const RawInputTraceDrainResult drain =
-        m_runtimeState.drainRawInputTrace(maxRecords);
+    return serializeRawInputTrace(m_runtimeState.drainRawInputTrace(maxRecords));
+}
+
+std::string ControlServer::serializeRawInputTrace(const RawInputTraceDrainResult &drain) {
     const auto finite = [](const double value) {
         return std::isfinite(value) ? value : 0.0;
     };
@@ -2688,6 +2694,28 @@ std::string ControlServer::buildRawInputTraceResponse(
     return oss.str();
 }
 
+std::string ControlServer::buildBenchmarkCapabilities() const {
+    // Use the compiled serializers without consuming any live trace queues.
+    TrackingTraceDrainResult tracking;
+    tracking.records.emplace_back().candidateDiagnostics.emplace_back();
+    AcquisitionTraceDrainResult acquisition;
+    acquisition.records.emplace_back();
+    RawInputTraceDrainResult raw;
+    raw.records.emplace_back();
+    const auto keys = [](const Json &object) {
+        Json fields = Json::array();
+        for (auto it = object.begin(); it != object.end(); ++it) fields.push_back(it.key());
+        return fields;
+    };
+    const auto trace = Json::parse(serializeTrackingTrace(tracking)).at("records").at(0);
+    return Json({{"ok", true}, {"schema", "aime.v2.benchmark-collection.v1"},
+        {"fields", {{"status", keys(Json::parse(buildStatusResponse(true, "")))},
+            {"tracking_trace", keys(trace)},
+            {"selection_candidates", keys(trace.at("selection_candidates").at(0))},
+            {"acquisition_trace", keys(Json::parse(serializeAcquisitionTrace(acquisition)).at("records").at(0))},
+            {"raw_input_trace", keys(Json::parse(serializeRawInputTrace(raw)).at("records").at(0))}}}}).dump();
+}
+
 std::string ControlServer::handleRequest(const std::string &request) {
     if (!m_instance) return handleBusinessRequest(request);
     std::string requestId;
@@ -2722,6 +2750,10 @@ std::string ControlServer::handleBusinessRequest(const std::string &request) {
     try {
         const Json parsed = parseStrictJsonObject(request);
         const std::string command = requireStringField(parsed, "command");
+        if (command == "get_benchmark_capabilities") {
+            requireAllowedFields(parsed, {"command"});
+            return buildBenchmarkCapabilities();
+        }
         if (m_log) (void)m_log->write(aime::runtime::LogLevel::Debug, "core.control", "request: " + command);
         const auto isTrackingParametersCommand = [](const std::string &value) {
             return value == "get_tracking_parameters" ||

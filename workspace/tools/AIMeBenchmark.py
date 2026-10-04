@@ -10,6 +10,7 @@ import AIMePaths
 
 import argparse
 import csv
+import copy
 import ctypes
 import ctypes.wintypes as wintypes
 import hashlib
@@ -69,6 +70,7 @@ MAX_SCENARIO_LENGTH = 256
 TRACKING_PARAMETER_LOCK_LEASE_MS = 30_000
 TRACKING_PARAMETER_LOCK_HEARTBEAT_SEC = 5.0
 TRACKING_PARAMETER_COUNT = 129
+_RESULT_WRITER = None
 HEAD_BODY_ADAPTIVE_PARAMETER = (
     "selection.body_first_head_fallback_enabled")
 BODY_ANCHOR_OFFSET_PARAMETER = "control.body_anchor_offset_ratio"
@@ -1747,7 +1749,7 @@ def write_runtime_parameter_artifacts(
 
 def write_csv_header(path: Path, fields: list[str]) -> None:
     with path.open("w", encoding="utf-8-sig", newline="") as handle:
-        csv.DictWriter(handle, fieldnames=fields, extrasaction="ignore").writeheader()
+        csv.DictWriter(handle, fieldnames=fields, extrasaction=csv_extras_action()).writeheader()
 
 
 def write_csv_records(
@@ -1757,7 +1759,7 @@ def write_csv_records(
 ) -> None:
     with path.open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(
-            handle, fieldnames=fields, extrasaction="ignore")
+            handle, fieldnames=fields, extrasaction=csv_extras_action())
         writer.writeheader()
         writer.writerows(records)
 
@@ -2980,12 +2982,34 @@ def build_acquisition_diagnostics(
 
 
 def write_json_atomic(path: Path, payload: Any) -> None:
+    if _RESULT_WRITER is not None and path.parent == _RESULT_WRITER.directory:
+        if path.name == 'run.json':
+            _RESULT_WRITER.publish_run(payload)
+        else:
+            if path.name == 'parameter_snapshot.json' and payload.get('status') == 'locked_runtime_snapshot':
+                source = _RESULT_WRITER.source
+                if (payload.get('revision') != source['tracking_config_revision']
+                        or str(payload.get('profile_sha256', '')).lower() != source['profile_canonical_sha256']):
+                    raise ValueError('BENCH_PROFILE_CHANGED')
+            _RESULT_WRITER.write_json(path.name, payload)
+        return
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(temporary, path)
 
 
 def write_text_atomic(path: Path, text: str) -> None:
+    if _RESULT_WRITER is not None and path.parent == _RESULT_WRITER.directory:
+        if path.name == 'summary.md':
+            # The final package renderer owns this derived document.
+            return
+        if path.name == PROFILE_MEMBER_NAME:
+            profile = json.loads(text)
+            if str(profile.get('profile_sha256', '')).lower() != _RESULT_WRITER.source['profile_canonical_sha256']:
+                raise ValueError('BENCH_PROFILE_CHANGED')
+            text = _RESULT_WRITER.profile_bytes.decode('utf-8')
+        _RESULT_WRITER.write_bytes(path.name, text.encode('utf-8'))
+        return
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(text, encoding="utf-8")
     os.replace(temporary, path)
@@ -3046,6 +3070,8 @@ def create_analysis_package(
     metadata: dict[str, Any],
 ) -> dict[str, Any]:
     ensure_analysis_package_artifacts(run_dir, metadata)
+    if _RESULT_WRITER is not None and run_dir == _RESULT_WRITER.directory:
+        return _RESULT_WRITER.publish_package(metadata)
     file_entries: list[dict[str, Any]] = []
     for name in ANALYSIS_PACKAGE_MEMBERS:
         path = run_dir / name
@@ -3120,6 +3146,7 @@ def build_summary(
     performance_telemetry: dict[str, Any] | None = None,
     acquisition_rows: list[dict[str, Any]] | None = None,
     tracking_episodes: list[dict[str, Any]] | None = None,
+    analysis_result: dict[str, Any] | None = None,
 ) -> str:
     rows = performance_rows_only(rows)
     if acquisition_rows is None:
@@ -3831,12 +3858,44 @@ def build_summary(
         "- raw_input_trace只记录 Windows Raw Input 可见的相对移动、按钮边沿、设备和时间；它可能同时包含物理与软件注入输入，不能称为‘纯人工输入’。",
         "- 鼠标左键输入统计只表示Raw Input可见的按下/松开边沿及配对时长，不得称为子弹数、射击次数、命中或纯人工输入。",
     ])
+    if analysis_result is not None:
+        analysis_result["metrics"] = dict(metrics)
     return "\n".join(lines) + "\n"
+
+
+@dataclass(frozen=True)
+class BenchmarkAnalysis:
+    metrics: dict[str, float | int]
+    verdicts: dict[str, str]
+    data_sufficiency: dict[str, Any]
+    diagnostics: dict[str, Any]
+    markdown: str
+
+
+def analyze_summary(
+    rows: list[dict[str, Any]],
+    trace_rows: list[dict[str, Any]],
+    metadata: dict[str, Any],
+    performance_telemetry: dict[str, Any] | None = None,
+    acquisition_rows: list[dict[str, Any]] | None = None,
+    tracking_episodes: list[dict[str, Any]] | None = None,
+) -> BenchmarkAnalysis:
+    """Capture the original calculation and its rendered text in one analysis pass."""
+    captured: dict[str, Any] = {}
+    markdown = build_summary(rows, trace_rows, metadata, performance_telemetry,
+                             acquisition_rows, tracking_episodes, analysis_result=captured)
+    metrics = captured["metrics"]
+    if any(type(value) not in (int, float) or not math.isfinite(value) for value in metrics.values()):
+        raise ValueError("BENCH_ANALYSIS_NONFINITE")
+    diagnostics = {key: value for key, value in metadata.items() if key.endswith("_diagnostics")}
+    return BenchmarkAnalysis(copy.deepcopy(metrics), copy.deepcopy(metadata["verdicts"]),
+                             copy.deepcopy(metadata["data_sufficiency"]),
+                             copy.deepcopy(diagnostics), markdown)
 
 
 def mirror_latest(run_dir: Path, latest_dir: Path) -> None:
     latest_dir.mkdir(parents=True, exist_ok=True)
-    for name in (
+    names = (
         "metrics.csv", "tracking_trace.csv", "tracking_episodes.csv",
         "selection_candidates.csv", "acquisition_trace.csv",
         "raw_input_trace.csv", PROFILE_MEMBER_NAME,
@@ -3844,7 +3903,11 @@ def mirror_latest(run_dir: Path, latest_dir: Path) -> None:
         "analysis_package.zip",
         "summary.md", "run.json", "performance_telemetry.json",
         "aimer.log",
-    ):
+    )
+    if _RESULT_WRITER is not None and run_dir == _RESULT_WRITER.directory:
+        names = (*[member['path'] for member in _RESULT_WRITER.snapshot.definition('package')['members']],
+                 'package.json', 'analysis_package.zip')
+    for name in names:
         source = run_dir / name
         if source.exists():
             try:
@@ -3872,6 +3935,8 @@ def drain_trace_until_empty(
         batch = response.get("records", [])
         if not isinstance(batch, list):
             raise RuntimeError("drain_tracking_trace returned invalid records")
+        if _RESULT_WRITER is not None and any(not isinstance(record, dict) for record in batch):
+            raise RuntimeError('BENCH_TRACKING_SAMPLE_OBJECT')
         records.extend(record for record in batch if isinstance(record, dict))
         last_response = response
         if int(as_float(response.get("remaining_count")) or 0) <= 0:
@@ -3898,6 +3963,8 @@ def drain_acquisition_until_empty(
         batch = response.get("records", [])
         if not isinstance(batch, list):
             raise RuntimeError("drain_acquisition_trace returned invalid records")
+        if _RESULT_WRITER is not None and any(not isinstance(record, dict) for record in batch):
+            raise RuntimeError('BENCH_ACQUISITION_SAMPLE_OBJECT')
         records.extend(record for record in batch if isinstance(record, dict))
         last_response = response
         if int(as_float(response.get("remaining_count")) or 0) <= 0:
@@ -3924,6 +3991,8 @@ def drain_raw_input_until_empty(
         batch = response.get("records", [])
         if not isinstance(batch, list):
             raise RuntimeError("drain_raw_input_trace returned invalid records")
+        if _RESULT_WRITER is not None and any(not isinstance(record, dict) for record in batch):
+            raise RuntimeError('BENCH_RAW_INPUT_SAMPLE_OBJECT')
         records.extend(
             align_raw_input_record(record)
             for record in batch if isinstance(record, dict)
@@ -3943,10 +4012,17 @@ def append_trace_records(
     for raw_record in raw_records:
         record = enrich_trace_record(raw_record)
         trace_rows.append(record)
-        writer.writerow(record)
+        persisted = dict(record)
+        persisted.pop('selection_candidates', None)  # This transport object has its own CSV stream.
+        writer.writerow(persisted)
         candidates = raw_record.get("selection_candidates", [])
         if not isinstance(candidates, list):
+            if _RESULT_WRITER is not None:
+                raise RuntimeError('BENCH_SELECTION_CANDIDATES')
             continue
+        if _RESULT_WRITER is not None:
+            for candidate in candidates:
+                _RESULT_WRITER.snapshot.validate_record('selection_candidates', candidate)
         topology_event = (
             len(candidates) > 1
             or str(raw_record.get("selection_reason", "none")) != "none"
@@ -3985,7 +4061,7 @@ def append_trace_records(
 def write_tracking_episodes(path: Path, episodes: list[dict[str, Any]]) -> None:
     temporary = path.with_suffix(path.suffix + ".tmp")
     with temporary.open("w", encoding="utf-8-sig", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=EPISODE_FIELDS, extrasaction="ignore")
+        writer = csv.DictWriter(handle, fieldnames=EPISODE_FIELDS, extrasaction=csv_extras_action())
         writer.writeheader()
         writer.writerows(episodes)
     os.replace(temporary, path)
@@ -4108,9 +4184,12 @@ def finalize_run(
         performance_telemetry = build_performance_telemetry(rows, metadata)
         write_json_atomic(
             run_dir / "performance_telemetry.json", performance_telemetry)
-        summary = build_summary(
+        analysis = analyze_summary(
             rows, trace_rows, metadata, performance_telemetry,
             acquisition_rows, episodes)
+        summary = analysis.markdown
+        if _RESULT_WRITER is not None and run_dir == _RESULT_WRITER.directory:
+            _RESULT_WRITER.analysis = analysis
         write_text_atomic(run_dir / "summary.md", summary)
         metadata["status"] = desired_status
         write_json_atomic(run_dir / "run.json", metadata)
@@ -4372,7 +4451,103 @@ def parse_args() -> argparse.Namespace:
     return args
 
 
+def csv_extras_action() -> str:
+    return 'raise' if _RESULT_WRITER is not None else 'ignore'
+
+
+ACQUISITION_TRANSPORT_FIELDS = frozenset({'active_region_candidate', 'detection_role', 'pair_ambiguous',
+                                         'pair_cost', 'paired', 'person_tracklet_id'})
+
+
+def verify_collection_capabilities(snapshot, response):
+    if not response or response.get('ok') is not True or response.get('schema') != 'aime.v2.benchmark-collection.v1':
+        raise RuntimeError('BENCH_CORE_CAPABILITIES')
+    native = response.get('fields')
+    expected_streams = {'status', 'tracking_trace', 'selection_candidates', 'acquisition_trace', 'raw_input_trace'}
+    if not isinstance(native, dict) or set(native) != expected_streams:
+        raise RuntimeError('BENCH_CORE_CAPABILITIES')
+    if any(not isinstance(fields, list) or not all(isinstance(field, str) for field in fields)
+           or len(fields) != len(set(fields)) for fields in native.values()):
+        raise RuntimeError('BENCH_CORE_CAPABILITIES')
+    required_status = set(STATUS_FIELDS) - {'tracking_config_revision', 'tracking_profile_sha256'}
+    if not required_status <= set(native['status']):
+        raise RuntimeError('BENCH_CORE_STATUS_FIELDS')
+    derived = {'tracking_trace': set(enrich_trace_record({})), 'raw_input_trace': set(align_raw_input_record({})),
+               'acquisition_trace': set()}
+    transport = {'tracking_trace': {'selection_candidates'}, 'raw_input_trace': set(),
+                 'acquisition_trace': ACQUISITION_TRANSPORT_FIELDS}
+    for stream in derived:
+        expected = set(snapshot.fields(stream)) - derived[stream]
+        if set(native[stream]) != expected | transport[stream]:
+            raise RuntimeError('BENCH_CORE_STREAM_FIELDS: ' + stream)
+    candidate_fields = set(native['selection_candidates'])
+    required_candidates = set(snapshot.fields('selection_candidates')) - set(native['tracking_trace'])
+    if not required_candidates <= candidate_fields <= set(snapshot.fields('selection_candidates')):
+        raise RuntimeError('BENCH_CORE_STREAM_FIELDS: selection_candidates')
+
+
+def acquisition_csv_record(record):
+    if _RESULT_WRITER is None:
+        return record
+    persisted = {key: value for key, value in record.items() if key not in ACQUISITION_TRANSPORT_FIELDS}
+    _RESULT_WRITER.snapshot.validate_record('acquisition_trace', persisted)
+    return persisted
+
+
+def start_result_writer(run_dir: Path, args: argparse.Namespace):
+    from BenchmarkResult import ResultWriter, SessionContractSnapshot
+    launch = AIMePaths.WORKER_LAUNCH
+    context = launch['context']
+    client = ControlClient(args.control_port)
+    status = client.request('get_status', timeout=2.0)
+    if not status or not status.get('ok'):
+        raise RuntimeError('BENCH_CORE_STATUS')
+    missing = sorted(set(STATUS_FIELDS) - {'tracking_config_revision', 'tracking_profile_sha256'} - set(status))
+    if missing:
+        raise RuntimeError('BENCH_CORE_FIELDS: ' + ','.join(missing))
+    parameters = client.request('get_tracking_parameters', timeout=2.0)
+    manifest = load_tracking_manifest(AIMePaths.CONTRACT_DIR / 'TRACKING_PARAMETERS.json')
+    profile = validated_runtime_profile(parameters or {}, manifest)
+    profile_bytes = profile.encoded()
+    identity = launch['launch']['core_identity']
+    source = {key: context[key] for key in ('application_id', 'app_version', 'mode', 'artifact_origin',
+                                           'workspace_id', 'release_id', 'build_id', 'instance_id')}
+    components = dict(context['build_snapshot']['components'])
+    components['core'] = identity['component_ids']['core']
+    source.update(components=components, producer_id=launch['launch']['producer_id'],
+                  session_id=launch['launch']['session_id'], algorithm_revision=status['algorithm_revision'],
+                  model_sha256=identity['model_sha256'].lower(), model_contract_sha256=identity['model_contract_sha256'].lower(),
+                  parameter_manifest_sha256=manifest.sha256.lower(), profile_document_sha256=hashlib.sha256(profile_bytes).hexdigest(),
+                  profile_canonical_sha256=profile.profile_sha256.lower(), tracking_config_revision=parameters['revision'])
+    values = {key: str(value) if isinstance(value, Path) else value for key, value in vars(args).items()}
+    values['resolved_target'] = resolve_requested_target(resolve_paths(), args, status)
+    values['thresholds'] = dict(PASS_LIMITS)
+    values['profile_parameters'] = profile.document()['parameters']
+    snapshot = SessionContractSnapshot(values)
+    capabilities = client.request('get_benchmark_capabilities', timeout=2.0)
+    capability_error = ''
+    try:
+        verify_collection_capabilities(snapshot, capabilities)
+    except RuntimeError as exc:
+        capability_error = str(exc)
+    # The first-party stream layout is selected from the definitions frozen for this session.
+    for stream_id, name in [('metrics', 'CSV_FIELDS'), ('tracking_trace', 'TRACE_FIELDS'),
+                            ('tracking_episodes', 'EPISODE_FIELDS'), ('selection_candidates', 'SELECTION_CANDIDATE_FIELDS'),
+                            ('acquisition_trace', 'ACQUISITION_FIELDS'), ('raw_input_trace', 'RAW_INPUT_FIELDS')]:
+        globals()[name] = snapshot.fields(stream_id)
+    streams = snapshot.definition('samples')['streams']
+    collection = {'samples_schema_version': snapshot.versions['samples']['schema_version'],
+                  'stream_ids': [stream['stream_id'] for stream in streams],
+                  'fields': {stream['stream_id']: stream['fields'] for stream in streams}}
+    writer = ResultWriter(run_dir, snapshot, source, collection, profile_bytes, context=context,
+                          secrets=(launch['auth_token'],), core_capabilities=capabilities)
+    writer.capability_error = capability_error
+    return writer
+
+
 def main() -> int:
+    global _RESULT_WRITER
+    _RESULT_WRITER = None
     args = parse_args()
     if args.offline_run_dir is None and getattr(AIMePaths, 'WORKER_LAUNCH', None) is None:
         print('WORKER_CONTEXT_REQUIRED', file=sys.stderr)
@@ -4398,6 +4573,13 @@ def main() -> int:
             return 2
         print(f"Offline summary: {run_dir / 'summary.md'}")
         return 0 if success else 3
+
+    if getattr(AIMePaths, 'WORKER_LAUNCH', None) is not None:
+        try:
+            _RESULT_WRITER = start_result_writer(run_dir, args)
+        except (OSError, ValueError, RuntimeError, TrackingProfileError) as exc:
+            print(f'Benchmark result preparation failed: {exc}', file=sys.stderr)
+            return 2
 
     session_runtime: BenchmarkSessionRuntime | None = None
     try:
@@ -4490,6 +4672,8 @@ def main() -> int:
             graceful_stop(client, managed)
         return abort_before_measurement(
             run_dir, metadata, reason, detail, code, session_runtime)
+    if _RESULT_WRITER is not None and _RESULT_WRITER.capability_error:
+        return abort_run('collection_capabilities_unsupported', _RESULT_WRITER.capability_error)
     # Preserve the frozen resolver while routing its first candidate to the verified producer.
     parameter_paths = (replace(paths, root_dir=AIMePaths.CONTRACT_DIR)
                        if getattr(AIMePaths, 'WORKER_LAUNCH', None) is not None else paths)
@@ -4879,23 +5063,23 @@ def main() -> int:
             acquisition_path.open("w", encoding="utf-8-sig", newline="") as acquisition_handle,
             raw_input_path.open("w", encoding="utf-8-sig", newline="") as raw_input_handle,
         ):
-            writer = csv.DictWriter(handle, fieldnames=CSV_FIELDS, extrasaction="ignore")
+            writer = csv.DictWriter(handle, fieldnames=CSV_FIELDS, extrasaction=csv_extras_action())
             trace_writer = csv.DictWriter(
-                trace_handle, fieldnames=TRACE_FIELDS, extrasaction="ignore")
+                trace_handle, fieldnames=TRACE_FIELDS, extrasaction=csv_extras_action())
             selection_writer = csv.DictWriter(
                 selection_handle,
                 fieldnames=SELECTION_CANDIDATE_FIELDS,
-                extrasaction="ignore",
+                extrasaction=csv_extras_action(),
             )
             acquisition_writer = csv.DictWriter(
                 acquisition_handle,
                 fieldnames=ACQUISITION_FIELDS,
-                extrasaction="ignore",
+                extrasaction=csv_extras_action(),
             )
             raw_input_writer = csv.DictWriter(
                 raw_input_handle,
                 fieldnames=RAW_INPUT_FIELDS,
-                extrasaction="ignore",
+                extrasaction=csv_extras_action(),
             )
             writer.writeheader()
             trace_writer.writeheader()
@@ -5000,7 +5184,7 @@ def main() -> int:
                         )
                         for acquisition_record in new_acquisition_records:
                             acquisition_rows.append(acquisition_record)
-                            acquisition_writer.writerow(acquisition_record)
+                            acquisition_writer.writerow(acquisition_csv_record(acquisition_record))
                         acquisition_dropped_count = max(
                             acquisition_dropped_count,
                             int(as_float(
@@ -5081,7 +5265,7 @@ def main() -> int:
                         )
                         for acquisition_record in final_acquisition_records:
                             acquisition_rows.append(acquisition_record)
-                            acquisition_writer.writerow(acquisition_record)
+                            acquisition_writer.writerow(acquisition_csv_record(acquisition_record))
                         acquisition_dropped_count = max(
                             acquisition_dropped_count,
                             int(as_float(final_acquisition_response.get(
@@ -5113,7 +5297,7 @@ def main() -> int:
     except KeyboardInterrupt:
         interrupted = True
         end_reason = "interrupted"
-    except RuntimeError as exc:
+    except (RuntimeError, ValueError) as exc:
         if "raw input" in str(exc).casefold():
             raw_input_transport_error = str(exc)
             end_reason = "raw_input_trace_transport_error"

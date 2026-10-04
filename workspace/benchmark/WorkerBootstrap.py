@@ -25,6 +25,7 @@ MODULES = {
     'WorkerControl': 'benchmark/WorkerControl.py',
     'WorkerBootstrap': 'benchmark/WorkerBootstrap.py',
     'BenchmarkContracts': 'benchmark/BenchmarkContracts.py',
+    'BenchmarkResult': 'benchmark/BenchmarkResult.py',
 }
 CONTRACTS = {'version_policy.json', 'support_matrix.json', 'registry.json',
              'legacy/v1.23-a01.json', 'common/1.0.0.json'}

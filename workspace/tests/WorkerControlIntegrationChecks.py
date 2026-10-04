@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import zipfile
 import os
 from pathlib import Path
 import subprocess
@@ -97,8 +99,29 @@ def main():
         runs = [file for file in Path(launch['output_dir']).glob('*/run.json') if file.parent.name != 'latest']
         assert len(runs) == 1
         run = aime.read(runs[0])
-        assert run['attached_existing'] is True and run['tracking_parameter_lock']['release_ok'] is True
-        assert run['status'] != 'initializing'
+        legacy = run['legacy_payload']
+        assert legacy['attached_existing'] is True and legacy['tracking_parameter_lock']['release_ok'] is True
+        assert run['schema'] == 'aime.benchmark.result' and run['state'] in ('complete', 'failed')
+        assert run['source']['session_id'] == session_id and run['source']['instance_id'] == context['instance_id']
+        assert legacy['collection_preflight']['schema'] == 'aime.v2.benchmark-collection.v1'
+        directory = runs[0].parent
+        package = aime.read(directory / 'package.json')
+        assert package['benchmark_versions'] == run['benchmark_versions'] and package['source'] == run['source']
+        assert len(package['members']) == 19
+        with zipfile.ZipFile(directory / 'analysis_package.zip') as archive:
+            assert len(archive.infolist()) == 20
+            for member in package['members']:
+                raw = (directory / member['path']).read_bytes()
+                assert len(raw) == member['size'] and hashlib.sha256(raw).hexdigest() == member['sha256']
+                assert archive.read(member['path']) == raw
+        for stream, fields in run['collection']['fields'].items():
+            name = 'metrics.csv' if stream == 'metrics' else stream + '.csv'
+            sidecar = aime.read(directory / (name + '.meta.json'))
+            assert sidecar['fields'] == fields and sidecar['source'] == run['source']
+            assert sidecar['benchmark_versions'] == run['benchmark_versions']
+            assert sidecar['csv_sha256'] == hashlib.sha256((directory / name).read_bytes()).hexdigest()
+        assert run['source']['profile_document_sha256'] == hashlib.sha256((directory / 'parameter_profile.json').read_bytes()).hexdigest()
+        assert hashlib.sha256(runs[0].read_bytes()).hexdigest() in (directory / 'summary.md').read_text(encoding='utf-8')
         assert child.poll() is None and client.request('get_status', timeout=3)['paused'] is True
         for output in [*session_root.glob('*.json'), *session_root.glob('process.log*'), *runs]:
             assert credentials['auth_token'] not in output.read_text(encoding='utf-8')
@@ -108,6 +131,75 @@ def main():
                                   encoding='utf-8', timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
         assert repeated.returncode == 2
         assert aime.read(session_root / 'benchmark-session.json') == session
+        terminal_cases = {}
+        for case in ('cancelled_warmup', 'trace_busy_failure'):
+            next_id = str(uuid.uuid4())
+            next_root = Path(context['paths']['data_root']) / 'state/benchmarks' / next_id
+            next_launch = dict(launch, session_id=next_id, owner='control_panel',
+                               output_dir=str(Path(context['paths']['benchmark_root']) / next_id))
+            next_file = next_root / 'worker-context.json'
+            aime.write(next_file, next_launch)
+            authorization = {'schema': 'aime.v2.benchmark-authorization.v1',
+                             'created_epoch_ms': int(time.time() * 1000)}
+            authorization.update({key: next_launch[key] for key in
+                ('session_id', 'owner', 'namespace_id', 'instance_id', 'producer_id')})
+            aime.write(next_root / 'benchmark-panel-authorization.json', authorization)
+            busy = case == 'trace_busy_failure'
+            if busy:
+                assert client.request('start_tracking_trace', timeout=3)['ok']
+            next_command = [*prepared['command'], '--worker-context', str(next_file), '--run', '--',
+                            '--duration-sec', '1', '--warmup-sec', '0' if busy else '10',
+                            '--game-sensitivity', '1.234', '--tracking-strength', '1.123',
+                            '--no-stop-on-cs2-exit']
+            process = subprocess.Popen(next_command, cwd=temporary, env=environment,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                       text=True, encoding='utf-8', creationflags=subprocess.CREATE_NO_WINDOW)
+            try:
+                if not busy:
+                    deadline = time.monotonic() + 15
+                    while time.monotonic() < deadline:
+                        current = aime.read(next_root / 'benchmark-session.json') if (next_root / 'benchmark-session.json').exists() else {}
+                        if current.get('state') == 'warmup':
+                            break
+                        if process.poll() is not None:
+                            raise RuntimeError('Worker exited before cancellation: ' + str(process.communicate()))
+                        time.sleep(.05)
+                    else:
+                        raise RuntimeError('Worker warmup timeout')
+                    command_value = {'schema': 'aime.v2.benchmark-command.v1', 'command': 'stop',
+                                     'command_id': str(uuid.uuid4()), 'requested_by': 'control_panel',
+                                     'created_at': current['updated_at'], 'created_epoch_ms': int(time.time() * 1000)}
+                    command_value.update({key: current[key] for key in
+                        ('session_id', 'owner', 'namespace_id', 'instance_id', 'producer_id', 'pid', 'process_creation_filetime')})
+                    aime.write(next_root / 'benchmark-command.json', command_value)
+                stdout, stderr = process.communicate(timeout=30)
+                assert process.returncode == (2 if busy else 130), (case, process.returncode, stdout, stderr)
+                assert credentials['auth_token'] not in stdout + stderr
+                next_session = aime.read(next_root / 'benchmark-session.json')
+                assert next_session['state'] == ('failed' if busy else 'interrupted')
+                files = list(Path(next_launch['output_dir']).glob('*/run.json'))
+                files = [file for file in files if file.parent.name != 'latest']
+                assert len(files) == 1
+                terminal = aime.read(files[0])
+                assert terminal['state'] == next_session['state']
+                assert terminal['source']['session_id'] == next_id
+                assert terminal['source']['profile_canonical_sha256'] == run['source']['profile_canonical_sha256']
+                assert terminal['benchmark_versions'] == run['benchmark_versions']
+                assert all(metric['value'] is None and metric['status'] == 'unavailable' for metric in terminal['metrics'].values())
+                terminal_package = aime.read(files[0].parent / 'package.json')
+                assert terminal_package['source'] == terminal['source'] and terminal_package['state'] == terminal['state']
+                with zipfile.ZipFile(files[0].parent / 'analysis_package.zip') as archive:
+                    assert len(archive.infolist()) == 20
+                    for member in terminal_package['members']:
+                        assert hashlib.sha256(archive.read(member['path'])).hexdigest() == member['sha256']
+                terminal_cases[case] = next_session['state']
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    process.wait(timeout=10)
+                if busy:
+                    assert client.request('stop_tracking_trace', timeout=3)['ok']
+            assert child.poll() is None and client.request('get_status', timeout=3)['paused'] is True
         summary = {'result': 'passed', 'channel': channel, 'instance_id': context['instance_id'],
                    'session_id': session_id, 'producer_id': prepared['producer_id'],
                    'isolated_bootstrap': True, 'attached_core_preserved': True,
@@ -115,7 +207,9 @@ def main():
                    'cache_path': status['model_runtime_cache_path'],
                    'cache_compatibility_id': status['cache_compatibility_id'],
                    'business_exit_code': result.returncode, 'business_terminal_state': session['state'],
-                   'attached_business_completed': True, 'terminal_uuid_reuse_rejected': True}
+                   'attached_business_completed': True, 'terminal_uuid_reuse_rejected': True,
+                   'versioned_result_package_verified': True, 'package_member_count': 20,
+                   'terminal_cases': terminal_cases}
     finally:
         try:
             if value is not None and child.poll() is None:

@@ -3436,6 +3436,29 @@ void testControlServerStopIsIdempotent() {
     require(rejected && legacyPort.boundPort() == 0, "The v1 control port must be rejected before binding");
 }
 
+void testBenchmarkCapabilitiesPreserveTraceQueues() {
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    FakeDetector detector;
+    auto server = ControlServerTestAccess::make(state, detector, 0);
+    const auto session = state.startTrackingTraceSession();
+    TrackingTraceRecord tracking;
+    tracking.sessionId = session.sessionId;
+    require(state.pushTrackingTrace(tracking), "tracking fixture queued");
+    const auto capabilities = controlJson(server, TestJson{{"command", "get_benchmark_capabilities"}});
+    require(capabilities.at("ok") == true && capabilities.at("schema") == "aime.v2.benchmark-collection.v1",
+            "collection capabilities schema");
+    const auto &fields = capabilities.at("fields");
+    require(fields.size() == 5 && fields.at("tracking_trace").size() > 100
+            && fields.at("selection_candidates").size() > 20 && fields.at("raw_input_trace").size() > 20,
+            "compiled serializers expose complete fields even without live samples");
+    require(state.isTrackingTraceRecording() && state.getTrackingTraceSessionId() == session.sessionId,
+            "capability query preserves active session");
+    const auto drain = state.drainTrackingTrace(1024);
+    require(drain.records.size() == 1, "capability query must not consume queued samples");
+    const auto rejected = controlJson(server, TestJson{{"command", "get_benchmark_capabilities"}, {"value", 1}});
+    require(rejected.at("ok") == false, "capability query rejects unexpected payload fields");
+}
+
 void testBasicSettingsStatusPreservesFloatPrecision() {
     RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
     FakeDetector detector;
@@ -5258,6 +5281,7 @@ int main() {
         RUN_TEST(testControlServerBindFailsSynchronously);
         RUN_TEST(testControlServerStopIsIdempotent);
         RUN_TEST(testBasicSettingsStatusPreservesFloatPrecision);
+        RUN_TEST(testBenchmarkCapabilitiesPreserveTraceQueues);
         RUN_TEST(testPreviewLifecycleStateAndErrorProjection);
         RUN_TEST(testRemovedDiagnosticRecordingCommandsAreUnsupported);
         RUN_TEST(testTrackingParameterControlProtocolAndLockLifecycle);

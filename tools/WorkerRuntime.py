@@ -24,6 +24,7 @@ MODULES = {
     'WorkerControl': 'benchmark/WorkerControl.py',
     'WorkerBootstrap': 'benchmark/WorkerBootstrap.py',
     'BenchmarkContracts': 'benchmark/BenchmarkContracts.py',
+    'BenchmarkResult': 'benchmark/BenchmarkResult.py',
 }
 ISOLATION = SOURCE / 'benchmark/python314._pth'
 

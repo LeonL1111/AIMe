@@ -59,7 +59,19 @@ def check_golden(registry, definitions):
     source = (ROOT / 'workspace/tools/AIMeBenchmark.py').read_text(encoding='utf-8')
     functions = {node.name: node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef)}
     for name, reference in definitions['algorithms'].items():
-        actual = ast.get_source_segment(source, functions[name]).encode('utf-8')
+        actual_source = ast.get_source_segment(source, functions[name])
+        if name == 'build_summary':
+            # B02 adds only a typed output sink. Removing these exact adapter lines must
+            # recover the complete frozen source bytes, including every original calculation.
+            additions = ('    analysis_result: dict[str, Any] | None = None,\n',
+                         '    if analysis_result is not None:\n        analysis_result["metrics"] = dict(metrics)\n')
+            for addition in additions:
+                require(actual_source.count(addition) == 1, 'Structured analysis adapter shape')
+                actual_source = actual_source.replace(addition, '', 1)
+        if name in ('write_csv_header', 'write_csv_records'):
+            require(actual_source.count('extrasaction=csv_extras_action()') == 1, 'CSV strict writer adapter shape')
+            actual_source = actual_source.replace('extrasaction=csv_extras_action()', 'extrasaction="ignore"', 1)
+        actual = actual_source.encode('utf-8')
         require(contracts.sha256(actual) == reference['function_sha256'], 'Frozen metric algorithm changed: ' + name)
     a01 = contracts.read_document(ROOT / 'docs/baseline/fixtures/benchmark_vectors.json')
     for vector in a01['percentiles']:
@@ -78,16 +90,10 @@ def check_golden(registry, definitions):
     for case in golden['cases']:
         actual = {}
         metadata = copy.deepcopy(case['metadata'])
-        previous = sys.gettrace()
-        def trace(frame, event, arg):
-            if frame.f_code is benchmark.build_summary.__code__ and event == 'return':
-                actual.update(frame.f_locals['metrics'])
-            return trace
-        try:
-            sys.settrace(trace)
-            benchmark.build_summary(copy.deepcopy(case['rows']), copy.deepcopy(case['traces']), metadata)
-        finally:
-            sys.settrace(previous)
+        analysis = benchmark.analyze_summary(copy.deepcopy(case['rows']), copy.deepcopy(case['traces']), metadata)
+        actual.update(analysis.metrics)
+        require(analysis.verdicts == metadata['verdicts'], 'DTO verdict identity')
+        require(analysis.data_sufficiency == metadata['data_sufficiency'], 'DTO sufficiency identity')
         require(set(actual) == metric_ids, 'Scalar metric catalog coverage')
         require(actual == case['expected']['metrics'], '79 frozen values changed: ' + case['id'])
         require(metadata['verdicts'] == case['expected']['verdicts'], 'Frozen verdict changed')

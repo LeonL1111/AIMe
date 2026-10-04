@@ -24,7 +24,7 @@
       "definition_path": "samples/1.0.0/definition.json",
       "capabilities": {
         "offline_contract_validation": true,
-        "writer": false,
+        "writer": true,
         "qt_reader": false,
         "migration": false,
         "reanalysis": false
@@ -53,7 +53,7 @@
       "definition_path": "result/1.0.0/definition.json",
       "capabilities": {
         "offline_contract_validation": true,
-        "writer": false,
+        "writer": true,
         "qt_reader": false,
         "migration": false,
         "reanalysis": false
@@ -82,7 +82,7 @@
       "definition_path": "metrics_spec/1.0.0/definition.json",
       "capabilities": {
         "offline_contract_validation": true,
-        "writer": false,
+        "writer": true,
         "qt_reader": false,
         "migration": false,
         "reanalysis": false
@@ -111,7 +111,7 @@
       "definition_path": "package/1.0.0/definition.json",
       "capabilities": {
         "offline_contract_validation": true,
-        "writer": false,
+        "writer": true,
         "qt_reader": false,
         "migration": false,
         "reanalysis": false

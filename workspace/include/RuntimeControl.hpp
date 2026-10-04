@@ -865,6 +865,10 @@ private:
         std::size_t maxRecords);
     [[nodiscard]] std::string buildRawInputTraceResponse(
         std::size_t maxRecords);
+    [[nodiscard]] static std::string serializeTrackingTrace(const TrackingTraceDrainResult &drain);
+    [[nodiscard]] static std::string serializeAcquisitionTrace(const AcquisitionTraceDrainResult &drain);
+    [[nodiscard]] static std::string serializeRawInputTrace(const RawInputTraceDrainResult &drain);
+    [[nodiscard]] std::string buildBenchmarkCapabilities() const;
     void bindSocketOrThrow();
 
     RuntimeState &m_runtimeState;

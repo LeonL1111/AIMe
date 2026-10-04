@@ -12,9 +12,9 @@ A24 复用 r2 的 CPython 3.14.3、标准库和原 DLL/PYD。普通桌面启动�
 
 省略 `--probe` 返回供调用方使用的绝对路径命令、context、payload 和 producer_id。准备函数调用既有 `dev_context(..., 'benchmark')`；context 字段、build_snapshot 和跨语言规则保持 `aime.v2.runtime-context.v1`。
 
-每个 instance 的源码冻结于 `temp_root/producer/<producer_id>`，只包含明确声明的 Python 模块、模型/参数契约及 B01 版本化定义，共 25 个文件。Python、GPU runtime、模型和 SDK 复用已有目录。已有 snapshot 必须完整校验后才能复用；source 与已经同步的 descriptor 不一致时显式报错，需要重新 build/sync。
+每个 instance 的源码冻结于 `temp_root/producer/<producer_id>`，只包含明确声明的 Python 模块、模型/参数契约及版本化定义，共 27 个文件。Python、GPU runtime、模型和 SDK 复用已有目录。已有 snapshot 必须完整校验后才能复用；source 与已经同步的 descriptor 不一致时显式报错，需要重新 build/sync。
 
-producer_id 是文件路径到 SHA-256 映射的 canonical JSON SHA-256。闭包包含 AIMeBenchmark、BenchmarkSession、TrackingProfile、V123RuntimeContract、RuntimeContext、WorkerContext、WorkerBootstrap、BenchmarkContracts，以及维护用途的 AIMePaths。AST 检查拒绝闭包外的非标准库静态导入。
+producer_id 是文件路径到 SHA-256 映射的 canonical JSON SHA-256。闭包包含 AIMeBenchmark、BenchmarkSession、TrackingProfile、V123RuntimeContract、RuntimeContext、WorkerContext、WorkerControl、WorkerBootstrap、BenchmarkContracts、BenchmarkResult，以及维护用途的 AIMePaths。AST 检查拒绝闭包外的非标准库静态导入。
 
 ## 启动和校验顺序
 
@@ -47,12 +47,20 @@ Core 资源采样在会话期间持有同一个 Win32 HANDLE，使用 GetProcess
 
 release 使用 Windows Known Folder 和已有 release context 规则。隔离 test context 通过 `--developer-root` 显式提供 workspace 所有者；载荷位置按 artifact_origin 选择，数据位置按既有 context 模式校验。A24 测试使用冻结发行布局夹具：真实私有解释器、冻结模块和契约，合成模型及 executable 身份文件，验证 release 重复加载及 candidate test 加载；它验证加载，不替代 A28 的正式包构建或 GPU 推理验收。
 
+## 版本化结果写入
+
+会话打开前冻结四族版本、定义原字节、评价配置、实际 Core/producer 身份、模型及参数契约与 Profile。Core 的认证 `get_benchmark_capabilities` 返回 `aime.v2.benchmark-collection.v1`；字段来自编译的 status/Trace serializer，使用独立默认记录，不消费采集队列。worker 核对原六流列序、Core 必需字段和自身派生字段；无法满足时生成带准确来源的失败结果。`legacy_payload.collection_preflight` 保留实际应答，`component_provenance` 区分认证 Core、冻结 producer 与 context 声明的 desktop 组件。
+
+`BenchmarkResult.ResultWriter` 在当前 Benchmark 数据域写入六 CSV sidecar、定义快照、typed run、派生 summary 和 20 成员包。数值来自原计算的一次调用，缺数据同时带 insufficient/unavailable 状态；有效样本数无法可靠推算时为 null。已保存列之外的新字段显式失败。tracking 嵌套候选进入 selection_candidates.csv；acquisition 原协议六项候选描述字段按明确适配保持原 84 列布局，原完整记录仍用于业务分析。Profile 原格式保持，锁定快照与冻结 revision/canonical SHA 不一致时失败。
+
+终态顺序为关闭采集文件、写真实 CSV Hash/sidecar、最终 run、由同一分析 DTO 渲染 summary、计算成员 Hash、验证临时 ZIP 并原子发布。run 不引用自身或 summary/package Hash；summary 引用最终 run Hash，package 不包含自身 Hash。失败与取消沿用同一来源和定义，包内保持原严格 v1.23 Profile；凭据、源码与会话控制文件属于私有运行域。
+
 ## 验证
 
 `WorkerRuntimeTests` 已接入 CTest：空 PATH 和污染 Python 环境/cwd、完整 Hash 和模块闭包、dev snapshot 不含 runtime/model、workspace 编辑与延迟导入、冻结契约并发写拒绝、篡改/额外文件/硬链接拒绝、发行载荷重复加载。测试编辑独立 workspace 夹具，保留真实源码。
 
 `WorkerControlTests` 同样接入 CTest，覆盖真实进程 HANDLE、fake TCP 身份/整数/限额/异常 JSON、会话授权/停止/PID 复用、旧 mutex 共存、cache 记录、租约异常、CPU 固定样本及日志轮转/脱敏/I/O 失败。B01 BenchmarkContractsTests 校验 A01 和 79 项指标黄金值。
 
-真实 GPU/Core 集成单独执行：`shared/runtime/r2/python/python.exe -I -B -X utf8 workspace/tests/WorkerControlIntegrationChecks.py`。它创建隔离 channel 和自有暂停 Core，验证冻结 bootstrap、129 参数/lease 过期、短时业务采样/报告/终态、附着 Core 保留和 UUID 复用拒绝；全程不 resume，最后只关闭该自有实例。暂停测试不替代真实场景性能验收。证据位于 `build/verification/A25-integration.json`。
+真实 GPU/Core 集成单独执行：`shared/runtime/r2/python/python.exe -I -B -X utf8 workspace/tests/WorkerControlIntegrationChecks.py`。它创建隔离 channel 和自有暂停 Core，验证冻结 bootstrap、129 参数/lease 过期、短时业务采样/版本化报告、warmup 停止、Trace 忙碌失败、附着 Core 保留和 UUID 复用拒绝；全程不 resume，最后只关闭该自有实例。检查六 sidecar、run/summary/20 成员 ZIP 的版本、来源、Profile 及 Hash。暂停测试不替代真实场景性能验收。证据位于 `build/verification/A25-integration.json`。
 
 A08 的 RuntimeContextTests/RuntimeContextPythonTests 继续验证四种模式的 C++/Python 一致性。RuntimeChecks 仍严格拒绝供应商集合之外的历史 75 个 pyc；A24 不删除这些文件，worker 的独立 bytecode prefix 避开它们。该已有 inventory 门禁需在发行任务中单独闭环。
