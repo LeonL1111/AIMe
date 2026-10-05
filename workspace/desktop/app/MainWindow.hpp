@@ -25,6 +25,7 @@ namespace aime::desktop {
 class AppController;
 class ControlClient;
 class ProfileCoordinator;
+class BenchmarkCoordinator;
 class LogService;
 class LogModel;
 class LogFilterModel;
@@ -58,6 +59,7 @@ private:
     bool canEditHotkeys() const;
     void changePreview(const QString &command, bool enabled);
     void renderProfile();
+    void finishCloseWait();
     void configureStartup();
     void changePreference(const char *key, const QVariant &value);
     bool basicDraftActive() const;
@@ -77,6 +79,7 @@ private:
     QPointer<ControlClient> client_;
     AppController *controller_ = nullptr;
     ProfileCoordinator *profiles_ = nullptr;
+    BenchmarkCoordinator *benchmark_ = nullptr;
     bool startup_pending_ = false;
     bool hotkey_apply_pending_ = false;
     std::optional<std::array<QString, 4>> submitted_hotkeys_;

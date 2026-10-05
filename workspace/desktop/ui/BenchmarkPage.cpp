@@ -1,0 +1,194 @@
+/*
+Required Notice: Copyright (c) 2026 AIMe
+Full license: PolyForm Noncommercial License 1.0.0
+Complete license text located at workspace/LICENSE
+https://polyformproject.org/licenses/noncommercial/1.0.0
+*/
+#include "BenchmarkPage.hpp"
+#include "BenchmarkResultsView.hpp"
+#include "JsonSupport.hpp"
+#include <QComboBox>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QLabel>
+#include <QLineEdit>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QUrl>
+#include <QVBoxLayout>
+
+namespace aime::desktop {
+namespace { using runtime::detail::Json; }
+BenchmarkPage::BenchmarkPage(QWidget *parent) : QWidget(parent) {
+    setObjectName(QStringLiteral("benchmarkWorkflow"));
+    auto *layout = new QVBoxLayout(this); layout->setContentsMargins(0, 0, 0, 0);
+    auto *configuration = new QGroupBox(tr("Benchmark 配置"), this);
+    auto *column = new QVBoxLayout(configuration);
+    auto *hint = new QLabel(tr("测试前确认 Core 正在运行、灵敏度与跟踪强度均为 1.000，且 Profile 已确认保存。暖机 10 秒，采集 1–30 分钟。"), configuration);
+    hint->setWordWrap(true); column->addWidget(hint);
+    auto *form = new QFormLayout; form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    const std::pair<const char *, const char *> fields[] = {{"scenario", "场景"}, {"target", "目标"}, {"duration_minutes", "时长（分钟）"},
+        {"map_name", "地图（可留空）"}, {"weapon", "武器（可留空）"}, {"distance_m", "距离（米，可留空）"},
+        {"game_fps_cap", "游戏帧率上限"}, {"resolution", "游戏分辨率"}, {"msaa", "MSAA"}, {"fsr_profile", "FSR"}};
+    for (const auto &[key, title] : fields) {
+        const auto name = QString::fromLatin1(key);
+        QWidget *editor;
+        if (name == QStringLiteral("target") || name == QStringLiteral("msaa") || name == QStringLiteral("fsr_profile")) {
+            auto *choice = new QComboBox(configuration);
+            if (name == QStringLiteral("target")) choice->addItems({QStringLiteral("CT Head"), QStringLiteral("T Head")});
+            else if (name == QStringLiteral("msaa")) choice->addItems({tr("关闭"), QStringLiteral("2x"), QStringLiteral("4x"), QStringLiteral("8x")});
+            else choice->addItems({tr("关闭"), tr("超高质量"), tr("质量"), tr("平衡"), tr("性能")});
+            connect(choice, &QComboBox::currentIndexChanged, this, [this] { if (!loading_) { dirty_ = true; render(); } });
+            editor = choice;
+        } else {
+            auto *text = new QLineEdit(configuration); text->setMaxLength(4096);
+            connect(text, &QLineEdit::textEdited, this, [this] { dirty_ = true; render(); }); editor = text;
+        }
+        editor->setObjectName(QStringLiteral("benchmark_") + name); editor->setAccessibleName(QString::fromUtf8(title));
+        editors_.emplace(key, editor); form->addRow(QString::fromUtf8(title), editor);
+    }
+    column->addLayout(form);
+    auto *actions = new QHBoxLayout;
+    start_ = new QPushButton(tr("开始测试"), this); start_->setObjectName(QStringLiteral("startBenchmarkButton"));
+    stop_ = new QPushButton(tr("停止测试"), this); stop_->setObjectName(QStringLiteral("stopBenchmarkButton"));
+    save_ = new QPushButton(tr("保存配置草稿"), this); save_->setObjectName(QStringLiteral("saveBenchmarkDraftButton"));
+    actions->addWidget(start_); actions->addWidget(stop_); actions->addWidget(save_); actions->addStretch(); layout->addLayout(actions);
+    message_ = new QLabel(this); message_->setWordWrap(true); message_->setObjectName(QStringLiteral("benchmarkMessage")); layout->addWidget(message_);
+    auto *session = new QGroupBox(tr("会话与结果"), this); auto *sessionLayout = new QVBoxLayout(session);
+    state_ = new QLabel(session); state_->setWordWrap(true); state_->setTextInteractionFlags(Qt::TextSelectableByMouse); state_->setObjectName(QStringLiteral("benchmarkState"));
+    protection_ = new QLabel(session); protection_->setWordWrap(true); protection_->setObjectName(QStringLiteral("benchmarkProtection"));
+    details_ = new QLabel(session); details_->setWordWrap(true); details_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    progress_ = new QProgressBar(session); progress_->setRange(0, 1000); progress_->setAccessibleName(tr("Benchmark 进度"));
+    sessionLayout->addWidget(state_); sessionLayout->addWidget(protection_); sessionLayout->addWidget(progress_); sessionLayout->addWidget(details_);
+    auto *outputs = new QHBoxLayout; report_ = new QPushButton(tr("查看报告"), session); directory_ = new QPushButton(tr("打开输出目录"), session);
+    report_->setObjectName(QStringLiteral("benchmarkCurrentReportButton")); directory_->setObjectName(QStringLiteral("benchmarkOutputDirectoryButton"));
+    outputs->addWidget(report_); outputs->addWidget(directory_); outputs->addStretch(); sessionLayout->addLayout(outputs); layout->addWidget(session);
+    layout->addWidget(configuration);
+    results_ = new BenchmarkResultsView(this); layout->addWidget(results_);
+    start_->setProperty("requiresCore", true); stop_->setProperty("requiresCore", true);
+    start_->setAccessibleDescription(tr("确认已保存 Profile、运行状态与采集能力后开始测试。"));
+    stop_->setAccessibleDescription(tr("仅可停止当前已验证的面板会话；等待 worker 收尾。"));
+    save_->setAccessibleDescription(tr("保存本地 Benchmark 草稿；配置事务或活动测试期间不可操作。"));
+    report_->setAccessibleDescription(tr("当前会话结束并存在输出目录后，校验并显示报告。"));
+    directory_->setAccessibleDescription(tr("存在当前会话输出目录时，使用系统文件管理器打开。"));
+    for (auto *button : {start_, stop_, save_, report_, directory_}) {
+        button->setAccessibleName(button->text()); button->setToolTip(button->accessibleDescription());
+    }
+    connect(start_, &QPushButton::clicked, this, &BenchmarkPage::begin);
+    connect(stop_, &QPushButton::clicked, this, [this] { if (coordinator_ && !coordinator_->stop()) message_->setText(tr("停止请求不可用，请等待当前会话确认。")); });
+    connect(save_, &QPushButton::clicked, this, [this] { (void)saveDraft(); });
+    connect(report_, &QPushButton::clicked, this, [this] {
+        if (coordinator_) results_->loadPath(QDir(coordinator_->outputPath()).filePath(QStringLiteral("analysis_package.zip")));
+    });
+    connect(directory_, &QPushButton::clicked, this, [this] {
+        if (coordinator_ && !QDesktopServices::openUrl(QUrl::fromLocalFile(coordinator_->outputPath())))
+            message_->setText(tr("BENCH_OPEN_DIRECTORY：系统未能打开输出目录。"));
+    });
+    loading_ = true;
+    const auto defaults = Json::parse(SettingsStore::defaultValues()).at("benchmark_draft");
+    for (const auto &[key, editor] : editors_) {
+        const auto value = QString::fromStdString(defaults.at(key).get<std::string>());
+        if (auto *choice = qobject_cast<QComboBox *>(editor)) choice->setCurrentIndex(choice->findText(value));
+        else qobject_cast<QLineEdit *>(editor)->setText(value);
+    }
+    loading_ = false; render();
+}
+QByteArray BenchmarkPage::draft() const {
+    Json result = Json::object();
+    for (const auto &[key, editor] : editors_)
+        result[key] = (qobject_cast<QComboBox *>(editor) ? qobject_cast<QComboBox *>(editor)->currentText()
+            : qobject_cast<QLineEdit *>(editor)->text()).toStdString();
+    return QByteArray::fromStdString(result.dump());
+}
+bool BenchmarkPage::hasUnsavedDraft() const noexcept { return dirty_; }
+void BenchmarkPage::loadDraft() {
+    if (!profiles_ || !profiles_->isLoaded() || dirty_) return;
+    const auto values = runtime::detail::objectFromJson(profiles_->preferences().toStdString()).at("benchmark_draft");
+    loading_ = true;
+    for (const auto &[key, editor] : editors_) {
+        const auto value = QString::fromStdString(values.at(key).get<std::string>());
+        if (auto *choice = qobject_cast<QComboBox *>(editor)) {
+            const int index = choice->findText(value);
+            if (index < 0) { choice->addItem(value); choice->setCurrentIndex(choice->count() - 1); }
+            else choice->setCurrentIndex(index);
+        } else qobject_cast<QLineEdit *>(editor)->setText(value);
+    }
+    loading_ = false;
+}
+void BenchmarkPage::bind(BenchmarkCoordinator &coordinator, ProfileCoordinator *profiles, ControlClient &client,
+        std::function<bool()> ready) {
+    if (coordinator_) throw std::logic_error("BENCH_PAGE_BOUND");
+    coordinator_ = &coordinator; profiles_ = profiles; client_ = &client; ready_ = std::move(ready);
+    connect(&coordinator, &BenchmarkCoordinator::changed, this, &BenchmarkPage::render);
+    connect(&coordinator, &BenchmarkCoordinator::reportReady, results_, [this](const QString &directory) {
+        results_->loadPath(QDir(directory).filePath(QStringLiteral("analysis_package.zip")));
+    });
+    connect(&client, &ControlClient::statusReady, this, &BenchmarkPage::render);
+    connect(&client, &ControlClient::parametersReady, this, &BenchmarkPage::render);
+    if (profiles) connect(profiles, &ProfileCoordinator::changed, this, [this] {
+        if (!pending_draft_.isEmpty() && !profiles_->isBusy()) {
+            const auto expected = pending_draft_; pending_draft_.clear();
+            const auto saved = runtime::detail::objectFromJson(profiles_->preferences().toStdString()).at("benchmark_draft");
+            if (profiles_->state() == ProfileCoordinator::State::Idle && saved.dump() == expected.toStdString()) {
+                dirty_ = false;
+                if (!ready_() || !coordinator_->start(expected)) message_->setText(tr("草稿已保存；测试未启动，请核对 Core 状态。"));
+            } else message_->setText(profiles_->stateText());
+        } else if (dirty_ && !profiles_->isBusy() && profiles_->state() == ProfileCoordinator::State::Idle) {
+            const auto saved = runtime::detail::objectFromJson(profiles_->preferences().toStdString()).at("benchmark_draft");
+            if (saved.dump() == draft().toStdString()) dirty_ = false;
+        }
+        loadDraft(); render();
+    });
+    loadDraft(); render();
+}
+bool BenchmarkPage::saveDraft() {
+    if (!profiles_ || !dirty_) return !dirty_;
+    if (!profiles_->saveBenchmarkDraft(draft())) { message_->setText(tr("草稿尚未保存，请先确认 Profile 已保存且配置事务已结束。")); return false; }
+    message_->setText(tr("正在保存配置草稿。")); render(); return true;
+}
+void BenchmarkPage::begin() {
+    if (!coordinator_ || !profiles_ || !ready_ || !ready_()) return;
+    try {
+        const auto values = BenchmarkCoordinator::configuration(draft()).draft;
+        message_->clear();
+        if (dirty_) {
+            pending_draft_ = values;
+            if (!saveDraft()) pending_draft_.clear();
+        } else if (!coordinator_->start(values)) message_->setText(tr("测试未启动，请核对 Core 与已保存配置。"));
+    } catch (const std::exception &) { message_->setText(tr("配置无效：检查场景、时长 1–30、距离 0.1–500、帧率 30–1000、分辨率 640×480–7680×4320 和文本长度。")); }
+    render();
+}
+void BenchmarkPage::render() {
+    const bool protectedSession = coordinator_ && coordinator_->protectedSession();
+    const bool busy = !pending_draft_.isEmpty() || (profiles_ && profiles_->isBusy()) || (coordinator_ && coordinator_->preparing());
+    for (const auto &[key, editor] : editors_) editor->setEnabled(!protectedSession && !busy);
+    start_->setEnabled(coordinator_ && ready_ && ready_() && coordinator_->canStart() && !busy);
+    stop_->setEnabled(coordinator_ && coordinator_->canStop());
+    save_->setEnabled(profiles_ && dirty_ && !busy && !protectedSession);
+    state_->setText(coordinator_ ? coordinator_->stateText() : tr("等待运行环境"));
+    state_->setAccessibleDescription(state_->text());
+    bool lease = false;
+    try { if (client_ && !client_->parametersJson().isEmpty()) lease = runtime::detail::objectFromJson(client_->parametersJson().toStdString()).at("locked").get<bool>(); }
+    catch (const std::exception &) { lease = false; }
+    protection_->setText(protectedSession
+        ? lease ? tr("Core 参数租约已确认。运行、基础设置、Profile 与热键受保护；停止测试由 worker 收尾。关闭 GUI 后测试继续，重开将校验并恢复当前会话。")
+                : tr("会话操作保护已启用，等待 worker 的 Core 租约确认。关闭 GUI 后 worker 和 Core 继续运行。")
+        : tr("没有活动 Benchmark 保护。开始测试前会核对四族版本与 Core 采集能力。"));
+    const auto output = coordinator_ ? coordinator_->outputPath() : QString{};
+    report_->setEnabled(!output.isEmpty() && !protectedSession); directory_->setEnabled(!output.isEmpty());
+    progress_->setValue(0); details_->setText(output);
+    if (coordinator_ && !coordinator_->sessionJson().isEmpty()) {
+        try {
+            const auto session = runtime::detail::objectFromJson(coordinator_->sessionJson().toStdString());
+            progress_->setValue(static_cast<int>(session.at("progress").get<double>() * 1000));
+            const auto &timing = session.at("timing");
+            details_->setText(tr("阶段：%1 · 已用 %2 秒 · 剩余 %3 秒\nCore PID：%4 · worker PID：%5\n输出：%6")
+                .arg(QString::fromStdString(session.at("phase").get<std::string>()))
+                .arg(timing.at("elapsed_sec").get<double>(), 0, 'f', 1).arg(timing.at("remaining_sec").get<double>(), 0, 'f', 1)
+                .arg(session.at("core_pid").get<std::uint32_t>()).arg(session.at("pid").get<std::uint32_t>()).arg(output));
+        } catch (const std::exception &) { message_->setText(tr("BENCH_SESSION_FIELDS：会话进度字段不完整。")); }
+    }
+}
+}

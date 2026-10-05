@@ -17,7 +17,7 @@ class ProfileCoordinator final : public QObject {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(ProfileCoordinator)
 public:
-    enum class State { Loading, Idle, Preparing, Applying, Confirming, Basics, Saving, AppliedUnsaved, Conflict, RecoveryRequired };
+    enum class State { Loading, Idle, Preparing, Applying, Confirming, Basics, Saving, AppliedUnsaved, DraftUnsaved, Conflict, RecoveryRequired };
     Q_ENUM(State)
     explicit ProfileCoordinator(ParameterEditModel &model, const aimer::TrackingConfig &config,
         QObject *parent = nullptr, storage::WriteObserver observer = {});
@@ -25,6 +25,7 @@ public:
     void bind(ControlClient &client, const runtime::RuntimeContext &context);
     bool applyDraft();
     bool applyPreferences(const QByteArray &values);
+    bool saveBenchmarkDraft(const QByteArray &draft);
     bool restoreSaved();
     bool importV1(const runtime::fs::path &settingsFile);
     bool retrySave();
@@ -43,7 +44,7 @@ signals:
     void loaded(bool valid);
     void startupFinished(bool confirmed);
 private:
-    enum class FileJob { Load, Prepare, Save, Import };
+    enum class FileJob { Load, Prepare, Save, Import, BenchmarkDraft };
     struct FileResult {
         std::optional<CommittedSettings> settings = std::nullopt;
         std::optional<ProfileReference> reference = std::nullopt;

@@ -79,8 +79,8 @@ bool ProfileCoordinator::isBusy() const {
 }
 bool ProfileCoordinator::isLoaded() const { return loaded_; }
 bool ProfileCoordinator::canApply() const {
-    return loaded_ && !isBusy() && state_ != State::RecoveryRequired && state_ != State::AppliedUnsaved
-        && client_ && client_->canWrite() && model_.runtimeConnected() && !model_.runtimeLocked()
+    return loaded_ && !isBusy() && state_ != State::RecoveryRequired && state_ != State::AppliedUnsaved && state_ != State::DraftUnsaved
+        && client_ && client_->canWrite() && !client_->benchmarkProtected() && model_.runtimeConnected() && !model_.runtimeLocked()
         && model_.currentRevision() && model_.baseRevision() == model_.currentRevision()
         && model_.baseInstanceId() == model_.currentInstanceId() && !model_.hasConflicts()
         && !model_.hasActiveEditor() && model_.validateDraft().ok();
@@ -94,7 +94,7 @@ bool ProfileCoordinator::canRetrySave() const {
     return state_ == State::AppliedUnsaved && !isBusy() && prepared_ && matchingRuntime();
 }
 bool ProfileCoordinator::canResume() const {
-    return loaded_ && state_ == State::Idle && !isBusy() && client_ && client_->canWrite()
+    return loaded_ && state_ == State::Idle && !isBusy() && client_ && client_->canWrite() && !client_->benchmarkProtected()
         && model_.runtimeConnected() && !model_.runtimeLocked() && !model_.dirtyCount()
         && !model_.hasActiveEditor() && !model_.hasConflicts() && model_.validateDraft().ok();
 }
@@ -116,6 +116,7 @@ QString ProfileCoordinator::stateText() const {
     case State::Basics: return tr("Pending · 等待基础设置确认");
     case State::Saving: return tr("Core 已确认 · 正在保存设置");
     case State::AppliedUnsaved: return tr("AppliedUnsaved · Core 已应用，保存失败：%1；可重试保存").arg(error_);
+    case State::DraftUnsaved: return tr("Benchmark 草稿保存失败：%1；草稿已保留，可重新保存").arg(error_);
     case State::Conflict: return tr("配置未确认：%1；请刷新并核对").arg(error_);
     case State::RecoveryRequired: return tr("设置恢复冲突：%1；Core 保持暂停").arg(error_);
     }
@@ -163,6 +164,20 @@ void ProfileCoordinator::files(FileJob job) {
                 (void)SettingsStore::validateValues(preferences);
                 result.reference = profiles.prepare(document);
                 result.parameters = QByteArray::fromStdString(Json::parse(document).at("parameters").dump());
+            } else if (job == FileJob::BenchmarkDraft) {
+                const auto loaded = store.inspect();
+                if (expected.empty()) {
+                    if (loaded.current || !loaded.current_error.empty()) throw std::runtime_error("PROFILE_DRAFT_SETTINGS_CONFLICT");
+                    const auto profile = aimer::ProfileCodec::defaults(config,
+                        QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs).toStdString());
+                    result.settings = store.commit(profiles.prepare(aimer::ProfileCodec::encode(profile, config)), preferences, "");
+                } else {
+                    if (!loaded.current || loaded.current->document_sha256 != expected)
+                        throw std::runtime_error("PROFILE_DRAFT_SETTINGS_CONFLICT");
+                    result.settings = store.commit(loaded.current->settings.profile, preferences, expected);
+                }
+                try { configuration.recordCommitted(*result.settings); }
+                catch (const std::runtime_error &error) { result.notice = QString::fromLatin1(error.what()); }
             } else if (job == FileJob::Import) {
                 const auto imported = configuration.readV1(importFile);
                 result.profile_document = imported.profile_document;
@@ -185,6 +200,11 @@ void ProfileCoordinator::files(FileJob job) {
 }
 void ProfileCoordinator::fileFinished(const FileResult &result) {
     file_running_ = false;
+    if (file_job_ == FileJob::BenchmarkDraft) {
+        if (!result.error.isEmpty()) { fail(result.error, State::DraftUnsaved); return; }
+        saved_ = result.settings; preferences_ = submitted_preferences_; notice_ = result.notice;
+        transition(State::Idle); return;
+    }
     if (file_job_ == FileJob::Import) {
         if (state_ != State::Preparing) { emit changed(); return; }
         if (!result.error.isEmpty()) { fail(result.error); return; }
@@ -235,7 +255,7 @@ void ProfileCoordinator::fileFinished(const FileResult &result) {
 }
 bool ProfileCoordinator::begin(const aimer::TrackingConfig::Values &values, const std::string &preferences, bool basics,
         const std::string &profileDocument) {
-    if (!loaded_ || isBusy() || state_ == State::RecoveryRequired || !client_ || !client_->canWrite()
+    if (!loaded_ || isBusy() || state_ == State::RecoveryRequired || !client_ || !client_->canWrite() || client_->benchmarkProtected()
             || !model_.runtimeConnected() || model_.runtimeLocked() || !model_.currentRevision()
             || !config_.validate(values).ok()) return false;
     try { submitted_preferences_ = SettingsStore::validateValues(preferences); }
@@ -260,6 +280,16 @@ bool ProfileCoordinator::applyDraft() {
 bool ProfileCoordinator::applyPreferences(const QByteArray &values) {
     requireThread();
     return canApply() && model_.currentValues() && begin(*model_.currentValues(), values.toStdString(), true);
+}
+bool ProfileCoordinator::saveBenchmarkDraft(const QByteArray &draft) {
+    requireThread();
+    if (!loaded_ || isBusy() || (state_ != State::Idle && state_ != State::DraftUnsaved)) return false;
+    try {
+        auto values = runtime::detail::objectFromJson(preferences_);
+        values["benchmark_draft"] = runtime::detail::objectFromJson(draft.toStdString());
+        submitted_preferences_ = SettingsStore::validateValues(values.dump());
+        error_.clear(); transition(State::Saving); files(FileJob::BenchmarkDraft); return true;
+    } catch (const std::exception &) { fail(QStringLiteral("PROFILE_DRAFT_INVALID"), State::DraftUnsaved); return false; }
 }
 bool ProfileCoordinator::restoreSaved() {
     requireThread();

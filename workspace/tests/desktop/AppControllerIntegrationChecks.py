@@ -41,6 +41,16 @@ def cleanup(channel: str) -> None:
             reply = json.loads(connection.makefile('rb').readline(1048577))
             if reply.get('ok') is not True:
                 raise RuntimeError('Exact test Core refused cleanup')
+        deadline = time.monotonic() + 10
+        while True:
+            remaining = aime.process_info(identity['core_pid'])
+            if remaining is None or str(remaining['creation_filetime']) != identity['process_creation_filetime']:
+                break
+            if remaining['executable'] != expected_image:
+                raise RuntimeError('Exact test Core changed during cleanup')
+            if time.monotonic() >= deadline:
+                raise RuntimeError('Exact test Core did not exit after authenticated cleanup')
+            time.sleep(.05)
 
 
 def run_case(channel: str, cancellation: bool, observe_ui: bool, preview: bool = False) -> dict:

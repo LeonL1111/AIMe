@@ -79,4 +79,10 @@ ctest --preset test-release -R '^AIMeDesktopTests$' --output-on-failure
 
 该检查创建独立 channel，关闭附着窗口后发送六次只读状态请求，检查同一 Core 身份仍存活、独立日志增长及实际 GUI 生产者日志存在，并扫描活动凭据。最后认证停止精确测试 Core。该场景保持暂停，不发送 resume；后台 Benchmark 的归属与生命周期由其工作流处理。
 
-Benchmark页可独立“打开报告”，接受版本化/历史ZIP、JSON、CSV和Markdown。文件线程校验路径、大小、Hash、版本、定义与来源，支持取消并保留上次成功内容；界面用只读metric_id表格筛选，展示原数值、单位、数据状态、样本数和定义说明。缺值显示“—”，历史0与-1保留；来源/原判定和原始数据分列，定义未确认与未知主版本明确显示。CSV/Markdown仅显示有界历史内容预览，不解析Markdown重建指标。当前Core未连接也能查看历史报告；Benchmark启动工作流按A26接入。API见[BenchmarkResultsView](../workspace/desktop/ui/doc/BenchmarkResultsView.md)和[BenchmarkMetricModel](../workspace/desktop/models/doc/BenchmarkMetricModel.md)。
+Benchmark页可独立“打开报告”，接受版本化/历史ZIP、JSON、CSV和Markdown。文件线程校验路径、大小、Hash、版本、定义与来源，支持取消并保留上次成功内容；界面用只读metric_id表格筛选，展示原数值、单位、数据状态、样本数和定义说明。缺值显示“—”，历史0与-1保留；来源/原判定和原始数据分列，定义未确认与未知主版本明确显示。CSV/Markdown仅显示有界历史内容预览，不解析Markdown重建指标。当前Core未连接也能查看历史报告。API见[BenchmarkResultsView](../workspace/desktop/ui/doc/BenchmarkResultsView.md)和[BenchmarkMetricModel](../workspace/desktop/models/doc/BenchmarkMetricModel.md)。
+
+Benchmark 配置草稿保持原十字段，可独立保存；启动需要已保存 Profile、已确认运行状态、倍率 1.000 和 Trace 空闲。启动前核对 Core 五条采集流、四族定义/版本以及 producer/Qt reader 能力，冻结 dev 小型源码后使用私有 Python worker。暖机、采集、收尾和失败由权威会话驱动；活动期间保护运行、Profile、基础设置和热键，停止请求由 worker 完成收尾和解锁。
+
+关闭 GUI 后活动 worker 和 Core 继续运行；重开检查 namespace、实例、producer、PID/创建时间和路径，只恢复同身份会话。外部会话保持只读。完成后读取实际 run 目录的 analysis_package.zip，可查看报告或打开目录。草稿保存失败保留编辑并取消本次关闭，等待显式重试。API 见 [BenchmarkCoordinator](../workspace/desktop/services/doc/BenchmarkCoordinator.md) 与 [BenchmarkPage](../workspace/desktop/ui/doc/BenchmarkPage.md)。
+
+真实流程验证命令：`shared/runtime/r2/python/python.exe -I -B -X utf8 workspace/tests/desktop/BenchmarkWorkflowIntegrationChecks.py`。工具在独立 dev channel 中验证正常/停止、关闭重开、原 79 指标与四族/source、租约释放及 Settings SHA 保持；使用自有 Core 并在结束后认证停止。该受控场景不代表实际游戏性能结论。

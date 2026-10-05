@@ -1,0 +1,35 @@
+# BenchmarkPage
+
+`aime::desktop::BenchmarkPage` 是 Benchmark 页的 Qt Widgets 配置与会话视图，嵌入 MainWindow 的滚动区域。复用 BenchmarkResultsView 读取当前和历史报告。
+
+## 公开方法
+
+| 方法 | 行为 |
+| --- | --- |
+| `explicit BenchmarkPage(QWidget *parent = nullptr)` | 创建十字段编辑器、操作按钮、会话/保护/进度、报告视图；采用父对象 ownership |
+| `void bind(BenchmarkCoordinator &coordinator, ProfileCoordinator *profiles, ControlClient &client, std::function<bool()> ready)` | 单次绑定 QPointer 服务引用和启动条件函数；连接配置、状态、报告信号 |
+| `bool hasUnsavedDraft() const noexcept` | 本地配置是否有未保存编辑 |
+| `bool saveDraft()` | 异步请求 ProfileCoordinator 保存原草稿；返回接受结果，完成通过服务 changed 通知 |
+| `void render()` | 根据实际会话、文件事务、Core 租约与 ready 条件更新控件和辅助说明 |
+
+## 交互与依赖
+
+开始先校验完整配置；有本地修改时等待保存成功再请求启动，草稿失败保留编辑与错误。草稿可在 Core 离线时保存。开始/停止/保存动作在页面顶部，会话信息先于配置表单；小窗口通过滚动访问完整内容。
+
+启动准备与活动会话禁用配置编辑；停止只在协调器确认归属后启用。页面显示权威阶段、已用/剩余时间、PID、输出及实际 Core 租约状态。报告信号加载目录内 analysis_package.zip；“打开输出目录”交给 QDesktopServices，系统失败显示明确错误。历史报告入口保持独立可用。
+
+控件有对象名、字段可访问名称、选择/复制与键盘焦点。QWidget 必须在 GUI 线程使用。借用服务采用 QPointer；父对象拥有控件。文件、网络和进程操作通过服务，报告读取由自身异步 Reader 执行。
+
+## 使用示例
+
+```cpp
+#include "BenchmarkPage.hpp"
+
+void bindBenchmarkPage(aime::desktop::BenchmarkPage &page,
+                       aime::desktop::BenchmarkCoordinator &coordinator,
+                       aime::desktop::ProfileCoordinator &profiles,
+                       aime::desktop::ControlClient &client) {
+    page.bind(coordinator, &profiles, client,
+              [&profiles] { return profiles.canResume(); });
+}
+```

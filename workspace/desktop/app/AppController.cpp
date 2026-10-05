@@ -85,7 +85,7 @@ bool AppController::ownsCore() const noexcept { return supervisor_->hasProcess()
 bool AppController::isBusy() const noexcept { return starting_ || stopping_; }
 bool AppController::canStart() const noexcept {
     return context_.has_value() && !context_file_.isEmpty() && !isBusy() && !supervisor_->hasProcess()
-        && client_ && !client_->isConnected();
+        && client_ && !client_->isConnected() && !client_->benchmarkProtected();
 }
 bool AppController::hasPending(const QString &command) const {
     const auto it = pending_.find(command);
@@ -227,6 +227,7 @@ bool AppController::setPreview(const QString &name, bool enabled) {
 }
 bool AppController::refresh() { return client_ && client_->refreshStatus(); }
 bool AppController::stop() {
+    if (client_ && client_->benchmarkProtected()) return false;
     restart_pending_ = false;
     if (!client_ || stopping_ || !supervisor_->hasProcess()) return false;
     if (starting_) {

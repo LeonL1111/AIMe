@@ -5,10 +5,12 @@ Complete license text located at repository root LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "ProfileCoordinator.hpp"
+#include "BenchmarkCoordinator.hpp"
 #include "ConfigurationService.hpp"
 #include "PreviewOptions.hpp"
 #include "HotkeyCodec.hpp"
 #include "../../desktop/ui/HotkeyEditor.hpp"
+#include "../../desktop/ui/BenchmarkPage.hpp"
 #include "../../desktop/app/MainWindow.hpp"
 #include "../../desktop/app/AppController.hpp"
 #include "CoreInstance.hpp"
@@ -24,6 +26,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QPushButton>
 #include <QTcpServer>
 #include <QTemporaryDir>
+#include <QScopeGuard>
 #include <QTest>
 #include <QUuid>
 #include <atomic>
@@ -439,6 +442,238 @@ private slots:
         QVERIFY(!dt::SettingsStore(context_, config).inspect().current);
         *failSave = false; QVERIFY(operation.retrySave()); QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
         QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+    }
+    void benchmarkDraftSavePreservesProfileAndCore() {
+        aimer::TrackingConfig config; saved(config, config.snapshot()->values(), preferences_);
+        dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_);
+        QTRY_VERIFY(operation.isLoaded());
+        const auto before = dt::SettingsStore(context_, config).inspect().current;
+        const auto profileSha = runtime_->snapshot()->profileSha256(); const auto revision = runtime_->snapshot()->revision();
+        const auto commandCount = commands_.size();
+        auto draft = preferences_.at("benchmark_draft"); draft["scenario"] = "自定义采集"; draft["duration_minutes"] = "";
+        QVERIFY(operation.saveBenchmarkDraft(frame(draft))); QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
+        const auto after = dt::SettingsStore(context_, config).inspect().current;
+        QVERIFY(after); QVERIFY(before->document_sha256 != after->document_sha256);
+        QCOMPARE(after->settings.profile.document_sha256, before->settings.profile.document_sha256);
+        QCOMPARE(Json::parse(after->settings.values_json).at("benchmark_draft").dump(), draft.dump());
+        QCOMPARE(runtime_->snapshot()->profileSha256(), profileSha); QCOMPARE(runtime_->snapshot()->revision(), revision);
+        QCOMPARE(commands_.size(), commandCount);
+        client.setBenchmarkProtected(true); QVERIFY(!operation.applyDraft()); QVERIFY(!operation.canResume());
+    }
+    void benchmarkDraftOfflineSaveAndRetry() {
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client;
+        auto rejectWrite = std::make_shared<std::atomic_bool>(true);
+        dt::ProfileCoordinator operation(model, config, nullptr, [rejectWrite](std::string_view phase, QSaveFile *) {
+            if (*rejectWrite && phase == "settings_opened") throw std::runtime_error("STORE_INJECTED_WRITE");
+        });
+        operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        auto draft = preferences_.at("benchmark_draft"); draft["duration_minutes"] = "";
+        QVERIFY(operation.saveBenchmarkDraft(frame(draft))); QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::DraftUnsaved);
+        QVERIFY(!operation.canApply()); QVERIFY(!operation.canResume());
+        *rejectWrite = false;
+        QVERIFY(operation.saveBenchmarkDraft(frame(draft))); QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
+        const auto saved = dt::SettingsStore(context_, config).inspect().current; QVERIFY(saved);
+        QCOMPARE(Json::parse(saved->settings.values_json).at("benchmark_draft").dump(), draft.dump());
+        QCOMPARE(dt::ProfileService(context_, config).load(saved->settings.profile).parameters, config.defaultValues());
+        QVERIFY(commands_.isEmpty());
+    }
+    void benchmarkCloseSaveFailureRequiresExplicitRetry() {
+        aimer::TrackingConfig config; saved(config, config.defaultValues(), preferences_);
+        dt::ControlClient client; dt::MainWindow window;
+        window.bindRuntime(client, context_); window.show();
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        QTRY_VERIFY(operation->isLoaded());
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentIndex(3);
+        auto *scenario = window.findChild<QLineEdit *>(QStringLiteral("benchmark_scenario"));
+        QVERIFY(scenario); scenario->setFocus(); QTest::keyClicks(scenario, " local draft");
+        auto *page = window.findChild<dt::BenchmarkPage *>(); QVERIFY(page->hasUnsavedDraft());
+        const auto current = dt::SettingsStore(context_, config).inspect().current; QVERIFY(current);
+        auto external = preferences_; external["benchmark_draft"]["scenario"] = "external saved value";
+        (void)dt::SettingsStore(context_, config).commit(current->settings.profile, external.dump(), current->document_sha256);
+        QSignalSpy changed(operation, &dt::ProfileCoordinator::changed);
+        QVERIFY(!window.close()); QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::DraftUnsaved);
+        const auto settled = changed.size(); QTest::qWait(350);
+        QCOMPARE(changed.size(), settled); QVERIFY(window.isVisible()); QVERIFY(page->hasUnsavedDraft());
+        QVERIFY(window.findChild<QLabel *>(QStringLiteral("operationState"))->text().contains(QStringLiteral("关闭已取消")));
+        auto *saveButton = window.findChild<QPushButton *>(QStringLiteral("saveBenchmarkDraftButton"));
+        QVERIFY(saveButton->isEnabled()); saveButton->click();
+        QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::DraftUnsaved);
+        QVERIFY(changed.size() > settled);
+    }
+    void benchmarkConfigurationVectors() {
+        auto draft = preferences_.at("benchmark_draft");
+        draft["scenario"] = "  中文自定义场景  "; draft["map_name"] = "  dust2  "; draft["weapon"] = "  AK-47  ";
+        draft["duration_minutes"] = "1"; draft["resolution"] = " 2048 × 1536 "; draft["distance_m"] = "25.5";
+        const auto result = dt::BenchmarkCoordinator::configuration(frame(draft));
+        QCOMPARE(result.durationSeconds, 60);
+        const auto argument = [&](const char *option) { return result.arguments.at(result.arguments.indexOf(QString::fromLatin1(option)) + 1); };
+        QCOMPARE(argument("--scenario"), QStringLiteral("中文自定义场景")); QCOMPARE(argument("--map-name"), QStringLiteral("dust2"));
+        QCOMPARE(argument("--weapon"), QStringLiteral("AK-47")); QCOMPARE(argument("--resolution"), QStringLiteral("2048x1536"));
+        QCOMPARE(argument("--distance-m"), QStringLiteral("25.5")); QCOMPARE(argument("--target"), QStringLiteral("ct_head"));
+        QCOMPARE(argument("--distance"), QStringLiteral("unspecified")); QCOMPARE(argument("--fire-state"), QStringLiteral("unspecified"));
+        QCOMPARE(argument("--msaa"), QStringLiteral("4x")); QCOMPARE(argument("--fsr-profile"), QStringLiteral("disabled"));
+        const std::map<std::string, std::vector<std::string>> invalid{{"duration_minutes", {"0", "31", "1.5", "text"}},
+            {"distance_m", {"0.09", "500.1", "nan", "inf", "text"}}, {"game_fps_cap", {"29", "1001", "100.5", "fps"}},
+            {"resolution", {"639x480", "640x479", "7681x4320", "7680x4321", "oops"}},
+            {"scenario", {"", "   ", "a\nb", std::string(257, 'x')}}, {"map_name", {"a\nb", std::string(65, 'x')}},
+            {"weapon", {"a\tb", std::string(65, 'x')}}, {"target", {"other"}}, {"msaa", {"16x"}}, {"fsr_profile", {"other"}}};
+        for (const auto &[key, values] : invalid) for (const auto &value : values) {
+            auto broken = draft; broken[key] = value;
+            QVERIFY_EXCEPTION_THROWN((void)dt::BenchmarkCoordinator::configuration(frame(broken)), std::exception);
+        }
+        for (const auto &duration : {"1", "30"}) for (const auto &distance : {"", "0.1", "500"}) {
+            auto valid = draft; valid["duration_minutes"] = duration; valid["distance_m"] = distance;
+            QVERIFY(dt::BenchmarkCoordinator::configuration(frame(valid)).durationSeconds > 0);
+        }
+        auto unicode = draft; unicode["target"] = " CT Head "; unicode["msaa"] = " 4x ";
+        unicode["resolution"] = "\u3000１９２０\u00a0x\u00a0１０８０\u3000";
+        QVERIFY(dt::BenchmarkCoordinator::configuration(frame(unicode)).arguments.contains(QStringLiteral("1920x1080")));
+        unicode["duration_minutes"] = "１"; unicode["game_fps_cap"] = "１００";
+        unicode["resolution"] = "１９２０x１０８０"; unicode["distance_m"] = "２_５.５";
+        const auto normalized = dt::BenchmarkCoordinator::configuration(frame(unicode));
+        QCOMPARE(normalized.durationSeconds, 60); QVERIFY(normalized.arguments.contains(QStringLiteral("1920x1080")));
+        QVERIFY(normalized.arguments.contains(QStringLiteral("25.5")));
+        auto status = statusResult(); status["paused"] = false;
+        dt::BenchmarkCoordinator::validateRuntime(frame(status));
+        status["paused"] = true; QVERIFY_EXCEPTION_THROWN(dt::BenchmarkCoordinator::validateRuntime(frame(status)), std::exception);
+        status["paused"] = false; status["game_sensitivity"] = 1.001;
+        QVERIFY_EXCEPTION_THROWN(dt::BenchmarkCoordinator::validateRuntime(frame(status)), std::exception);
+    }
+    void benchmarkSessionRestoreStopAndIdentityRefusal() {
+        context_.runtime_root = rt::pathFromUtf8(AIME_BENCHMARK_RUNTIME);
+        context_.benchmark_root = context_.data_root / "benchmarks";
+        context_.logs_root = context_.data_root / "logs";
+        context_.components["benchmark"] = {rt::sha256Text("fixture producer"), "unused", context_.core_exe};
+        dt::ChildProcessLaunch child; child.context = context_; child.executable = context_.runtime_root / "python/python.exe";
+        child.working_directory = context_.runtime_root; child.arguments = {L"-I", L"-B", L"-c", L"import time;time.sleep(10)"};
+        child.environment = {{L"SystemRoot", QString::fromLocal8Bit(qgetenv("SystemRoot")).toStdWString()}};
+        auto worker = dt::WindowsChildProcess::launch(child);
+        const auto cleanupWorker = qScopeGuard([&worker] { worker.terminateOwned(0); });
+        const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+        const auto root = context_.data_root / "state/benchmarks" / id;
+        dt::storage::directory(context_, root);
+        const auto identity = Json::parse(core_->identityJson());
+        Json launch{{"schema", "aime.v2.worker-context.v1"}, {"session_id", id}, {"owner", "control_panel"},
+            {"namespace_id", context_.namespace_id}, {"instance_id", context_.instance_id},
+            {"producer_id", context_.components.at("benchmark").component_id}, {"core_identity", identity},
+            {"output_dir", rt::pathToUtf8(context_.benchmark_root / id)}};
+        Json record = launch; record.erase("core_identity"); record.erase("output_dir");
+        record["schema"] = "aime.v2.benchmark-session.v1"; record["state"] = "warmup"; record["phase"] = "warmup";
+        record["progress"] = .25; record["counts"] = Json::object(); record["timing"] = Json::object();
+        record["result"] = Json::object(); record["run_dir"] = ""; record["error"] = "";
+        record["core_pid"] = identity.at("core_pid"); record["core_process_creation_filetime"] = identity.at("process_creation_filetime");
+        record["pid"] = worker.identity().pid; record["process_creation_filetime"] = std::to_string(worker.identity().creation_filetime);
+        record["python_exe"] = rt::pathToUtf8(worker.identity().executable);
+        auto authorization = record; authorization["schema"] = "aime.v2.benchmark-authorization.v1";
+        dt::storage::atomicWrite(context_, root / "worker-context.json", frame(launch), "fixture");
+        dt::storage::atomicWrite(context_, root / "benchmark-session.json", frame(record), "fixture");
+        dt::storage::atomicWrite(context_, root / "benchmark-panel-authorization.json", frame(authorization), "fixture");
+        dt::ParameterEditModel model(*runtime_); dt::ControlClient client; attach(client, model);
+        {
+            dt::BenchmarkCoordinator coordinator; coordinator.bind(client, context_, {});
+            QTRY_VERIFY(coordinator.protectedSession() && coordinator.canStop());
+            QVERIFY(!client.sendCommand("shutdown")); QVERIFY(coordinator.stop());
+            QTRY_VERIFY(rt::fs::exists(root / "benchmark-command.json"));
+            const auto command = rt::detail::objectFromFile(root / "benchmark-command.json");
+            QCOMPARE(command.at("process_creation_filetime").get<std::string>(), record.at("process_creation_filetime").get<std::string>());
+            QCOMPARE(command.at("command").get<std::string>(), std::string("stop"));
+        }
+        QVERIFY(!worker.exitCode());
+        client.setBenchmarkProtected(false);
+        dt::BenchmarkCoordinator reopened; reopened.bind(client, context_, {});
+        QTRY_VERIFY(reopened.protectedSession() && reopened.canStop());
+        record["process_creation_filetime"] = "1";
+        dt::storage::atomicWrite(context_, root / "benchmark-session.json", frame(record), "fixture");
+        reopened.refresh(); QTRY_VERIFY(reopened.stateText().startsWith(QStringLiteral("BENCH_")));
+        QVERIFY(!worker.exitCode());
+        record["process_creation_filetime"] = std::to_string(worker.identity().creation_filetime);
+        QSignalSpy ready(&reopened, &dt::BenchmarkCoordinator::reportReady);
+        record["state"] = "complete";
+        const auto run = context_.benchmark_root / id / "fixture-run";
+        dt::storage::directory(context_, run); record["run_dir"] = rt::pathToUtf8(run);
+        dt::storage::atomicWrite(context_, root / "benchmark-session.json", frame(record), "fixture");
+        reopened.refresh(); QTRY_VERIFY(!reopened.protectedSession()); QVERIFY(!reopened.canStop());
+        QCOMPARE(reopened.outputPath(), dt::storage::name(rt::checkedAbsolutePath(run)));
+        QSignalSpy changed(&reopened, &dt::BenchmarkCoordinator::changed);
+        reopened.refresh(); QTRY_VERIFY(!changed.isEmpty()); QCOMPARE(reopened.outputPath(), dt::storage::name(rt::checkedAbsolutePath(run)));
+        QCOMPARE(ready.size(), 0);
+        worker.terminateOwned(0); QTRY_VERIFY(worker.exitCode());
+        reopened.refresh(); QTRY_COMPARE(ready.size(), 1);
+        worker = dt::WindowsChildProcess::launch(child);
+        const auto nextId = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+        const auto nextRoot = context_.data_root / "state/benchmarks" / nextId;
+        dt::storage::directory(context_, nextRoot);
+        launch["session_id"] = nextId; launch["owner"] = "external";
+        launch["output_dir"] = rt::pathToUtf8(context_.benchmark_root / nextId);
+        record["session_id"] = nextId; record["owner"] = "external"; record["state"] = "warmup"; record["run_dir"] = "";
+        record["pid"] = worker.identity().pid; record["process_creation_filetime"] = std::to_string(worker.identity().creation_filetime);
+        dt::storage::atomicWrite(context_, nextRoot / "worker-context.json", frame(launch), "fixture");
+        dt::storage::atomicWrite(context_, nextRoot / "benchmark-session.json", frame(record), "fixture");
+        reopened.refresh(); QTRY_VERIFY(reopened.protectedSession()); QVERIFY(!reopened.canStop());
+        QCOMPARE(Json::parse(reopened.sessionJson().toStdString()).at("session_id").get<std::string>(), nextId);
+        QVERIFY(!client.sendCommand("shutdown"));
+        worker.terminateOwned(0); QTRY_VERIFY(worker.exitCode());
+        QVERIFY(!dt::WindowsChildProcess::observePeer(worker.identity()));
+        // An exited worker may leave an active record or no record; both must allow discovery.
+        reopened.refresh(); QTRY_VERIFY(!reopened.protectedSession());
+        QVERIFY(QFile::remove(dt::storage::name(nextRoot / "benchmark-session.json")));
+        reopened.refresh(); QTRY_VERIFY(reopened.sessionJson().isEmpty());
+        worker = dt::WindowsChildProcess::launch(child);
+        const auto recoveredId = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+        const auto recoveredRoot = context_.data_root / "state/benchmarks" / recoveredId;
+        dt::storage::directory(context_, recoveredRoot);
+        launch["session_id"] = recoveredId; launch["output_dir"] = rt::pathToUtf8(context_.benchmark_root / recoveredId);
+        record["session_id"] = recoveredId; record["pid"] = worker.identity().pid;
+        record["process_creation_filetime"] = std::to_string(worker.identity().creation_filetime);
+        dt::storage::atomicWrite(context_, recoveredRoot / "worker-context.json", frame(launch), "fixture");
+        dt::storage::atomicWrite(context_, recoveredRoot / "benchmark-session.json", frame(record), "fixture");
+        reopened.refresh(); QTRY_VERIFY(reopened.protectedSession());
+        QCOMPARE(Json::parse(reopened.sessionJson().toStdString()).at("session_id").get<std::string>(), recoveredId);
+        QVERIFY(!reopened.canStop());
+        worker.terminateOwned(0); QTRY_VERIFY(worker.exitCode());
+        record["state"] = "failed";
+        dt::storage::atomicWrite(context_, recoveredRoot / "benchmark-session.json", frame(record), "fixture");
+        reopened.refresh(); QTRY_VERIFY(!reopened.protectedSession());
+        for (int index = 0; index < 4097; ++index) {
+            const auto directory = context_.data_root / "state/benchmarks" / ("scan-limit-" + std::to_string(index));
+            dt::storage::directory(context_, directory);
+        }
+        reopened.refresh(); QTRY_COMPARE(reopened.stateText(), QStringLiteral("BENCH_SESSION_SCAN_LIMIT"));
+    }
+    void benchmarkCapabilityMismatchIsRejected() {
+        const auto definition = rt::detail::objectFromFile(rt::pathFromUtf8(AIME_BENCHMARK_SAMPLES));
+        std::map<std::string, std::set<std::string>> streams;
+        for (const auto &stream : definition.at("streams")) {
+            auto &fields = streams[stream.at("stream_id").get<std::string>()];
+            for (const auto &field : stream.at("fields")) fields.insert(field.get<std::string>());
+        }
+        auto status = streams.at("metrics");
+        for (const auto *field : {"timestamp", "elapsed_sec", "version", "pid", "attached_existing", "cs2_running", "control_reachable",
+                "process_alive", "process_cpu_percent", "process_ram_mb", "gpu_util_percent", "gpu_memory_mb", "resource_sample_time",
+                "resource_sample_age_ms", "resource_sample_error"}) status.erase(field);
+        auto trace = streams.at("tracking_trace");
+        for (const auto *field : {"radial_error_px", "along_motion_lag_px", "along_motion_lag_abs_px", "radial_group", "head_size_group"}) trace.erase(field);
+        trace.insert("selection_candidates");
+        auto raw = streams.at("raw_input_trace"); raw.erase("raw_input_qpc_time_ms"); raw.erase("raw_input_qpc_to_steady_offset_ms");
+        auto acquisition = streams.at("acquisition_trace");
+        for (const auto *field : {"active_region_candidate", "detection_role", "pair_ambiguous", "pair_cost", "paired", "person_tracklet_id"}) acquisition.insert(field);
+        std::set<std::string> candidates;
+        for (const auto &field : streams.at("selection_candidates")) if (!trace.contains(field)) candidates.insert(field);
+        Json capabilities = {{"ok", true}, {"schema", "aime.v2.benchmark-collection.v1"},
+            {"fields", {{"status", status}, {"tracking_trace", trace}, {"raw_input_trace", raw},
+                {"acquisition_trace", acquisition}, {"selection_candidates", candidates}}}};
+        dt::BenchmarkCoordinator::validateCapabilities(frame(capabilities), frame(definition));
+        for (const auto &[stream, fields] : capabilities.at("fields").items()) {
+            auto missing = capabilities; missing["fields"][stream] = Json::array();
+            QVERIFY_EXCEPTION_THROWN(dt::BenchmarkCoordinator::validateCapabilities(frame(missing), frame(definition)), std::exception);
+            auto duplicate = capabilities; duplicate["fields"][stream].push_back(duplicate["fields"][stream].at(0));
+            QVERIFY_EXCEPTION_THROWN(dt::BenchmarkCoordinator::validateCapabilities(frame(duplicate), frame(definition)), std::exception);
+        }
+        auto future = capabilities; future["fields"]["tracking_trace"].push_back("future_unregistered");
+        QVERIFY_EXCEPTION_THROWN(dt::BenchmarkCoordinator::validateCapabilities(frame(future), frame(definition)), std::exception);
+        auto wrong = capabilities; wrong["schema"] = "future";
+        QVERIFY_EXCEPTION_THROWN(dt::BenchmarkCoordinator::validateCapabilities(frame(wrong), frame(definition)), std::exception);
     }
     void externalRevision_data() {
         QTest::addColumn<QString>("scenario");

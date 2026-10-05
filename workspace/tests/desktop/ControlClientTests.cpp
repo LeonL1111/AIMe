@@ -101,6 +101,9 @@ class ControlClientTests final : public QObject {
                         result["ok"] = false;
                         result["message"] = "range rejected";
                     }
+                } else if (command == "get_benchmark_capabilities") {
+                    result["schema"] = "aime.v2.benchmark-collection.v1";
+                    result["fields"] = Json::object();
                 } else if (command == "get_tracking_parameters") {
                     result["revision"] = std::uint64_t{9007199254740993ULL};
                     result["manifest_sha256"] = rt::sha256Text("controlled manifest");
@@ -170,7 +173,11 @@ private slots:
             }
         });
     }
-    void init() { scenario_.clear(); commands_.clear(); payloads_.clear(); createCore(); }
+    void init() {
+        scenario_.clear(); commands_.clear(); payloads_.clear();
+        try { createCore(); }
+        catch (const std::exception &error) { QFAIL(error.what()); }
+    }
     void cleanup() {
         server_.close();
         const auto sockets = server_.findChildren<QTcpSocket *>();
@@ -201,6 +208,23 @@ private slots:
         QVERIFY(rt::detail::objectFromJson(delivered.toStdString()).at("paused").get<bool>());
         QVERIFY(!client.isConnected()); QVERIFY(!client.refreshStatus());
         QVERIFY(client.statusJson().isEmpty() && client.identityJson().isEmpty());
+    }
+    void benchmarkCapabilitiesAndMutationProtection() {
+        dt::ControlClient client;
+        QSignalSpy status(&client, &dt::ControlClient::statusReady);
+        QSignalSpy capabilities(&client, &dt::ControlClient::benchmarkCapabilitiesReady);
+        QSignalSpy ack(&client, &dt::ControlClient::commandAck);
+        QVERIFY(client.attach(context_)); QTRY_COMPARE(status.size(), 1);
+        const auto original = client.statusJson();
+        client.setBenchmarkProtected(true);
+        QVERIFY(!client.sendCommand("shutdown")); QVERIFY(!client.sendCommand("pause"));
+        QVERIFY(!client.sendCommand("set_target", QStringLiteral("t_head")));
+        QVERIFY(!client.applyParameters(1, validParameters()));
+        QVERIFY(client.refreshBenchmarkCapabilities()); QTRY_COMPARE(capabilities.size(), 1);
+        QCOMPARE(status.size(), 1); QCOMPARE(client.statusJson(), original);
+        QCOMPARE(ack.size(), 1); QCOMPARE(ack.first().at(0).toString(), QStringLiteral("get_benchmark_capabilities"));
+        QVERIFY(client.sendCommand("set_preview_enabled", true)); QTRY_COMPARE(ack.size(), 2);
+        client.setBenchmarkProtected(false); QVERIFY(client.sendCommand("pause")); QTRY_COMPARE(ack.size(), 3);
     }
     void businessCommandsAndValidation() {
         dt::ControlClient client;

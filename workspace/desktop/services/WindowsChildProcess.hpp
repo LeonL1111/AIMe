@@ -28,6 +28,7 @@ class WindowsChildProcess final {
 public:
     static WindowsChildProcess launch(const ChildProcessLaunch &options);
     static WindowsChildProcess openPeer(const ChildProcessIdentity &expected);
+    static std::optional<WindowsChildProcess> observePeer(const ChildProcessIdentity &expected);
     ~WindowsChildProcess();
     WindowsChildProcess(WindowsChildProcess &&) noexcept;
     WindowsChildProcess &operator=(WindowsChildProcess &&) noexcept;

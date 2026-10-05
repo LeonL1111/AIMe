@@ -46,6 +46,24 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 class GuiShellTests final : public QObject {
     Q_OBJECT
 private slots:
+    void benchmarkActionsRemainVisibleInSmallWindow() {
+        aime::desktop::MainWindow window;
+        window.resize(760, 460); window.show();
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentIndex(3);
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *scroll = window.findChild<QScrollArea *>(QStringLiteral("benchmarkPage"));
+        QVERIFY(scroll); scroll->verticalScrollBar()->setValue(0);
+        QCoreApplication::processEvents();
+        for (const auto *name : {"startBenchmarkButton", "stopBenchmarkButton", "saveBenchmarkDraftButton"}) {
+            auto *button = window.findChild<QPushButton *>(QString::fromLatin1(name));
+            QVERIFY(button); QVERIFY(QAccessible::queryAccessibleInterface(button));
+            const QRect visible(button->mapTo(scroll->viewport(), QPoint{}), button->size());
+            QVERIFY2(scroll->viewport()->rect().contains(visible), name);
+        }
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
+            + QStringLiteral("/A26-BenchmarkSmallWindow.png")));
+        if (qEnvironmentVariableIsSet("AIME_UI_CAPTURE_MS")) QTest::qWait(qEnvironmentVariableIntValue("AIME_UI_CAPTURE_MS"));
+    }
     void benchmarkResultsPageLayout() {
         aime::desktop::MainWindow window;
         window.resize(1120, 860); window.show();
@@ -200,6 +218,17 @@ private slots:
         const auto buttons = window.findChildren<QPushButton *>();
         QVERIFY(buttons.size() >= 20);
         for (const auto *button : buttons) {
+            if (button->objectName() == QStringLiteral("startBenchmarkButton")
+                    || button->objectName() == QStringLiteral("stopBenchmarkButton")
+                    || button->objectName() == QStringLiteral("saveBenchmarkDraftButton")
+                    || button->objectName() == QStringLiteral("benchmarkCurrentReportButton")
+                    || button->objectName() == QStringLiteral("benchmarkOutputDirectoryButton")) {
+                QVERIFY(!button->isEnabled());
+                QVERIFY(!button->accessibleName().isEmpty()); QVERIFY(!button->accessibleDescription().isEmpty());
+                QCOMPARE(button->property("requiresCore").toBool(), button->objectName() == QStringLiteral("startBenchmarkButton")
+                    || button->objectName() == QStringLiteral("stopBenchmarkButton"));
+                continue;
+            }
             if (button->objectName() == QStringLiteral("benchmarkOpenReportButton")
                     || button->objectName() == QStringLiteral("benchmarkCancelReadButton")) {
                 QCOMPARE(button->isEnabled(), button->objectName() == QStringLiteral("benchmarkOpenReportButton"));

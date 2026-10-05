@@ -10,6 +10,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "../services/HotkeyCodec.hpp"
 #include "../services/ControlClient.hpp"
 #include "../services/ProfileCoordinator.hpp"
+#include "../services/BenchmarkCoordinator.hpp"
+#include "../ui/BenchmarkPage.hpp"
 #include "../services/LogService.hpp"
 #include "RuntimeLog.hpp"
 #include "CoreInstance.hpp"
@@ -313,6 +315,7 @@ void MainWindow::connectActions() {
     connect(controller_, &AppController::instanceChanged, this, [this] {
         startup_attempted_ = false;
         context_ = controller_->context(); attaching_ = false;
+        if (benchmark_) benchmark_->setContext(*context_);
         if (log_writer_) {
             (void)log_writer_->refreshSecrets(*context_);
             logs_->awaitCoreIdentity();
@@ -427,6 +430,16 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
                 profiles_->importV1(runtime::fs::path(selected.toStdWString()));
         });
     }
+    benchmark_ = new BenchmarkCoordinator(this);
+    benchmark_->bind(client, context, contextFile, options);
+    findChild<BenchmarkPage *>()->bind(*benchmark_, profiles_, client, [this] {
+        return profiles_ && profiles_->canResume() && state_->isFresh() && !basicDraftActive()
+            && !parameter_edit_model_->dirtyCount() && !startup_pending_ && !controller_->isBusy()
+            && !close_requested_ && !closing_ && !close_waiting_;
+    });
+    connect(benchmark_, &BenchmarkCoordinator::changed, this, &MainWindow::renderControls);
+    connect(benchmark_, &BenchmarkCoordinator::changed, this, &MainWindow::finishCloseWait);
+    connect(benchmark_, &BenchmarkCoordinator::protectionChanged, this, [this] { renderProfile(); });
     freshness_timer_->start(); renderControls(); renderProfile();
     if (automaticPolling) { poll_timer_->start(); QTimer::singleShot(0, this, &MainWindow::pollRuntime); }
 }
@@ -464,9 +477,19 @@ void MainWindow::renderProfile() {
         && client_ && client_->canWrite() && !parameter_edit_model_->runtimeLocked()
         && !parameter_edit_model_->hasActiveEditor() && !startup_pending_ && !closing_ && !close_waiting_);
     renderControls();
-    if (close_waiting_ && !profiles_->isBusy()) {
-        QTimer::singleShot(0, this, [this] { close_waiting_ = false; close(); });
+    finishCloseWait();
+}
+void MainWindow::finishCloseWait() {
+    if (!close_waiting_ || (profiles_ && profiles_->isBusy()) || (benchmark_ && benchmark_->preparing())) return;
+    if (profiles_ && profiles_->state() == ProfileCoordinator::State::DraftUnsaved) {
+        close_waiting_ = false; close_requested_ = false; renderControls();
+        findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("关闭已取消：Benchmark 草稿保存失败，草稿已保留，请检查错误并重新保存。"));
+        return;
     }
+    QTimer::singleShot(0, this, [this] {
+        if (!close_waiting_) return;
+        close_waiting_ = false; close();
+    });
 }
 bool MainWindow::basicDraftActive() const {
     for (const auto *name : {"gameSensitivityEditor", "trackingStrengthEditor"}) {
@@ -490,8 +513,9 @@ bool MainWindow::hotkeyDraftActive() const {
 bool MainWindow::canEditHotkeys() const {
     const bool available = profiles_ && profiles_->isLoaded() && !profiles_->isBusy()
         && profiles_->state() != ProfileCoordinator::State::AppliedUnsaved
+        && profiles_->state() != ProfileCoordinator::State::DraftUnsaved
         && profiles_->state() != ProfileCoordinator::State::RecoveryRequired
-        && client_ && client_->canWrite() && state_->isFresh()
+        && client_ && client_->canWrite() && !client_->benchmarkProtected() && state_->isFresh()
         && state_->connection() == RuntimeStateModel::Connection::Connected
         && !controller_->isBusy() && !parameter_edit_model_->runtimeLocked()
         && !startup_pending_ && !close_requested_ && !closing_ && !close_waiting_;
@@ -722,22 +746,26 @@ void MainWindow::renderControls() {
     renderHotkeys();
     const bool ready = client_ && client_->canWrite() && state_->isFresh()
         && state_->connection() == RuntimeStateModel::Connection::Connected && !controller_->isBusy();
-    const bool editable = ready && (!profiles_ || (!profiles_->isBusy() && !startup_pending_
+    const bool protectedSession = benchmark_ && benchmark_->protectedSession();
+    const bool editable = ready && !protectedSession && (!profiles_ || (!profiles_->isBusy() && !startup_pending_
         && profiles_->state() != ProfileCoordinator::State::AppliedUnsaved
+        && profiles_->state() != ProfileCoordinator::State::DraftUnsaved
         && profiles_->state() != ProfileCoordinator::State::RecoveryRequired));
     const auto enable = [this](const char *name, bool value) {
         auto *widget = findChild<QWidget *>(QString::fromLatin1(name));
         if (!widget) throw std::runtime_error("WINDOW_CONTROL_WIDGETS");
         const QSignalBlocker blocker(widget);
         widget->setEnabled(value);
-        const auto explanation = value ? tr("作用于当前已验证实例") : tr("等待实例、状态或请求确认");
+        const auto explanation = value ? tr("作用于当前已验证实例")
+            : benchmark_ && benchmark_->protectedSession() ? tr("Benchmark 保护期间不可操作；请先停止测试并等待收尾")
+            : tr("等待实例、状态或请求确认");
         widget->setToolTip(explanation); widget->setAccessibleDescription(explanation);
     };
     enable("connectCoreButton", client_ && !client_->isConnected() && !controller_->isBusy() && !attaching_);
     enable("startCoreButton", controller_->canStart() && !attaching_ && !close_requested_
         && (!profiles_ || (profiles_->isLoaded() && !profiles_->isBusy() && profiles_->state() != ProfileCoordinator::State::RecoveryRequired)));
-    enable("stopCoreButton", (ready || controller_->ownsCore()) && !closing_);
-    enable("pauseCoreButton", ready && !controller_->hasPending(QStringLiteral("pause")));
+    enable("stopCoreButton", !protectedSession && (ready || controller_->ownsCore()) && !closing_);
+    enable("pauseCoreButton", ready && !protectedSession && !controller_->hasPending(QStringLiteral("pause")));
     const bool settingsPending = controller_->hasPending(QStringLiteral("set_target"))
         || controller_->hasPending(QStringLiteral("set_game_sensitivity")) || controller_->hasPending(QStringLiteral("set_tracking_strength"));
     const bool profileReady = !profiles_ || (!startup_pending_ && profiles_->canResume() && !basicDraftActive() && !close_requested_);
@@ -778,13 +806,22 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         event->ignore(); return;
     }
     close_requested_ = true;
+    auto *benchmarkPage = findChild<BenchmarkPage *>();
+    if (benchmarkPage->hasUnsavedDraft() && profiles_ && !profiles_->isBusy()) {
+        if (!benchmarkPage->saveDraft()) { close_requested_ = false; event->ignore(); return; }
+    }
     if (profiles_ && profiles_->isBusy()) {
         close_waiting_ = true; event->ignore();
         renderControls();
         findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("正在等待配置事务结束后关闭"));
         return;
     }
-    if (!close_confirmed_ && controller_->ownsCore()) {
+    if (benchmark_ && benchmark_->preparing()) {
+        close_waiting_ = true; event->ignore();
+        findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("正在等待 worker 启动确认后关闭；测试将继续在后台运行"));
+        return;
+    }
+    if (!close_confirmed_ && controller_->ownsCore() && !(benchmark_ && benchmark_->protectedSession())) {
         event->ignore();
         if (!closing_) { closing_ = true; controller_->stop(); renderControls(); }
         return;

@@ -11,6 +11,7 @@
 | --- | --- |
 | `static WindowsChildProcess launch(const ChildProcessLaunch &options)` | Requires a regular executable in the context package/runtime tree and an existing absolute working directory. Uses explicit `lpApplicationName`, Windows CRT argument quoting, a Unicode environment and a three-standard-handle whitelist. Starts suspended, obtains and validates identity, then resumes. Initialization failure terminates only this newly created process handle. |
 | `static WindowsChildProcess openPeer(const ChildProcessIdentity &expected)` | Opens query/synchronize rights, requires a live process with matching PID creation time and image, and marks the handle as non-owned. Does not infer identity from a process name or PID alone. |
+| `static std::optional<WindowsChildProcess> observePeer(const ChildProcessIdentity &expected)` | Returns an independently verified live peer, or nullopt when the PID is absent or the process has exited. Live creation-time/image mismatches, access failures and invalid identities remain errors; callers must not infer ownership from absence. |
 | `~WindowsChildProcess()` | Closes the retained process handle without terminating it. |
 | `WindowsChildProcess(WindowsChildProcess &&) noexcept` / `WindowsChildProcess &operator=(WindowsChildProcess &&) noexcept` | Transfer handle ownership; the moved-from value is closed. Assignment closes the previous handle without terminating that process. |
 | `const ChildProcessIdentity &identity() const` | Returns the retained verified identity while the handle owner is open. |

@@ -29,12 +29,15 @@ public:
     bool attach(const runtime::RuntimeContext &context);
     bool refreshStatus();
     bool refreshParameters();
+    bool refreshBenchmarkCapabilities();
     bool applyParameters(std::uint64_t baseRevision, const QByteArray &parametersJson);
     bool sendCommand(const QString &command, const QVariant &value = {});
     void disconnectCore();
     void setTimeouts(std::chrono::milliseconds interaction, std::chrono::milliseconds handshake);
     bool isConnected() const;
     bool canWrite() const;
+    void setBenchmarkProtected(bool active);
+    bool benchmarkProtected() const;
     QByteArray identityJson() const;
     QByteArray statusJson() const;
     QByteArray parametersJson() const;
@@ -42,6 +45,7 @@ signals:
     void identityReady(const QByteArray &identityJson);
     void statusReady(const QByteArray &statusJson);
     void parametersReady(const QByteArray &parametersJson);
+    void benchmarkCapabilitiesReady(const QByteArray &response);
     void operationFailed(const QString &code);
     void commandPending(const QString &command);
     void commandAck(const QString &command, const QByteArray &response, bool accepted);
@@ -79,6 +83,7 @@ private:
     bool status_pending_ = false;
     bool parameters_pending_ = false;
     bool reconciling_ = false;
+    bool benchmark_protected_ = false;
     std::chrono::milliseconds interaction_timeout_ = interactionTimeout;
     std::chrono::milliseconds handshake_timeout_ = handshakeTimeout;
 };

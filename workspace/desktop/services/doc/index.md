@@ -17,3 +17,4 @@
 | [PreviewOptions](PreviewOptions.md) | Shared original preview fields, boolean commands and Widgets labels |
 | [HotkeyCodec](HotkeyCodec.md) | Bounded original hotkey normalization and four-action main-key conflict checks |
 | [LogService](LogService.md) | Read-only incremental producer files, rotation identity and safe GUI batches |
+| [BenchmarkCoordinator](BenchmarkCoordinator.md) | Verified worker launch, capability negotiation, protection and session recovery |

@@ -1,5 +1,11 @@
 # ControlClient
 
+## Benchmark capabilities and protection
+
+`refreshBenchmarkCapabilities()` requests the authenticated original get_benchmark_capabilities command. `benchmarkCapabilitiesReady(const QByteArray &)` returns its verified collection schema and fields separately; the ordinary command acknowledgement settles controller pending state, while the status snapshot remains unchanged. Worker negotiation validates the concrete field set.
+
+`setBenchmarkProtected(bool)` controls the GUI's preparation/active-session guard; `benchmarkProtected() const noexcept` reads it. Activation cancels queued commands and rejects subsequent mutators, including parameter CAS, while capability reads and the nine original preview commands remain allowed. The worker independently owns the original Core parameter lease and heartbeat.
+
 The nine original preview commands are whitelisted through PreviewOptions. `sendCommand` requires a QVariant Bool, rejects numeric/string coercion and emits a JSON boolean. Preview responses remain complete status acknowledgements. Existing pending, rejection, uncertainty and status reconciliation rules apply; an uncertain write is never automatically retried.
 
 ## Parameter snapshots

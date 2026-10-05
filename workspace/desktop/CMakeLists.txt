@@ -21,6 +21,10 @@ add_compile_definitions("AIME_SETTINGS_DEFINITION_SHA256=\"${AIME_SETTINGS_DEFIN
 
 set(AIME_DESKTOP_UI_SOURCES
     ${AIME_SETTINGS_SOURCES}
+    services/BenchmarkCoordinator.cpp
+    services/BenchmarkCoordinator.hpp
+    ui/BenchmarkPage.cpp
+    ui/BenchmarkPage.hpp
     models/BenchmarkMetricModel.cpp
     models/BenchmarkMetricModel.hpp
     ui/BenchmarkResultsView.cpp
@@ -179,6 +183,9 @@ if(BUILD_TESTING)
         ${AIME_DESKTOP_UI_SOURCES})
     target_link_libraries(ProfileCoordinatorTests PRIVATE Qt6::Widgets Qt6::Network Qt6::Test aime_runtime aime_config MINIZIP::minizip)
     target_include_directories(ProfileCoordinatorTests PRIVATE services models "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
+    target_compile_definitions(ProfileCoordinatorTests PRIVATE
+        "AIME_BENCHMARK_RUNTIME=\"${AIME_PROJECT_ROOT}/shared/runtime/r2\""
+        "AIME_BENCHMARK_SAMPLES=\"${PROJECT_SOURCE_DIR}/benchmark/contracts/samples/1.0.0/definition.json\"")
     set_target_properties(ProfileCoordinatorTests PROPERTIES WIN32_EXECUTABLE FALSE
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
     aime_compile_options(ProfileCoordinatorTests)
@@ -216,6 +223,19 @@ if(BUILD_TESTING)
     aime_compile_options(ProfileStartupHarness)
     aime_desktop_resources(ProfileStartupHarness)
     qt_finalize_executable(ProfileStartupHarness)
+    qt_add_executable(BenchmarkWorkflowHarness MANUAL_FINALIZATION
+        "${PROJECT_SOURCE_DIR}/tests/desktop/BenchmarkWorkflowHarness.cpp" ${AIME_DESKTOP_UI_SOURCES})
+    target_link_libraries(BenchmarkWorkflowHarness PRIVATE Qt6::Widgets Qt6::Network Qt6::Test aime_runtime aime_config MINIZIP::minizip)
+    target_include_directories(BenchmarkWorkflowHarness PRIVATE app "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
+    set_target_properties(BenchmarkWorkflowHarness PROPERTIES WIN32_EXECUTABLE FALSE
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    aime_compile_options(BenchmarkWorkflowHarness)
+    aime_desktop_resources(BenchmarkWorkflowHarness)
+    qt_finalize_executable(BenchmarkWorkflowHarness)
+    add_test(NAME BenchmarkWorkflowIntegrationChecks COMMAND
+        "${AIME_PROJECT_ROOT}/shared/runtime/r2/python/python.exe" -I -B -X utf8
+        "${PROJECT_SOURCE_DIR}/tests/desktop/BenchmarkWorkflowIntegrationChecks.py")
+    set_tests_properties(BenchmarkWorkflowIntegrationChecks PROPERTIES TIMEOUT 540 LABELS integration)
     qt_add_executable(ControlClientTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/ControlClientTests.cpp"
         services/ControlClient.cpp services/ControlClient.hpp

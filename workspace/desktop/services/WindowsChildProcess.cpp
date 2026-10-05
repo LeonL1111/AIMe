@@ -154,9 +154,20 @@ WindowsChildProcess WindowsChildProcess::launch(const ChildProcessLaunch &option
     }
 }
 WindowsChildProcess WindowsChildProcess::openPeer(const ChildProcessIdentity &expected) {
+    auto process = observePeer(expected);
+    if (!process) fail("PROCESS_PEER_IDENTITY", ERROR_INVALID_DATA);
+    auto peer = std::move(*process);
+    return peer;
+}
+std::optional<WindowsChildProcess> WindowsChildProcess::observePeer(const ChildProcessIdentity &expected) {
     if (!expected.pid || !expected.creation_filetime) fail("PROCESS_PEER_IDENTITY", ERROR_INVALID_PARAMETER);
-    auto process = checkedHandle(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, expected.pid), "PROCESS_PEER_OPEN");
-    if (WaitForSingleObject(process.get(), 0) != WAIT_TIMEOUT || creationTime(process.get()) != expected.creation_filetime
+    const auto raw = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, expected.pid);
+    if (!raw && GetLastError() == ERROR_INVALID_PARAMETER) return std::nullopt;
+    auto process = checkedHandle(raw, "PROCESS_PEER_OPEN");
+    const auto wait = WaitForSingleObject(process.get(), 0);
+    if (wait == WAIT_OBJECT_0) return std::nullopt;
+    if (wait != WAIT_TIMEOUT) fail("PROCESS_WAIT");
+    if (creationTime(process.get()) != expected.creation_filetime
             || !samePath(image(process.get()), expected.executable)) fail("PROCESS_PEER_IDENTITY", ERROR_INVALID_DATA);
     auto state = std::make_unique<State>(); state->process = std::move(process); state->identity = expected;
     return WindowsChildProcess(std::move(state));

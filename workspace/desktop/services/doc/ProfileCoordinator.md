@@ -16,6 +16,7 @@ File jobs capture immutable values, context and references. They construct their
 | `bind(client, context)` | Binds once and asynchronously validates committed Settings and its exact Profile reference |
 | `applyDraft()` | Freezes a valid, conflict-free complete draft at its original base revision and applies/saves it |
 | `applyPreferences(values)` | Validates complete Settings preferences; confirms the current Profile and basic settings before saving |
+| `saveBenchmarkDraft(draft)` | Saves only the original ten-field Benchmark draft, offline or online; retains the committed Profile reference, preparing native defaults on first use; retries from DraftUnsaved |
 | `restoreSaved()` | Explicitly applies loaded committed configuration, or native defaults on first use, with the current revision |
 | `importV1(settingsFile)` | Reads an explicitly selected old configuration in the file worker, then confirms CAS/basic settings and saves only to the current slot |
 | `canImport()` | Requires applicable Core and settled parameter drafts; the window additionally gates basic editors |
@@ -31,7 +32,9 @@ File jobs capture immutable values, context and references. They construct their
 
 ## States and signals
 
-`State` is registered with `Q_ENUM`: `Loading`, `Idle`, `Preparing`, `Applying`, `Confirming`, `Basics`, `Saving`, `AppliedUnsaved`, `Conflict`, `RecoveryRequired`.
+`State` is registered with `Q_ENUM`: `Loading`, `Idle`, `Preparing`, `Applying`, `Confirming`, `Basics`, `Saving`, `AppliedUnsaved`, `DraftUnsaved`, `Conflict`, `RecoveryRequired`.
+
+Benchmark draft publication validates Settings and uses the loaded document SHA as an optimistic concurrency check. It leaves Core parameters/basic settings unchanged and sends no Core command. Failure becomes DraftUnsaved and blocks apply/resume; the page retains edits for explicit save retry. A close-time failure cancels the close request and keeps the window available.
 
 `changed()` reports state or model changes. `loaded(valid)` reports initial validation. `startupFinished(confirmed)` reports the startup configuration result; it does not send resume itself.
 

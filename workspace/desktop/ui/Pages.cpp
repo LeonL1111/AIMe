@@ -6,6 +6,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "Pages.hpp"
 #include "BenchmarkResultsView.hpp"
+#include "BenchmarkPage.hpp"
 #include "HotkeyEditor.hpp"
 #include "../services/HotkeyCodec.hpp"
 #include "../services/PreviewOptions.hpp"
@@ -396,17 +397,7 @@ QWidget *createBenchmarkPage(QWidget *parent) {
     QWidget *content;
     QVBoxLayout *layout;
     auto *scroll = page(QStringLiteral("benchmarkPage"), parent, content, layout);
-    QVBoxLayout *config;
-    auto *configBox = group(QObject::tr("Benchmark 配置"), content, config);
-    config->addWidget(description(QObject::tr("连接并确认 Core 与 Profile 后，可配置测试。"), configBox));
-    actions(config, configBox, {QObject::tr("开始测试"), QObject::tr("停止测试")});
-    layout->addWidget(configBox);
-    QVBoxLayout *session;
-    auto *sessionBox = group(QObject::tr("会话与结果"), content, session);
-    session->addWidget(description(QObject::tr("尚无会话。Core 实例、Profile 身份、输出目录和结果版本尚不可用。"), sessionBox));
-    actions(session, sessionBox, {QObject::tr("查看报告"), QObject::tr("打开输出目录")});
-    layout->addWidget(sessionBox);
-    layout->addWidget(new BenchmarkResultsView(content));
+    layout->addWidget(new BenchmarkPage(content));
     layout->addStretch();
     return scroll;
 }

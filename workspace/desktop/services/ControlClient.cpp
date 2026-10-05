@@ -38,7 +38,8 @@ Json variantValue(const QVariant &value) {
     return value.toDouble();
 }
 bool allowedCommand(const QString &command) {
-    return previewOption(command.toStdString()) || command == QStringLiteral("pause") || command == QStringLiteral("resume")
+    return command == QStringLiteral("get_benchmark_capabilities")
+        || previewOption(command.toStdString()) || command == QStringLiteral("pause") || command == QStringLiteral("resume")
         || command == QStringLiteral("shutdown") || command == QStringLiteral("set_target")
         || command == QStringLiteral("set_game_sensitivity")
         || command == QStringLiteral("set_tracking_strength")
@@ -88,6 +89,11 @@ void ControlClient::setTimeouts(std::chrono::milliseconds interaction, std::chro
 }
 bool ControlClient::isConnected() const { requireThread(); return connected_; }
 bool ControlClient::canWrite() const { requireThread(); return connected_ && !status_.isEmpty() && !reconciling_; }
+bool ControlClient::benchmarkProtected() const { requireThread(); return benchmark_protected_; }
+void ControlClient::setBenchmarkProtected(bool active) {
+    requireThread(); benchmark_protected_ = active;
+    if (active) cancelQueued(QStringLiteral("CONTROL_BENCHMARK_PROTECTED"));
+}
 QByteArray ControlClient::identityJson() const { requireThread(); return identity_; }
 QByteArray ControlClient::statusJson() const { requireThread(); return status_; }
 QByteArray ControlClient::parametersJson() const { requireThread(); return parameters_; }
@@ -162,6 +168,8 @@ bool ControlClient::applyParameters(std::uint64_t baseRevision, const QByteArray
     catch (const std::runtime_error &) { return false; }
 }
 bool ControlClient::enqueueCommand(const QString &command, const QVariant &value) {
+    if (benchmark_protected_ && command != QStringLiteral("get_benchmark_capabilities")
+            && !previewOption(command.toStdString())) return false;
     // Reserve two queue slots for pause/shutdown; total waiting requests never exceeds 64.
     if (command_queue_.size() >= (urgentCommand(command) ? 64 : 62)) return false;
     const PendingCommand pending = {command, value};
@@ -307,6 +315,17 @@ void ControlClient::completeResponse(const QByteArray &frame) {
             runtime::verifyCoreIdentityJson(identity.dump(), context_);
             if (identity.at("control_port") != port_) throw std::runtime_error("CONTROL_CORE_ENDPOINT");
             identity_ = bytes(identity);
+        } else if (kind == Request::Command && command_ == QStringLiteral("get_benchmark_capabilities")) {
+            if (!accepted || reply.value("schema", std::string{}) != "aime.v2.benchmark-collection.v1"
+                    || !reply.contains("fields") || !reply["fields"].is_object())
+                throw std::runtime_error("CONTROL_BENCHMARK_CAPABILITIES");
+            closeSocket(); command_.clear(); command_value_.clear();
+            QPointer<ControlClient> guard(this);
+            emit commandAck(QStringLiteral("get_benchmark_capabilities"), frame, true);
+            if (!guard) return;
+            emit benchmarkCapabilitiesReady(frame);
+            if (guard) pump();
+            return;
         } else if (kind == Request::Parameters
                 || (kind == Request::Command && command_ == QStringLiteral("apply_tracking_parameters"))) {
             if ((kind == Request::Parameters && (!accepted || !reply.at("parameters").is_object()))
@@ -379,5 +398,9 @@ bool ControlClient::refreshParameters() {
     parameters_pending_ = true;
     pump();
     return true;
+}
+bool ControlClient::refreshBenchmarkCapabilities() {
+    requireThread();
+    return canWrite() && enqueueCommand(QStringLiteral("get_benchmark_capabilities"), {});
 }
 }
