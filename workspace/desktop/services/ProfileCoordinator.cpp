@@ -5,6 +5,7 @@ Complete license text located at repository root LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "ProfileCoordinator.hpp"
+#include "ErrorPresenter.hpp"
 #include "ConfigurationService.hpp"
 #include "JsonSupport.hpp"
 #include <QDateTime>
@@ -115,19 +116,22 @@ QString ProfileCoordinator::stateText() const {
     case State::Confirming: return tr("正在重读并核对 Core 配置");
     case State::Basics: return tr("Pending · 等待基础设置确认");
     case State::Saving: return tr("Core 已确认 · 正在保存设置");
-    case State::AppliedUnsaved: return tr("AppliedUnsaved · Core 已应用，保存失败：%1；可重试保存").arg(error_);
-    case State::DraftUnsaved: return tr("Benchmark 草稿保存失败：%1；草稿已保留，可重新保存").arg(error_);
-    case State::Conflict: return tr("配置未确认：%1；请刷新并核对").arg(error_);
-    case State::RecoveryRequired: return tr("设置恢复冲突：%1；Core 保持暂停").arg(error_);
+    case State::AppliedUnsaved: return tr("AppliedUnsaved · Core 已应用，保存失败：%1；可重试保存").arg(ErrorPresenter::text(ErrorPresenter::describe(error_, QStringLiteral("settings-save"))));
+    case State::DraftUnsaved: return tr("Benchmark 草稿保存失败：%1；草稿已保留，可重新保存").arg(ErrorPresenter::text(ErrorPresenter::describe(error_, QStringLiteral("settings-save"))));
+    case State::Conflict: return ErrorPresenter::text(ErrorPresenter::describe(error_, QStringLiteral("profile-confirm")));
+    case State::RecoveryRequired: return tr("Core 保持暂停。\n%1").arg(ErrorPresenter::text(ErrorPresenter::describe(error_, QStringLiteral("settings-load"))));
     }
     return {};
 }
 void ProfileCoordinator::transition(State state) { state_ = state; emit changed(); }
 void ProfileCoordinator::fail(const QString &code, State state) {
+    QPointer<ProfileCoordinator> guard(this);
     error_ = code; deadline_->stop(); saving_confirmed_ = false;
     const bool startup = startup_; startup_ = false;
     transition(state);
-    if (startup) emit startupFinished(false);
+    if (guard && startup) emit startupFinished(false);
+    if (guard) emit errorOccurred(code, state == State::AppliedUnsaved || state == State::DraftUnsaved
+        ? QStringLiteral("settings-save") : state == State::RecoveryRequired ? QStringLiteral("settings-load") : QStringLiteral("profile-confirm"));
 }
 void ProfileCoordinator::files(FileJob job) {
     requireThread();

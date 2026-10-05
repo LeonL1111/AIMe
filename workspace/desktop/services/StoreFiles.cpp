@@ -15,7 +15,9 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 
 namespace aime::desktop::storage {
 namespace {
-[[noreturn]] void fail(const char *code) { throw std::runtime_error(code); }
+[[noreturn]] void fail(const char *code, int native = 0) {
+    throw std::runtime_error(native ? std::string(code) + ":" + std::to_string(native) : std::string(code));
+}
 void notify(const WriteObserver &observer, std::string_view kind, const char *phase, QSaveFile *file = nullptr) {
     if (observer) observer(std::string(kind) + "_" + phase, file);
 }
@@ -50,18 +52,18 @@ void atomicWrite(const runtime::RuntimeContext &context, const runtime::fs::path
     runtime::requireWritablePath(context, path);
     QSaveFile file(name(path));
     file.setDirectWriteFallback(false);
-    if (!file.open(QIODevice::WriteOnly)) fail("STORE_WRITE_OPEN");
+    if (!file.open(QIODevice::WriteOnly)) fail("STORE_WRITE_OPEN", static_cast<int>(file.error()));
     notify(observer, kind, "opened", &file);
     // Two chunks expose an actual partial write for process-termination tests.
     const auto split = bytes.size() / 2;
-    if (file.write(bytes.constData(), split) != split || !file.flush()) fail("STORE_WRITE");
+    if (file.write(bytes.constData(), split) != split || !file.flush()) fail("STORE_WRITE", static_cast<int>(file.error()));
     notify(observer, kind, "partial", &file);
     if (file.write(bytes.constData() + split, bytes.size() - split) != bytes.size() - split)
-        fail("STORE_WRITE");
-    if (!file.flush()) fail("STORE_WRITE");
+        fail("STORE_WRITE", static_cast<int>(file.error()));
+    if (!file.flush()) fail("STORE_WRITE", static_cast<int>(file.error()));
     notify(observer, kind, "written", &file);
     runtime::requireWritablePath(context, path);
-    if (!file.commit()) fail("STORE_WRITE_COMMIT");
+    if (!file.commit()) fail("STORE_WRITE_COMMIT", static_cast<int>(file.error()));
     notify(observer, kind, "committed");
 }
 void immutableWrite(const runtime::RuntimeContext &context, const runtime::fs::path &path,

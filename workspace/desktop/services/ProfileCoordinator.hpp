@@ -40,6 +40,7 @@ public:
     [[nodiscard]] QByteArray preferences() const;
     [[nodiscard]] QString stateText() const;
 signals:
+    void errorOccurred(const QString &code, const QString &stage);
     void changed();
     void loaded(bool valid);
     void startupFinished(bool confirmed);

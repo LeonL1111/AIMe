@@ -42,6 +42,7 @@ public:
     QByteArray statusJson() const;
     QByteArray parametersJson() const;
 signals:
+    void requestFailed(const QString &code, const QString &requestId, const QString &operationId);
     void identityReady(const QByteArray &identityJson);
     void statusReady(const QByteArray &statusJson);
     void parametersReady(const QByteArray &parametersJson);

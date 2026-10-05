@@ -5,6 +5,7 @@ Complete license text located at workspace/LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "MainWindow.hpp"
+#include "../services/ErrorPresenter.hpp"
 #include "../ui/Theme.hpp"
 #include "../services/PathService.hpp"
 #include "../services/ControlClient.hpp"
@@ -99,7 +100,8 @@ int main(int argc, char **argv) {
         if (arguments.isSet(QStringLiteral("smoke-test")) || arguments.isSet(QStringLiteral("control-smoke"))
                 || arguments.isSet(QStringLiteral("control-smoke-output")))
             return 1;
-        QMessageBox::critical(nullptr, QObject::tr("AIMe 启动失败"), QString::fromUtf8(error.what()));
+        QMessageBox::critical(nullptr, QObject::tr("AIMe 启动失败"), aime::desktop::ErrorPresenter::text(
+            aime::desktop::ErrorPresenter::describe(QString::fromUtf8(error.what()), QStringLiteral("desktop-startup"))));
         return 1;
     }
 }

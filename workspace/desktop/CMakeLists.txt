@@ -1,4 +1,6 @@
 set(AIME_SETTINGS_SOURCES
+    services/ErrorPresenter.cpp
+    services/ErrorPresenter.hpp
     services/BenchmarkResultReader.cpp
     services/BenchmarkResultReader.hpp
     services/HotkeyCodec.cpp
@@ -21,6 +23,8 @@ add_compile_definitions("AIME_SETTINGS_DEFINITION_SHA256=\"${AIME_SETTINGS_DEFIN
 
 set(AIME_DESKTOP_UI_SOURCES
     ${AIME_SETTINGS_SOURCES}
+    services/DiagnosticService.cpp
+    services/DiagnosticService.hpp
     services/BenchmarkCoordinator.cpp
     services/BenchmarkCoordinator.hpp
     ui/BenchmarkPage.cpp
@@ -82,6 +86,18 @@ qt_finalize_executable(AIMeDesktop)
 
 if(BUILD_TESTING)
     find_package(Qt6 6.11.3 EXACT REQUIRED COMPONENTS Test)
+    qt_add_executable(DiagnosticServiceTests MANUAL_FINALIZATION
+        "${PROJECT_SOURCE_DIR}/tests/desktop/DiagnosticServiceTests.cpp"
+        services/ErrorPresenter.cpp services/ErrorPresenter.hpp
+        services/DiagnosticService.cpp services/DiagnosticService.hpp
+        services/StoreFiles.cpp services/StoreFiles.hpp)
+    target_link_libraries(DiagnosticServiceTests PRIVATE Qt6::Core Qt6::Test aime_runtime)
+    target_include_directories(DiagnosticServiceTests PRIVATE services "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
+    set_target_properties(DiagnosticServiceTests PROPERTIES WIN32_EXECUTABLE FALSE
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    aime_compile_options(DiagnosticServiceTests)
+    qt_finalize_executable(DiagnosticServiceTests)
+    add_test(NAME DiagnosticServiceTests COMMAND DiagnosticServiceTests -o -,txt)
     qt_add_executable(BenchmarkResultReaderTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/BenchmarkResultReaderTests.cpp"
         services/BenchmarkResultReader.cpp services/BenchmarkResultReader.hpp)

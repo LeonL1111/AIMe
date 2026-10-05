@@ -457,11 +457,14 @@ private slots:
     }
     void timeoutRefusalAndReadiness() {
         dt::ControlClient client; QSignalSpy failed(&client, &dt::ControlClient::operationFailed);
+        QSignalSpy detailed(&client, &dt::ControlClient::requestFailed);
         scenario_ = QStringLiteral("timeout"); client.setTimeouts(40ms, 80ms);
         int heartbeat = 0; QTimer timer; timer.setInterval(2);
         connect(&timer, &QTimer::timeout, this, [&heartbeat] { ++heartbeat; }); timer.start();
         QVERIFY(client.attach(context_)); QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 1000);
         QCOMPARE(failed.at(0).at(0).toString(), QStringLiteral("CONTROL_TIMEOUT")); QVERIFY(heartbeat > 5);
+        QCOMPARE(detailed.size(), 1); QCOMPARE(detailed.at(0).at(0).toString(), QStringLiteral("CONTROL_TIMEOUT"));
+        QVERIFY(!QUuid(detailed.at(0).at(1).toString()).isNull());
         scenario_.clear(); core_->publish("self-test"); QVERIFY(!client.attach(context_));
         core_->publish("ready", server_.serverPort()); server_.close();
         client.setTimeouts(dt::ControlClient::interactionTimeout, dt::ControlClient::handshakeTimeout);

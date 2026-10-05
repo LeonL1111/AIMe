@@ -9,6 +9,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QPointer>
 #include "../models/ParameterEditModel.hpp"
 #include "../models/RuntimeStateModel.hpp"
+#include "../services/ErrorPresenter.hpp"
 #include <array>
 #include <optional>
 #include <memory>
@@ -29,6 +30,7 @@ class BenchmarkCoordinator;
 class LogService;
 class LogModel;
 class LogFilterModel;
+class DiagnosticService;
 class MainWindow final : public QMainWindow {
     Q_OBJECT
 public:
@@ -48,6 +50,11 @@ protected:
     void showEvent(QShowEvent *event) override;
     void changeEvent(QEvent *event) override;
 private:
+    void presentError(const QString &code, const QString &stage, const QString &request = {}, const QString &operation = {});
+    void exportDiagnostics(bool includeSelectedLogs);
+    DiagnosticService *diagnostics_ = nullptr;
+    QList<PresentedError> errors_;
+    QString last_core_error_;
     void connectActions();
     void renderControls();
     void renderPreview();

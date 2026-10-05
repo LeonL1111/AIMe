@@ -5,6 +5,8 @@ Complete license text located at workspace/LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "AppController.hpp"
+#include "ErrorCode.hpp"
+#include "../services/ErrorPresenter.hpp"
 #include "../services/PreviewOptions.hpp"
 #include "CoreInstance.hpp"
 #include "JsonSupport.hpp"
@@ -42,8 +44,19 @@ AppController::AppController(QObject *parent) : QObject(parent), supervisor_(new
             emit changed();
         } else failure(QStringLiteral("APP_PEER_STOP_TIMEOUT"));
     });
-    connect(supervisor_, &CoreSupervisor::operationFailed, this, &AppController::failure);
+    connect(supervisor_, &CoreSupervisor::operationFailed, this, [this](const QString &code) { failure(code); });
     connect(supervisor_, &CoreSupervisor::processExited, this, [this](quint32 code) {
+        const bool wasStarting = starting_;
+        QString startupError;
+        if (starting_ && context_) {
+            try {
+                const auto value = runtime::detail::objectFromFile(context_->state_root / "instance.json");
+                if (value.at("instance_id") == context_->instance_id && value.at("namespace_id") == context_->namespace_id) {
+                    const auto failure = value.value("error_code", std::string{});
+                    if (!failure.empty()) startupError = QString::fromStdString(runtime::stableErrorCode(failure, "APP_CORE_INITIALIZATION_FAILED"));
+                }
+            } catch (const std::exception &) { /* The process exit status remains authoritative before instance publication. */ }
+        }
         const bool requested = stopping_;
         const bool restart = restart_pending_;
         const bool forced = forced_;
@@ -52,6 +65,13 @@ AppController::AppController(QObject *parent) : QObject(parent), supervisor_(new
         if (client_) client_->disconnectCore();
         pending_.clear(); uncertain_ = false; forced_ = false;
         operation_text_ = tr("Core 已退出，退出码 %1%2").arg(code).arg(forced ? tr("（强制终止）") : QString{});
+        if (!startupError.isEmpty() || (!requested && (wasStarting || code != 0))) {
+            const auto error = startupError.isEmpty() ? QStringLiteral("CORE_PROCESS_EXITED:%1").arg(code) : startupError;
+            operation_text_ = ErrorPresenter::text(ErrorPresenter::describe(error, QStringLiteral("core-exit")));
+            QPointer<AppController> guard(this);
+            emit errorOccurred(error, QStringLiteral("core-exit"));
+            if (!guard) return;
+        }
         emit changed();
         if (requested) emit stopped(code, forced);
         if (restart && !forced && code == 0) QTimer::singleShot(0, this, [this] { start(); });
@@ -96,12 +116,18 @@ const runtime::RuntimeContext &AppController::context() const {
     return *context_;
 }
 QString AppController::operationText() const { return operation_text_; }
-void AppController::failure(const QString &code) {
+void AppController::failure(const QString &code, const QString &explicitStage) {
     const bool cancelStartup = starting_ && ownsCore();
+    const auto stage = !explicitStage.isEmpty() ? explicitStage
+        : starting_ ? QStringLiteral("core-startup") : stopping_ ? QStringLiteral("core-stop") : QStringLiteral("core-control");
     startup_timer_->stop(); startup_deadline_->stop(); stop_deadline_->stop();
     starting_ = false; stopping_ = false; attaching_ = false; restart_pending_ = false;
-    operation_text_ = code; emit changed();
+    operation_text_ = ErrorPresenter::text(ErrorPresenter::describe(code, stage,
+        context_ ? QString::fromStdString(context_->instance_id) : QString{}));
     if (cancelStartup) { forced_ = true; supervisor_->cancelOwned(1); }
+    QPointer<AppController> guard(this);
+    emit changed();
+    if (guard) emit errorOccurred(code, stage);
 }
 void AppController::settle(const QString &name, const QString &result) {
     if (const auto it = pending_.find(name); it != pending_.end() && --it->second == 0) pending_.erase(it);
@@ -193,7 +219,10 @@ bool AppController::start() {
         // Cold GPU cache generation has the design's separate bounded 120 second budget.
         startup_deadline_->start(120000); startup_timer_->start();
         return true;
-    } catch (const std::exception &) { failure(QStringLiteral("APP_START_FAILED")); return false; }
+    } catch (const std::exception &error) {
+        failure(QString::fromStdString(runtime::stableErrorCode(error.what(), "APP_START_FAILED")), QStringLiteral("core-startup"));
+        return false;
+    }
 }
 void AppController::readStartup() {
     if (!starting_ || attaching_ || !client_) return;
@@ -204,7 +233,10 @@ void AppController::readStartup() {
         if (value.at("instance_id") != context().instance_id || value.at("namespace_id") != context().namespace_id)
             throw std::runtime_error("APP_START_IDENTITY");
         const auto stage = value.at("stage").get<std::string>();
-        if (stage == "failed" || stage == "exited") { failure(QStringLiteral("APP_CORE_INITIALIZATION_FAILED")); return; }
+        if (stage == "failed" || stage == "exited") {
+            const auto code = value.value("error_code", std::string{});
+            failure(QString::fromStdString(runtime::stableErrorCode(code, "APP_CORE_INITIALIZATION_FAILED"))); return;
+        }
         operation_text_ = tr("Core 初始化阶段：%1").arg(QString::fromStdString(stage)); emit changed();
         if (stage == "ready") { attaching_ = true; if (!client_->attach(context())) attaching_ = false; }
     } catch (const std::exception &) { failure(QStringLiteral("APP_START_IDENTITY")); }

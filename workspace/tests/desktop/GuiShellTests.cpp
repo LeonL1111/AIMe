@@ -5,6 +5,7 @@ Complete license text located at workspace/LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "../../desktop/app/MainWindow.hpp"
+#include "../../desktop/app/AppController.hpp"
 #include "../../desktop/models/ParameterTableModel.hpp"
 #include "../../desktop/ui/BenchmarkResultsView.hpp"
 #include <QSortFilterProxyModel>
@@ -18,6 +19,11 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "../../desktop/ui/HotkeyEditor.hpp"
 #include "../../desktop/models/LogModel.hpp"
 #include "../../desktop/services/LogService.hpp"
+#include "../../desktop/services/ControlClient.hpp"
+#include "../../desktop/services/StoreFiles.hpp"
+#include "JsonSupport.hpp"
+#include <QTemporaryDir>
+#include <QDirIterator>
 #include <QListView>
 #include <QItemSelectionModel>
 #include <QAccessible>
@@ -46,6 +52,74 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 class GuiShellTests final : public QObject {
     Q_OBJECT
 private slots:
+    void selectedDiagnosticExport() {
+        QTemporaryDir dir(QApplication::applicationDirPath() + QStringLiteral("/a27-XXXXXX")); QVERIFY(dir.isValid());
+        aime::runtime::RuntimeContext context;
+        context.data_root = aime::runtime::fs::path(dir.path().toStdWString()) / "data";
+        context.package_root = aime::runtime::fs::path(dir.path().toStdWString()) / "payload";
+        context.mode = "test"; context.app_version = "v2.0"; context.runtime_id = "r2";
+        context.instance_id = "10000000-0000-4000-8000-000000000001";
+        aime::desktop::MainWindow window;
+        aime::desktop::ControlClient client(&window);
+        window.bindRuntime(client, context, false, {}, {}, false);
+        auto *model = window.findChild<aime::desktop::LogModel *>(); QVERIFY(model);
+        model->appendBatch({{{}, QStringLiteral("error"), QStringLiteral("selected"), QStringLiteral("desktop"), {}, QStringLiteral("selected message password=private-secret")},
+            {{}, QStringLiteral("error"), QStringLiteral("unselected"), QStringLiteral("desktop"), {}, QStringLiteral("unselected private text")}});
+        auto *view = window.findChild<QListView *>(QStringLiteral("logView"));
+        view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::Select);
+        window.findChild<aime::desktop::AppController *>()->errorOccurred(QStringLiteral("STORE_WRITE:4"), QStringLiteral("settings-save"));
+        window.findChild<QPushButton *>(QStringLiteral("exportSelectedDiagnosticsButton"))->click();
+        auto *label = window.findChild<QLabel *>(QStringLiteral("diagnosticState"));
+        QTRY_VERIFY_WITH_TIMEOUT(label->text().startsWith(QStringLiteral("诊断已保存")), 5000);
+        QDirIterator files(aime::desktop::storage::name(context.data_root / "diagnostics"), {"diagnostic.json"}, QDir::Files, QDirIterator::Subdirectories);
+        QVERIFY(files.hasNext()); const auto file = files.next();
+        const auto bytes = aime::desktop::storage::read(context, aime::runtime::fs::path(file.toStdWString()));
+        const auto result = aime::runtime::detail::Json::parse(bytes.toStdString());
+        QCOMPARE(result.at("selected_logs").size(), std::size_t{1}); QCOMPARE(result.at("errors").size(), std::size_t{1});
+        QVERIFY(!bytes.contains("private-secret")); QVERIFY(!bytes.contains("unselected private text"));
+        QVERIFY(bytes.contains("selected message"));
+        QVERIFY(!files.hasNext());
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentIndex(4);
+        window.resize(920, 760); window.show(); QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *page = qobject_cast<QScrollArea *>(window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->widget(4));
+        QVERIFY(page); page->ensureWidgetVisible(window.findChild<QPushButton *>(QStringLiteral("exportSelectedDiagnosticsButton")));
+        QCoreApplication::processEvents();
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + QStringLiteral("/A27-diagnostics.png")));
+        if (qEnvironmentVariableIsSet("AIME_UI_CAPTURE_MS")) {
+            window.setWindowTitle(QStringLiteral("AIMe v2.0 A27 UI 验证"));
+            QTest::qWait((std::min)(30000, (std::max)(0, qEnvironmentVariableIntValue("AIME_UI_CAPTURE_MS"))));
+        }
+    }
+    void diagnosticPresentationAndActions() {
+        aime::desktop::MainWindow window;
+        auto *controller = window.findChild<aime::desktop::AppController *>(); QVERIFY(controller);
+        controller->errorOccurred(QStringLiteral("CORE_CUDA_DEVICE"), QStringLiteral("core-startup"));
+        auto *label = window.findChild<QLabel *>(QStringLiteral("diagnosticState")); QVERIFY(label);
+        QVERIFY(label->text().contains(QStringLiteral("core-startup")));
+        QVERIFY(label->text().contains(QStringLiteral("GPU")));
+        QVERIFY(label->text().contains(QStringLiteral("下一步")));
+        QCOMPARE(label->textFormat(), Qt::PlainText);
+        QCOMPARE(label->accessibleDescription(), label->text());
+        for (const auto *name : {"exportDiagnosticsButton", "exportSelectedDiagnosticsButton"}) {
+            auto *button = window.findChild<QPushButton *>(QString::fromLatin1(name)); QVERIFY(button);
+            QVERIFY(!button->accessibleName().isEmpty()); QVERIFY(!button->accessibleDescription().isEmpty());
+            QVERIFY(!button->property("requiresCore").toBool()); QVERIFY(!button->isEnabled());
+        }
+    }
+    void startupValidationKeepsActualStage() {
+        QTemporaryDir directory(QApplication::applicationDirPath() + QStringLiteral("/a27-start-XXXXXX"));
+        QVERIFY(directory.isValid());
+        aime::runtime::RuntimeContext context;
+        context.data_root = aime::runtime::fs::path(directory.path().toStdWString()) / "data";
+        context.package_root = aime::runtime::fs::path(directory.path().toStdWString()) / "payload";
+        aime::desktop::ControlClient client;
+        aime::desktop::AppController controller;
+        controller.bind(client, context, directory.path() + QStringLiteral("/missing-context.json"));
+        QSignalSpy failed(&controller, &aime::desktop::AppController::errorOccurred);
+        QVERIFY(!controller.start()); QCOMPARE(failed.size(), 1);
+        QCOMPARE(failed.first().at(1).toString(), QStringLiteral("core-startup"));
+        QVERIFY(!controller.ownsCore()); QVERIFY(!controller.isBusy());
+    }
     void benchmarkActionsRemainVisibleInSmallWindow() {
         aime::desktop::MainWindow window;
         window.resize(760, 460); window.show();
@@ -242,7 +316,9 @@ private slots:
             QVERIFY(!button->accessibleDescription().isEmpty());
             if (button->objectName() != QStringLiteral("cancelDraftButton")
                     && button->objectName() != QStringLiteral("cancelHotkeysButton")
-                    && button->objectName() != QStringLiteral("copyLogButton"))
+                    && button->objectName() != QStringLiteral("copyLogButton")
+                    && button->objectName() != QStringLiteral("exportDiagnosticsButton")
+                    && button->objectName() != QStringLiteral("exportSelectedDiagnosticsButton"))
                 QVERIFY(button->property("requiresCore").toBool());
         }
         for (const auto *box : window.findChildren<QCheckBox *>()) {

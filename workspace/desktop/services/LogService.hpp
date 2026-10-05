@@ -29,6 +29,7 @@ public:
     [[nodiscard]] quint64 rotationCount() const;
     void poll();
 signals:
+    void errorOccurred(const QString &code);
     void batchReady(const QList<aime::desktop::LogEntry> &entries);
     void changed();
 private:

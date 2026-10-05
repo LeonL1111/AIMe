@@ -5,6 +5,7 @@ Complete license text located at workspace/LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "ControlClient.hpp"
+#include "ErrorCode.hpp"
 #include "CoreInstance.hpp"
 #include "JsonSupport.hpp"
 #include "ProfileCodec.hpp"
@@ -126,10 +127,12 @@ void ControlClient::cancelQueued(const QString &code) {
 void ControlClient::fail(const QString &code) {
     if (!active_) return;
     const auto uncertain = request_ == Request::Command ? command_ : QString{};
+    const auto requestId = QString::fromStdString(request_id_);
     QPointer<ControlClient> guard(this);
     disconnectCore();
     if (!guard) return;
     if (!uncertain.isEmpty()) emit commandUncertain(uncertain);
+    if (guard) emit requestFailed(code, requestId, uncertain);
     if (guard) emit operationFailed(code);
 }
 bool ControlClient::sendCommand(const QString &command, const QVariant &value) {
@@ -309,6 +312,16 @@ void ControlClient::completeResponse(const QByteArray &frame) {
             throw std::runtime_error("CONTROL_RESPONSE_ROUTE");
         const auto kind = request_;
         const bool accepted = reply.at("ok").get<bool>();
+        if (kind == Request::Command && !accepted) {
+            const auto upstream = reply.value("error_code", std::string{});
+            const auto code = upstream == "already_locked" || upstream == "locked"
+                ? std::string("CONTROL_BENCHMARK_PROTECTED")
+                : upstream == "revision_conflict" ? std::string("PROFILE_REVISION_CHANGED")
+                : runtime::stableErrorCode(upstream, "CONTROL_COMMAND_REJECTED");
+            QPointer<ControlClient> guard(this);
+            emit requestFailed(QString::fromStdString(code), QString::fromStdString(request_id_), command_);
+            if (!guard) return;
+        }
         if (kind == Request::Identity && !accepted) throw std::runtime_error("CONTROL_RESPONSE_ROUTE");
         if (kind == Request::Identity) {
             const auto &identity = reply.at("identity");
@@ -382,7 +395,7 @@ void ControlClient::completeResponse(const QByteArray &frame) {
             emit statusReady(status);
             if (guard) pump();
         }
-    } catch (const std::exception &) { fail(QStringLiteral("CONTROL_RESPONSE_INVALID")); }
+    } catch (const std::exception &error) { fail(QString::fromStdString(runtime::stableErrorCode(error.what(), "CONTROL_RESPONSE_INVALID"))); }
 }
 bool ControlClient::refreshStatus() {
     requireThread();

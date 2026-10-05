@@ -2,6 +2,8 @@
 
 | Reference | Purpose |
 | --- | --- |
+| [ErrorPresenter](ErrorPresenter.md) | Stable error stages, recovery actions and export sanitization |
+| [DiagnosticService](DiagnosticService.md) | Asynchronous allowlisted diagnostic export with selected logs |
 | [PathService](PathService.md) | Qt adaptation of validated runtime paths |
 | [DataMigration](DataMigration.md) | Compatible Settings reuse and explicit atomic contract migration |
 | [ConfigurationService](ConfigurationService.md) | Explicit v1 import, validated release inheritance/catalog and approved dev adapters |

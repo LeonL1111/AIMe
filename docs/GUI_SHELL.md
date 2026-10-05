@@ -86,3 +86,7 @@ Benchmark 配置草稿保持原十字段，可独立保存；启动需要已保�
 关闭 GUI 后活动 worker 和 Core 继续运行；重开检查 namespace、实例、producer、PID/创建时间和路径，只恢复同身份会话。外部会话保持只读。完成后读取实际 run 目录的 analysis_package.zip，可查看报告或打开目录。草稿保存失败保留编辑并取消本次关闭，等待显式重试。API 见 [BenchmarkCoordinator](../workspace/desktop/services/doc/BenchmarkCoordinator.md) 与 [BenchmarkPage](../workspace/desktop/ui/doc/BenchmarkPage.md)。
 
 真实流程验证命令：`shared/runtime/r2/python/python.exe -I -B -X utf8 workspace/tests/desktop/BenchmarkWorkflowIntegrationChecks.py`。工具在独立 dev channel 中验证正常/停止、关闭重开、原 79 指标与四族/source、租约释放及 Settings SHA 保持；使用自有 Core 并在结束后认证停止。该受控场景不代表实际游戏性能结论。
+
+错误由 ErrorPresenter 统一显示实际操作阶段、稳定代码、原生状态、原因和下一动作。启动、协议请求、Profile 确认/保存、Benchmark/报告与日志读取失败进入最近 64 条有界记录；协议错误保留请求 UUID，会话错误保留 operation ID。Core 失败状态保留完整机器码或当前初始化阶段的固定回退码，供应商异常正文留在脱敏日志中。
+
+底栏“诊断”导出版本、组件/依赖 SHA 和错误，默认日志集合为空。“热键与日志”页面的“导出诊断与所选日志”只包含主动选中的当前记录。异步服务写入当前数据目录 `diagnostics/<event_uuid>/diagnostic.json`，再次移除活动凭据、个人绝对路径和私钥；写入/提交/readback 失败明确反馈。无自动上传、截图、内存 dump 或第三方软件文件采集。API 见 [ErrorPresenter](../workspace/desktop/services/doc/ErrorPresenter.md) 和 [DiagnosticService](../workspace/desktop/services/doc/DiagnosticService.md)。

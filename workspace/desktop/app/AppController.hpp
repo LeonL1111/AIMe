@@ -41,6 +41,7 @@ public:
     const runtime::RuntimeContext &context() const;
     QString operationText() const;
 signals:
+    void errorOccurred(const QString &code, const QString &stage);
     void changed();
     void instanceChanged();
     void stopped(quint32 exitCode, bool forced);
@@ -52,7 +53,7 @@ private:
     void observePeer(const QByteArray &identity);
     void acceptStatus(const QByteArray &status);
     void settle(const QString &command, const QString &result);
-    void failure(const QString &code);
+    void failure(const QString &code, const QString &stage = {});
     QPointer<ControlClient> client_;
     std::optional<runtime::RuntimeContext> context_ = std::nullopt;
     runtime::LoadOptions options_;

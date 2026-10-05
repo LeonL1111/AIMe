@@ -17,6 +17,8 @@
 
 `batchReady(const QList<LogEntry> &)` emits validated, sanitized entries on the QObject thread. `changed()` updates reader state. MainWindow connects batches to LogModel and displays state alongside producer health; this service does not infer that Core has stopped from a missing log file.
 
+`errorOccurred(const QString &code)` emits a new nonempty reader error after a completed file job; repeating the same error does not flood the error history. QPointer guards delivery when a batch/state/error receiver destroys the service. MainWindow presents it with the `log-read` stage.
+
 ## Reading and validation
 
 Each job reads at most 128 KiB per source. Windows handles allow read/write/delete sharing so the producer can rotate while GUI reads. File volume/index identity and shrinkage reset the cursor and increment rotation count. A completed job from an earlier binding or pause generation is discarded.

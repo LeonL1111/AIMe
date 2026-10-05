@@ -219,10 +219,10 @@ int main(int argc, char **argv) {
                 finish(code == 0 && !forced ? 0 : 10);
             }
         });
-        QObject::connect(&controller, &dt::AppController::changed, &app, [&] {
-            const auto text = controller.operationText();
-            if (text.startsWith(QStringLiteral("APP_"))) { report["error"] = text.toStdString(); finish(11); }
-        });
+        QObject::connect(&controller, &dt::AppController::errorOccurred, &app,
+            [&](const QString &code, const QString &stage) {
+                report["error"] = code.toStdString(); report["error_stage"] = stage.toStdString(); finish(11);
+            });
         QTimer::singleShot(130000, &app, [&] { finish(12); });
         QTimer::singleShot(0, &app, [&] {
             if (parser.isSet(QStringLiteral("attach-only")) || parser.isSet(QStringLiteral("stop-peer"))) return;

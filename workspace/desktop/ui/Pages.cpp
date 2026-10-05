@@ -467,6 +467,10 @@ QWidget *createHotkeysLogPage(QWidget *parent) {
     auto *logState = description(QObject::tr("等待有效日志目录"), logBox);
     logState->setObjectName(QStringLiteral("logState"));
     logs->addWidget(logState);
+    auto *diagnosticState = description(QObject::tr("诊断包含版本、依赖哈希、错误和主动选中的日志。"), logBox);
+    diagnosticState->setObjectName(QStringLiteral("diagnosticState"));
+    diagnosticState->setTextFormat(Qt::PlainText);
+    logs->addWidget(diagnosticState);
     logs->addWidget(description(QObject::tr("显示最近 1000 条。轮转或长时间暂停后可能跳过历史；各进程独立保存磁盘日志。"), logBox));
     auto *filters = new QFormLayout;
     filters->setRowWrapPolicy(QFormLayout::WrapLongRows);
@@ -491,6 +495,12 @@ QWidget *createHotkeysLogPage(QWidget *parent) {
     copy->setObjectName(QStringLiteral("copyLogButton")); copy->setEnabled(false); copy->setMinimumHeight(36);
     copy->setAccessibleName(copy->text()); copy->setAccessibleDescription(QObject::tr("复制当前筛选结果中选中的脱敏日志。"));
     copy->setProperty("requiresCore", false); logActions->addWidget(copy); logs->addLayout(logActions);
+    auto *exportSelected = new QPushButton(QObject::tr("导出诊断与所选日志"), logBox);
+    exportSelected->setObjectName(QStringLiteral("exportSelectedDiagnosticsButton"));
+    exportSelected->setAccessibleName(exportSelected->text());
+    exportSelected->setAccessibleDescription(QObject::tr("只导出当前主动选中的日志记录，并再次脱敏凭据和个人路径；保存到数据目录 diagnostics。"));
+    exportSelected->setProperty("requiresCore", false); exportSelected->setMinimumHeight(36); exportSelected->setEnabled(false);
+    logs->addWidget(exportSelected);
     auto *list = new QListView(logBox);
     list->setObjectName(QStringLiteral("logView"));
     list->setAccessibleName(QObject::tr("运行日志"));

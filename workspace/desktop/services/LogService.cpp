@@ -5,6 +5,7 @@ Complete license text located at workspace/LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "LogService.hpp"
+#include <QPointer>
 #include "JsonSupport.hpp"
 #include "RuntimeLog.hpp"
 #include "WindowsPath.hpp"
@@ -188,9 +189,13 @@ void LogService::finished(Result result, quint64 generation) {
     requireThread(); running_ = false;
     if (generation != generation_) { poll(); return; }
     *state_ = std::move(result.state); errors_ += result.errors; rotations_ += result.rotations;
+    const bool newError = !result.error.isEmpty() && result.error != error_;
     error_ = result.error;
+    QPointer<LogService> guard(this);
     if (!result.entries.isEmpty()) emit batchReady(result.entries);
+    if (!guard) return;
     emit changed();
+    if (guard && newError) emit errorOccurred(result.error);
 }
 LogService::Result LogService::read(State state) {
     Result result; result.state = std::move(state);

@@ -39,6 +39,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "CoreRuntime.hpp"
 #include "CoreInstance.hpp"
 #include "RuntimeLog.hpp"
+#include "ErrorCode.hpp"
 #include "GeneratedCoreIdentity.hpp"
 #include "JsonSupport.hpp"
 #include "RawInputMonitor.hpp"
@@ -2187,6 +2188,7 @@ int wmain(const int argc, const wchar_t *const *argv) {
     std::unique_ptr<aime::runtime::ConsoleLogBridge> logBridge;
     std::unique_ptr<aime::runtime::CoreInstance> instance;
     MouseController *input = nullptr;
+    std::string failureStage = "CORE_CONTEXT_FAILED";
     try {
         for (int index = 1; index < argc; ++index)
             if (std::wstring_view(argv[index]) == L"--help" || std::wstring_view(argv[index]) == L"-h")
@@ -2210,8 +2212,10 @@ int wmain(const int argc, const wchar_t *const *argv) {
         logBridge = std::make_unique<aime::runtime::ConsoleLogBridge>(*runtimeLog, args.controlSmoke || args.inferenceSmoke);
         if (!runtimeLog->write(aime::runtime::LogLevel::Info, "lifecycle", "Core logger initialized"))
             throw std::runtime_error("CORE_LOG_INITIALIZATION");
+        failureStage = "CORE_LOADER_FAILED";
         aime::core::CoreRuntime coreRuntime(context);
         instance->publish("self-test");
+        failureStage = "CORE_INFERENCE_FAILED";
         auto detector = createDetector(coreRuntime);
         if (args.inferenceSmoke) {
             detector->finalizeCache();
@@ -2228,6 +2232,7 @@ int wmain(const int argc, const wchar_t *const *argv) {
                                "gpu", args.outputIndex, args.settingsSource);
             state.setPaused(true);
             ControlServer server(state, *detector, *instance, detector->runtimeIdentityJsonFields(), runtimeLog.get());
+            failureStage = "CORE_CONTROL_START_FAILED";
             server.start();
             instance->publish("ready", server.boundPort());
             while (!state.isShutdownRequested()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -2283,6 +2288,7 @@ int wmain(const int argc, const wchar_t *const *argv) {
                 "model input must match the fixed native 320x320 contract");
         }
 
+        failureStage = "CORE_INPUT_INITIALIZATION_FAILED";
         input = &MouseController::getInstance(context.runtime_root / L"IbInputSimulator.dll", aime::core::adopted::inputLibrarySha256);
         const MouseController &mouseController = *input;
         runtimeState.setDriver(mouseController.getActiveDriverName());
@@ -2291,6 +2297,7 @@ int wmain(const int argc, const wchar_t *const *argv) {
         rawInputMonitor.start();
 
         ControlServer controlServer(runtimeState, *detector, *instance, detector->runtimeIdentityJsonFields(), runtimeLog.get());
+        failureStage = "CORE_CONTROL_START_FAILED";
         controlServer.start();
 
         DebugPreviewRenderer previewRenderer(
@@ -2347,6 +2354,7 @@ int wmain(const int argc, const wchar_t *const *argv) {
         SetThreadPriority(controlThread.native_handle(), THREAD_PRIORITY_HIGHEST);
         SetThreadPriority(previewThread.native_handle(), THREAD_PRIORITY_BELOW_NORMAL);
         instance->publish("ready", controlServer.boundPort());
+        failureStage = "CORE_RUNTIME_FAILED";
 
         while (!runtimeState.isShutdownRequested()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -2378,7 +2386,7 @@ int wmain(const int argc, const wchar_t *const *argv) {
     } catch (const std::exception &ex) {
         if (input) input->close();
         if (instance) {
-            try { instance->publish("failed", 0, "CORE_STARTUP_OR_RUNTIME_FAILED"); }
+            try { instance->publish("failed", 0, aime::runtime::stableErrorCode(ex.what(), failureStage)); }
             catch (const std::exception &) { std::cerr << "CORE_FAILURE_STATE_WRITE_FAILED" << std::endl; }
         }
         std::cerr << ex.what() << std::endl;

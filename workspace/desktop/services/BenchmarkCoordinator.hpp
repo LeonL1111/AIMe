@@ -43,6 +43,7 @@ public:
     static void validateCapabilities(const QByteArray &capabilities, const QByteArray &samplesDefinition);
     static void validateRuntime(const QByteArray &status);
 signals:
+    void errorOccurred(const QString &code, const QString &stage, const QString &operationId);
     void changed();
     void protectionChanged(bool active);
     void reportReady(const QString &directory);
@@ -77,6 +78,7 @@ private:
     QByteArray session_;
     QString id_;
     QString state_;
+    QString failure_stage_ = QStringLiteral("benchmark-session");
     QString versions_;
     runtime::fs::path session_root_;
     runtime::fs::path output_;

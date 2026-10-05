@@ -5,6 +5,8 @@ Complete license text located at workspace/LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "BenchmarkCoordinator.hpp"
+#include "ErrorPresenter.hpp"
+#include "ErrorCode.hpp"
 #include "BenchmarkResultReader.hpp"
 #include "StoreFiles.hpp"
 #include "SettingsStore.hpp"
@@ -50,9 +52,7 @@ bool validUuid(const std::string &id) {
     return !parsed.isNull() && parsed.toString(QUuid::WithoutBraces).toStdString() == id;
 }
 QString stableError(const std::exception &error) {
-    const auto text = QString::fromLatin1(error.what());
-    static const QRegularExpression pattern(QStringLiteral("^[A-Z][A-Z0-9_]+$"));
-    return pattern.match(text).hasMatch() ? text : QStringLiteral("BENCH_FILE_FAILED");
+    return QString::fromStdString(runtime::stableErrorCode(error.what(), "BENCH_FILE_FAILED"));
 }
 QByteArray sourceBytes(const path &file) {
     const auto checked = runtime::checkedAbsolutePath(file);
@@ -353,12 +353,17 @@ void BenchmarkCoordinator::protect(bool value) {
     emit protectionChanged(value);
 }
 void BenchmarkCoordinator::fail(const QString &code) {
-    state_ = code; session_.clear(); deadline_->stop();
+    const auto stage = failure_stage_; const auto operation = id_;
+    state_ = ErrorPresenter::text(ErrorPresenter::describe(code, stage)); session_.clear(); deadline_->stop();
+    QPointer<BenchmarkCoordinator> guard(this);
     if (!process_ || process_->exitCode()) protect(false);
+    if (!guard) return;
     emit changed();
+    if (guard) emit errorOccurred(code, stage, operation);
 }
 bool BenchmarkCoordinator::start(const QByteArray &draft) {
     if (!canStart()) return false;
+    failure_stage_ = QStringLiteral("benchmark-prepare");
     try {
         configuration_ = configuration(draft); validateRuntime(client_->statusJson());
         identity_ = client_->identityJson();
@@ -454,6 +459,7 @@ void BenchmarkCoordinator::refresh() {
     readSession(false);
 }
 void BenchmarkCoordinator::readSession(bool requestStop) {
+    failure_stage_ = requestStop ? QStringLiteral("benchmark-stop") : QStringLiteral("benchmark-session");
     file_running_ = true;
     emit changed();
     const auto context = *context_;
@@ -598,7 +604,13 @@ void BenchmarkCoordinator::finished(FileResult result, bool launching) {
         if (stop_pending_ && running) state_ += tr(" · 已请求停止，等待 worker 确认");
         if (!running) {
             stop_pending_ = false;
-            if (!record.at("error").get<std::string>().empty()) state_ += tr(" · worker 记录了错误，请查看会话日志与报告");
+            if (!record.at("error").get<std::string>().empty()) {
+                const auto code = stableError(std::runtime_error(record.at("error").get<std::string>()));
+                state_ += QLatin1Char('\n') + ErrorPresenter::text(ErrorPresenter::describe(code, QStringLiteral("benchmark-worker")));
+                QPointer<BenchmarkCoordinator> guard(this);
+                if (phaseChanged) emit errorOccurred(code, QStringLiteral("benchmark-worker"), id_);
+                if (!guard) return;
+            }
             const auto run = record.at("run_dir").get<std::string>();
             if (!run.empty()) {
                 const auto directory = runtime::checkedAbsolutePath(runtime::pathFromUtf8(run));

@@ -13,7 +13,10 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "../services/BenchmarkCoordinator.hpp"
 #include "../ui/BenchmarkPage.hpp"
 #include "../services/LogService.hpp"
+#include "../services/DiagnosticService.hpp"
+#include "../ui/BenchmarkResultsView.hpp"
 #include "RuntimeLog.hpp"
+#include "ErrorCode.hpp"
 #include "CoreInstance.hpp"
 #include "JsonSupport.hpp"
 #include "AppController.hpp"
@@ -166,8 +169,31 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     dataLocation_ = textLabel(tr("数据位置：尚未加载"), this, "secondary");
     statusBar()->addWidget(dataLocation_, 1);
     statusBar()->addPermanentWidget(textLabel(QString::fromLatin1(aime::build::version().data()), this));
-    auto *diagnostics = unavailableAction(tr("诊断"), this);
+    auto *diagnostics = new QPushButton(tr("诊断"), this);
+    diagnostics->setObjectName(QStringLiteral("exportDiagnosticsButton"));
+    diagnostics->setAccessibleName(tr("导出最小诊断"));
+    diagnostics->setAccessibleDescription(tr("导出版本、依赖哈希和已记录错误；日志须在热键与日志页主动选择。"));
+    diagnostics->setProperty("requiresCore", false);
+    diagnostics->setEnabled(false);
     statusBar()->addPermanentWidget(diagnostics);
+    diagnostics_ = new DiagnosticService(this);
+    connect(diagnostics, &QPushButton::clicked, this, [this] { exportDiagnostics(false); });
+    connect(findChild<QPushButton *>(QStringLiteral("exportSelectedDiagnosticsButton")), &QPushButton::clicked,
+        this, [this] { exportDiagnostics(true); });
+    connect(diagnostics_, &DiagnosticService::changed, this, [this] {
+        const bool enabled = context_.has_value() && !diagnostics_->busy();
+        findChild<QPushButton *>(QStringLiteral("exportDiagnosticsButton"))->setEnabled(enabled);
+        findChild<QPushButton *>(QStringLiteral("exportSelectedDiagnosticsButton"))->setEnabled(enabled);
+    });
+    connect(diagnostics_, &DiagnosticService::exported, this, [this](const QString &file) {
+        const auto text = tr("诊断已保存：%1").arg(file);
+        auto *label = findChild<QLabel *>(QStringLiteral("diagnosticState"));
+        label->setText(text); label->setAccessibleDescription(text);
+    });
+    connect(diagnostics_, &DiagnosticService::failed, this, [this](const QString &code) { presentError(code, QStringLiteral("diagnostic-export")); });
+    connect(controller_, &AppController::errorOccurred, this, [this](const QString &code, const QString &stage) { presentError(code, stage); });
+    connect(findChild<BenchmarkResultsView *>(), &BenchmarkResultsView::reportFailed, this,
+        [this](const QString &code) { presentError(code, QStringLiteral("benchmark-report")); });
     const auto available = screen()->availableGeometry();
     const QSize initial((std::min)(1120, available.width()), (std::min)(860, available.height()));
     resize(initial);
@@ -200,6 +226,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     auto *logView = findChild<QListView *>(QStringLiteral("logView")); logView->setModel(log_filter_);
     connect(logs_, &LogService::batchReady, log_model_, &LogModel::appendBatch);
     connect(logs_, &LogService::changed, this, &MainWindow::renderLogs);
+    connect(logs_, &LogService::errorOccurred, this,
+        [this](const QString &code) { presentError(code, QStringLiteral("log-read")); });
     connect(findChild<QComboBox *>(QStringLiteral("logLevelFilter")), &QComboBox::currentIndexChanged,
         log_filter_, &LogFilterModel::setMinimumLevel);
     connect(findChild<QLineEdit *>(QStringLiteral("logModuleFilter")), &QLineEdit::textChanged,
@@ -333,6 +361,8 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
                              const QString &contextFile, const runtime::LoadOptions &options, bool automaticConfiguration) {
     if (client_) throw std::runtime_error("WINDOW_RUNTIME_ALREADY_BOUND");
     client_ = &client; context_ = context; automatic_polling_ = automaticPolling;
+    findChild<QPushButton *>(QStringLiteral("exportDiagnosticsButton"))->setEnabled(true);
+    findChild<QPushButton *>(QStringLiteral("exportSelectedDiagnosticsButton"))->setEnabled(true);
     if (!context.logs_root.empty()) {
         try {
             log_writer_ = std::make_unique<runtime::RuntimeLog>(context, "desktop");
@@ -372,7 +402,18 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
                     && static_cast<float>(number) == response.at(key).get<float>()) editor->setProperty("draftDirty", false);
         }
     });
-    connect(&client, &ControlClient::statusReady, this, [this](const QByteArray &status) { state_->acceptStatus(status); });
+    connect(&client, &ControlClient::statusReady, this, [this](const QByteArray &status) {
+        state_->acceptStatus(status);
+        try {
+            const auto value = runtime::detail::objectFromJson(status.toStdString());
+            if (value.contains("last_error") && value.at("last_error").is_string()) {
+                const auto raw = value.at("last_error").get<std::string>();
+                const auto code = raw.empty() ? QString{} : QString::fromStdString(runtime::stableErrorCode(raw, "CORE_RUNTIME_FAILED"));
+                if (!code.isEmpty() && code != last_core_error_) presentError(code, QStringLiteral("core-runtime"));
+                last_core_error_ = code;
+            }
+        } catch (const std::exception &) { presentError(QStringLiteral("STATE_STATUS_INVALID"), QStringLiteral("core-status")); }
+    });
     connect(&client, &ControlClient::parametersReady, this, [this](const QByteArray &response) {
         if (!context_) return;
         parameter_edit_model_->acceptRuntimeResponse(response, QString::fromStdString(context_->instance_id));
@@ -383,6 +424,10 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
         parameter_edit_model_->setRuntimeConnected(false);
         state_->setConnection(state_->snapshot() ? RuntimeStateModel::Connection::ConnectionLost : RuntimeStateModel::Connection::Failed, code);
     });
+    connect(&client, &ControlClient::requestFailed, this,
+        [this](const QString &code, const QString &request, const QString &operation) {
+            presentError(code, QStringLiteral("control-request"), request, operation);
+        });
     connect(&client, &QObject::destroyed, this, [this] {
         poll_timer_->stop(); freshness_timer_->stop(); parameter_timer_->stop(); attaching_ = false;
         parameter_edit_model_->setRuntimeConnected(false);
@@ -392,6 +437,8 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
         profiles_ = new ProfileCoordinator(*parameter_edit_model_, parameter_config_, this);
         profiles_->bind(client, context);
         connect(profiles_, &ProfileCoordinator::changed, this, &MainWindow::renderProfile);
+        connect(profiles_, &ProfileCoordinator::errorOccurred, this,
+            [this](const QString &code, const QString &stage) { presentError(code, stage); });
         connect(profiles_, &ProfileCoordinator::loaded, this, [this](bool valid) {
             if (valid) {
                 const auto values = runtime::detail::objectFromJson(profiles_->preferences().toStdString());
@@ -431,6 +478,8 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
         });
     }
     benchmark_ = new BenchmarkCoordinator(this);
+    connect(benchmark_, &BenchmarkCoordinator::errorOccurred, this,
+        [this](const QString &code, const QString &stage, const QString &operation) { presentError(code, stage, {}, operation); });
     benchmark_->bind(client, context, contextFile, options);
     findChild<BenchmarkPage *>()->bind(*benchmark_, profiles_, client, [this] {
         return profiles_ && profiles_->canResume() && state_->isFresh() && !basicDraftActive()
@@ -456,6 +505,33 @@ void MainWindow::changePreference(const char *key, const QVariant &value) {
     else preferences[key] = value.toDouble();
     if (!profiles_->applyPreferences(QByteArray::fromStdString(preferences.dump())))
         findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("设置未提交，请先核对参数冲突或输入"));
+}
+void MainWindow::presentError(const QString &code, const QString &stage, const QString &request, const QString &operation) {
+    const auto instance = context_ ? QString::fromStdString(controller_->context().instance_id) : QString{};
+    const auto error = ErrorPresenter::describe(code, stage, instance, request, operation);
+    if (errors_.size() == 64) errors_.removeFirst();
+    errors_.append(error);
+    const auto text = ErrorPresenter::text(error);
+    auto *label = findChild<QLabel *>(QStringLiteral("diagnosticState"));
+    label->setText(text); label->setAccessibleDescription(text);
+    if (log_writer_) (void)log_writer_->write(runtime::LogLevel::Error, "desktop.error", (error.stage + QLatin1Char(':') + error.code).toStdString());
+}
+void MainWindow::exportDiagnostics(bool includeSelectedLogs) {
+    if (!context_ || diagnostics_->busy()) return;
+    QList<LogEntry> selected;
+    if (includeSelectedLogs) {
+        const auto *view = findChild<QListView *>(QStringLiteral("logView"));
+        const auto rows = view->selectionModel()->selectedRows();
+        for (const auto &row : rows) {
+            const auto value = [&row, this](int role) {
+                const auto text = row.data(role).toString();
+                return log_writer_ ? QString::fromStdString(log_writer_->redact(text.toUtf8().toStdString())) : ErrorPresenter::redact(text);
+            };
+            selected.append({value(LogModel::TimeRole), value(LogModel::LevelRole), value(LogModel::ModuleRole),
+                value(LogModel::ProducerRole), value(LogModel::InstanceRole), value(LogModel::MessageRole)});
+        }
+    }
+    (void)diagnostics_->exportSelected(controller_->context(), errors_, selected);
 }
 void MainWindow::configureStartup() {
     if (close_requested_ || !startup_pending_ || startup_attempted_ || !profiles_ || !profiles_->isLoaded()

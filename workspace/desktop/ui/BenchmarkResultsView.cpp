@@ -5,6 +5,7 @@ Complete license text located at workspace/LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "BenchmarkResultsView.hpp"
+#include "../services/ErrorPresenter.hpp"
 #include "../services/AnalysisPackageReader.hpp"
 #include "JsonSupport.hpp"
 #include <QCryptographicHash>
@@ -166,7 +167,11 @@ void BenchmarkResultsView::loadPath(const QString &path) {
             displayResult(std::move(job->result), path, job->preview);
             if (guard) emit reportLoaded();
         }
-        else { state_->setText(tr("报告读取失败：%1。当前内容来自上次打开的报告。").arg(job->error)); emit reportFailed(job->error); }
+        else {
+            state_->setText(ErrorPresenter::text(ErrorPresenter::describe(job->error, QStringLiteral("benchmark-report")))
+                + tr("\n当前内容来自上次打开的报告。"));
+            emit reportFailed(job->error);
+        }
     });
     worker->start();
 }

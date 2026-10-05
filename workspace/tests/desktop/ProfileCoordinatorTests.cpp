@@ -585,7 +585,12 @@ private slots:
         QTRY_VERIFY(reopened.protectedSession() && reopened.canStop());
         record["process_creation_filetime"] = "1";
         dt::storage::atomicWrite(context_, root / "benchmark-session.json", frame(record), "fixture");
-        reopened.refresh(); QTRY_VERIFY(reopened.stateText().startsWith(QStringLiteral("BENCH_")));
+        QSignalSpy refused(&reopened, &dt::BenchmarkCoordinator::errorOccurred);
+        reopened.refresh(); QTRY_VERIFY(!refused.isEmpty());
+        QCOMPARE(refused.first().at(0).toString(), QStringLiteral("PROCESS_PEER_IDENTITY:13"));
+        QCOMPARE(refused.first().at(1).toString(), QStringLiteral("benchmark-session"));
+        QCOMPARE(refused.first().at(2).toString(), QString::fromStdString(id));
+        QVERIFY(reopened.stateText().contains(QStringLiteral("下一步")));
         QVERIFY(!worker.exitCode());
         record["process_creation_filetime"] = std::to_string(worker.identity().creation_filetime);
         QSignalSpy ready(&reopened, &dt::BenchmarkCoordinator::reportReady);
@@ -639,7 +644,9 @@ private slots:
             const auto directory = context_.data_root / "state/benchmarks" / ("scan-limit-" + std::to_string(index));
             dt::storage::directory(context_, directory);
         }
-        reopened.refresh(); QTRY_COMPARE(reopened.stateText(), QStringLiteral("BENCH_SESSION_SCAN_LIMIT"));
+        refused.clear(); reopened.refresh(); QTRY_VERIFY(!refused.isEmpty());
+        QCOMPARE(refused.last().at(0).toString(), QStringLiteral("BENCH_SESSION_SCAN_LIMIT"));
+        QCOMPARE(refused.last().at(1).toString(), QStringLiteral("benchmark-session"));
     }
     void benchmarkCapabilityMismatchIsRejected() {
         const auto definition = rt::detail::objectFromFile(rt::pathFromUtf8(AIME_BENCHMARK_SAMPLES));
