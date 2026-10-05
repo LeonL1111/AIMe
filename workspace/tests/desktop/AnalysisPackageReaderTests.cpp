@@ -32,6 +32,54 @@ template<class F> void rejects(F operation, std::string_view expected) {
 class AnalysisPackageReaderTests final : public QObject {
     Q_OBJECT
 private slots:
+    void historicalOperationReadback() {
+        const auto root = rt::pathFromUtf8(AIME_HISTORY_FIXTURES);
+        const auto index = rt::detail::objectFromFile(root / L"index.json");
+        const aimer::TrackingConfig config;
+        for (const auto &row : index["cases"]) {
+            const auto input = root / rt::pathFromUtf8(row["path"].get<std::string>());
+            const auto before = rt::sha256File(input);
+            dt::BenchmarkResult result;
+            if (row["current"].get<bool>()) {
+                const auto package = dt::AnalysisPackageReader::read(input, config);
+                QVERIFY(package.result.has_value());
+                QVERIFY(package.profile.has_value());
+                result = *package.result;
+                QCOMPARE(result.read_state, dt::BenchmarkReadState::Current);
+                QVERIFY(result.definition_verified);
+                const auto run = rt::detail::objectFromJson(result.run_document);
+                const auto &origin = run["legacy_payload"]["analysis_provenance"];
+                QVERIFY(origin["operation"] == row["operation"]);
+                QVERIFY(origin["analysis_id"] == row["analysis_id"]);
+                QVERIFY(run["verdicts"] == row["verdicts"]);
+                QCOMPARE(rt::sha256Text(result.run_document), row["result_sha256"].get<std::string>());
+            } else {
+                QFile file(QString::fromStdString(rt::pathToUtf8(input)));
+                if (!file.open(QIODevice::ReadOnly)) QFAIL("History fixture read failed");
+                const auto bytes = file.readAll();
+                QCOMPARE(file.error(), QFileDevice::NoError);
+                result = dt::BenchmarkResultReader::read(bytes.toStdString());
+                QCOMPARE(result.read_state, dt::BenchmarkReadState::Unversioned);
+                QVERIFY(!result.definition_verified);
+            }
+            QCOMPARE(result.metrics.size(), row["metrics"].size());
+            for (const auto &metric : result.metrics) {
+                const auto &recorded = row["metrics"][metric.metric_id];
+                const auto &expected = row["current"].get<bool>() ? recorded["value"] : recorded;
+                if (expected.is_null()) QVERIFY(!metric.value);
+                else {
+                    QVERIFY(metric.value.has_value());
+                    const auto actual = std::visit([](auto number) { return Json(number); }, *metric.value);
+                    QVERIFY2(actual == expected, metric.metric_id.c_str());
+                }
+                if (row["current"].get<bool>()) {
+                    QCOMPARE(metric.unit, recorded["unit"].get<std::string>());
+                    QCOMPARE(metric.status, recorded["status"].get<std::string>());
+                }
+            }
+            QCOMPARE(rt::sha256File(input), before);
+        }
+    }
     void realWorkerPackageReadback() {
         const auto directory = qEnvironmentVariable("AIME_B03_REAL_PACKAGES");
         if (directory.isEmpty()) QSKIP("Real worker packages are verified in the integration environment");

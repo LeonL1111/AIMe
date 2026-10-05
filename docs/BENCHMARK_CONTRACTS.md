@@ -24,7 +24,7 @@ package定义19个明确成员，含六CSV、六sidecar、run、原Profile/snaps
 
 BenchmarkContracts.py提供有界、重复键/深度/非有限数检查、定义束完整性、明确版本分派和只读legacy识别。仅精确本地可信artifact SHA映射能授予legacy定义身份；schema、软件版本、路径和列名均不能补造1.0.0。当前可信样例是A01合成性能黄金值，不是实机结果。其他结果标为unversioned/definition_unverified、metrics_version=null；原字节和原Profile提取格式保持。
 
-support_matrix.json和registry列已实现能力：四束身份与离线schema校验、精确legacy摘要识别、B02四族版本化writer和B03原生typed Reader。A24/A25提供冻结源码与认证会话运行；结构迁移/重新分析和完整工作流按B04、A26继续实现。格式迁移保留旧值；重新分析明确新定义/配置、检查原始数据、生成新analysis_id，二者使用独立入口。
+support_matrix.json和registry列已实现能力：四束身份与离线schema校验、精确legacy摘要识别、B02四族版本化writer、B03原生typed Reader及B04固定格式转换/受控重新分析。A24/A25提供冻结源码与认证会话运行；完整桌面工作流按A26接入。格式迁移保留旧值；重新分析明确新定义/配置、检查原始数据、生成新analysis_id，二者使用独立入口。支持路径、CLI和来源解释见[BENCHMARK_HISTORY.md](BENCHMARK_HISTORY.md)。
 
 Qt Reader复用原生ZIP安全限额，交叉验证成员角色、Hash、run产物引用、CSV sidecar、采集描述、来源及原Profile。相同已知版本的错误定义SHA拒绝；兼容minor的扩展字段、新指标和带定义/sidecar的可选CSV流只读保留，定义未识别明确标记。未知major只显示安全来源与不支持状态，不要求当前run/Profile布局。历史CSV/Markdown保持unversioned；旧结果解释失败不阻断已校验的v1.23 Profile提取。Reader不执行公式、不重算原判定，数值保留int64/uint64/double/缺值区别。API见[BenchmarkResultReader](../workspace/desktop/services/doc/BenchmarkResultReader.md)和[AnalysisPackageReader](../workspace/desktop/services/doc/AnalysisPackageReader.md)。
 

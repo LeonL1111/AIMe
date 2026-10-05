@@ -11,8 +11,9 @@
     {"schema": "aimer.v1.16.performance.v1", "read_only_recognition": true, "schema_alone_proves_definition": false, "exact_a01_synthetic_digest_mapping": true},
     {"schema": null, "read_only_recognition": true, "schema_alone_proves_definition": false, "mapping": "definition_unverified unless exact trusted artifact evidence exists"}
   ],
-  "implemented_adapters": ["legacy-a01-digest-recognition"],
-  "migrate_results": false,
-  "reanalyze_results": false,
+  "implemented_adapters": ["legacy-a01-digest-recognition", "legacy-json-to-legacy-run.v1", "result-1.0.0-preserve.v1", "samples-a01-to-metrics-1.0.0.v1"],
+  "migrate_results": true,
+  "reanalyze_results": true,
+  "history_inputs": {"current_directory": "four frozen 1.0.0 families", "legacy_json": "unversioned or aimer.v1.16.performance.v1", "legacy_samples": "explicit legacy-v1.23-a01 and operator-supplied source identity", "zip_input": false},
   "feature_dependencies": {"versioned_writer": "B02", "typed_qt_reader": "B03", "conversion_and_reanalysis": "B04", "worker_runtime": "A24", "zip_reader_integration": "B03", "session_workflow": "A26"}
 }

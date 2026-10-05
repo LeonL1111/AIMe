@@ -134,18 +134,24 @@ if(BUILD_TESTING)
         --native-reader-fixtures "${CMAKE_BINARY_DIR}/archive-fixtures"
         --baseline "${AIME_PROJECT_ROOT}/docs/baseline/fixtures/default_profile.json")
     set_tests_properties(AnalysisPackageFixtures PROPERTIES FIXTURES_SETUP AnalysisPackageFixtures)
+    add_test(NAME BenchmarkHistoryFixtures COMMAND
+        "${AIME_PROJECT_ROOT}/shared/runtime/r2/python/python.exe" -I -B -X utf8
+        "${PROJECT_SOURCE_DIR}/tests/BenchmarkHistoryTests.py"
+        --native-reader-fixtures "${CMAKE_BINARY_DIR}/history-fixtures")
+    set_tests_properties(BenchmarkHistoryFixtures PROPERTIES FIXTURES_SETUP BenchmarkHistoryFixtures TIMEOUT 60)
     qt_add_executable(AnalysisPackageReaderTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/AnalysisPackageReaderTests.cpp" ${AIME_SETTINGS_SOURCES})
     target_link_libraries(AnalysisPackageReaderTests PRIVATE Qt6::Core Qt6::Test aime_runtime aime_config MINIZIP::minizip)
     target_include_directories(AnalysisPackageReaderTests PRIVATE services "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     target_compile_definitions(AnalysisPackageReaderTests PRIVATE
-        "AIME_ARCHIVE_FIXTURES=\"${CMAKE_BINARY_DIR}/archive-fixtures\"")
+        "AIME_ARCHIVE_FIXTURES=\"${CMAKE_BINARY_DIR}/archive-fixtures\""
+        "AIME_HISTORY_FIXTURES=\"${CMAKE_BINARY_DIR}/history-fixtures\"")
     set_target_properties(AnalysisPackageReaderTests PROPERTIES WIN32_EXECUTABLE FALSE
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
     aime_compile_options(AnalysisPackageReaderTests)
     qt_finalize_executable(AnalysisPackageReaderTests)
     add_test(NAME AnalysisPackageReaderTests COMMAND AnalysisPackageReaderTests -o -,txt)
-    set_tests_properties(AnalysisPackageReaderTests PROPERTIES FIXTURES_REQUIRED AnalysisPackageFixtures)
+    set_tests_properties(AnalysisPackageReaderTests PROPERTIES FIXTURES_REQUIRED "AnalysisPackageFixtures;BenchmarkHistoryFixtures")
     qt_add_executable(SettingsStoreTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/SettingsStoreTests.cpp"
         ${AIME_SETTINGS_SOURCES})

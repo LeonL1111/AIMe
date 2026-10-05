@@ -26,8 +26,8 @@
         "offline_contract_validation": true,
         "writer": true,
         "qt_reader": true,
-        "migration": false,
-        "reanalysis": false
+        "migration": true,
+        "reanalysis": true
       }
     },
     {
@@ -55,8 +55,8 @@
         "offline_contract_validation": true,
         "writer": true,
         "qt_reader": true,
-        "migration": false,
-        "reanalysis": false
+        "migration": true,
+        "reanalysis": true
       }
     },
     {
@@ -84,8 +84,8 @@
         "offline_contract_validation": true,
         "writer": true,
         "qt_reader": true,
-        "migration": false,
-        "reanalysis": false
+        "migration": true,
+        "reanalysis": true
       }
     },
     {
@@ -113,8 +113,8 @@
         "offline_contract_validation": true,
         "writer": true,
         "qt_reader": true,
-        "migration": false,
-        "reanalysis": false
+        "migration": true,
+        "reanalysis": true
       }
     }
   ],
@@ -154,6 +154,30 @@
       "target": "aime.legacy.v1.23.benchmark.a01",
       "converts_structure": false,
       "recalculates_metrics": false
+    },
+    {
+      "id": "legacy-json-to-legacy-run.v1",
+      "implementation": "BenchmarkHistory.execute",
+      "source": "unversioned run JSON or aimer.v1.16.performance.v1",
+      "target": "unversioned-history-run with original_result.json",
+      "converts_structure": true,
+      "recalculates_metrics": false
+    },
+    {
+      "id": "result-1.0.0-preserve.v1",
+      "implementation": "BenchmarkHistory.execute",
+      "source": "four frozen 1.0.0 families",
+      "target": "four frozen 1.0.0 families with analysis provenance",
+      "converts_structure": true,
+      "recalculates_metrics": false
+    },
+    {
+      "id": "samples-a01-to-metrics-1.0.0.v1",
+      "implementation": "BenchmarkHistory.execute",
+      "source": "samples 1.0.0 or explicit legacy-v1.23-a01",
+      "target": "metrics_spec 1.0.0 with explicit evaluation_config",
+      "converts_structure": true,
+      "recalculates_metrics": true
     }
   ]
 }

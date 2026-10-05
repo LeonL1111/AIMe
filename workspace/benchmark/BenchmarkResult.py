@@ -24,6 +24,20 @@ def require(condition, code):
         raise contracts.ContractError(code)
 
 
+def require_public_document(document, code='BENCH_RESULT_SECRET', secrets=()):
+    """Check decoded JSON so escaped keys and values cannot conceal private state."""
+    if isinstance(document, dict):
+        require(not any(key.casefold() in ('auth_token', 'access_token', 'authorization', 'api_key')
+                        for key in document), code)
+        for value in document.values():
+            require_public_document(value, code, secrets)
+    elif isinstance(document, list):
+        for value in document:
+            require_public_document(value, code, secrets)
+    elif isinstance(document, str):
+        require(not any(token in document for token in secrets if token), code)
+
+
 class SessionContractSnapshot:
     """Capture all four published bundles once; return detached views to callers."""
     def __init__(self, evaluation_values, *, root=None):
@@ -142,7 +156,8 @@ def validate_source(source):
 
 class ResultWriter:
     """Publish one session's supported flat result layout with an acyclic hash graph."""
-    def __init__(self, directory, snapshot, source, collection, profile_bytes, *, context=None, secrets=(), core_capabilities=None):
+    def __init__(self, directory, snapshot, source, collection, profile_bytes, *, context=None, secrets=(), core_capabilities=None,
+                 recorded_result=None, component_provenance=None):
         self.directory = RuntimeContext.checked_absolute(directory)
         RuntimeContext.require_unprotected(self.directory)
         self.context = context
@@ -166,6 +181,37 @@ class ResultWriter:
         self.secrets = tuple(secrets)
         self.analysis = None
         self._core_capabilities = contracts.canonical(core_capabilities or {})
+        self._recorded_result = None
+        if recorded_result is not None:
+            require(isinstance(recorded_result, dict), 'BENCH_RECORDED_RESULT')
+            definitions = {item['metric_id']: item for item in snapshot.definition('metrics_spec')['metrics']}
+            metrics = recorded_result.get('metrics')
+            require(isinstance(metrics, dict) and set(metrics) == set(definitions), 'BENCH_METRIC_CATALOG')
+            for name, item in metrics.items():
+                require(isinstance(item, dict) and set(item) == {'value', 'status', 'unit', 'valid_sample_count'},
+                        'BENCH_RECORDED_METRIC')
+                value, status, count = item['value'], item['status'], item['valid_sample_count']
+                require(status in ('available', 'insufficient', 'unavailable')
+                        and ((status == 'unavailable' and value is None)
+                             or (status != 'unavailable' and
+                                 (type(value) is int and -(1 << 63) <= value < (1 << 64)
+                                  or type(value) is float and math.isfinite(value)))),
+                        'BENCH_RECORDED_METRIC')
+                require(item['unit'] == definitions[name]['unit'] and (count is None or type(count) is int and count >= 0),
+                        'BENCH_RECORDED_METRIC')
+            for key in ('verdicts', 'data_sufficiency', 'diagnostics'):
+                require(isinstance(recorded_result.get(key), dict), 'BENCH_RECORDED_RESULT')
+            require(all(value in ('PASS', 'FAIL', 'INCONCLUSIVE', 'AVAILABLE')
+                        for value in recorded_result['verdicts'].values()), 'BENCH_RECORDED_VERDICT')
+            require('error' in recorded_result and (recorded_result['error'] is None or isinstance(recorded_result['error'], dict)),
+                    'BENCH_RECORDED_RESULT')
+            self._recorded_result = contracts.canonical({key: recorded_result[key]
+                for key in ('metrics', 'verdicts', 'data_sufficiency', 'diagnostics', 'error')})
+        provenance = component_provenance if component_provenance is not None else {
+            'core': 'authenticated_instance', 'benchmark': 'frozen_producer', 'desktop': 'context_build_snapshot'}
+        require(isinstance(provenance, dict) and set(provenance) == {'core', 'benchmark', 'desktop'}
+                and all(isinstance(value, str) and 0 < len(value) <= 128 for value in provenance.values()), 'BENCH_COMPONENT_PROVENANCE')
+        self._component_provenance = contracts.canonical(provenance)
         self._published = False
         self.directory.mkdir(parents=True, exist_ok=True)
         self.write_bytes('samples_spec.json', snapshot.definition_bytes('samples'))
@@ -194,8 +240,7 @@ class ResultWriter:
         require(isinstance(content, bytes) and not any(token.encode() in content for token in self.secrets if token),
                 'BENCH_RESULT_SECRET')
         if name.endswith('.json'):
-            contracts.decode_document(content)
-            require(b'"auth_token"' not in content, 'BENCH_RESULT_SECRET')
+            require_public_document(contracts.decode_document(content), secrets=self.secrets)
         temporary = self.path('.' + name + '.' + uuid.uuid4().hex + '.tmp')
         try:
             with temporary.open('xb') as stream:
@@ -262,18 +307,19 @@ class ResultWriter:
             artifacts.append({'path': member['path'], 'role': member['role'], **record})
         metadata = dict(metadata)
         metadata['collection_preflight'] = json.loads(self._core_capabilities)
-        metadata['component_provenance'] = {'core': 'authenticated_instance', 'benchmark': 'frozen_producer',
-                                             'desktop': 'context_build_snapshot'}
+        metadata['component_provenance'] = json.loads(self._component_provenance)
         analysis = self.analysis
         result = {'schema': contracts.FAMILIES['result'], 'schema_version': '1.0.0',
             'benchmark_versions': self.snapshot.versions, 'source': self.source,
             'evaluation_config': self.snapshot.evaluation, 'collection': self.collection, 'state': state,
-            'metrics': self.snapshot.metric_values(analysis),
+            'metrics': self.snapshot.metric_values(analysis) if self._recorded_result is None else {},
             'verdicts': analysis.verdicts if analysis is not None else {},
             'data_sufficiency': analysis.data_sufficiency if analysis is not None else {},
             'diagnostics': analysis.diagnostics if analysis is not None else {}, 'artifacts': artifacts,
             'legacy_payload': metadata, 'error': ({'code': metadata.get('end_reason', 'benchmark_failed'),
             'message': str(metadata.get('report_error', ''))} if state == 'failed' else None)}
+        if self._recorded_result is not None:
+            result.update(json.loads(self._recorded_result))
         self.write_json('run.json', result)
         return result
 

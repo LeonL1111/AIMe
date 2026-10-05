@@ -110,6 +110,27 @@ class WorkerRuntimeTests(unittest.TestCase):
                 process.kill()
                 process.communicate(timeout=5)
 
+    def test_private_history_cli_uses_frozen_producer_without_core(self):
+        source = self.folder / 'historical.json'
+        source.write_bytes(b'{"metrics":{"zero":0,"missing":null}}')
+        before = source.read_bytes()
+        context = json.loads(Path(self.prepared['context']).read_text(encoding='utf-8'))
+        output = Path(context['paths']['benchmark_root']) / 'history-test'
+        result = self.launch([*self.prepared['command'], '--history', 'migrate-results', '--',
+            '--input', str(source), '--output-root', str(output)])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run = json.loads(Path(json.loads(result.stdout)['result']).read_text(encoding='utf-8'))
+        self.assertEqual(run['metrics'], {'zero': 0, 'missing': None})
+        self.assertEqual(run['analysis_provenance']['adapter_producer_id'], self.manifest['component_id'])
+        self.assertEqual(source.read_bytes(), before)
+        self.assertIn('benchmark/BenchmarkHistory.py', self.manifest['files'])
+        rejected = self.launch([*self.prepared['command'], '--history', 'migrate-results', '--run'])
+        self.assertNotEqual(rejected.returncode, 0)
+        rejected = self.launch([*self.prepared['command'], '--history', 'migrate-results',
+                               '--worker-context', str(self.folder / 'absent.json')])
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn('--history does not use an active worker context', rejected.stderr)
+
     def test_tampering_and_undeclared_code_rejected(self):
         payload = Path(self.prepared['payload'])
         file = payload / 'tools/TrackingProfile.py'

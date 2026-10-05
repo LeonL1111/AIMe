@@ -156,6 +156,10 @@ if(BUILD_TESTING)
         COMMAND "${AIME_RUNTIME_ROOT}/python/python.exe" -I -B -X utf8
             "${PROJECT_SOURCE_DIR}/tests/BenchmarkResultTests.py")
     set_tests_properties(BenchmarkResultTests PROPERTIES RUN_SERIAL TRUE TIMEOUT 60)
+    add_test(NAME BenchmarkHistoryTests
+        COMMAND "${AIME_RUNTIME_ROOT}/python/python.exe" -I -B -X utf8
+            "${PROJECT_SOURCE_DIR}/tests/BenchmarkHistoryTests.py")
+    set_tests_properties(BenchmarkHistoryTests PROPERTIES RUN_SERIAL TRUE TIMEOUT 120)
     add_executable(ProfileCodecTests tests/ProfileCodecTests.cpp)
     target_link_libraries(ProfileCodecTests PRIVATE aime_config)
     target_include_directories(ProfileCodecTests PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")

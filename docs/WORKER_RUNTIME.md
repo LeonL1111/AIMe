@@ -57,6 +57,8 @@ release 使用 Windows Known Folder 和已有 release context 规则。隔离 te
 
 ## 验证
 
+B04 私有历史入口复用同一冻结载荷，在已校验启动命令添加 `--history migrate-results` 或 `--history reanalyze-results`，后续 `--` 传入历史 CLI 参数。它在 context 的 benchmark_root 中输出，不需要活动 worker-context。用法和输入边界见[BENCHMARK_HISTORY.md](BENCHMARK_HISTORY.md)。WorkerRuntimeTests 同时验证该入口的冻结 producer 和原文件保留。
+
 `WorkerRuntimeTests` 已接入 CTest：空 PATH 和污染 Python 环境/cwd、完整 Hash 和模块闭包、dev snapshot 不含 runtime/model、workspace 编辑与延迟导入、冻结契约并发写拒绝、篡改/额外文件/硬链接拒绝、发行载荷重复加载。测试编辑独立 workspace 夹具，保留真实源码。
 
 `WorkerControlTests` 同样接入 CTest，覆盖真实进程 HANDLE、fake TCP 身份/整数/限额/异常 JSON、会话授权/停止/PID 复用、旧 mutex 共存、cache 记录、租约异常、CPU 固定样本及日志轮转/脱敏/I/O 失败。B01 BenchmarkContractsTests 校验 A01 和 79 项指标黄金值。

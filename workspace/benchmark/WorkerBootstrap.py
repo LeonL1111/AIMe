@@ -26,6 +26,7 @@ MODULES = {
     'WorkerBootstrap': 'benchmark/WorkerBootstrap.py',
     'BenchmarkContracts': 'benchmark/BenchmarkContracts.py',
     'BenchmarkResult': 'benchmark/BenchmarkResult.py',
+    'BenchmarkHistory': 'benchmark/BenchmarkHistory.py',
 }
 CONTRACTS = {'version_policy.json', 'support_matrix.json', 'registry.json',
              'legacy/v1.23-a01.json', 'common/1.0.0.json'}
@@ -250,11 +251,16 @@ def main():
     parser.add_argument('--developer-root', type=Path, help='Workspace owner for isolated test contexts')
     parser.add_argument('--worker-context', type=Path)
     parser.add_argument('--run', action='store_true')
+    parser.add_argument('--history', choices=('migrate-results', 'reanalyze-results'))
     parser.add_argument('--wait-for-probe', action='store_true', help=argparse.SUPPRESS)
     args, benchmark_arguments = parser.parse_known_args()
     if args.run and args.worker_context is None:
         parser.error('--run requires --worker-context')
-    if not args.run and benchmark_arguments:
+    if args.run and args.history:
+        parser.error('--run and --history are independent operations')
+    if args.history and args.worker_context is not None:
+        parser.error('--history does not use an active worker context')
+    if not args.run and not args.history and benchmark_arguments:
         parser.error('Benchmark arguments require --run')
     if benchmark_arguments and benchmark_arguments[0] == '--':
         benchmark_arguments = benchmark_arguments[1:]
@@ -262,6 +268,9 @@ def main():
     try:
         context, producer, paths, loader = load_worker(args.context, frozen, developer_root=args.developer_root,
                                                        worker_context=args.worker_context)
+        if args.history:
+            import BenchmarkHistory
+            return BenchmarkHistory.main([args.history, *benchmark_arguments], context=context, producer=producer)
         if args.run:
             import WorkerControl
             return WorkerControl.run_benchmark(benchmark_arguments)
