@@ -30,6 +30,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QApplication>
 #include <QCheckBox>
 #include <QFile>
+#include <QSaveFile>
 #include <QLabel>
 #include <QLineEdit>
 #include <QScrollArea>
@@ -42,16 +43,233 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QPushButton>
 #include <QPixmap>
 #include <QScreen>
+#include <QScopeGuard>
+#include <QWindow>
+#include <QGroupBox>
+#include <QProgressBar>
 #include <QStyle>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTableView>
 #include <QtTest>
 #include <stdexcept>
+#include <cmath>
+#include <windows.h>
 
 class GuiShellTests final : public QObject {
     Q_OBJECT
 private slots:
+    void statusPresentation() {
+        QWidget root; QLabel label(&root); label.setProperty("role", "secondary");
+        label.setText(QStringLiteral("校验失败，请调整输入"));
+        aime::desktop::statusProperties(&label, QStringLiteral("error"));
+        QVERIFY(label.text().startsWith(QStringLiteral("✕ ")));
+        QCOMPARE(label.font().pointSizeF(), root.font().pointSizeF());
+        const auto text = label.text(); aime::desktop::statusProperties(&label, QStringLiteral("error"));
+        QCOMPARE(label.text(), text);
+        label.setTextInteractionFlags(Qt::TextSelectableByKeyboard); label.setSelection(2, 3);
+        const auto selection = label.selectedText();
+        aime::desktop::setStatusText(&label, QStringLiteral("校验失败，请调整输入"));
+        aime::desktop::statusProperties(&label, QStringLiteral("error"));
+        QCOMPARE(label.selectedText(), selection);
+        label.setText(QStringLiteral("请求尚未确认"));
+        aime::desktop::statusProperties(&label, QStringLiteral("warning"), true, true);
+        QVERIFY(label.text().startsWith(QStringLiteral("⌛ ")));
+        QVERIFY(label.property("pending").toBool()); QVERIFY(label.property("dirty").toBool());
+        label.setText(QStringLiteral("已确认保存"));
+        aime::desktop::statusProperties(&label, QStringLiteral("success"));
+        QVERIFY(label.text().startsWith(QStringLiteral("✓ ")));
+        QVERIFY(!label.property("pending").toBool()); QVERIFY(!label.property("dirty").toBool());
+        QCOMPARE(label.accessibleDescription(), label.text());
+    }
+    void nativeHighContrast() {
+        if (qEnvironmentVariable("AIME_TEST_SYSTEM_HIGH_CONTRAST") != QStringLiteral("1"))
+            QSKIP("System contrast validation is explicitly invoked separately");
+        HIGHCONTRASTW before = {sizeof(HIGHCONTRASTW)};
+        QVERIFY(SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(before), &before, 0));
+        const auto schemeText = before.lpszDefaultScheme ? QString::fromWCharArray(before.lpszDefaultScheme) : QString{};
+        auto scheme = schemeText.toStdWString(); before.lpszDefaultScheme = scheme.data();
+        QSaveFile original(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + QStringLiteral("/A28-high-contrast-original.json"));
+        QVERIFY(original.open(QIODevice::WriteOnly));
+        const auto state = QJsonDocument(QJsonObject{{QStringLiteral("flags"), static_cast<int>(before.dwFlags)}, {QStringLiteral("scheme"), schemeText}}).toJson();
+        QCOMPARE(original.write(state), state.size()); QVERIFY(original.commit());
+        bool restored = false;
+        const auto cleanup = qScopeGuard([&] {
+            if (!restored && !SystemParametersInfoW(SPI_SETHIGHCONTRAST, sizeof(before), &before, SPIF_SENDCHANGE))
+                qWarning() << "Restore Windows contrast failed" << GetLastError();
+            aime::desktop::applyTheme(*qApp, (before.dwFlags & HCF_HIGHCONTRASTON) != 0);
+        });
+        aime::desktop::MainWindow window; window.resize(920, 760); window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto enabled = before; enabled.dwFlags |= HCF_HIGHCONTRASTON;
+        QVERIFY(SystemParametersInfoW(SPI_SETHIGHCONTRAST, sizeof(enabled), &enabled, SPIF_SENDCHANGE));
+        QTRY_VERIFY(aime::desktop::systemHighContrast());
+        QTRY_VERIFY(qApp->styleSheet().isEmpty());
+        QVERIFY(!qApp->property("aimeDarkTheme").toBool());
+        const auto nativeColor = GetSysColor(COLOR_BTNFACE);
+        QCOMPARE(qApp->palette().color(QPalette::Window), QColor(GetRValue(nativeColor), GetGValue(nativeColor), GetBValue(nativeColor)));
+        auto *table = window.findChild<QTableView *>(QStringLiteral("parameterTable"));
+        const auto nativeBase = GetSysColor(COLOR_WINDOW);
+        QCOMPARE(table->palette().color(QPalette::Base), QColor(GetRValue(nativeBase), GetGValue(nativeBase), GetBValue(nativeBase)));
+        auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs"));
+        for (int page = 0; page < 5; ++page) {
+            tabs->setCurrentIndex(page); QCoreApplication::processEvents();
+            auto *scroll = qobject_cast<QScrollArea *>(tabs->widget(page)); QVERIFY(scroll);
+            scroll->setFocus(Qt::TabFocusReason); QTest::keyClick(scroll, Qt::Key_Tab);
+            QVERIFY(window.focusWidget()); QVERIFY(QAccessible::queryAccessibleInterface(window.focusWidget()));
+            QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + QStringLiteral("/A28-HighContrast-page%1.png").arg(page)));
+        }
+        QVERIFY(SystemParametersInfoW(SPI_SETHIGHCONTRAST, sizeof(before), &before, SPIF_SENDCHANGE));
+        restored = true;
+        QTRY_COMPARE(aime::desktop::systemHighContrast(), (before.dwFlags & HCF_HIGHCONTRASTON) != 0);
+        qInfo() << "A28 native contrast enabled and original flag restored";
+    }
+    void tokenContrast() {
+        const auto luminance = [](const QColor &color) {
+            const auto linear = [](double value) { return value <= .04045 ? value / 12.92 : std::pow((value + .055) / 1.055, 2.4); };
+            return .2126 * linear(color.redF()) + .7152 * linear(color.greenF()) + .0722 * linear(color.blueF());
+        };
+        const auto ratio = [&luminance](const QColor &first, const QColor &second) {
+            const auto a = luminance(first), b = luminance(second);
+            return ((std::max)(a, b) + .05) / ((std::min)(a, b) + .05);
+        };
+        for (const auto *background : {"#101214", "#181B1F", "#20242A", "#252B33"}) {
+            for (const auto *text : {"#F2F4F7", "#ABB3BF", "#69D39B", "#F5C16C", "#FF9B92"})
+                QVERIFY(ratio(QColor(QString::fromLatin1(text)), QColor(QString::fromLatin1(background))) >= 4.5);
+            for (const auto *boundary : {"#697789", "#91B5FF"})
+                QVERIFY(ratio(QColor(QString::fromLatin1(boundary)), QColor(QString::fromLatin1(background))) >= 3.0);
+        }
+        QCOMPARE(qApp->palette().color(QPalette::Window), QColor(QStringLiteral("#101214")));
+        QCOMPARE(qApp->palette().color(QPalette::Highlight), QColor(QStringLiteral("#91B5FF")));
+        for (const auto *state : {"#69D39B", "#F5C16C", "#FF9B92", "#697789", "#91B5FF"})
+            QVERIFY(qApp->styleSheet().contains(QString::fromLatin1(state)));
+    }
+    void themeRestoreAndIdempotence() {
+        const auto darkFont = qApp->font();
+        const auto nativeStyle = qApp->property("aimeNativeStyle").toString();
+        const auto nativePalette = qApp->property("aimeNativePalette").value<QPalette>();
+        aime::desktop::applyTheme(*qApp, true);
+        QVERIFY(qApp->styleSheet().isEmpty());
+        QCOMPARE(qApp->style()->objectName(), nativeStyle);
+        if (!aime::desktop::systemHighContrast()) QCOMPARE(qApp->palette(), nativePalette);
+        aime::desktop::applyTheme(*qApp, false);
+        QCOMPARE(qApp->font(), darkFont);
+        aime::desktop::applyTheme(*qApp, false);
+        QCOMPARE(qApp->font(), darkFont);
+    }
+    void uiAcceptanceMatrix_data() {
+        QTest::addColumn<QSize>("physicalWorkArea");
+        QTest::addColumn<double>("fontScale");
+        QTest::addColumn<bool>("nativeTheme");
+        for (const auto &size : {QSize(1920, 1080), QSize(1366, 768), QSize(1280, 720)})
+            for (const auto scale : {1.0, 1.5})
+                for (const auto native : {false, true}) {
+                    const auto name = QStringLiteral("%1x%2-font%3-%4").arg(size.width()).arg(size.height()).arg(scale).arg(native ? QStringLiteral("native") : QStringLiteral("dark")).toLatin1();
+                    QTest::newRow(name.constData()) << size << scale << native;
+                }
+    }
+    void uiAcceptanceMatrix() {
+        QFETCH(QSize, physicalWorkArea); QFETCH(double, fontScale); QFETCH(bool, nativeTheme);
+        aime::desktop::applyTheme(*qApp, nativeTheme);
+        const auto font = qApp->font(); auto enlarged = font; enlarged.setPointSizeF(font.pointSizeF() * fontScale);
+        qApp->setFont(enlarged);
+        const auto restore = qScopeGuard([font] { qApp->setFont(font); aime::desktop::applyTheme(*qApp, false); });
+        aime::desktop::MainWindow window; window.show(); QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const auto dpr = window.devicePixelRatioF();
+        const auto expected = qEnvironmentVariable("AIME_EXPECT_DPR");
+        if (!expected.isEmpty()) QCOMPARE(dpr, expected.toDouble());
+        const QSize workArea(static_cast<int>(physicalWorkArea.width() / dpr), static_cast<int>((physicalWorkArea.height() - 48) / dpr));
+        const auto clientLimit = workArea - (window.frameGeometry().size() - window.size());
+        window.resize(QSize(1120, 860).boundedTo(clientLimit)); QCoreApplication::processEvents();
+        QCOMPARE(window.size(), QSize(1120, 860).boundedTo(clientLimit));
+        auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs")); QVERIFY(tabs);
+        QVERIFY2(tabs->height() > 40, qPrintable(QString::number(tabs->height())));
+        for (const auto *name : {"connectCoreButton", "startCoreButton", "stopCoreButton", "pauseCoreButton", "resumeCoreButton"}) {
+            auto *button = window.findChild<QPushButton *>(QString::fromLatin1(name)); QVERIFY(button);
+            const auto rect = QRect(button->mapTo(&window, QPoint{}), button->size());
+            QVERIFY2(window.rect().contains(rect), name);
+            QVERIFY(button->height() >= button->fontMetrics().height() + 8);
+            QVERIFY(button->height() >= 36);
+            auto *accessible = QAccessible::queryAccessibleInterface(button); QVERIFY(accessible);
+            QVERIFY(!accessible->text(QAccessible::Name).isEmpty());
+        }
+        for (int page = 0; page < 5; ++page) {
+            tabs->setCurrentIndex(page); QCoreApplication::processEvents();
+            auto *scroll = qobject_cast<QScrollArea *>(tabs->widget(page)); QVERIFY(scroll);
+            QVERIFY2(scroll->viewport()->height() >= scroll->fontMetrics().height() * 2,
+                qPrintable(QStringLiteral("page%1 viewport%2 line%3").arg(page).arg(scroll->viewport()->height()).arg(scroll->fontMetrics().height())));
+            QList<QWidget *> visited;
+            for (auto *widget : scroll->widget()->findChildren<QWidget *>()) {
+                if (!widget->isVisibleTo(scroll->widget()) || !widget->isEnabled() || !(widget->focusPolicy() & Qt::TabFocus)) continue;
+                if (qobject_cast<QLabel *>(widget) || qobject_cast<QAbstractScrollArea *>(widget->parentWidget())) continue;
+                scroll->ensureWidgetVisible(widget); QCoreApplication::processEvents();
+                const QRect rect(widget->mapTo(scroll->viewport(), QPoint{}), widget->size());
+                QVERIFY2(scroll->viewport()->rect().intersects(rect), qPrintable(widget->objectName()));
+                auto *accessible = QAccessible::queryAccessibleInterface(widget); QVERIFY(accessible);
+                visited.append(widget);
+            }
+            auto *first = visited.isEmpty() ? static_cast<QWidget *>(scroll) : visited.first();
+            first->setFocus(Qt::TabFocusReason);
+            QSet<QWidget *> chain;
+            auto *current = first;
+            for (int step = 0; step < 512; ++step) {
+                QTest::keyClick(current, Qt::Key_Tab); QCoreApplication::processEvents();
+                current = window.focusWidget(); QVERIFY(current); QVERIFY(current->isEnabled());
+                if (chain.contains(current)) break;
+                chain.insert(current);
+            }
+            QVERIFY(chain.size() > 1);
+            for (auto *widget : visited) {
+                if (widget->focusProxy()) widget = widget->focusProxy();
+                QVERIFY2(chain.contains(widget), qPrintable(widget->objectName()));
+            }
+            scroll->verticalScrollBar()->setValue(0); scroll->horizontalScrollBar()->setValue(0);
+            QCoreApplication::processEvents();
+            const auto label = qEnvironmentVariable("AIME_UI_MATRIX_LABEL", QStringLiteral("native-dpi"));
+            const auto file = QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
+                + QStringLiteral("/A28-%1-%2-page%3.png").arg(label, QString::fromLatin1(QTest::currentDataTag())).arg(page);
+            QVERIFY(window.grab().save(file));
+        }
+        qInfo() << "A28 matrix" << QTest::currentDataTag() << "DPR" << dpr << "logical client" << window.size()
+            << "body_pt" << enlarged.pointSizeF();
+    }
+    void mixedScreens() {
+        const auto screens = QGuiApplication::screens();
+        if (screens.size() < 2) QSKIP("Only one display is available");
+        aime::desktop::MainWindow window; window.show(); QVERIFY(QTest::qWaitForWindowExposed(&window));
+        for (auto *screen : screens) {
+            window.windowHandle()->setScreen(screen);
+            const auto available = screen->availableGeometry();
+            window.resize(QSize(760, 460).boundedTo(available.size() - (window.frameGeometry().size() - window.size())));
+            window.move(available.topLeft() + QPoint(30, 30));
+            QTRY_COMPARE(window.screen(), screen);
+            QTRY_COMPARE(window.devicePixelRatioF(), screen->devicePixelRatio());
+            QVERIFY(window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->height() > 40);
+            qInfo() << "A28 display" << screen->name() << "DPR" << window.devicePixelRatioF() << "client" << window.size();
+        }
+    }
+    void connectionAndErrorStates() {
+        aime::desktop::MainWindow window; window.resize(760, 460); window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *busy = window.findChild<QProgressBar *>(QStringLiteral("connectingProgress")); QVERIFY(busy);
+        window.runtimeState()->beginConnecting(QStringLiteral("self-test"));
+        QVERIFY(busy->isVisible()); QCOMPARE(busy->maximum(), 0);
+        QVERIFY(window.findChild<QLabel *>(QStringLiteral("connectionState"))->property("pending").toBool());
+        window.findChild<aime::desktop::AppController *>()->errorOccurred(QStringLiteral("CTRL_AUTH_REJECTED"), QStringLiteral("control-request"));
+        auto *banner = window.findChild<QLabel *>(QStringLiteral("instanceErrorBanner")); QVERIFY(banner->isVisible());
+        QVERIFY(banner->text().contains(QStringLiteral("下一步"))); QCOMPARE(banner->textFormat(), Qt::PlainText);
+        QCOMPARE(banner->property("severity").toString(), QStringLiteral("error"));
+        QCOMPARE(window.findChild<QLabel *>(QStringLiteral("diagnosticState"))->font().pointSizeF(), window.font().pointSizeF());
+        window.runtimeState()->setConnection(aime::desktop::RuntimeStateModel::Connection::ConnectionLost);
+        QVERIFY(!busy->isVisible()); QVERIFY(window.findChild<QLabel *>(QStringLiteral("coreState"))->text().contains(QStringLiteral("未知")));
+        QCOMPARE(window.findChild<QLabel *>(QStringLiteral("connectionState"))->property("severity").toString(), QStringLiteral("warning"));
+        QCoreApplication::processEvents();
+        QVERIFY(banner->height() >= banner->fontMetrics().height() + 16);
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + QStringLiteral("/A28-instance-error.png")));
+        window.runtimeState()->setConnection(aime::desktop::RuntimeStateModel::Connection::Disconnected);
+        QVERIFY(window.findChild<QLabel *>(QStringLiteral("connectionState"))->property("severity").toString().isEmpty());
+        QVERIFY(window.findChild<QLabel *>(QStringLiteral("coreState"))->property("severity").toString().isEmpty());
+    }
     void selectedDiagnosticExport() {
         QTemporaryDir dir(QApplication::applicationDirPath() + QStringLiteral("/a27-XXXXXX")); QVERIFY(dir.isValid());
         aime::runtime::RuntimeContext context;
@@ -70,7 +288,8 @@ private slots:
         window.findChild<aime::desktop::AppController *>()->errorOccurred(QStringLiteral("STORE_WRITE:4"), QStringLiteral("settings-save"));
         window.findChild<QPushButton *>(QStringLiteral("exportSelectedDiagnosticsButton"))->click();
         auto *label = window.findChild<QLabel *>(QStringLiteral("diagnosticState"));
-        QTRY_VERIFY_WITH_TIMEOUT(label->text().startsWith(QStringLiteral("诊断已保存")), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(label->text().contains(QStringLiteral("诊断已保存")), 5000);
+        QCOMPARE(label->property("severity").toString(), QStringLiteral("success"));
         QDirIterator files(aime::desktop::storage::name(context.data_root / "diagnostics"), {"diagnostic.json"}, QDir::Files, QDirIterator::Subdirectories);
         QVERIFY(files.hasNext()); const auto file = files.next();
         const auto bytes = aime::desktop::storage::read(context, aime::runtime::fs::path(file.toStdWString()));
@@ -197,6 +416,14 @@ private slots:
         QVERIFY(model->acceptIdentity(encode(fixture.at("identity"))));
         QVERIFY(model->acceptStatus(encode(fixture.at("status"))));
         QCOMPARE(window.findChild<QLabel *>(QStringLiteral("coreState"))->text(), QStringLiteral("Core 已暂停"));
+        QVERIFY(window.findChild<QLabel *>(QStringLiteral("coreState"))->property("severity").toString().isEmpty());
+        auto *connectionLabel = window.findChild<QLabel *>(QStringLiteral("connectionState"));
+        connectionLabel->setSelection(2, 3); const auto connectionSelection = connectionLabel->selectedText();
+        auto active = fixture.at("status"); active["paused"] = false;
+        QVERIFY(model->acceptStatus(encode(active)));
+        QCOMPARE(connectionLabel->selectedText(), connectionSelection);
+        QCOMPARE(window.findChild<QLabel *>(QStringLiteral("coreState"))->property("severity").toString(), QStringLiteral("success"));
+        QVERIFY(window.findChild<QLabel *>(QStringLiteral("coreState"))->text().contains(QStringLiteral("Core 运行中")));
         QVERIFY(window.findChild<QLabel *>(QStringLiteral("connectionState"))->accessibleName().contains(QStringLiteral("已连接")));
         for (int i = 0; i < 8; ++i) QVERIFY(window.findChild<QLabel *>(QStringLiteral("statusDetail%1").arg(i)));
         QCOMPARE(draft->text(), QStringLiteral("本地未保存草稿")); QCOMPARE(draft->selectedText(), selected);
@@ -208,6 +435,7 @@ private slots:
             if (button->text() == QStringLiteral("停止") || button->text() == QStringLiteral("暂停")) QVERIFY(button->isVisibleTo(&window));
         model->setConnection(aime::desktop::RuntimeStateModel::Connection::ConnectionLost, QStringLiteral("CONTROL_TIMEOUT"));
         QCOMPARE(window.findChild<QLabel *>(QStringLiteral("coreState"))->text(), QStringLiteral("Core 状态未知"));
+        QVERIFY(window.findChild<QLabel *>(QStringLiteral("coreState"))->property("severity").toString().isEmpty());
         QVERIFY(window.findChild<QLabel *>(QStringLiteral("statusDataSource"))->text().contains(QStringLiteral("已过期")));
         QCOMPARE(draft->text(), QStringLiteral("本地未保存草稿"));
     }
@@ -596,5 +824,20 @@ private slots:
     }
 };
 
-QTEST_MAIN(GuiShellTests)
+int main(int argc, char **argv) {
+    const auto expected = qEnvironmentVariable("AIME_EXPECT_DPR");
+    if (!expected.isEmpty()) {
+        bool valid = false; const auto target = expected.toDouble(&valid);
+        if (!valid || target < 1 || target > 2) return 2;
+        const auto previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        if (!previous) return 3;
+        const auto dpi = GetDpiForSystem();
+        if (!SetThreadDpiAwarenessContext(previous) || !dpi) return 4;
+        qunsetenv("QT_SCREEN_SCALE_FACTORS");
+        qputenv("QT_SCALE_FACTOR", QByteArray::number(target * 96.0 / dpi, 'g', 17));
+    }
+    QApplication app(argc, argv);
+    GuiShellTests tests;
+    return QTest::qExec(&tests, argc, argv);
+}
 #include "GuiShellTests.moc"

@@ -124,6 +124,7 @@ BenchmarkResultsView::BenchmarkResultsView(QWidget *parent) : QWidget(parent),
     proxy_->setSourceModel(model_); proxy_->setFilterKeyColumn(-1); proxy_->setFilterCaseSensitivity(Qt::CaseInsensitive);
     connect(filter, &QLineEdit::textChanged, proxy_, &QSortFilterProxyModel::setFilterFixedString);
     table_ = new QTableView(metrics); table_->setModel(proxy_); table_->setAlternatingRowColors(true);
+    table_->setTabKeyNavigation(false);
     table_->setEditTriggers(QAbstractItemView::NoEditTriggers); table_->setSelectionBehavior(QAbstractItemView::SelectRows);
     table_->setAccessibleName(tr("报告原始指标、单位和数据状态")); table_->setObjectName(QStringLiteral("benchmarkMetricTable"));
     table_->setMinimumHeight(220); table_->horizontalHeader()->setStretchLastSection(true);

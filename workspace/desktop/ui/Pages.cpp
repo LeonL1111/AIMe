@@ -5,6 +5,7 @@ Complete license text located at workspace/LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "Pages.hpp"
+#include "Theme.hpp"
 #include "BenchmarkResultsView.hpp"
 #include "BenchmarkPage.hpp"
 #include "HotkeyEditor.hpp"
@@ -44,6 +45,7 @@ namespace aime::desktop {
 namespace {
 QLabel *description(const QString &text, QWidget *parent) {
     auto *label = new QLabel(text, parent);
+    label->setTextFormat(Qt::PlainText);
     label->setWordWrap(true);
     label->setProperty("role", "secondary");
     label->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
@@ -118,6 +120,7 @@ QWidget *createRunPage(QWidget *parent) {
     QVBoxLayout *settings;
     auto *settingsBox = group(QObject::tr("基础设置"), content, settings);
     auto *form = new QFormLayout;
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
     auto *target = new QComboBox(settingsBox);
     target->setObjectName(QStringLiteral("targetEditor"));
     target->setAccessibleName(QObject::tr("目标"));
@@ -232,8 +235,9 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
 
     auto *table = new QTableView(content);
     table->setObjectName(QStringLiteral("parameterTable"));
+    table->setTabKeyNavigation(false);
     table->setAccessibleName(QObject::tr("跟踪参数表"));
-    table->setAccessibleDescription(QObject::tr("共129个参数。只读和派生值可选择并复制，草稿列按参数类型编辑。"));
+    table->setAccessibleDescription(QObject::tr("共129个参数。方向键浏览，F2编辑，Tab离开表格。只读和派生值可选择并复制，草稿列按参数类型编辑。"));
     table->setSelectionBehavior(QAbstractItemView::SelectItems);
     table->setSelectionMode(QAbstractItemView::ExtendedSelection);
     table->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed |
@@ -334,7 +338,9 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
             .arg(model->dirtyCount()).arg(proxy->rowCount()).arg(model->definitions().size()).arg(baseText, revisionText);
         if (model->hasConflicts()) status += QObject::tr(" · Core 已更新，请先取消或核对草稿");
         if (constraintsInvalid) status += QObject::tr(" · 部分跨参数约束待调整");
-        draftStatus->setText(status);
+        setStatusText(draftStatus, status);
+        statusProperties(draftStatus, model->hasConflicts() || constraintsInvalid ? QStringLiteral("error")
+            : model->dirtyCount() ? QStringLiteral("warning") : QString{}, false, model->dirtyCount() != 0);
         discard->setEnabled(model->dirtyCount() > 0);
         refresh->setEnabled(model->runtimeConnected());
         if (model->hasRuntimeSnapshot()) {
@@ -352,10 +358,15 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     errorLabel->setTextFormat(Qt::PlainText);
     layout->addWidget(errorLabel);
     QObject::connect(model, &ParameterEditModel::editRejected, errorLabel,
-        [errorLabel](const QString &name, const QString &reason) { errorLabel->setText(name.isEmpty() ? reason : name + QStringLiteral("：") + reason); });
+        [errorLabel](const QString &name, const QString &reason) {
+            setStatusText(errorLabel, name.isEmpty() ? reason : name + QStringLiteral("：") + reason);
+            statusProperties(errorLabel, QStringLiteral("error"));
+        });
     QObject::connect(sourceModel, &ParameterTableModel::editRejected, errorLabel,
-        [errorLabel](const QString &name, const QString &reason) { errorLabel->setText(name + QStringLiteral("：") + reason); });
-    QObject::connect(model, &ParameterEditModel::editAccepted, errorLabel, [errorLabel] { errorLabel->clear(); });
+        [errorLabel](const QString &name, const QString &reason) {
+            setStatusText(errorLabel, name + QStringLiteral("：") + reason); statusProperties(errorLabel, QStringLiteral("error"));
+        });
+    QObject::connect(model, &ParameterEditModel::editAccepted, errorLabel, [errorLabel] { errorLabel->clear(); statusProperties(errorLabel, QString{}); });
     QObject::connect(proxy, &QAbstractItemModel::rowsInserted, content, renderSummary);
     QObject::connect(proxy, &QAbstractItemModel::rowsRemoved, content, renderSummary);
     QObject::connect(proxy, &QAbstractItemModel::modelReset, content, renderSummary);

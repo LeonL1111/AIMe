@@ -84,6 +84,8 @@ int main(int argc, char **argv) {
                     if (!start->isEnabled()) return;
                     start->click();
                     if (!coordinator->protectedSession()) { report["error"] = coordinator->stateText().toStdString(); finish(2); return; }
+                    if (window->pollingInterval() != std::chrono::milliseconds(10000)
+                            || window->parameterPollingInterval() != std::chrono::milliseconds(10000)) { finish(20); return; }
                     report["core_instance"] = context.instance_id;
                     phase = 1;
                 } else if (phase == 1) {

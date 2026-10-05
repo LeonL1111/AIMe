@@ -49,7 +49,9 @@ protected:
     void resizeEvent(QResizeEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void changeEvent(QEvent *event) override;
+    bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
 private:
+    void refreshTheme();
     void presentError(const QString &code, const QString &stage, const QString &request = {}, const QString &operation = {});
     void exportDiagnostics(bool includeSelectedLogs);
     DiagnosticService *diagnostics_ = nullptr;

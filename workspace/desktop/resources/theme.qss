@@ -6,6 +6,12 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 QMainWindow#mainWindow { background: #101214; }
 QMainWindow#mainWindow QLabel[role="secondary"] { color: #ABB3BF; }
+QMainWindow#mainWindow QLabel[severity="success"] { color: #69D39B; }
+QMainWindow#mainWindow QLabel[severity="warning"],
+QMainWindow#mainWindow QLabel[pending="true"],
+QMainWindow#mainWindow QLabel[dirty="true"] { color: #F5C16C; }
+QMainWindow#mainWindow QLabel[severity="error"] { color: #FF9B92; }
+QMainWindow#mainWindow QLabel[role="errorBanner"] { border: 2px solid #FF9B92; border-radius: 6px; padding: 8px; }
 QMainWindow#mainWindow QFrame[role="statusCard"] {
     background: #181B1F;
     border: 1px solid #424854;
@@ -28,10 +34,18 @@ QMainWindow#mainWindow QPushButton {
 QMainWindow#mainWindow QPushButton:hover { background: #252B33; }
 QMainWindow#mainWindow QPushButton:focus,
 QMainWindow#mainWindow QLineEdit:focus,
+QMainWindow#mainWindow QComboBox:focus,
+QMainWindow#mainWindow QAbstractSpinBox:focus,
+QMainWindow#mainWindow QPlainTextEdit:focus,
+QMainWindow#mainWindow QTextEdit:focus,
 QMainWindow#mainWindow QTableView:focus,
 QMainWindow#mainWindow QListView:focus { border: 2px solid #91B5FF; }
 QMainWindow#mainWindow QPushButton:disabled { color: #7A8492; border-color: #424854; }
 QMainWindow#mainWindow QLineEdit,
+QMainWindow#mainWindow QComboBox,
+QMainWindow#mainWindow QAbstractSpinBox,
+QMainWindow#mainWindow QPlainTextEdit,
+QMainWindow#mainWindow QTextEdit,
 QMainWindow#mainWindow QTableView,
 QMainWindow#mainWindow QListView {
     background: #20242A;
@@ -39,12 +53,18 @@ QMainWindow#mainWindow QListView {
     border-radius: 6px;
     padding: 4px;
 }
+QMainWindow#mainWindow QCheckBox,
+QMainWindow#mainWindow QRadioButton,
+QMainWindow#mainWindow QSlider { border: 2px solid transparent; border-radius: 6px; padding: 2px; }
+QMainWindow#mainWindow QCheckBox:focus,
+QMainWindow#mainWindow QRadioButton:focus,
+QMainWindow#mainWindow QSlider:focus { border-color: #91B5FF; }
 QMainWindow#mainWindow QTabWidget::pane { border: 1px solid #424854; background: #181B1F; }
 QMainWindow#mainWindow QTabBar::tab {
     background: #20242A;
     color: #ABB3BF;
     border: 2px solid transparent;
-    padding: 8px 12px;
+    padding: 4px 12px;
 }
 QMainWindow#mainWindow QTabBar::tab:selected { color: #F2F4F7; border-bottom-color: #91B5FF; }
 QMainWindow#mainWindow QTabBar::tab:hover { background: #252B33; }

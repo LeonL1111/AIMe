@@ -6,6 +6,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "MainWindow.hpp"
 #include "../ui/Pages.hpp"
+#include "../ui/Theme.hpp"
 #include "../ui/HotkeyEditor.hpp"
 #include "../services/HotkeyCodec.hpp"
 #include "../services/ControlClient.hpp"
@@ -22,6 +23,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "AppController.hpp"
 #include "BuildInfo.hpp"
 #include <QApplication>
+#include <QAccessibilityHints>
 #include <QClipboard>
 #include <QListView>
 #include <QItemSelectionModel>
@@ -40,8 +42,12 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QGridLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QProgressBar>
+#include <QStyle>
+#include <QStyleHints>
 #include <QResizeEvent>
 #include <QScreen>
+#include <QScrollArea>
 #include <QShortcut>
 #include <QShowEvent>
 #include <QStatusBar>
@@ -50,12 +56,14 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QTimer>
 #include <QEvent>
 #include <algorithm>
+#include <windows.h>
 
 namespace aime::desktop {
 namespace {
 QLabel *textLabel(const QString &text, QWidget *parent, const char *role = nullptr) {
     auto *label = new QLabel(text, parent);
     label->setWordWrap(true);
+    label->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
     label->setTextFormat(Qt::PlainText);
     label->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     if (role)
@@ -89,6 +97,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     poll_timer_(new QTimer(this)), freshness_timer_(new QTimer(this)), parameter_timer_(new QTimer(this)),
     instance_watcher_(new QFileSystemWatcher(this)) {
     setObjectName(QStringLiteral("mainWindow"));
+    connect(QGuiApplication::styleHints()->accessibility(), &QAccessibilityHints::contrastPreferenceChanged,
+        this, [this] { refreshTheme(); }, Qt::QueuedConnection);
     setWindowTitle(QStringLiteral("AIMe v2.0"));
     auto *root = new QWidget(this);
     root->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
@@ -96,8 +106,19 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     layout->setSizeConstraint(QLayout::SetNoConstraint);
     layout->setContentsMargins(20, 16, 20, 16);
     layout->setSpacing(16);
+    auto *summaryScroll = new QScrollArea(root);
+    summaryScroll->setObjectName(QStringLiteral("summaryArea"));
+    summaryScroll->setAccessibleName(tr("连接、保存与概要状态"));
+    summaryScroll->setFrameShape(QFrame::NoFrame); summaryScroll->setWidgetResizable(true);
+    summaryScroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
+    auto *summaryContent = new QWidget(summaryScroll);
+    auto *summaryLayout = new QVBoxLayout(summaryContent);
+    summaryLayout->setSizeConstraint(QLayout::SetMinimumSize);
+    summaryLayout->setContentsMargins(0, 0, 0, 0); summaryLayout->setSpacing(8);
+    summaryScroll->setWidget(summaryContent);
     auto *header = new QGridLayout;
     auto *title = textLabel(QStringLiteral("AIMe v2.0"), root);
+    title->setObjectName(QStringLiteral("windowTitleLabel"));
     auto titleFont = title->font();
     titleFont.setPointSizeF(titleFont.pointSizeF() * 1.25);
     titleFont.setWeight(QFont::DemiBold);
@@ -115,7 +136,16 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     header->addWidget(saved, 1, 2);
     for (int column = 0; column < 3; ++column)
         header->setColumnStretch(column, 1);
-    layout->addLayout(header);
+    summaryLayout->addLayout(header);
+    layout->addWidget(summaryScroll);
+    auto *connecting = new QProgressBar(root);
+    connecting->setObjectName(QStringLiteral("connectingProgress"));
+    connecting->setRange(0, 0); connecting->setTextVisible(false); connecting->setMaximumHeight(4);
+    connecting->setAccessibleName(tr("正在连接 Core，阶段见实例连接状态"));
+    connecting->hide(); summaryLayout->addWidget(connecting);
+    auto *errorBanner = textLabel({}, root, "errorBanner");
+    errorBanner->setObjectName(QStringLiteral("instanceErrorBanner"));
+    errorBanner->setAccessibleName(tr("实例错误")); errorBanner->hide(); summaryLayout->addWidget(errorBanner);
     auto *actions = new QHBoxLayout;
     const QList<std::pair<QString, QString>> topActions = {
         {tr("连接"), QStringLiteral("connectCoreButton")},
@@ -132,7 +162,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     layout->addLayout(actions);
     auto *operation = textLabel(tr("等待连接 Core；启动保持暂停"), root, "secondary");
     operation->setObjectName(QStringLiteral("operationState"));
-    layout->addWidget(operation);
+    summaryLayout->addWidget(operation);
     cards_ = new QWidget(root);
     cards_->setObjectName(QStringLiteral("summaryCards"));
     cardLayout_ = new QGridLayout(cards_);
@@ -143,10 +173,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
         statusCard(tr("延迟"), QStringLiteral("—"), tr("尚无延迟测量"), cards_),
         statusCard(QStringLiteral("GPU / Runtime"), tr("未知"), tr("尚未获取运行环境"), cards_),
         statusCard(tr("捕获 / 跟踪"), tr("未知"), tr("暂无捕获与跟踪状态"), cards_)};
-    layout->addWidget(cards_);
+    summaryLayout->addWidget(cards_);
     compactSummary_ = textLabel(tr("性能 —  ·  延迟 —  ·  GPU / Runtime 未知  ·  捕获 / 跟踪 未知"), root, "secondary");
     compactSummary_->setObjectName(QStringLiteral("compactSummary"));
-    layout->addWidget(compactSummary_);
+    summaryLayout->addWidget(compactSummary_);
     auto *tabs = new QTabWidget(root);
     tabs->setObjectName(QStringLiteral("pageTabs"));
     tabs->setAccessibleName(tr("控制面板页面"));
@@ -188,7 +218,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     connect(diagnostics_, &DiagnosticService::exported, this, [this](const QString &file) {
         const auto text = tr("诊断已保存：%1").arg(file);
         auto *label = findChild<QLabel *>(QStringLiteral("diagnosticState"));
-        label->setText(text); label->setAccessibleDescription(text);
+        setStatusText(label, text);
+        statusProperties(label, QStringLiteral("success"));
     });
     connect(diagnostics_, &DiagnosticService::failed, this, [this](const QString &code) { presentError(code, QStringLiteral("diagnostic-export")); });
     connect(controller_, &AppController::errorOccurred, this, [this](const QString &code, const QString &stage) { presentError(code, stage); });
@@ -248,6 +279,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
         QStringList text; for (const auto &row : std::as_const(rows)) text.append(row.data().toString());
         if (!text.isEmpty()) QApplication::clipboard()->setText(text.join(QLatin1Char('\n')));
     });
+    applyTypography(*this);
 }
 MainWindow::~MainWindow() {
     if (log_writer_) (void)log_writer_->write(runtime::LogLevel::Info, "desktop.lifecycle", "GUI closing");
@@ -488,7 +520,7 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
     });
     connect(benchmark_, &BenchmarkCoordinator::changed, this, &MainWindow::renderControls);
     connect(benchmark_, &BenchmarkCoordinator::changed, this, &MainWindow::finishCloseWait);
-    connect(benchmark_, &BenchmarkCoordinator::protectionChanged, this, [this] { renderProfile(); });
+    connect(benchmark_, &BenchmarkCoordinator::protectionChanged, this, [this] { renderProfile(); updatePollingBudget(); });
     freshness_timer_->start(); renderControls(); renderProfile();
     if (automaticPolling) { poll_timer_->start(); QTimer::singleShot(0, this, &MainWindow::pollRuntime); }
 }
@@ -513,7 +545,15 @@ void MainWindow::presentError(const QString &code, const QString &stage, const Q
     errors_.append(error);
     const auto text = ErrorPresenter::text(error);
     auto *label = findChild<QLabel *>(QStringLiteral("diagnosticState"));
-    label->setText(text); label->setAccessibleDescription(text);
+    setStatusText(label, text);
+    statusProperties(label, QStringLiteral("error"));
+    if (stage == QStringLiteral("core-startup") || code.startsWith(QStringLiteral("STATE_"))
+            || code.startsWith(QStringLiteral("CTRL_AUTH")) || code.startsWith(QStringLiteral("CTRL_PROTOCOL"))) {
+        auto *banner = findChild<QLabel *>(QStringLiteral("instanceErrorBanner"));
+        setStatusText(banner, tr("%1 · %2\n%3\n下一步：%4").arg(stage, error.code, error.reason, error.action));
+        statusProperties(banner, QStringLiteral("error")); banner->show();
+        findChild<QScrollArea *>(QStringLiteral("summaryArea"))->ensureWidgetVisible(banner);
+    }
     if (log_writer_) (void)log_writer_->write(runtime::LogLevel::Error, "desktop.error", (error.stage + QLatin1Char(':') + error.code).toStdString());
 }
 void MainWindow::exportDiagnostics(bool includeSelectedLogs) {
@@ -546,7 +586,12 @@ void MainWindow::renderProfile() {
     if (!profiles_) return;
     auto *label = findChild<QLabel *>(QStringLiteral("saveState"));
     const auto text = profiles_->stateText();
-    label->setText(text); label->setAccessibleDescription(text);
+    setStatusText(label, text);
+    const auto state = profiles_->state();
+    const bool unsaved = state == ProfileCoordinator::State::AppliedUnsaved || state == ProfileCoordinator::State::DraftUnsaved;
+    const bool error = state == ProfileCoordinator::State::Conflict || state == ProfileCoordinator::State::RecoveryRequired;
+    statusProperties(label, error ? QStringLiteral("error") : unsaved || profiles_->isBusy() || parameter_edit_model_->dirtyCount() != 0
+        ? QStringLiteral("warning") : QString{}, profiles_->isBusy(), unsaved || parameter_edit_model_->dirtyCount() != 0);
     findChild<QPushButton *>(QStringLiteral("applyParameterDraftButton"))->setEnabled(profiles_->canApply() && !startup_pending_ && !closing_ && !close_waiting_);
     findChild<QPushButton *>(QStringLiteral("retrySettingsButton"))->setEnabled(profiles_->canRetrySave() && !closing_ && !close_waiting_);
     findChild<QPushButton *>(QStringLiteral("restoreSavedSettingsButton"))->setEnabled(profiles_->isLoaded() && !profiles_->isBusy()
@@ -857,7 +902,9 @@ void MainWindow::renderControls() {
     enable("trackingStrengthEditor", editable && !controller_->hasPending(QStringLiteral("set_tracking_strength")));
     auto *operation = findChild<QLabel *>(QStringLiteral("operationState"));
     const auto text = controller_->operationText();
-    if (!text.isEmpty()) operation->setText(text);
+    if (!text.isEmpty()) setStatusText(operation, text);
+    statusProperties(operation, controller_->isBusy() || settingsPending ? QStringLiteral("warning") : QString{},
+        controller_->isBusy() || settingsPending);
     const auto status = state_->snapshot();
     if (!ready || !status) return;
     auto *target = findChild<QComboBox *>(QStringLiteral("targetEditor"));
@@ -908,6 +955,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
 
 void MainWindow::updatePollingBudget() {
     auto interval = isMinimized() ? std::chrono::milliseconds(5000) : std::chrono::milliseconds(1000);
+    if (benchmark_ && benchmark_->protectedSession()) interval = std::chrono::seconds(10);
     const auto snapshot = state_->snapshot();
     if (snapshot && snapshot->contains("tracking_trace_recording") && snapshot->at("tracking_trace_recording").is_boolean()
             && snapshot->at("tracking_trace_recording").get<bool>()) interval = std::chrono::seconds(10);
@@ -925,6 +973,22 @@ void MainWindow::updatePollingBudget() {
 void MainWindow::changeEvent(QEvent *event) {
     QMainWindow::changeEvent(event);
     if (event->type() == QEvent::WindowStateChange) updatePollingBudget();
+    if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange) applyTypography(*this);
+}
+void MainWindow::refreshTheme() {
+    try {
+        applyTheme(*qApp, systemHighContrast());
+        applyTypography(*this);
+    } catch (const std::exception &) {
+        presentError(QStringLiteral("GUI_THEME_UNAVAILABLE"), QStringLiteral("ui-theme"));
+    }
+}
+bool MainWindow::nativeEvent(const QByteArray &eventType, void *message, qintptr *result) {
+    const auto *native = static_cast<MSG *>(message);
+    if (native && (native->message == WM_SETTINGCHANGE || native->message == WM_THEMECHANGED)) {
+        QTimer::singleShot(0, this, &MainWindow::refreshTheme);
+    }
+    return QMainWindow::nativeEvent(eventType, message, result);
 }
 void MainWindow::pollRuntime() {
     if (close_requested_ || !automatic_polling_ || !client_ || !context_ || attaching_ || controller_->isBusy()) return;
@@ -992,13 +1056,26 @@ void MainWindow::renderRuntime() {
     const auto update = [this](const QString &name, const QString &text) {
         auto *label = findChild<QLabel *>(name);
         if (!label) throw std::runtime_error("WINDOW_STATE_LABEL");
-        if (label->text() != text) {
-            label->setText(text); label->setAccessibleDescription(text);
-            if (name == QStringLiteral("connectionState")) label->setAccessibleName(tr("实例连接状态：%1").arg(text));
+        setStatusText(label, text);
+        if (label->accessibleDescription() != label->text()) label->setAccessibleDescription(label->text());
+        if (name == QStringLiteral("connectionState")) {
+            const auto accessible = tr("实例连接状态：%1").arg(text);
+            if (label->accessibleName() != accessible) label->setAccessibleName(accessible);
         }
     };
     update(QStringLiteral("connectionState"), state_->connectionText());
     update(QStringLiteral("coreState"), state_->coreText());
+    const auto connection = state_->connection();
+    const bool connecting = connection == RuntimeStateModel::Connection::Connecting;
+    const bool connected = connection == RuntimeStateModel::Connection::Connected;
+    statusProperties(findChild<QLabel *>(QStringLiteral("connectionState")), connection == RuntimeStateModel::Connection::Failed
+        ? QStringLiteral("error") : connected ? QStringLiteral("success") : connection == RuntimeStateModel::Connection::Disconnected
+        ? QString{} : QStringLiteral("warning"), connecting);
+    const auto snapshot = state_->snapshot();
+    const bool running = state_->isFresh() && snapshot && snapshot->at("running").get<bool>() && !snapshot->at("paused").get<bool>();
+    statusProperties(findChild<QLabel *>(QStringLiteral("coreState")), running ? QStringLiteral("success") : QString{});
+    findChild<QProgressBar *>(QStringLiteral("connectingProgress"))->setVisible(connecting);
+    if (connecting || connected) findChild<QLabel *>(QStringLiteral("instanceErrorBanner"))->hide();
     update(QStringLiteral("runStateSummary"), state_->connectionText() + tr(" · ") + state_->coreText() + tr("。新启动的 Core 在配置确认后运行；编辑或恢复冲突时保持暂停。"));
     const auto source = state_->sourceText();
     for (int index = 0; index < 8; ++index) update(QStringLiteral("statusDetail%1").arg(index), state_->groupText(index));
@@ -1059,6 +1136,11 @@ void MainWindow::updateSummary() {
         cards_->setProperty("columns", columns);
     }
     const bool compact = height() < 600;
+    findChild<QLabel *>(QStringLiteral("windowTitleLabel"))->setVisible(!compact);
+    findChild<QScrollArea *>(QStringLiteral("summaryArea"))->setMaximumHeight(compact ? 48 : (std::max)(180, height() / 2));
+    auto *layout = centralWidget()->layout();
+    layout->setContentsMargins(20, compact ? 8 : 16, 20, compact ? 8 : 16);
+    layout->setSpacing(compact ? 8 : 16);
     cards_->setVisible(!compact);
     compactSummary_->setVisible(compact);
     dataLocation_->setVisible(width() >= 950);

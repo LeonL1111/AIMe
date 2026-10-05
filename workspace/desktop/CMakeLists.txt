@@ -303,6 +303,17 @@ if(BUILD_TESTING)
     add_test(NAME AIMeDesktopTests COMMAND AIMeDesktopTests -platform windows
         -o "${CMAKE_BINARY_DIR}/tests/AIMeDesktopTests-results.xml,xunitxml")
     set_tests_properties(AIMeDesktopTests PROPERTIES FIXTURES_REQUIRED RuntimeContextFixtures)
+    foreach(scale IN ITEMS 1 1.5 2)
+        add_test(NAME "UIAcceptanceDpi${scale}" COMMAND AIMeDesktopTests -platform windows
+            uiAcceptanceMatrix mixedScreens connectionAndErrorStates themeRestoreAndIdempotence
+            -o "${CMAKE_BINARY_DIR}/tests/A28-Dpi${scale}.xml,xunitxml")
+        set_tests_properties("UIAcceptanceDpi${scale}" PROPERTIES
+            ENVIRONMENT "AIME_EXPECT_DPR=${scale};AIME_UI_MATRIX_LABEL=dpi${scale}")
+    endforeach()
+    add_test(NAME UIAcceptanceMixedDpi COMMAND AIMeDesktopTests -platform windows mixedScreens
+        -o "${CMAKE_BINARY_DIR}/tests/A28-MixedDpi.xml,xunitxml")
+    set_tests_properties(UIAcceptanceMixedDpi PROPERTIES
+        ENVIRONMENT "QT_SCREEN_SCALE_FACTORS=1\;2;AIME_UI_MATRIX_LABEL=mixed")
     qt_add_executable(ParameterEditModelTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/ParameterEditModelTests.cpp"
         models/ParameterEditModel.cpp models/ParameterEditModel.hpp

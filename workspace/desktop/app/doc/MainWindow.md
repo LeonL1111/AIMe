@@ -29,7 +29,7 @@ MainWindow composes existing Pages, RuntimeStateModel, ControlClient, Qt Widgets
 
 ## Protected Event Handlers
 
-Resize reflows two/four cards or a compact summary. Initial show bounds the native frame to the available work area. Window-state changes adjust minimized polling.
+Resize reflows two/four cards or a compact summary. A scrollable summary retains the independent connection, saved state and error details while main controls stay available. Compact layouts reduce outer spacing and retain a readable page viewport. Initial show bounds the native frame to the available work area. Font/style changes update proportional typography. Windows settings notifications and Qt contrast signals schedule a window-owned theme refresh; failures have an explicit UI error.
 
 ## Ownership and Lifecycle
 
@@ -45,7 +45,7 @@ Identity/status signals update the model; its changed signal refreshes existing 
 
 ## External Communication
 
-Polling is 1 second visible, 5 seconds minimized and 10 seconds during reported trace protection. Client reads coalesce. Freshness is three polling intervals; old data stays marked historical and execution becomes unknown. Normal initial discovery starts once when no instance exists and Settings is valid; attaching an existing instance preserves its configuration and running state.
+Polling is 1 second visible, 5 seconds minimized and 10 seconds during reported trace or Benchmark protection. Client reads coalesce. Freshness is three polling intervals; old data stays marked historical and execution becomes unknown. Normal initial discovery starts once when no instance exists and Settings is valid; attaching an existing instance preserves its configuration and running state.
 
 ## Usage Example
 

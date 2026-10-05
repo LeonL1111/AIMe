@@ -5,6 +5,7 @@ Complete license text located at workspace/LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "BenchmarkPage.hpp"
+#include "Theme.hpp"
 #include "BenchmarkResultsView.hpp"
 #include "JsonSupport.hpp"
 #include <QComboBox>
@@ -60,6 +61,8 @@ BenchmarkPage::BenchmarkPage(QWidget *parent) : QWidget(parent) {
     state_ = new QLabel(session); state_->setWordWrap(true); state_->setTextInteractionFlags(Qt::TextSelectableByMouse); state_->setObjectName(QStringLiteral("benchmarkState"));
     protection_ = new QLabel(session); protection_->setWordWrap(true); protection_->setObjectName(QStringLiteral("benchmarkProtection"));
     details_ = new QLabel(session); details_->setWordWrap(true); details_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    details_->setObjectName(QStringLiteral("benchmarkSessionIdentity"));
+    for (auto *label : {hint, message_, state_, protection_, details_}) label->setTextFormat(Qt::PlainText);
     progress_ = new QProgressBar(session); progress_->setRange(0, 1000); progress_->setAccessibleName(tr("Benchmark 进度"));
     sessionLayout->addWidget(state_); sessionLayout->addWidget(protection_); sessionLayout->addWidget(progress_); sessionLayout->addWidget(details_);
     auto *outputs = new QHBoxLayout; report_ = new QPushButton(tr("查看报告"), session); directory_ = new QPushButton(tr("打开输出目录"), session);
@@ -167,28 +170,50 @@ void BenchmarkPage::render() {
     start_->setEnabled(coordinator_ && ready_ && ready_() && coordinator_->canStart() && !busy);
     stop_->setEnabled(coordinator_ && coordinator_->canStop());
     save_->setEnabled(profiles_ && dirty_ && !busy && !protectedSession);
-    state_->setText(coordinator_ ? coordinator_->stateText() : tr("等待运行环境"));
-    state_->setAccessibleDescription(state_->text());
+    setStatusText(state_, coordinator_ ? coordinator_->stateText() : tr("等待运行环境"));
     bool lease = false;
     try { if (client_ && !client_->parametersJson().isEmpty()) lease = runtime::detail::objectFromJson(client_->parametersJson().toStdString()).at("locked").get<bool>(); }
     catch (const std::exception &) { lease = false; }
-    protection_->setText(protectedSession
+    setStatusText(protection_, protectedSession
         ? lease ? tr("Core 参数租约已确认。运行、基础设置、Profile 与热键受保护；停止测试由 worker 收尾。关闭 GUI 后测试继续，重开将校验并恢复当前会话。")
                 : tr("会话操作保护已启用，等待 worker 的 Core 租约确认。关闭 GUI 后 worker 和 Core 继续运行。")
         : tr("没有活动 Benchmark 保护。开始测试前会核对四族版本与 Core 采集能力。"));
     const auto output = coordinator_ ? coordinator_->outputPath() : QString{};
     report_->setEnabled(!output.isEmpty() && !protectedSession); directory_->setEnabled(!output.isEmpty());
+    progress_->setRange(0, protectedSession ? 0 : 1000);
     progress_->setValue(0); details_->setText(output);
     if (coordinator_ && !coordinator_->sessionJson().isEmpty()) {
         try {
             const auto session = runtime::detail::objectFromJson(coordinator_->sessionJson().toStdString());
-            progress_->setValue(static_cast<int>(session.at("progress").get<double>() * 1000));
+            const auto phase = QString::fromStdString(session.at("phase").get<std::string>());
+            const bool measured = phase == QStringLiteral("warmup") || phase == QStringLiteral("recording")
+                || !protectedSession;
+            progress_->setRange(0, measured ? 1000 : 0);
+            if (measured) progress_->setValue(static_cast<int>(session.at("progress").get<double>() * 1000));
             const auto &timing = session.at("timing");
-            details_->setText(tr("阶段：%1 · 已用 %2 秒 · 剩余 %3 秒\nCore PID：%4 · worker PID：%5\n输出：%6")
-                .arg(QString::fromStdString(session.at("phase").get<std::string>()))
-                .arg(timing.at("elapsed_sec").get<double>(), 0, 'f', 1).arg(timing.at("remaining_sec").get<double>(), 0, 'f', 1)
-                .arg(session.at("core_pid").get<std::uint32_t>()).arg(session.at("pid").get<std::uint32_t>()).arg(output));
-        } catch (const std::exception &) { message_->setText(tr("BENCH_SESSION_FIELDS：会话进度字段不完整。")); }
+            auto text = tr("session：%1\nCore 实例：%2 · Core PID：%3 · worker PID：%4\n阶段：%5 · 已用 %6 秒")
+                .arg(QString::fromStdString(session.at("session_id").get<std::string>()),
+                     QString::fromStdString(session.at("instance_id").get<std::string>()))
+                .arg(session.at("core_pid").get<std::uint32_t>()).arg(session.at("pid").get<std::uint32_t>())
+                .arg(phase).arg(timing.at("elapsed_sec").get<double>(), 0, 'f', 1);
+            if (measured) text += tr(" · 剩余 %1 秒").arg(timing.at("remaining_sec").get<double>(), 0, 'f', 1);
+            text += tr("\n更新时间：%1\n输出：%2").arg(QString::fromStdString(session.value("updated_at", std::string("未知"))), output);
+            if (client_ && client_->isConnected() && !client_->identityJson().isEmpty()) {
+                const auto identity = runtime::detail::objectFromJson(client_->identityJson().toStdString());
+                if (identity.at("instance_id") == session.at("instance_id")) {
+                    text += tr("\n当前连接 Core 版本：%1").arg(QString::fromStdString(identity.value("app_version", std::string("未知"))));
+                    if (!client_->statusJson().isEmpty()) {
+                        const auto status = runtime::detail::objectFromJson(client_->statusJson().toStdString());
+                        text += tr("\n当前运行 Profile SHA：%1").arg(QString::fromStdString(status.value("tracking_profile_sha256", std::string("未知"))));
+                    }
+                }
+            }
+            details_->setText(text); details_->setAccessibleDescription(text);
+        } catch (const std::exception &) { setStatusText(message_, tr("BENCH_SESSION_FIELDS：会话进度字段不完整。")); }
     }
+    statusProperties(protection_, protectedSession ? QStringLiteral("warning") : QString{}, protectedSession);
+    statusProperties(state_, protectedSession || busy ? QStringLiteral("warning") : QString{}, busy);
+    statusProperties(message_, message_->text().contains(QStringLiteral("配置无效")) || message_->text().contains(QStringLiteral("BENCH_"))
+        ? QStringLiteral("error") : QStringLiteral("warning"), busy, dirty_);
 }
 }
