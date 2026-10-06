@@ -82,6 +82,24 @@ class WorkerRuntimeTests(unittest.TestCase):
         # These existing modules stay within the declared closure, with no pip dependencies.
         self.assertNotIn('AIMeControlPanel', worker.MODULES)
 
+    def test_explicit_frozen_source_root(self):
+        frozen = self.folder / 'candidate-inputs/workspace'
+        frozen.mkdir(parents=True)
+        for name in self.manifest['files']:
+            target = frozen / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((self.source / name).read_bytes())
+        self.assertEqual(worker.source_manifest(frozen), self.manifest)
+        artifact = self.folder / 'candidate-source-manifest.json'
+        aime.write(artifact, self.manifest)
+        payload = self.folder / 'candidate-payload'
+        worker.freeze_payload(payload, artifact, source_root=frozen)
+        worker.verify_payload(payload, self.manifest)
+        source = frozen / 'tools/TrackingProfile.py'
+        source.write_bytes(source.read_bytes() + b'\n# changed candidate input\n')
+        with self.assertRaisesRegex(ValueError, 'WORKER_BUILD_SOURCE_CHANGED'):
+            worker.freeze_payload(payload, artifact, source_root=frozen)
+
     def test_workspace_edit_does_not_change_deferred_import(self):
         command = [*self.prepared['command'], '--wait-for-probe']
         process = subprocess.Popen(command, cwd=self.folder,

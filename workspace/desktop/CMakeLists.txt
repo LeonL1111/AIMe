@@ -83,6 +83,11 @@ aime_compile_options(AIMeDesktop)
 aime_desktop_resources(AIMeDesktop)
 aime_component_metadata(AIMeDesktop desktop)
 qt_finalize_executable(AIMeDesktop)
+if(DEFINED AIME_CANDIDATE_ID)
+    install(TARGETS AIMeDesktop
+        RUNTIME DESTINATION .
+        COMPONENT Runtime)
+endif()
 
 if(BUILD_TESTING)
     find_package(Qt6 6.11.3 EXACT REQUIRED COMPONENTS Test)

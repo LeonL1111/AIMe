@@ -116,6 +116,20 @@ Identifies an already loaded Windows module. `LoadedSystemModuleIdentity::file` 
 
 Reads UTF-8 JSON up to 1 MiB with depth capped at 32 and duplicate keys rejected. Checks schemas, identities, snapshot digest, mode-specific null fields, component artifact hashes, consumer file binding, workspace ownership, resource existence and all derived paths. Candidate records require all three components. The launch file must reside inside this instance's state directory. Failures throw exceptions with `CTX_*` diagnostic codes; no legacy discovery or fallback occurs.
 
+## Release context and Core paths
+
+#### `RuntimeContext createReleaseRuntimeContext(const LoadOptions &options, const std::string &instanceId)`
+
+Creates the ordinary desktop launch context from `release.json` beside `options.consumer_file`. The caller supplies a fresh nonzero lowercase UUID. All identities, component bytes and derived paths pass the same validator as explicit launch documents before data creation. The instance directory is reserved atomically; reuse fails with `CTX_INSTANCE_EXISTS`. The context is written under the release's Windows Known Folder data slot and starts paused. Tests can inject `local_app_data_override`; production uses `localAppData()`.
+
+#### `fs::path coreRuntimeRoot(const RuntimeContext &context)`
+
+Returns the checked directory containing `core_exe` for candidate artifacts, or the frozen r2 runtime directory for development artifacts. Private Benchmark Python remains in `context.runtime_root`.
+
+#### `fs::path coreRuntimeFile(const RuntimeContext &context, std::string_view supplierRelativePath)`
+
+Validates every relative supplier path component and returns its checked runtime file. Candidate DLLs use the supplier filename in the Core directory; development retains the locked r2 subdirectories. Absolute paths, traversal, device names and protected roots fail explicitly. Supplier names, bytes and inference/cache identity semantics are preserved.
+
 ## Dependencies, ownership and concurrency
 
 The C++20 static target `aime_runtime` uses the frozen nlohmann/json header, `BuildInfo`, Windows CNG (`Bcrypt`), Known Folders (`Shell32`) and COM allocation (`Ole32`). It has no Qt, Python or GPU dependency. Handles and OS buffers use RAII. Calls are synchronous; independent immutable contexts can be read concurrently, but callers must synchronize any mutation of the public value object. Path validation is not a filesystem lock.

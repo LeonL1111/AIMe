@@ -2289,7 +2289,7 @@ int wmain(const int argc, const wchar_t *const *argv) {
         }
 
         failureStage = "CORE_INPUT_INITIALIZATION_FAILED";
-        input = &MouseController::getInstance(context.runtime_root / L"IbInputSimulator.dll", aime::core::adopted::inputLibrarySha256);
+        input = &MouseController::getInstance(aime::runtime::coreRuntimeFile(context, "IbInputSimulator.dll"), aime::core::adopted::inputLibrarySha256);
         const MouseController &mouseController = *input;
         runtimeState.setDriver(mouseController.getActiveDriverName());
 

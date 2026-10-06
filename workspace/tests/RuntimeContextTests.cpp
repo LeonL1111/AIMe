@@ -176,6 +176,27 @@ int main() {
         auto test = fixture("test", "dev", L"测试");
         auto candidateTest = fixture("test", "candidate", L"候选 测试");
         auto release = fixture("release", "candidate", L"发布");
+        const auto automatic = rt::createReleaseRuntimeContext(release.options,
+            "361b0d6a-aed4-48a5-a8b7-3bd414d172a9");
+        require(automatic.mode == "release" && automatic.start_paused
+            && automatic.data_root == rt::pathFromUtf8(release.context["paths"]["data_root"].get<std::string>()),
+            "Automatic release context identity/data");
+        require(fs::exists(automatic.state_root / "context.json"), "Automatic release context persisted");
+        rejects([&] { rt::createReleaseRuntimeContext(release.options, automatic.instance_id); }, "CTX_INSTANCE_EXISTS");
+        require(rt::coreRuntimeFile(automatic, "CUDA 12.9/bin/cudart64_12.dll") == automatic.core_exe.parent_path() / "cudart64_12.dll",
+            "Candidate flattened Core DLL");
+        const auto developerContext = rt::loadRuntimeContext(dev.file, dev.options);
+        require(rt::coreRuntimeFile(developerContext, "CUDA 12.9/bin/cudart64_12.dll")
+            == developerContext.runtime_root / "CUDA 12.9/bin/cudart64_12.dll", "Development Core DLL unchanged");
+        rejects([&] { rt::coreRuntimeFile(automatic, "../escape.dll"); }, "CTX_PATH_COMPONENT");
+        rejects([&] { rt::coreRuntimeFile(automatic, "D:/outside.dll"); }, "CTX_RELATIVE_PATH");
+        auto invalidRelease = fixture("release", "candidate", L"无效 自动上下文");
+        invalidRelease.manifest["components"]["desktop"]["artifact_sha256"] = std::string(64, '0');
+        invalidRelease.save();
+        const auto freshInstance = "1502830c-7ae9-4b60-a802-77e8b4f17544";
+        rejects([&] { rt::createReleaseRuntimeContext(invalidRelease.options, freshInstance); }, "CTX_ARTIFACT_IDENTITY");
+        require(!fs::exists(rt::pathFromUtf8(invalidRelease.context["paths"]["data_root"].get<std::string>())
+            / "state/instances" / freshInstance), "Rejected release created data");
         Json exported = Json::array();
         for (auto *item : {&dev, &test, &candidateTest, &release}) {
             const auto context = rt::loadRuntimeContext(item->file, item->options);

@@ -343,12 +343,10 @@ LoadedSystemModuleIdentity identifyLoadedSystemModule(void *moduleHandle, std::u
     return {file, sha256FileInternal(file, maximumBytes, true)};
 }
 
-RuntimeContext loadRuntimeContext(const fs::path &contextFile, const LoadOptions &options) {
+static RuntimeContext validateRuntimeContext(const fs::path &contextFile, const Json &input, const LoadOptions &options) {
     try {
     const auto source = checkedAbsolutePath(contextFile);
     requireUnprotectedPath(source, options.protected_roots);
-    if (!fs::is_regular_file(fs::path(detail::windowsApiPath(source)))) fail("CTX_CONTEXT_MISSING");
-    const auto input = readJson(source);
     exactKeys(input, {"schema", "mode", "artifact_origin", "application_id", "app_version", "runtime_id",
         "workspace_id", "dev_channel", "test_run_id", "release_id", "build_id", "build_snapshot",
         "namespace_id", "instance_id", "manifest_file", "package_root", "paths", "cache_policy",
@@ -516,5 +514,75 @@ RuntimeContext loadRuntimeContext(const fs::path &contextFile, const LoadOptions
     } catch (const Json::exception &) {
         fail("CTX_FIELD_TYPE");
     }
+}
+
+RuntimeContext loadRuntimeContext(const fs::path &contextFile, const LoadOptions &options) {
+    const auto source = checkedAbsolutePath(contextFile);
+    requireUnprotectedPath(source, options.protected_roots);
+    if (!fs::is_regular_file(fs::path(detail::windowsApiPath(source)))) fail("CTX_CONTEXT_MISSING");
+    return validateRuntimeContext(source, readJson(source), options);
+}
+
+RuntimeContext createReleaseRuntimeContext(const LoadOptions &options, const std::string &instanceId) {
+    uuid(instanceId);
+    const auto package = checkedAbsolutePath(options.consumer_file).parent_path();
+    requireUnprotectedPath(package, options.protected_roots);
+    const auto manifestFile = package / "release.json";
+    const auto manifest = readJson(manifestFile);
+    const auto release = text(manifest, "release_id", 64);
+    identifier(release);
+    const auto parent = options.local_app_data_override.empty() ? localAppData()
+        : checkedAbsolutePath(options.local_app_data_override);
+    const auto data = checkedAbsolutePath(parent / "AIMe2/releases" / release);
+    const auto state = checkedAbsolutePath(data / "state/instances" / instanceId);
+    const auto source = state / "context.json";
+    Json input = {{"schema", "aime.v2.runtime-context.v1"}, {"mode", "release"},
+        {"artifact_origin", "candidate"}, {"dev_channel", nullptr}, {"test_run_id", nullptr},
+        {"namespace_id", "default"}, {"instance_id", instanceId},
+        {"manifest_file", pathToUtf8(manifestFile)}, {"package_root", pathToUtf8(package)},
+        {"cache_policy", "release-isolated"}, {"settings_schema", "aime.v2.desktop-settings.v1"},
+        {"start_paused", true}, {"launch_parameters", Json::object()}};
+    for (const auto *key : {"application_id", "app_version", "runtime_id", "workspace_id",
+            "build_id", "release_id", "build_snapshot"}) input[key] = manifest.at(key);
+    auto paths = Json::object();
+    for (const auto *key : {"core_exe", "runtime_root", "model_file", "contracts_dir"})
+        paths[key] = pathToUtf8(child(package, text(manifest.at("paths"), key)));
+    for (const auto &[key, path] : std::map<std::string, fs::path>{
+            {"data_root", data}, {"state_root", state}, {"logs_root", data / "logs"},
+            {"benchmark_root", data / "benchmarks"},
+            {"cache_root", data / "cache" / text(manifest, "runtime_id") /
+                text(manifest.at("build_snapshot"), "model_sha256", 64)},
+            {"temp_root", data / "temp" / instanceId}, {"credentials_file", state / "credentials.json"}})
+        paths[key] = pathToUtf8(path);
+    input["paths"] = std::move(paths);
+    // Validate the complete document before creating any release data.
+    const auto result = validateRuntimeContext(source, input, options);
+    requireWritablePath(result, state);
+    std::error_code error;
+    fs::create_directories(fs::path(detail::windowsApiPath(state.parent_path())), error);
+    if (error) fail("CTX_RELEASE_STATE_DIRECTORY");
+    checkedAbsolutePath(state.parent_path());
+    if (!fs::create_directory(fs::path(detail::windowsApiPath(state)), error)) {
+        if (!error || error == std::errc::file_exists) fail("CTX_INSTANCE_EXISTS");
+        fail("CTX_RELEASE_STATE_DIRECTORY");
+    }
+    checkedAbsolutePath(state);
+    writeRuntimeJson(result, source, input.dump());
+    return loadRuntimeContext(source, options);
+}
+
+fs::path coreRuntimeRoot(const RuntimeContext &context) {
+    const auto root = checkedAbsolutePath(context.artifact_origin == "candidate"
+        ? context.core_exe.parent_path() : context.runtime_root);
+    requireUnprotectedPath(root, context.protected_roots);
+    return root;
+}
+
+fs::path coreRuntimeFile(const RuntimeContext &context, std::string_view supplierRelativePath) {
+    const auto relative = std::string(supplierRelativePath);
+    // Validate every source component before flattening the candidate layout.
+    child(context.runtime_root, relative);
+    return child(coreRuntimeRoot(context), context.artifact_origin == "candidate"
+        ? pathToUtf8(pathFromUtf8(relative).filename()) : relative);
 }
 }

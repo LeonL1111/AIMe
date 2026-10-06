@@ -22,19 +22,22 @@ def install_paths(context, payload):
     module.MODEL_FILE = Path(paths['model_file'])
     module.CACHE_ROOT = Path(paths['cache_root'])
     module.EXECUTABLE = Path(paths['core_exe'])
+    module.OPENCV_RUNTIME_BIN = (module.EXECUTABLE.parent if context['artifact_origin'] == 'candidate'
+                                 else module.RUNTIME_ROOT / 'opencv/bin')
     module.CONTRACT_DIR = Path(payload) / 'contracts'
     module.RUNTIME_CONTEXT = context
 
     def runtime_environment(base):
         env = dict(base)
-        runtime = module.RUNTIME_ROOT
+        candidate = context['artifact_origin'] == 'candidate'
+        runtime = module.EXECUTABLE.parent if candidate else module.RUNTIME_ROOT
         env.update(AIME_ROOT=str(module.ROOT), AIME_VERSION=module.VERSION_ID,
                    AIME_VERSION_ROOT=str(module.VERSION_ROOT), AIME_EXE=str(module.EXECUTABLE),
                    AIME_SHARED_ROOT=str(runtime), AIME_TRT_RTX_ROOT=str(runtime),
-                   AIME_ORT_ROOT=str(runtime / 'onnxruntime-win-x64-1.25.1'),
-                   AIME_TRT_RTX_EP_ROOT=str(runtime / 'TensorRT-RTX-EP-ABI-v0.3.0-cu12'),
-                   AIME_CUDA_ROOT=str(runtime / 'CUDA 12.9'), PYTHONDONTWRITEBYTECODE='1')
-        directories = [runtime / 'opencv/bin', runtime,
+                   AIME_ORT_ROOT=str(runtime if candidate else runtime / 'onnxruntime-win-x64-1.25.1'),
+                   AIME_TRT_RTX_EP_ROOT=str(runtime if candidate else runtime / 'TensorRT-RTX-EP-ABI-v0.3.0-cu12'),
+                   AIME_CUDA_ROOT=str(runtime if candidate else runtime / 'CUDA 12.9'), PYTHONDONTWRITEBYTECODE='1')
+        directories = [runtime] if candidate else [runtime / 'opencv/bin', runtime,
                        runtime / 'onnxruntime-win-x64-1.25.1/lib',
                        runtime / 'TensorRT-RTX-EP-ABI-v0.3.0-cu12', runtime / 'CUDA 12.9/bin']
         env['PATH'] = os.pathsep.join([*(str(path) for path in directories), env.get('PATH', '')])

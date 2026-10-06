@@ -83,4 +83,7 @@ void writeRuntimeJson(const RuntimeContext &context, const fs::path &file, std::
 LoadedSystemModuleIdentity identifyLoadedSystemModule(void *moduleHandle,
     std::uint64_t maximumBytes = 2ULL * 1024 * 1024 * 1024);
 RuntimeContext loadRuntimeContext(const fs::path &contextFile, const LoadOptions &options);
+RuntimeContext createReleaseRuntimeContext(const LoadOptions &options, const std::string &instanceId);
+fs::path coreRuntimeRoot(const RuntimeContext &context);
+fs::path coreRuntimeFile(const RuntimeContext &context, std::string_view supplierRelativePath);
 }

@@ -83,8 +83,7 @@ CoreRuntime::CoreRuntime(runtime::RuntimeContext context) : state_(std::make_uni
     const auto adoptedLibraries = runtime::detail::objectFromJson(adopted::libraries);
     Json libraries = Json::object();
     for (const auto &[role, record] : adoptedLibraries.items()) {
-        const auto path = runtime::checkedAbsolutePath(ctx.runtime_root / runtime::pathFromUtf8(record.at("path").get<std::string>()));
-        if (!runtime::isWithin(path, ctx.runtime_root)) fail("CORE_DLL_BOUNDARY");
+        const auto path = runtime::coreRuntimeFile(ctx, record.at("path").get<std::string>());
         const auto digest = runtime::sha256File(path, 2ULL * 1024 * 1024 * 1024);
         if (digest != record.at("sha256").get<std::string>()) fail("CORE_DLL_SHA256");
         libraries[role] = {{"version", version(path, digest)}, {"sha256", digest}};
@@ -113,15 +112,17 @@ CoreRuntime::CoreRuntime(runtime::RuntimeContext context) : state_(std::make_uni
     runtime::fs::create_directories(runtime::fs::path(runtime::detail::windowsApiPath(ctx.temp_root)), error);
     if (error) fail("CORE_TEMP_DIRECTORY");
     if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS)) fail("CORE_DLL_SEARCH");
-    for (const auto *relative : {L"onnxruntime-win-x64-1.25.1/lib", L"TensorRT-RTX-EP-ABI-v0.3.0-cu12", L"CUDA 12.9/bin", L"opencv/bin"}) {
-        const auto directory = runtime::checkedAbsolutePath(ctx.runtime_root / relative);
-        if (!runtime::isWithin(directory, ctx.runtime_root)) fail("CORE_DLL_BOUNDARY");
+    std::vector<runtime::fs::path> directories;
+    if (ctx.artifact_origin == "candidate") directories.push_back(runtime::coreRuntimeRoot(ctx));
+    else for (const auto *relative : {"onnxruntime-win-x64-1.25.1/lib", "TensorRT-RTX-EP-ABI-v0.3.0-cu12", "CUDA 12.9/bin", "opencv/bin"})
+        directories.push_back(runtime::checkedAbsolutePath(runtime::coreRuntimeRoot(ctx) / relative));
+    for (const auto &directory : directories) {
         Directory cookie(AddDllDirectory(directory.c_str()));
         if (!cookie) fail("CORE_DLL_SEARCH");
         state_->directories.push_back(std::move(cookie));
     }
     for (const auto *role : {"cuda_runtime", "opencv", "ort_shared", "tensorrt", "onnxparser", "tensorrt_plugins", "onnxruntime", "rtx_ep"}) {
-        const auto path = runtime::checkedAbsolutePath(ctx.runtime_root / runtime::pathFromUtf8(adoptedLibraries.at(role).at("path").get<std::string>()));
+        const auto path = runtime::coreRuntimeFile(ctx, adoptedLibraries.at(role).at("path").get<std::string>());
         Module module(LoadLibraryExW(path.c_str(), nullptr,
             LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS));
         if (!module) fail("CORE_DLL_LOAD");

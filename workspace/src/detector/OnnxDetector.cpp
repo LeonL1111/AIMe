@@ -170,14 +170,14 @@ OnnxDetector::OnnxDetector(const aime::runtime::RuntimeContext &context,
                            const float confThreshold,
                            const float nmsThreshold)
     : Detector(confThreshold, nmsThreshold), m_modelPath(context.model_file),
-      m_providerLibraryPath(context.runtime_root / L"TensorRT-RTX-EP-ABI-v0.3.0-cu12/onnxruntime_providers_nv_tensorrt_rtx.dll"),
+      m_providerLibraryPath(aime::runtime::coreRuntimeFile(context, "TensorRT-RTX-EP-ABI-v0.3.0-cu12/onnxruntime_providers_nv_tensorrt_rtx.dll")),
       m_runtimeCachePath(cacheLease.rtxRoot()), m_cacheLease(std::move(cacheLease)),
       m_ortEnv(ORT_LOGGING_LEVEL_ERROR, "aimer-tensorrt-rtx") {
     aimer::model_contract::validateModelFile(m_modelPath, context.model_file);
     aime::runtime::requireWritablePath(context, m_runtimeCachePath);
     if (!aime::runtime::isWithin(m_runtimeCachePath, context.cache_root)) throw std::runtime_error("CORE_CACHE_BOUNDARY");
     const auto provider = aime::runtime::checkedAbsolutePath(m_providerLibraryPath);
-    if (!aime::runtime::isWithin(provider, context.runtime_root)
+    if (!aime::runtime::isWithin(provider, aime::runtime::coreRuntimeRoot(context))
             || !std::filesystem::is_regular_file(std::filesystem::path(aime::runtime::detail::windowsApiPath(provider))))
         throw std::runtime_error("CORE_RTX_PROVIDER_PATH");
     initializeRuntime();

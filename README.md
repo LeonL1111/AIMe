@@ -24,6 +24,8 @@ Windows x64 桌面项目，采用 Qt 6 Widgets + C++ 控制面板、独立 C++/C
 
 维护操作默认只在本地执行。GitHub 上传需要用户当次明确授权和专门的仓库配置；当前 `repository` 为 null，Git 没有配置远端。
 
+显式 `release-candidate` 维护命令冻结独立输入并构建完整未签候选载荷，流程见 [RELEASE_CANDIDATE.md](docs/RELEASE_CANDIDATE.md)。用户普通入口为包内 `AIMe.exe`；ZIP、签名和正式发布门禁按设计继续实施。
+
 ## 许可证
 
 根目录 [LICENSE](LICENSE) 为 MIT；迁入程序沿用 [workspace/LICENSE](workspace/LICENSE) 中的 PolyForm Noncommercial 1.0.0；CLI11 和其他第三方组件保留各自许可。各目录许可范围分别适用。

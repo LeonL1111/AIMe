@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -68,10 +69,10 @@ def identifier(value):
     return value
 
 
-def inventory(directory):
+def inventory(directory, *, include_bytecode=False):
     return {p.relative_to(directory).as_posix(): sha(p)
             for p in sorted(directory.rglob('*')) if p.is_file()
-            and '__pycache__' not in p.parts and p.suffix != '.pyc'}
+            and (include_bytecode or '__pycache__' not in p.parts and p.suffix != '.pyc')}
 
 
 def build():
@@ -91,6 +92,404 @@ def python_producer():
     if not artifact.is_file() or read(artifact) != value:
         write(artifact, value)
     return {'component_id': component, 'artifact_sha256': sha(artifact), 'file': str(artifact)}
+
+
+def candidate_copy(source, destination, expected=None, *, output_root):
+    """Copy a checked original file into a fresh candidate tree."""
+    _, context = dev_paths('default')
+    source = context.checked_absolute(source)
+    destination = context.checked_absolute(destination)
+    context.require_unprotected(source)
+    context.require_unprotected(destination)
+    if not context.within(destination, context.checked_absolute(output_root)):
+        raise ValueError('CANDIDATE_OUTPUT_BOUNDARY')
+    digest = sha(source)
+    if expected is not None and digest != expected:
+        raise ValueError('CANDIDATE_SOURCE_HASH: ' + str(source))
+    if destination.exists():
+        if sha(destination) != digest:
+            raise ValueError('CANDIDATE_FILENAME_COLLISION: ' + str(destination))
+        return digest
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with destination.open('xb') as output, source.open('rb') as input_file:
+        shutil.copyfileobj(input_file, output)
+    if sha(destination) != digest or sha(source) != digest:
+        raise ValueError('CANDIDATE_SOURCE_CHANGED: ' + str(source))
+    return digest
+
+
+def candidate_inputs(destination):
+    """Freeze tracked/new project inputs and only the locked runtime members."""
+    import importlib.util
+    names = run(['git', 'ls-files', '--cached', '--others', '--exclude-standard', '--',
+                 'AIMe.json', 'LICENSE', 'workspace', 'tools', 'shared/*.json',
+                 'shared/third_party', 'shared/toolchain-licenses']).splitlines()
+    locked = read(ROOT / 'shared/r2.lock.json')['files']
+    actual = {p.relative_to(ROOT).as_posix() for folder in ('shared/runtime/r2', 'shared/models')
+              for p in (ROOT / folder).rglob('*') if p.is_file()}
+    extras = actual - set(locked) - {'shared/runtime/r2/python/python314._pth'}
+    # Source bytecode is never a candidate input; unknown runtime additions fail.
+    for name in extras:
+        path = ROOT / name
+        _, context = dev_paths('default')
+        context.checked_absolute(path)
+        if (not name.startswith('shared/runtime/r2/python/') or '__pycache__' not in path.parts
+                or path.suffix != '.pyc' or path.read_bytes()[:4] != b'\x2b\x0e\x0d\x0a'):
+            raise ValueError('CANDIDATE_RUNTIME_EXTRA: ' + name)
+    if set(locked) - actual:
+        raise ValueError('CANDIDATE_RUNTIME_MISSING')
+    files = {}
+    for name in sorted(set(names)):
+        if '__pycache__' in Path(name).parts or Path(name).suffix in ('.pyc', '.log', '.pdb', '.obj'):
+            raise ValueError('CANDIDATE_SOURCE_INVENTORY: ' + name)
+        files[name] = candidate_copy(ROOT / name, destination / name, output_root=destination)
+    for name, record in locked.items():
+        files[name] = candidate_copy(ROOT / name, destination / name, record['sha256'], output_root=destination)
+        if (destination / name).stat().st_size != record['size']:
+            raise ValueError('CANDIDATE_SOURCE_SIZE: ' + name)
+    isolation = 'shared/runtime/r2/python/python314._pth'
+    files[isolation] = candidate_copy(ROOT / 'workspace/benchmark/python314._pth', destination / isolation, output_root=destination)
+    # Execute the existing strict inventory verifier against these independent inputs.
+    spec = importlib.util.spec_from_file_location('candidate_runtime_checks', destination / 'tools/RuntimeChecks.py')
+    checks = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(checks)
+    checks.ROOT = destination
+    verification = checks.verify()
+    return {'files': files, 'omitted_generated_bytecode': len(extras), 'runtime_check': verification}
+
+
+def candidate_pe_dependencies(file, tools):
+    dumpbin = Path(tools['tools']['msvc']['root']) / 'bin/Hostx64/x64/dumpbin.exe'
+    result = run([dumpbin, '/nologo', '/headers', '/dependents', file],
+                 env={**os.environ, 'VSLANG': '1033'})
+    if not re.search(r'8664 machine \(x64\)', result, re.IGNORECASE):
+        raise ValueError('CANDIDATE_PE_ARCHITECTURE: ' + str(file))
+    return sorted({line.strip().lower() for line in result.splitlines()
+                   if re.fullmatch(r'\s+[A-Za-z0-9_.-]+\.dll\s*', line, re.IGNORECASE)})
+
+
+def candidate_dependencies(package, inputs, tools, supplier_files, dynamic_libraries, *, scan_root=None):
+    """Close actual normal/delay imports plus the explicit EP/Input seeds."""
+    lock = read(inputs / 'shared/r2.lock.json')
+    native = {Path(record['path']).name.lower(): inputs / record['path']
+              for record in lock['pe_files'] if '/python/' not in record['path']}
+    crt = {p.name.lower(): p for folder in (tools['crt']['root'], tools['crt']['openmp_root'])
+           for p in Path(folder).glob('*.dll')}
+    seeds = {Path(name).name.lower() for name in dynamic_libraries}
+    if not seeds <= set(native):
+        raise ValueError('CANDIDATE_DYNAMIC_DEPENDENCY_MISSING')
+    for name in seeds:
+        file = native[name]
+        target = package / 'core' / file.name
+        supplier_files[target.relative_to(package).as_posix()] = candidate_copy(file, target,
+            lock['files'][file.relative_to(inputs).as_posix()]['sha256'], output_root=package)
+    system = set(('advapi32 bcrypt comctl32 comdlg32 crypt32 d3d9 d3d11 d3d12 dbghelp dwmapi dxgi '
+                  'gdi32 imm32 iphlpapi kernel32 mf mfplat mfreadwrite mpr msvcrt netapi32 ntdll '
+                  'ole32 oleaut32 powrprof propsys rpcrt4 setupapi shell32 shlwapi secur32 user32 '
+                  'userenv uxtheme version winmm winspool ws2_32 wtsapi32 wsock32 dnsapi winhttp '
+                  'wininet dwrite d2d1 dxcore dcomp d3dcompiler_47 normaliz ucrtbase '
+                  'authz icuuc ncrypt uiautomationcore').split())
+    external = {'nvcuda.dll', 'nvml.dll'}
+    python = package / 'runtime/benchmark/python'
+    queue = [p for p in (scan_root or package).rglob('*') if p.is_file() and p.suffix.lower() in ('.exe', '.dll', '.pyd')]
+    inspected, edges = set(), {}
+    while queue:
+        file = queue.pop()
+        if file in inspected:
+            continue
+        if len(inspected) >= 256:
+            raise ValueError('CANDIDATE_PE_LIMIT')
+        inspected.add(file)
+        imports = candidate_pe_dependencies(file, tools)
+        edges[file.relative_to(package).as_posix()] = imports
+        for name in imports:
+            if name.startswith(('api-ms-win-', 'ext-ms-win-')) or name in external or name[:-4] in system:
+                continue
+            candidates = [file.parent / name]
+            if file.is_relative_to(python):
+                candidates += [python / name, python / 'DLLs' / name]
+            elif file.is_relative_to(package / 'core'):
+                candidates += [package / 'core' / name]
+            else:
+                candidates += [package / name]
+            # Windows file names are case insensitive; Path resolves on Windows.
+            dependency = next((p for p in candidates if p.is_file()), None)
+            if dependency is None:
+                source = crt.get(name) or (native.get(name) if file.is_relative_to(package / 'core') else None)
+                if source is None:
+                    raise ValueError('CANDIDATE_DEPENDENCY_MISSING: ' + file.name + ' -> ' + name)
+                root = python if file.is_relative_to(python) else package / 'core' if file.is_relative_to(package / 'core') else package
+                dependency = root / source.name
+                supplier_files[dependency.relative_to(package).as_posix()] = candidate_copy(source, dependency, output_root=package)
+            queue.append(dependency)
+    return {'pe_files': len(inspected), 'imports_and_delay_imports': edges,
+            'system_dlls': sorted(system), 'driver_dlls': sorted(external),
+            'explicit_dynamic_loads': sorted(native[name].name for name in seeds)}
+
+
+def candidate_licenses(package, inputs, tools, supplier_files):
+    _, context = dev_paths('default')
+    runtime = read(inputs / 'shared/r2.lock.json')
+    dependencies = read(inputs / 'shared/native-dependencies.lock.json')
+    records = []
+    for record in runtime['components']:
+        context._identifier(record['id'])
+        licenses = []
+        for name in record['licenses']:
+            target = package / 'licenses' / record['id'] / Path(name).name
+            candidate_copy(context._child(inputs, name), target, output_root=package)
+            licenses.append(target.relative_to(package).as_posix())
+        original_names = {Path(name).name for name in runtime['files']
+                          if 'root' in record and name.startswith(record['root'] + '/')}
+        records.append({key: record[key] for key in ('id', 'version', 'upstream', 'source_commit', 'license_note') if key in record}
+                       | {'licenses': licenses, 'files': sorted(name for name in supplier_files if Path(name).name in original_names)})
+    for record in dependencies['components']:
+        context._identifier(record['name'])
+        licenses = []
+        for name in record['license_files']:
+            target = package / 'licenses' / record['name'] / name
+            candidate_copy(context._child(context._child(inputs, record['path']), name), target, output_root=package)
+            licenses.append(target.relative_to(package).as_posix())
+        records.append({'id': record['name'], 'version': record['version'], 'upstream': record['url'],
+                        'source_commit': record['source_commit'], 'source_sha256': record['archive_sha256'], 'licenses': licenses,
+                        'linked_into': ['AIMe.exe', 'core/AIMeCore.exe'] if record['name'] == 'spdlog' else ['AIMe.exe']})
+    for folder in ('qt', 'msvc'):
+        for file in (inputs / 'shared/toolchain-licenses' / folder).rglob('*'):
+            if file.is_file():
+                candidate_copy(file, package / 'licenses' / folder / file.name, output_root=package)
+    qt = tools['tools']['qt']
+    for file in (Path(qt['root']) / 'sbom').rglob('*'):
+        if file.is_file():
+            candidate_copy(file, package / 'licenses/qt/sbom' / file.relative_to(Path(qt['root']) / 'sbom'), output_root=package)
+    qt_sources = [{key: item[key] for key in ('module', 'url', 'filename', 'sha256') if key in item}
+                  for item in tools['qt_archives'] if 'source' in item['local_path']]
+    records += [{'id': 'qt', 'version': qt['version'], 'upstream': qt['repository'],
+                 'source_archives': qt_sources, 'licenses': ['licenses/qt/' + Path(name).name for name in qt['license_materials']],
+                 'linkage': 'dynamic; replacement of Qt DLLs/plugins is permitted; modified environments require separate validation'},
+                {'id': 'msvc-crt', 'version': tools['crt']['version'], 'upstream': tools['crt']['redistribution_source'],
+                 'licenses': tools['crt']['license_sources']}]
+    for source, name in [('LICENSE', 'maintenance-MIT.txt'), ('workspace/LICENSE', 'application-PolyForm-Noncommercial.txt'),
+                         ('workspace/deps/nlohmann_json/LICENSE.MIT', 'nlohmann-json-MIT.txt')]:
+        candidate_copy(inputs / source, package / 'licenses' / name, output_root=package)
+    candidate_copy(inputs / 'shared/third_party/CLI11/LICENSE', package / 'licenses/CLI11/LICENSE', output_root=package)
+    candidate_copy(inputs / dependencies['bundled_fmt']['path'] / 'format.h', package / 'licenses/fmt/format.h', output_root=package)
+    records += [{'id': 'CLI11', 'version': re.search(r'#define CLI11_VERSION "([^"]+)"',
+                 (inputs / 'shared/third_party/CLI11/include/CLI/Version.hpp').read_text(encoding='utf-8')).group(1),
+                 'upstream': 'https://github.com/CLIUtils/CLI11', 'licenses': ['licenses/CLI11/LICENSE'], 'linked_into': ['core/AIMeCore.exe']},
+                {'id': 'fmt', 'version': dependencies['bundled_fmt']['version'],
+                 'upstream': 'https://github.com/fmtlib/fmt', 'licenses': ['licenses/fmt/format.h'],
+                 'linked_into': ['AIMe.exe', 'core/AIMeCore.exe']}]
+    json_header = (inputs / 'workspace/deps/nlohmann_json/single_include/nlohmann/json.hpp').read_text(encoding='utf-8')
+    json_version = '.'.join(re.search(r'#define NLOHMANN_JSON_VERSION_' + part + r'\s+(\d+)', json_header).group(1)
+                            for part in ('MAJOR', 'MINOR', 'PATCH'))
+    records.append({'id': 'nlohmann-json', 'version': json_version, 'upstream': 'https://github.com/nlohmann/json',
+                    'licenses': ['licenses/nlohmann-json-MIT.txt'], 'linked_into': ['AIMe.exe', 'core/AIMeCore.exe']})
+    signatures = {Path(x['path']).name.lower(): x['signature_status'] for x in runtime['pe_files']}
+    powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    script = ("$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); "
+              "Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1'); "
+              "ConvertTo-Json -Compress -InputObject @(Get-ChildItem -LiteralPath '" + str(package).replace("'", "''") + "' -Recurse -File | "
+              "Where-Object { $_.Extension -in '.exe','.dll','.pyd' } | ForEach-Object { "
+              "$s=Get-AuthenticodeSignature -LiteralPath $_.FullName; "
+              "[pscustomobject]@{file=$_.FullName;status=$s.Status.ToString()} })")
+    signature_environment = dict(os.environ)
+    signature_environment.pop('PSModulePath', None)
+    actual_signatures = {Path(item['file']).relative_to(package).as_posix(): item['status']
+                         for item in json.loads(run([powershell, '-NoProfile', '-NonInteractive', '-Command', script],
+                                                    env=signature_environment))}
+    write(package / 'licenses/provenance.json', {'components': records,
+        'supplier_files': {name: {'sha256': digest, 'original_signature_status': actual_signatures.get(name,
+                                signatures.get(Path(name).name.lower(), 'not a PE file'))}
+                           for name, digest in sorted(supplier_files.items())}})
+    (package / 'licenses/THIRD_PARTY_NOTICES.md').write_text(
+        '# AIMe v2.0 组件许可\n\n应用采用 PolyForm Noncommercial 1.0.0；维护工具根目录采用 MIT。'
+        '供应商与静态依赖分别遵循原文许可。\n\n'
+        '组件版本、公开来源、原始签名状态、载荷 SHA-256 和对应源码信息见 [provenance.json](provenance.json)。'
+        'Qt 使用动态 LGPL 模块，允许替换动态库；对应版本源码公开下载地址与摘要随组件记录提供。'
+        '原始 Qt 第三方 SBOM 位于 qt/sbom。\n\n'
+        'NVIDIA SLA 及模型 AGPL 原文仅提供来源材料；分发许可和 Benchmark 外部披露条件须通过发布门禁。\n', encoding='utf-8', newline='\n')
+
+
+def candidate_members(package, runtime_lock):
+    """Inspect the full inventory, preserving locked public Python fixtures."""
+    _, context = dev_paths('default')
+    for file in package.rglob('*'):
+        context.checked_absolute(file)
+    members = inventory(package, include_bytecode=True)
+    forbidden = []
+    for name in members:
+        path = Path(name)
+        suffix = path.suffix.lower()
+        private_python = name.startswith('runtime/benchmark/python/')
+        if (suffix in ('.pyc', '.key', '.pfx', '.p12') or '__pycache__' in path.parts
+                or path.name in ('AIMe.json', 'CMakeCache.txt', 'MISSION_CONTROL.md', 'Qt6Test.dll')
+                or any(part in ('dev-data', '.git') for part in path.parts)
+                or not private_python and suffix in ('.pdb', '.obj', '.lib', '.cmd', '.ps1', '.pem')):
+            forbidden.append(name)
+        if private_python and suffix == '.pem':
+            raw = (package / name).read_bytes()
+            if b'PRIVATE KEY' not in raw:
+                continue
+            source = 'shared/runtime/r2/python/' + name.removeprefix('runtime/benchmark/python/')
+            # The upstream negative fixture contains two malformed, non-base64
+            # key blocks. Keep its exact locked bytes; valid keys always fail.
+            blocks = list(re.finditer(rb'-----BEGIN ([A-Z ]*PRIVATE KEY)-----\s*(.*?)\s*-----END \1-----', raw, re.DOTALL))
+            malformed = 0
+            for block in blocks:
+                try:
+                    base64.b64decode(re.sub(rb'\s+', b'', block.group(2)), validate=True)
+                except ValueError:
+                    malformed += 1
+            if (path.name != 'badkey.pem' or len(blocks) != 2 or malformed != 2
+                    or source not in runtime_lock['files'] or members[name] != runtime_lock['files'][source]['sha256']):
+                forbidden.append(name)
+    if forbidden:
+        raise ValueError('CANDIDATE_FORBIDDEN_MEMBERS: ' + ', '.join(sorted(set(forbidden))))
+    return members
+
+
+def release_candidate(candidate_id=None):
+    """R01–R06: form a fresh, complete unsigned internal candidate payload."""
+    sys.path.insert(0, str(ROOT / 'tools'))
+    import WorkerRuntime as worker
+    import ToolchainChecks
+    import DependencyChecks
+    candidate_id = candidate_id or 'candidate-' + uuid.uuid4().hex
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', candidate_id):
+        raise ValueError('CANDIDATE_ID')
+    _, context = dev_paths('default')
+    context._identifier(candidate_id)
+    inputs = context.checked_absolute(BUILD / 'release-inputs' / candidate_id)
+    tree = context.checked_absolute(BUILD / 'full-release' / candidate_id)
+    staging = context.checked_absolute(BUILD / 'staging' / candidate_id)
+    evidence = context.checked_absolute(BUILD / 'verification' / candidate_id)
+    for path in (inputs, tree, staging, evidence):
+        context.require_unprotected(path)
+        if path.exists():
+            raise ValueError('CANDIDATE_ALREADY_EXISTS: ' + str(path))
+    state = {'candidate_id': candidate_id, 'status': 'in-progress', 'steps': {}}
+    evidence.mkdir(parents=True)
+    def checkpoint(step, result):
+        state['steps'][step] = result
+        write(evidence / 'candidate-state.json', state)
+    try:
+        checkpoint('preflight', {'toolchain': ToolchainChecks.verify(True), 'native': DependencyChecks.verify()})
+        frozen = candidate_inputs(inputs)
+        tools = read(inputs / 'shared/toolchain.lock.json')
+        producer = worker.source_manifest(inputs / 'workspace')
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('candidate_benchmark_contracts', inputs / 'workspace/benchmark/BenchmarkContracts.py')
+        contracts = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(contracts)
+        contracts.load_registry(inputs / 'workspace/benchmark/contracts')
+        environment = dict(os.environ, AIME_CANDIDATE_ID=candidate_id)
+        preset = read(inputs / 'workspace/CMakePresets.json')['configurePresets'][0]
+        environment.update({key: value.replace('$penv{PATH}', os.environ.get('PATH', ''))
+                            for key, value in preset['environment'].items()})
+        run([CMAKE, '--preset', 'full-release', '-B', tree,
+             '-DAIME_RELEASE_WORKSPACE_ROOT=' + str(ROOT)], cwd=inputs / 'workspace', env=environment,
+            log=evidence / 'configure.log')
+        owner = read(inputs / 'AIMe.json')
+        contract = read(inputs / 'workspace/contracts/MODEL_CONTRACT.json')
+        snapshot = {'components': {role: sha(tree / 'metadata' / (role + '.inputs.json')) for role in ('desktop', 'core')}
+                    | {'benchmark': producer['component_id']},
+                    'contracts': {'model': sha(inputs / 'workspace/contracts/MODEL_CONTRACT.json'),
+                                  'parameters': sha(inputs / 'workspace/contracts/TRACKING_PARAMETERS.json'),
+                                  'settings': sha(inputs / 'workspace/defaults/settings.template.json')},
+                    'runtime_lock_sha256': sha(inputs / 'shared/r2.lock.json'),
+                    'model_sha256': sha(inputs / contract['model_path'])}
+        build_id = hashlib.sha256(canonical(snapshot)).hexdigest()
+        checkpoint('R01', {**frozen, 'build_snapshot': snapshot, 'build_id': build_id,
+                           'release_id': owner['version'] + '-b' + build_id[:16]})
+        run([CMAKE, '--build', tree, '--target', 'AIMeDesktop', 'AIMeCore', '--parallel', '6'],
+            env=environment, log=evidence / 'build.log')
+        for name, expected in frozen['files'].items():
+            if sha(inputs / name) != expected:
+                raise ValueError('CANDIDATE_FROZEN_INPUT_CHANGED: ' + name)
+        records = {role: read(tree / 'bin' / role / (target + '.build.json'))
+                   for role, target in [('desktop', 'AIMeDesktop'), ('core', 'AIMeCore')]}
+        if any(records[role]['component_id'] != snapshot['components'][role] for role in records):
+            raise ValueError('CANDIDATE_ADOPTED_COMPONENT_CHANGED')
+        checkpoint('R02', {'components': records, 'source_verified': True})
+        package = staging / 'AIMe-v2.0-win-x64'
+        package.mkdir(parents=True)
+        run([CMAKE, '--install', tree, '--prefix', package, '--component', 'Runtime'], log=evidence / 'install.log')
+        if set(inventory(package)) != {'AIMe.exe', 'core/AIMeCore.exe'}:
+            raise ValueError('CANDIDATE_INSTALL_INVENTORY')
+        for role, filename in [('desktop', 'AIMe.exe'), ('core', 'core/AIMeCore.exe')]:
+            if sha(package / filename) != records[role]['artifact_sha256']:
+                raise ValueError('CANDIDATE_INSTALLED_ARTIFACT_HASH')
+        checkpoint('R03', {'files': inventory(package)})
+        generated = (tree / 'generated/GeneratedInferenceInputs.hpp').read_text(encoding='utf-8')
+        adopted = re.search(r'libraries = R"aime\((.*?)\)aime";', generated, re.DOTALL)
+        if adopted is None:
+            raise ValueError('CANDIDATE_DYNAMIC_INPUTS')
+        dynamic_libraries = [record['path'] for record in json.loads(adopted.group(1)).values()]
+        dynamic_libraries.append('IbInputSimulator.dll')
+        suppliers = {}
+        checkpoint('R04', candidate_dependencies(package, inputs, tools, suppliers, dynamic_libraries,
+                                                 scan_root=package / 'core'))
+        qt = Path(tools['tools']['qt']['root'])
+        run([qt / 'bin/windeployqt.exe', *tools['tools']['qt']['deploy_options'], '--dir', package,
+             package / 'AIMe.exe'], log=evidence / 'qt-deploy.log')
+        for name in inventory(package):
+            if name in ('AIMe.exe', 'core/AIMeCore.exe') or name in suppliers:
+                continue
+            origin = runtime_origin(name, tools)
+            if origin is not None and sha(origin) != sha(package / name):
+                raise ValueError('CANDIDATE_QT_SUPPLIER_CHANGED: ' + name)
+            suppliers[name] = sha(package / name)
+        (package / 'qt.conf').write_text('[Paths]\nPrefix=.\nPlugins=.\nTranslations=translations\n', encoding='utf-8', newline='\n')
+        checkpoint('R05', {'deploy_options': tools['tools']['qt']['deploy_options'], 'files': dict(suppliers)})
+        runtime = read(inputs / 'shared/r2.lock.json')
+        for name, entry in runtime['files'].items():
+            if name.startswith('shared/runtime/r2/python/'):
+                target = package / 'runtime/benchmark/python' / name.removeprefix('shared/runtime/r2/python/')
+                suppliers[target.relative_to(package).as_posix()] = candidate_copy(inputs / name, target, entry['sha256'], output_root=package)
+        candidate_copy(inputs / 'workspace/benchmark/python314._pth', package / 'runtime/benchmark/python/python314._pth', output_root=package)
+        model = contract['model_path'].removeprefix('shared/')
+        suppliers[model] = candidate_copy(inputs / contract['model_path'], package / model, snapshot['model_sha256'], output_root=package)
+        closure = candidate_dependencies(package, inputs, tools, suppliers, dynamic_libraries)
+        for directory in ('contracts', 'defaults'):
+            for file in (tree / directory).rglob('*'):
+                if file.is_file():
+                    candidate_copy(file, package / directory / file.relative_to(tree / directory), output_root=package)
+        artifact = package / 'tools/benchmark/source-manifest.json'
+        write(artifact, producer)
+        worker.freeze_payload(package / 'tools/benchmark/payload', artifact, source_root=inputs / 'workspace')
+        candidate_licenses(package, inputs, tools, suppliers)
+        manifest = {'layout_schema': 'aime.v2.package.v1', 'application_id': owner['application_id'],
+                    'app_version': owner['version'], 'runtime_id': owner['runtime'], 'workspace_id': owner['workspace_id'],
+                    'candidate_id': candidate_id, 'release_id': state['steps']['R01']['release_id'],
+                    'build_id': build_id, 'build_snapshot': snapshot,
+                    'components': {role: {'component_id': snapshot['components'][role],
+                                         'artifact_sha256': sha(package / name), 'path': name}
+                                   for role, name in [('desktop', 'AIMe.exe'), ('core', 'core/AIMeCore.exe'),
+                                                      ('benchmark', 'tools/benchmark/source-manifest.json')]},
+                    'paths': {'core_exe': 'core/AIMeCore.exe', 'runtime_root': 'runtime/benchmark',
+                              'model_file': model, 'contracts_dir': 'contracts'},
+                    'dependency_locks': {name: sha(inputs / 'shared' / name) for name in
+                                         ('r2.lock.json', 'toolchain.lock.json', 'native-dependencies.lock.json')},
+                    'benchmark_registry': read(inputs / 'workspace/benchmark/contracts/registry.json'),
+                    'provenance': 'licenses/provenance.json', 'distribution_status': 'unsigned-internal-candidate'}
+        write(package / 'release.json', manifest)
+        for name, digest in suppliers.items():
+            if sha(package / name) != digest:
+                raise ValueError('CANDIDATE_SUPPLIER_CHANGED: ' + name)
+        for role in ('desktop', 'core'):
+            if manifest['components'][role]['artifact_sha256'] != records[role]['artifact_sha256']:
+                raise ValueError('CANDIDATE_FIRST_PARTY_CHANGED')
+        members = candidate_members(package, runtime)
+        checkpoint('R06', {'files': len(members), 'supplier_files': len(suppliers), 'complete_dependency_closure': closure,
+                           'toolchain_recheck': ToolchainChecks.verify(True),
+                           'inventory_sha256': hashlib.sha256(canonical(members)).hexdigest()})
+        state.update(status='payload-ready', package=str(package), next_step='R07')
+        write(evidence / 'candidate-state.json', state)
+        return {key: state[key] for key in ('candidate_id', 'status', 'package', 'next_step')}
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        state.update(status='failed', error=str(error))
+        write(evidence / 'candidate-state.json', state)
+        raise
 
 
 def dev_build(target, explain=False):
@@ -455,6 +854,39 @@ def dev_context(channel, role, instance_id=None):
     context.require_unprotected(file)
     write(file, value)
     executable = package / manifest['components'][role]['path']
+    context.load_context(file, consumer_file=executable, consumer=role, developer_root=ROOT)
+    return file, value, executable
+
+
+def candidate_test_context(package, role, test_run_id, instance_id=None):
+    """Create an explicit candidate test context outside its immutable payload."""
+    _, context = dev_paths('default')
+    package = context.checked_absolute(package)
+    context.require_unprotected(package)
+    context._identifier(test_run_id)
+    if role not in ('desktop', 'core', 'benchmark'):
+        raise ValueError('Unknown candidate test consumer')
+    manifest = context.read_json(package / 'release.json')
+    if manifest['workspace_id'] != read(META)['workspace_id']:
+        raise ValueError('CANDIDATE_WORKSPACE_IDENTITY')
+    instance_id = instance_id or str(uuid.uuid4())
+    context._uuid(instance_id)
+    data = context.checked_absolute(BUILD / 'test-data' / test_run_id)
+    state = data / 'state/instances' / instance_id
+    paths = {key: context._child(package, value) for key, value in manifest['paths'].items()}
+    paths.update(data_root=data, state_root=state, logs_root=data / 'logs', benchmark_root=data / 'benchmarks',
+                 cache_root=data / 'cache', temp_root=data / 'temp' / instance_id, credentials_file=state / 'credentials.json')
+    value = {key: manifest[key] for key in ('application_id', 'app_version', 'runtime_id', 'workspace_id',
+                                          'release_id', 'build_id', 'build_snapshot')}
+    value.update(schema='aime.v2.runtime-context.v1', mode='test', artifact_origin='candidate', dev_channel=None,
+                 test_run_id=test_run_id, namespace_id='test:' + manifest['workspace_id'] + ':' + test_run_id,
+                 instance_id=instance_id, manifest_file=str(package / 'release.json'), package_root=str(package),
+                 cache_policy='isolated-test', settings_schema='aime.v2.desktop-settings.v1',
+                 start_paused=True, launch_parameters={}, paths={key: str(path) for key, path in paths.items()})
+    file = state / ('launch-' + role + '-context.json')
+    context.require_unprotected(file)
+    write(file, value)
+    executable = context._child(package, manifest['components'][role]['path'])
     context.load_context(file, consumer_file=executable, consumer=role, developer_root=ROOT)
     return file, value, executable
 
@@ -902,7 +1334,7 @@ def sync(target):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('build', 'version', 'sync', 'dev-build', 'dev-prepare', 'dev-sync', 'dev-run'))
+    parser.add_argument('action', choices=('build', 'version', 'sync', 'dev-build', 'dev-prepare', 'dev-sync', 'dev-run', 'release-candidate'))
     parser.add_argument('target', nargs='?', choices=('desktop', 'core', 'affected', 'python'), default='affected')
     parser.add_argument('--explain', action='store_true')
     parser.add_argument('--channel', default='default')
@@ -911,6 +1343,7 @@ def main():
     parser.add_argument('--smoke', action='store_true')
     parser.add_argument('--version')
     parser.add_argument('--inherit', type=Path)
+    parser.add_argument('--candidate-id')
     args = parser.parse_args()
     version = identifier(args.version or read(META)['version'])
     if not re.fullmatch(r'r[0-9]+', read(META)['runtime']):
@@ -925,7 +1358,9 @@ def main():
             lock.flush()
         lock.seek(0)
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-        if args.action == 'dev-run':
+        if args.action == 'release-candidate':
+            print(json.dumps(release_candidate(args.candidate_id), ensure_ascii=False))
+        elif args.action == 'dev-run':
             print(json.dumps(dev_run(args.channel, args.component, args.restart_gui, args.smoke), ensure_ascii=False))
         elif args.action == 'dev-sync':
             print(json.dumps(dev_sync(args.channel), ensure_ascii=False))

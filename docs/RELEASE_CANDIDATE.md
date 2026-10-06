@@ -1,0 +1,21 @@
+# AIMe v2.0 release candidate
+
+The maintenance entry point forms a new unsigned internal candidate with independent inputs, build tree and staging directory:
+
+```powershell
+& D:/AIMe2.0/shared/runtime/r2/python/python.exe -I -B -X utf8 D:/AIMe2.0/tools/aime.py release-candidate --candidate-id candidate-example
+```
+
+The optional ID defaults to a UUID-based name. Existing candidate directories fail rather than being reused. The checkout workflow lock permits one maintenance writer. Development commands retain their incremental build and development data behavior.
+
+R01 verifies the locked toolchain and native dependencies, copies project inputs and lock-selected runtime/model bytes into `build/release-inputs/<id>`, verifies the unchanged strict runtime inventory there, and validates all Benchmark families. Generated source bytecode is omitted and counted; unknown runtime additions fail. The independent full-release configure freezes the component input fingerprints, build snapshot and release identity before compilation.
+
+R02 builds desktop and Core using the locked preset environment into `build/full-release/<id>`. Frozen file digests and adopted component identities are checked. R03 installs the two executables into a fresh `build/staging/<id>/AIMe-v2.0-win-x64` tree. No development object files or active payloads are reused.
+
+R04 starts from the Core PE normal/delay imports and the compiled inference library map plus Input library. It closes dependencies using original locked suppliers and the legal release CRT. R05 uses the locked `windeployqt` with `--release --no-compiler-runtime --no-patchqt --translations zh_CN`, verifies original Qt bytes and writes adjacent `qt.conf`. System/API-set and NVIDIA driver libraries remain host prerequisites.
+
+R06 collects the complete private CPython, declared frozen worker, model, contracts, defaults and original licenses. A second dependency closure covers every deployed EXE/DLL/PYD. All candidate members are checked, including bytecode, with supplier hashes and component/schema identities preserved. Public provenance contains versions, source URLs, license locations and supplier hashes. Build records and local tool paths stay under `build/verification/<id>`.
+
+`release.json` identifies the unsigned internal payload. `candidate-state.json` records `payload-ready` with next step R07 only after R01–R06 succeed. Failed candidates retain their failure evidence. Runtime verification, ZIP creation and signing are subsequent release stages.
+
+The ordinary application entry is `AIMe.exe`. It restricts Qt plugin overrides before `QApplication`, validates neighboring `release.json`, reserves a new release instance and writes its paused context under the Windows LocalAppData release slot. Controlled checks pass an explicit independent test context instead. Core libraries reside beside `core/AIMeCore.exe`; Benchmark Python resides under `runtime/benchmark/python`, and the worker uses `tools/benchmark/payload`.

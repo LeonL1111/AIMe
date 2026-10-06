@@ -41,15 +41,17 @@ def context_module():
     return module
 
 
-def source_manifest():
+def source_manifest(source_root=None):
     context = context_module()
+    source_root = context.checked_absolute(SOURCE if source_root is None else source_root)
+    context.require_unprotected(source_root)
     files = [*MODULES.values(), 'tools/AIMePaths.py', 'benchmark/python314._pth',
              'contracts/MODEL_CONTRACT.json', 'contracts/TRACKING_PARAMETERS.json']
-    files += [p.relative_to(SOURCE).as_posix()
-              for p in sorted((SOURCE / 'benchmark/contracts').rglob('*.json'))]
+    files += [p.relative_to(source_root).as_posix()
+              for p in sorted((source_root / 'benchmark/contracts').rglob('*.json'))]
     hashes = {}
     for name in files:
-        path = context.checked_absolute(SOURCE / name)
+        path = context.checked_absolute(source_root / name)
         if path.stat().st_nlink != 1:
             raise ValueError('WORKER_SOURCE_LINK')
         content = path.read_bytes()
@@ -102,13 +104,15 @@ def prepare_python(runtime_root):
     return executable
 
 
-def freeze_payload(target, manifest_file):
+def freeze_payload(target, manifest_file, *, source_root=None):
     """Copy small declared inputs once; never copy Python, GPU runtime or model."""
     context = context_module()
     target = context.checked_absolute(target)
     context.require_unprotected(target)
+    source_root = context.checked_absolute(SOURCE if source_root is None else source_root)
+    context.require_unprotected(source_root)
     manifest = context.read_json(manifest_file)
-    current = source_manifest()
+    current = source_manifest(source_root)
     if manifest != current:
         raise ValueError('WORKER_BUILD_SOURCE_CHANGED')
     if target.exists():
@@ -119,7 +123,7 @@ def freeze_payload(target, manifest_file):
         staging = Path(temporary) / 'payload'
         staging.mkdir()
         for name, expected in manifest['files'].items():
-            content = context.checked_absolute(SOURCE / name).read_bytes()
+            content = context.checked_absolute(source_root / name).read_bytes()
             if hashlib.sha256(content).hexdigest() != expected:
                 raise ValueError('WORKER_SOURCE_CHANGED_DURING_FREEZE')
             destination = staging / name

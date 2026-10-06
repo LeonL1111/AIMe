@@ -15,10 +15,22 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QCommandLineParser>
 #include <QMessageBox>
 #include <QTimer>
+#include <QUuid>
 #include <exception>
 #include <stdexcept>
 
 int main(int argc, char **argv) {
+    try {
+        const auto package = aime::runtime::currentExecutable().parent_path();
+        if (std::filesystem::exists(package / "release.json")) {
+            const auto root = QString::fromStdWString(package.native());
+            for (const auto *name : {"QT_QPA_PLATFORM", "QT_STYLE_OVERRIDE", "QT_QPA_PLATFORMTHEME",
+                    "QML_IMPORT_PATH", "QML2_IMPORT_PATH", "QT_CONF_PATH"}) qunsetenv(name);
+            qputenv("QT_PLUGIN_PATH", root.toUtf8());
+            qputenv("QT_QPA_PLATFORM_PLUGIN_PATH", (root + QStringLiteral("/platforms")).toUtf8());
+            QCoreApplication::setLibraryPaths({root});
+        }
+    } catch (const std::exception &) { return 1; }
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("AIMe"));
     app.setApplicationVersion(QString::fromLatin1(aime::build::version().data()));
@@ -31,24 +43,28 @@ int main(int argc, char **argv) {
     arguments.addOption({QStringLiteral("control-smoke-output"), QObject::tr("检查结果文件，须位于本上下文日志目录"), QStringLiteral("file")});
     arguments.process(app);
     try {
-        if (!arguments.isSet(QStringLiteral("context")))
-            throw std::runtime_error("CTX_CONTEXT_REQUIRED");
         if ((arguments.isSet(QStringLiteral("control-smoke")) && arguments.isSet(QStringLiteral("smoke-test")))
                 || (arguments.isSet(QStringLiteral("control-smoke-output")) && !arguments.isSet(QStringLiteral("control-smoke"))))
             throw std::runtime_error("CONTROL_SMOKE_OPTIONS");
         aime::desktop::applyTheme(app, aime::desktop::systemHighContrast());
         aime::desktop::MainWindow window;
         aime::desktop::ControlClient client(&window);
-        if (arguments.isSet(QStringLiteral("context"))) {
+        {
             aime::runtime::LoadOptions options;
             options.consumer_file = aime::runtime::currentExecutable();
             if (arguments.isSet(QStringLiteral("workspace")))
                 options.developer_root = std::filesystem::path(arguments.value(QStringLiteral("workspace")).toStdWString());
-            const auto paths = aime::desktop::PathService::load(arguments.value(QStringLiteral("context")), options);
+            auto contextFile = arguments.value(QStringLiteral("context"));
+            if (!arguments.isSet(QStringLiteral("context"))) {
+                const auto context = aime::runtime::createReleaseRuntimeContext(options,
+                    QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString());
+                contextFile = QString::fromStdWString((context.state_root / "context.json").native());
+            }
+            const auto paths = aime::desktop::PathService::load(contextFile, options);
             window.setDataLocation(paths.dataRoot());
             window.bindRuntime(client, paths.context(), !arguments.isSet(QStringLiteral("control-smoke"))
                                && !arguments.isSet(QStringLiteral("smoke-test")),
-                               arguments.value(QStringLiteral("context")), options);
+                               contextFile, options);
             if (arguments.isSet(QStringLiteral("control-smoke"))) {
                 const auto context = paths.context();
                 aime::runtime::requireWritablePath(context, context.logs_root);
