@@ -77,6 +77,7 @@ def main():
             credentials = aime.read(context['paths']['credentials_file'])
             powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
             result = launch([powershell, '-NoProfile', '-NonInteractive', '-Command',
+                '[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); '
                 '(Get-Process -Id ' + str(child.pid) + ' -ErrorAction Stop).Modules | ForEach-Object { $_.FileName } | ConvertTo-Json -Compress'])
             if result.returncode:
                 raise RuntimeError('CANDIDATE_MODULE_ENUMERATION')

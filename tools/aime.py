@@ -123,7 +123,7 @@ def candidate_inputs(destination):
     import importlib.util
     names = run(['git', 'ls-files', '--cached', '--others', '--exclude-standard', '--',
                  'AIMe.json', 'LICENSE', 'workspace', 'tools', 'shared/*.json',
-                 'shared/third_party', 'shared/toolchain-licenses']).splitlines()
+                 'shared/third_party', 'shared/toolchain-licenses', 'docs/RELEASE_README.zh-CN.md']).splitlines()
     locked = read(ROOT / 'shared/r2.lock.json')['files']
     actual = {p.relative_to(ROOT).as_posix() for folder in ('shared/runtime/r2', 'shared/models')
               for p in (ROOT / folder).rglob('*') if p.is_file()}
@@ -473,6 +473,7 @@ def release_candidate(candidate_id=None):
                     'benchmark_registry': read(inputs / 'workspace/benchmark/contracts/registry.json'),
                     'provenance': 'licenses/provenance.json', 'distribution_status': 'unsigned-internal-candidate'}
         write(package / 'release.json', manifest)
+        candidate_copy(inputs / 'docs/RELEASE_README.zh-CN.md', package / 'README.zh-CN.md', output_root=package)
         for name, digest in suppliers.items():
             if sha(package / name) != digest:
                 raise ValueError('CANDIDATE_SUPPLIER_CHANGED: ' + name)
@@ -489,6 +490,162 @@ def release_candidate(candidate_id=None):
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         state.update(status='failed', error=str(error))
         write(evidence / 'candidate-state.json', state)
+        raise
+
+
+def internal_archive_members(archive):
+    """Validate every ZIP64 member before any extraction or execution."""
+    _, context = dev_paths('default')
+    root = 'AIMe-v2.0-win-x64/'
+    members, total = {}, 0
+    with zipfile.ZipFile(archive) as bundle:
+        entries = bundle.infolist()
+        if not 1 <= len(entries) <= 10000:
+            raise ValueError('INTERNAL_ZIP_MEMBER_LIMIT')
+        seen = set()
+        for item in entries:
+            name = item.orig_filename
+            if not name.startswith(root) or chr(92) in name or item.is_dir() or item.flag_bits & 1:
+                raise ValueError('INTERNAL_ZIP_MEMBER_PATH')
+            relative = name[len(root):]
+            context._child(ROOT / 'build/zip-member-boundary', relative)
+            if relative.casefold() in seen:
+                raise ValueError('INTERNAL_ZIP_DUPLICATE')
+            seen.add(relative.casefold())
+            mode = item.external_attr >> 16
+            if mode & 0o170000 not in (0, 0o100000):
+                raise ValueError('INTERNAL_ZIP_LINK')
+            total += item.file_size
+            if item.file_size > 1024**3 or total > 4 * 1024**3:
+                raise ValueError('INTERNAL_ZIP_SIZE_LIMIT')
+            members[relative] = item
+        if 'SHA256SUMS.json' not in members:
+            raise ValueError('INTERNAL_ZIP_HASH_MANIFEST')
+        hash_member = members['SHA256SUMS.json']
+        if hash_member.file_size > 4 * 1024**2:
+            raise ValueError('INTERNAL_ZIP_HASH_MANIFEST_SIZE')
+        try:
+            manifest = json.loads(bundle.read(hash_member).decode('utf-8'), object_pairs_hook=context._pairs,
+                                  parse_constant=lambda _: context.fail('CTX_JSON_INVALID'))
+            context._json_values(manifest)
+        except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+            raise ValueError('INTERNAL_ZIP_HASH_MANIFEST') from error
+        if not isinstance(manifest, dict):
+            raise ValueError('INTERNAL_ZIP_HASH_MANIFEST')
+        if (set(manifest) != {'schema', 'distribution_status', 'files'}
+                or manifest['schema'] != 'aime.v2.hash-manifest.v1'
+                or manifest['distribution_status'] != 'unsigned-internal-candidate'
+                or not isinstance(manifest['files'], dict)
+                or set(manifest['files']) != set(members) - {'SHA256SUMS.json'}):
+            raise ValueError('INTERNAL_ZIP_HASH_MANIFEST')
+        for name, record in manifest['files'].items():
+            item = members[name]
+            if (not isinstance(record, dict) or set(record) != {'size', 'sha256'}
+                    or type(record['size']) is not int or record['size'] != item.file_size
+                    or not isinstance(record['sha256'], str) or not re.fullmatch('[0-9a-f]{64}', record['sha256'])):
+                raise ValueError('INTERNAL_ZIP_HASH_RECORD')
+            with bundle.open(item) as stream:
+                if hashlib.file_digest(stream, 'sha256').hexdigest() != record['sha256']:
+                    raise ValueError('INTERNAL_ZIP_HASH_MISMATCH: ' + name)
+    return manifest
+
+
+def extract_internal_archive(archive, destination):
+    """Extract a verified single-root archive into a new isolated directory."""
+    manifest = internal_archive_members(archive)
+    _, context = dev_paths('default')
+    destination = context.checked_absolute(destination)
+    context.require_unprotected(destination)
+    if destination.exists():
+        raise ValueError('INTERNAL_ZIP_DESTINATION_EXISTS')
+    destination.mkdir(parents=True)
+    with zipfile.ZipFile(archive) as bundle:
+        for item in bundle.infolist():
+            target = context._child(destination, item.filename)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with bundle.open(item) as source, target.open('xb') as output:
+                shutil.copyfileobj(source, output)
+    package = destination / 'AIMe-v2.0-win-x64'
+    expected = {name: record['sha256'] for name, record in manifest['files'].items()}
+    actual = inventory(package, include_bytecode=True)
+    actual.pop('SHA256SUMS.json')
+    if actual != expected:
+        raise ValueError('INTERNAL_ZIP_EXTRACTED_HASH')
+    return package
+
+
+def internal_zip(candidate_id):
+    """Verify an unsigned payload, then publish its fully tested internal ZIP."""
+    _, context = dev_paths('default')
+    context._identifier(candidate_id)
+    evidence = context.checked_absolute(BUILD / 'verification' / candidate_id)
+    state_file = evidence / 'candidate-state.json'
+    state = context.read_json(state_file)
+    package = context.checked_absolute(BUILD / 'staging' / candidate_id / 'AIMe-v2.0-win-x64')
+    context.require_unprotected(package)
+    if (state.get('candidate_id') != candidate_id or state.get('status') != 'payload-ready'
+            or state.get('next_step') != 'R07' or Path(state['package']) != package):
+        raise ValueError('INTERNAL_ZIP_CANDIDATE_STATE')
+    runtime = read(BUILD / 'release-inputs' / candidate_id / 'shared/r2.lock.json')
+    members = candidate_members(package, runtime)
+    if hashlib.sha256(canonical(members)).hexdigest() != state['steps']['R06']['inventory_sha256']:
+        raise ValueError('INTERNAL_ZIP_PAYLOAD_CHANGED')
+    metadata = context.read_json(package / 'release.json')
+    if metadata.get('distribution_status') != 'unsigned-internal-candidate' or 'README.zh-CN.md' not in members:
+        raise ValueError('INTERNAL_ZIP_UNSIGNED_STATE')
+    if any(Path(name).parts[0] not in ('core', 'runtime', 'tools', 'models', 'contracts', 'defaults', 'licenses',
+            'platforms', 'styles', 'imageformats', 'tls', 'translations', 'iconengines', 'networkinformation', 'generic')
+            and name not in ('AIMe.exe', 'release.json', 'README.zh-CN.md', 'qt.conf')
+            and not (len(Path(name).parts) == 1 and Path(name).suffix.lower() == '.dll') for name in members):
+        raise ValueError('INTERNAL_ZIP_LAYOUT')
+    private = evidence / 'internal-zip'
+    if private.exists():
+        raise ValueError('INTERNAL_ZIP_ALREADY_ATTEMPTED')
+    private.mkdir()
+    archive = private / ('AIMe-v2.0-win-x64-' + candidate_id + '-unsigned-internal.zip')
+    result_file = private / 'result.json'
+    result = {'candidate_id': candidate_id, 'status': 'in-progress', 'distribution_status': 'unsigned-internal-candidate'}
+    write(result_file, result)
+    try:
+        python = ROOT / 'shared/runtime/r2/python/python.exe'
+        run([python, '-I', '-B', '-X', 'utf8', ROOT / 'workspace/tests/CandidateRuntimeChecks.py', '--package', package],
+            log=private / 'R07-runtime.log')
+        if inventory(package, include_bytecode=True) != members:
+            raise ValueError('INTERNAL_ZIP_PAYLOAD_CHANGED')
+        hashes = {'schema': 'aime.v2.hash-manifest.v1', 'distribution_status': 'unsigned-internal-candidate',
+                  'files': {name: {'size': (package / name).stat().st_size, 'sha256': digest} for name, digest in members.items()}}
+        with zipfile.ZipFile(archive, 'x', zipfile.ZIP_DEFLATED, compresslevel=1, allowZip64=True) as bundle:
+            for name in sorted([*members, 'SHA256SUMS.json']):
+                if name == 'SHA256SUMS.json':
+                    bundle.writestr('AIMe-v2.0-win-x64/' + name, json.dumps(hashes, ensure_ascii=False, indent=2) + '\n')
+                else:
+                    bundle.write(package / name, 'AIMe-v2.0-win-x64/' + name)
+        internal_archive_members(archive)
+        run([python, '-I', '-B', '-X', 'utf8', ROOT / 'workspace/tests/InternalZipChecks.py', '--archive', archive,
+             '--output', private / 'extracted-result.json'], log=private / 'extracted-runtime.log')
+        extracted = read(private / 'extracted-result.json')
+        if extracted.get('result') != 'passed':
+            raise ValueError('INTERNAL_ZIP_RUNTIME_FAILED')
+        if inventory(package, include_bytecode=True) != members:
+            raise ValueError('INTERNAL_ZIP_PAYLOAD_CHANGED')
+        dist = context.checked_absolute(ROOT / 'dist/internal' / candidate_id)
+        context.require_unprotected(dist)
+        if dist.exists():
+            raise ValueError('INTERNAL_ZIP_DIST_EXISTS')
+        digest = sha(archive)
+        destination = dist / archive.name
+        publication = private / 'publication'
+        candidate_copy(archive, publication / archive.name, digest, output_root=publication)
+        result.update(status='internal-zip-ready', zip=str(destination), zip_sha256=digest,
+                      members=len(members) + 1, extraction_evidence=str(private / 'extracted-result.json'))
+        write(publication / 'INTERNAL_CANDIDATE.json', result)
+        dist.parent.mkdir(parents=True, exist_ok=True)
+        publication.rename(dist)
+        write(result_file, result)
+        return result
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        result.update(status='failed', error=str(error))
+        write(result_file, result)
         raise
 
 
@@ -1334,7 +1491,7 @@ def sync(target):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('build', 'version', 'sync', 'dev-build', 'dev-prepare', 'dev-sync', 'dev-run', 'release-candidate'))
+    parser.add_argument('action', choices=('build', 'version', 'sync', 'dev-build', 'dev-prepare', 'dev-sync', 'dev-run', 'release-candidate', 'internal-zip'))
     parser.add_argument('target', nargs='?', choices=('desktop', 'core', 'affected', 'python'), default='affected')
     parser.add_argument('--explain', action='store_true')
     parser.add_argument('--channel', default='default')
@@ -1358,7 +1515,11 @@ def main():
             lock.flush()
         lock.seek(0)
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-        if args.action == 'release-candidate':
+        if args.action == 'internal-zip':
+            if not args.candidate_id:
+                parser.error('internal-zip requires --candidate-id')
+            print(json.dumps(internal_zip(args.candidate_id), ensure_ascii=False))
+        elif args.action == 'release-candidate':
             print(json.dumps(release_candidate(args.candidate_id), ensure_ascii=False))
         elif args.action == 'dev-run':
             print(json.dumps(dev_run(args.channel, args.component, args.restart_gui, args.smoke), ensure_ascii=False))

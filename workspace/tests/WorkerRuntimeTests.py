@@ -287,6 +287,9 @@ class WorkerRuntimeTests(unittest.TestCase):
                 'credentials_file': test_state / 'credentials.json'}.items()})
             test_file = test_state / 'launch-benchmark-context.json'
             aime.write(test_file, test_context)
+            missing_owner = self.launch([*command[:-1], str(test_file)])
+            self.assertNotEqual(missing_owner.returncode, 0)
+            self.assertIn('CTX_FIELD_TYPE', missing_owner.stderr)
             test_command = [*command[:-1], str(test_file), '--developer-root', str(ROOT)]
             result = self.launch(test_command)
             self.assertEqual(result.returncode, 0, result.stderr)

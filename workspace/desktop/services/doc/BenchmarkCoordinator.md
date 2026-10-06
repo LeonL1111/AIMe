@@ -8,6 +8,8 @@ QObject 父对象拥有协调器、计时器和单线程 QThreadPool。ControlCl
 
 所有公开方法与信号在 GUI 线程使用。文件任务只捕获值，冻结、Hash、路径与会话读写在单线程池执行，结果通过 Qt::QueuedConnection 返回。context generation 阻止旧读取覆盖新实例。
 
+候选的 test 模式启动 worker 时显式传递已经验证的 LoadOptions.developer_root，供私有 Python 验证工作区归属和独立 test-data 路径；缺失时拒绝启动。release 模式继续使用包内路径与 Windows LocalAppData，不传递开发工作根。开发模式由其锁定 runtime 路径确定工作根。
+
 ## BenchmarkConfiguration
 
 | 成员 | 类型 | 含义 |

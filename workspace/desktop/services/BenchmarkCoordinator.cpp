@@ -421,7 +421,13 @@ void BenchmarkCoordinator::prepare() {
             child.context = verified; child.executable = context.runtime_root / "python/python.exe"; child.working_directory = payload;
             child.arguments = {L"-I", L"-B", L"-X", L"utf8", L"-X", L"pycache_prefix=" + (payload / ".bytecode").wstring(),
                 (payload / "benchmark/WorkerBootstrap.py").wstring(), L"--context", workerRuntimeFile.wstring(),
-                L"--worker-context", (result.sessionRoot / "worker-context.json").wstring(), L"--run", L"--"};
+            };
+            if (context.mode == "test") {
+                if (options.developer_root.empty()) reject("BENCH_TEST_WORKSPACE_REQUIRED");
+                child.arguments.insert(child.arguments.end(), {L"--developer-root", options.developer_root.wstring()});
+            }
+            child.arguments.insert(child.arguments.end(), {
+                L"--worker-context", (result.sessionRoot / "worker-context.json").wstring(), L"--run", L"--"});
             auto arguments = configuration.arguments;
             arguments.append({QStringLiteral("--benchmark-session-id"), result.id, QStringLiteral("--report-root"), storage::name(result.output)});
             for (const auto &argument : arguments) child.arguments.push_back(argument.toStdWString());
