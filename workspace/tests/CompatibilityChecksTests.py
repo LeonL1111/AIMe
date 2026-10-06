@@ -49,6 +49,29 @@ class CompatibilityChecksTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'A34_PARAMETER_NAMES'):
             gate.candidate_control(changed)
 
+    def test_supported_registry_rejects_retired_tests(self):
+        names = {name for replacements in gate.RETIRED.values() for name in replacements}
+        names.update(('UIAcceptanceDpi1', 'UIAcceptanceDpi1.5', 'UIAcceptanceDpi2', 'UIAcceptanceMixedDpi'))
+        self.assertEqual(gate.supported_tests(names), names)
+        for retired in gate.RETIRED:
+            with self.subTest(retired=retired), self.assertRaisesRegex(ValueError, 'A34_RETIRED_TEST_REGISTERED'):
+                gate.supported_tests(names | {retired})
+
+    def test_qt_xml_skip_is_reported_and_failure_rejected(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / 'build', prefix='dd02-qt-') as directory:
+            path = Path(directory) / 'qt.xml'
+            root = ET.Element('testsuite')
+            case = ET.SubElement(root, 'testcase', name='mixedScreens')
+            ET.SubElement(case, 'skipped', message='Only one display is available')
+            ET.ElementTree(root).write(path)
+            registry = {'tests': [{'name': 'UIAcceptanceMixedDpi', 'command': ['fixture', '-o', str(path) + ',xunitxml']}]}
+            self.assertEqual(gate.qt_results(registry)['UIAcceptanceMixedDpi']['skips'],
+                             [{'name': 'mixedScreens', 'reason': 'Only one display is available'}])
+            ET.SubElement(case, 'failure')
+            ET.ElementTree(root).write(path)
+            with self.assertRaisesRegex(ValueError, 'A34_QT_CASE_FAILED'):
+                gate.qt_results(registry)
+
     def test_evidence_requires_all_replacements_and_passed_cases(self):
         names = {test for tests in gate.RETIRED.values() for test in tests}
         names.update(('UIAcceptanceDpi1', 'UIAcceptanceDpi1.5', 'UIAcceptanceDpi2', 'UIAcceptanceMixedDpi'))

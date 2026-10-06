@@ -138,17 +138,44 @@ def candidate_control(report):
             'profile_sha256': profile['profile_sha256'], 'model_sha256': status['model_sha256']}
 
 
+def supported_tests(names):
+    require(not set(RETIRED) & names, 'A34_RETIRED_TEST_REGISTERED')
+    for replacements in RETIRED.values():
+        require(set(replacements) <= names, 'A34_LEGACY_REPLACEMENT_MISSING')
+    require({'UIAcceptanceDpi1', 'UIAcceptanceDpi1.5', 'UIAcceptanceDpi2', 'UIAcceptanceMixedDpi'} <= names,
+            'A34_UI_MATRIX_MISSING')
+    return names
+
+
+def qt_results(registry):
+    reports = {}
+    for test in registry['tests']:
+        command = test.get('command', [])
+        for index, argument in enumerate(command[:-1]):
+            if argument != '-o' or ',' not in command[index + 1]:
+                continue
+            filename, format_name = command[index + 1].rsplit(',', 1)
+            if format_name not in ('xunitxml', 'junitxml'):
+                continue
+            path = Path(filename).resolve()
+            require(path.is_relative_to(ROOT / 'build'), 'A34_QT_EVIDENCE_PATH')
+            cases = list(ET.parse(path).getroot().iter('testcase'))
+            require(cases and not any(case.find(kind) is not None for case in cases
+                                     for kind in ('failure', 'error')), 'A34_QT_CASE_FAILED')
+            reports[test['name']] = {'path': str(path), 'cases': len(cases),
+                                    'skips': [{'name': case.attrib['name'],
+                                               'reason': case.find('skipped').attrib.get('message', '')}
+                                              for case in cases if case.find('skipped') is not None]}
+    return reports
+
+
 def ctest_results(path):
     root = ET.parse(path).getroot()
     cases = list(root.iter('testcase'))
     require(cases and not any(case.find(kind) is not None for case in cases
                               for kind in ('failure', 'error', 'skipped')), 'A34_CTEST_NOT_PASSED')
     names = {case.attrib['name'] for case in cases}
-    for replacements in RETIRED.values():
-        require(set(replacements) <= names, 'A34_LEGACY_REPLACEMENT_MISSING')
-    require({'UIAcceptanceDpi1', 'UIAcceptanceDpi1.5', 'UIAcceptanceDpi2', 'UIAcceptanceMixedDpi'} <= names,
-            'A34_UI_MATRIX_MISSING')
-    return names
+    return supported_tests(names)
 
 
 def main():
@@ -189,11 +216,17 @@ def main():
         python('baseline', 'docs/baseline/baseline.py', 'verify')
         command('configure', [aime.CMAKE, '--preset', 'test-release'], cwd=ROOT / 'workspace')
         command('build', [aime.CMAKE, '--build', '--preset', 'test-release'], cwd=ROOT / 'workspace')
+        registry_log = command('ctest-registry', [CTEST, '--preset', 'test-release', '--show-only=json-v1'],
+                               cwd=ROOT / 'workspace')
+        registry = json.loads(registry_log.read_text(encoding='utf-8'))
+        registered = supported_tests({test['name'] for test in registry['tests']})
         junit = run_root / 'ctest.xml'
         command('ctest', [CTEST, '--preset', 'test-release', '-j', '1', '--timeout', '120',
-                          '-E', '^(' + '|'.join(RETIRED) + ')$', '--output-junit', junit],
+                          '--output-junit', junit],
                 timeout=1200, cwd=ROOT / 'workspace')
         names = ctest_results(junit)
+        require(names == registered, 'A34_REGISTERED_RESULT_SET_MISMATCH')
+        report['qt_case_results'] = qt_results(registry)
         for label, file, argv in (
             ('controller', 'workspace/tests/desktop/AppControllerIntegrationChecks.py', ()),
             ('preview', 'workspace/tests/desktop/AppControllerIntegrationChecks.py', ('--preview-only',)),

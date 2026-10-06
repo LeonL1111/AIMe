@@ -44,6 +44,6 @@ A34 使用 A01 冻结的 v1.23 契约、参数、黄金向量和原始源码作�
 
 四个 Benchmark 版本族分别拒绝未知版本和定义摘要错配。注册表摘要检测原地更改定义；原计算函数摘要及 79 项指标黄金向量检测同输入的数值变化。BenchmarkHistory 验证格式迁移保留旧值、原输入字节保持、显式重分析新身份/阈值、未知版本/单位/时基拒绝；Python 生成夹具交由 C++ Reader 读取。五页 Qt 测试覆盖状态、布局、键盘、可访问性和 100%/150%/200% DPI。
 
-原始 `BenchmarkTests`、`BenchmarkSessionTests`、`ControlPanelTests`、`ToolchainConsistencyTests` 全套仍假定旧 Python 面板、旧运行目录或旧模型目录文档。A34 保留原测试源码，并使用上述原向量和当前实现的等价测试；门禁明确排除这四个旧实现套件，同时强制它们对应的替代测试全部执行通过。其他原 C++、Profile、参数和契约测试继续直接运行。具体替代关系和每项功能的测试集合保存在门禁结果中。
+原始 `BenchmarkTests`、`BenchmarkSessionTests`、`ControlPanelTests`、`ToolchainConsistencyTests` 保留作历史参考，已从 v2 默认 CTest 注册移出。`ctest --preset test-release` 和 CompatibilityChecks 使用同一受支持集合；门禁拒绝退役测试注册，强制必需替代项存在，并逐项核对注册名字与实际结果集合。其他原 C++、Profile、参数和契约测试继续直接运行。具体替代关系、测试名字和实际结果保存在门禁证据中；Qt 内部 QSKIP 单独记录，不作为真实混合显示器验证。
 
-A34 的候选运行证据用于功能兼容。正式签名双环境验收、最终 ZIP、目标机长期运行和发行封存分别由 A32/R09、A33、A36–A38 独立判定。
+A34 的候选运行证据用于功能兼容。当前本地收尾按 `Plan/AIMe_v2.0_Detailed_Design_1.md` 的 DD01–DD10 执行，最终 ZIP、实际普通入口、本机信任及恢复以最终载荷的直接证据判定；外部机器和长期业务验证按该设计单列。

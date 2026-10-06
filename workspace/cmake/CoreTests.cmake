@@ -133,25 +133,6 @@ if(Python3_Interpreter_FOUND)
     )
     set_tests_properties(CompatibilityChecksTests PROPERTIES TIMEOUT 30 LABELS compatibility)
     add_test(
-        NAME BenchmarkTests
-        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/BenchmarkTests.py"
-    )
-    set_tests_properties(BenchmarkTests PROPERTIES
-        ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
-    add_test(
-        NAME BenchmarkSessionTests
-        COMMAND "${Python3_EXECUTABLE}"
-                "${PROJECT_SOURCE_DIR}/tests/BenchmarkSessionTests.py"
-    )
-    set_tests_properties(BenchmarkSessionTests PROPERTIES
-        ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
-    add_test(
-        NAME ControlPanelTests
-        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/ControlPanelTests.py"
-    )
-    set_tests_properties(ControlPanelTests PROPERTIES
-        ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
-    add_test(
         NAME TrackingProfileTests
         COMMAND "${Python3_EXECUTABLE}"
                 "${PROJECT_SOURCE_DIR}/tests/TrackingProfileTests.py"
@@ -179,13 +160,6 @@ if(Python3_Interpreter_FOUND)
                 "${PROJECT_SOURCE_DIR}/tests/TrackingParameterDocsTests.py"
     )
     set_tests_properties(TrackingParameterDocsTests PROPERTIES
-        ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
-    add_test(
-        NAME ToolchainConsistencyTests
-        COMMAND "${Python3_EXECUTABLE}"
-                "${PROJECT_SOURCE_DIR}/tests/ToolchainConsistencyTests.py"
-    )
-    set_tests_properties(ToolchainConsistencyTests PROPERTIES
         ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
     add_test(
         NAME ReleaseCandidateEntrypointTests

@@ -35,10 +35,12 @@ A24 的第一方隔离配置为 `workspace/benchmark/python314._pth`，准备工
 从本根执行：
 
 ```powershell
-& './shared/runtime/r2/python/python.exe' -I -B -X utf8 './tools/RuntimeChecks.py'
-& './shared/runtime/r2/python/python.exe' -I -B -X utf8 './tools/RuntimeChecks.py' --self-check
+& './shared/runtime/r2/python/python.exe' -I -B -X utf8 './tools/RuntimeChecks.py' --scope source
+& './shared/runtime/r2/python/python.exe' -I -B -X utf8 './tools/RuntimeChecks.py' --scope source --self-check
 ```
 
-检查精确文件集合、全字节 SHA、链接/联接/硬链接、模型契约及摘要。self-check 注入摘要损坏并验证拒绝，阻断旧根文件/DLL访问，使用新解释器检查标准库、SSL/SQLite、压缩、Tcl、原路径适配器和固定模型定位。审计钩子仅存在于检查进程，不更改或重命名旧目录。
+source 范围逐项校验锁定供应商/model 和批准的 `_pth`，仅允许私有 Python 的 `__pycache__` 中具有当前 Python cache tag、magic 和合法基本 header 的普通 pyc，报告 `generated_bytecode` 数量。这些生成物不执行、不删除、不进入发行。候选冻结复用同一规则并显式采用 frozen 范围，要求精确成员集合，拒绝任何 pyc 或未知新增文件。API 为 `verify(scope='source')` / `verify(scope='frozen')`；CLI 默认 source，API 默认 frozen。
+
+两个范围均校验全字节 SHA、链接/联接/硬链接、模型契约及摘要；未知 DLL/PYD、损坏 pyc、锁定成员漂移和错误 `_pth` 都会失败。self-check 注入摘要损坏并验证拒绝，阻断旧根文件/DLL访问，使用新解释器检查标准库、SSL/SQLite、压缩、Tcl、原路径适配器和固定模型定位。审计钩子仅存在于检查进程，不更改或重命名旧目录。
 
 A03 的证据是输入复制、许可来源记录与隔离定位；Core/Qt 构建、GPU 及输入设备运行仍由后续任务验证。每次运行检查只报告实际覆盖范围。本地单项记录保存于 build/verification/A03，运行依赖按仓库既有规则排除，锁和检查代码纳入源码版本控制。

@@ -142,20 +142,12 @@ def candidate_inputs(destination):
     names = run(['git', 'ls-files', '--cached', '--others', '--exclude-standard', '--',
                  'AIMe.json', 'LICENSE', 'workspace', 'tools', 'shared/*.json',
                  'shared/third_party', 'shared/toolchain-licenses', 'docs/RELEASE_README.zh-CN.md', 'docs/signing']).splitlines()
+    spec = importlib.util.spec_from_file_location('candidate_runtime_checks', ROOT / 'tools/RuntimeChecks.py')
+    checks = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(checks)
+    checks.ROOT = ROOT
+    source_runtime = checks.verify(scope='source')
     locked = read(ROOT / 'shared/r2.lock.json')['files']
-    actual = {p.relative_to(ROOT).as_posix() for folder in ('shared/runtime/r2', 'shared/models')
-              for p in (ROOT / folder).rglob('*') if p.is_file()}
-    extras = actual - set(locked) - {'shared/runtime/r2/python/python314._pth'}
-    # Source bytecode is never a candidate input; unknown runtime additions fail.
-    for name in extras:
-        path = ROOT / name
-        _, context = dev_paths('default')
-        context.checked_absolute(path)
-        if (not name.startswith('shared/runtime/r2/python/') or '__pycache__' not in path.parts
-                or path.suffix != '.pyc' or path.read_bytes()[:4] != b'\x2b\x0e\x0d\x0a'):
-            raise ValueError('CANDIDATE_RUNTIME_EXTRA: ' + name)
-    if set(locked) - actual:
-        raise ValueError('CANDIDATE_RUNTIME_MISSING')
     files = {}
     for name in sorted(set(names)):
         if '__pycache__' in Path(name).parts or Path(name).suffix in ('.pyc', '.log', '.pdb', '.obj'):
@@ -167,13 +159,12 @@ def candidate_inputs(destination):
             raise ValueError('CANDIDATE_SOURCE_SIZE: ' + name)
     isolation = 'shared/runtime/r2/python/python314._pth'
     files[isolation] = candidate_copy(ROOT / 'workspace/benchmark/python314._pth', destination / isolation, output_root=destination)
-    # Execute the existing strict inventory verifier against these independent inputs.
-    spec = importlib.util.spec_from_file_location('candidate_runtime_checks', destination / 'tools/RuntimeChecks.py')
-    checks = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(checks)
+    # The same member rules become strict after freezing; source bytecode is omitted.
     checks.ROOT = destination
-    verification = checks.verify()
-    return {'files': files, 'omitted_generated_bytecode': len(extras), 'runtime_check': verification}
+    verification = checks.verify(scope='frozen')
+    return {'files': files, 'omitted_generated_bytecode': source_runtime['generated_bytecode'],
+            'runtime_check': verification}
+
 
 
 def candidate_pe_dependencies(file, tools):

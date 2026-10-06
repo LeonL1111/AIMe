@@ -122,5 +122,91 @@ class CandidateTests(unittest.TestCase):
                 self.assertEqual(Path(env[name]), root / 'core')
 
 
+class RuntimeInventoryTests(unittest.TestCase):
+    def setUp(self):
+        import RuntimeChecks
+        self.checks = RuntimeChecks
+        self.directory = tempfile.TemporaryDirectory(prefix='dd02-runtime-', dir=ROOT / 'build')
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.patch = patch.object(self.checks, 'ROOT', self.root)
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+        self.supplier = self.root / 'shared/runtime/r2/python/DLLs/supplier.pyd'
+        self.model = self.root / 'shared/models/fixed.onnx'
+        self.isolation = self.root / 'shared/runtime/r2/python/python314._pth'
+        for file, data in ((self.supplier, b'original supplier'), (self.model, b'original model'),
+                           (self.isolation, b'Lib\nDLLs\n'),
+                           (self.root / 'workspace/benchmark/python314._pth', b'Lib\nDLLs\n')):
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(data)
+        contract = self.root / 'workspace/MODEL_CONTRACT.json'
+        aime.write(contract, {'model_path': self.model.relative_to(self.root).as_posix(),
+                              'model_sha256': aime.sha(self.model).upper()})
+        aime.write(self.root / 'AIMe.json', {'runtime': 'r2'})
+        aime.write(self.root / 'shared/r2.lock.json', {
+            'schema': 'aime.v2.runtime-lock.v1', 'runtime_id': 'r2', 'pe_files': [],
+            'model': {'path': self.model.relative_to(self.root).as_posix(), 'contract_sha256': aime.sha(contract)},
+            'files': {file.relative_to(self.root).as_posix(): {'size': file.stat().st_size, 'sha256': aime.sha(file)}
+                      for file in (self.supplier, self.model)}})
+
+    def bytecode(self):
+        file = self.root / 'shared/runtime/r2/python/Lib/__pycache__' / ('fixture.' + sys.implementation.cache_tag + '.pyc')
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(importlib.util.MAGIC_NUMBER + b'\0' * 12 + b'not executed')
+        return file
+
+    def test_source_allows_valid_generated_bytecode_and_frozen_rejects_it(self):
+        self.assertEqual(self.checks.verify(scope='frozen')['generated_bytecode'], 0)
+        self.bytecode()
+        self.assertEqual(self.checks.verify(scope='source')['generated_bytecode'], 1)
+        with self.assertRaisesRegex(ValueError, 'Frozen Runtime has an extra member'):
+            self.checks.verify(scope='frozen')
+        with self.assertRaisesRegex(ValueError, 'Runtime scope'):
+            self.checks.verify(scope='automatic')
+
+    def test_bad_magic_header_flags_and_cache_name_are_rejected(self):
+        file = self.bytecode()
+        valid = file.read_bytes()
+        for data in (b'bad!' + valid[4:], valid[:4] + b'\2\0\0\0' + valid[8:], valid[:15]):
+            file.write_bytes(data)
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                self.checks.verify(scope='source')
+        file.write_bytes(valid)
+        file.rename(file.with_name('fixture.wrongtag.pyc'))
+        with self.assertRaisesRegex(ValueError, 'unapproved generated member'):
+            self.checks.verify(scope='source')
+
+    def test_unknown_dll_is_rejected_in_both_scopes(self):
+        (self.supplier.parent / 'unknown.dll').write_bytes(b'unknown')
+        for scope in ('source', 'frozen'):
+            with self.subTest(scope=scope), self.assertRaises(ValueError):
+                self.checks.verify(scope=scope)
+
+    def test_locked_hash_and_isolation_drift_are_rejected(self):
+        original = self.supplier.read_bytes()
+        self.supplier.write_bytes(b'altered supplier!')
+        for scope in ('source', 'frozen'):
+            with self.subTest(scope=scope), self.assertRaisesRegex(ValueError, 'file identity mismatch'):
+                self.checks.verify(scope=scope)
+        self.supplier.write_bytes(original)
+        self.isolation.write_bytes(b'Lib\nDLLs\nimport site\n')
+        with self.assertRaisesRegex(ValueError, 'file identity mismatch'):
+            self.checks.verify(scope='source')
+        (self.root / 'workspace/benchmark/python314._pth').write_bytes(b'wrong')
+        with self.assertRaisesRegex(ValueError, 'isolation configuration changed'):
+            self.checks.verify(scope='frozen')
+
+    def test_generated_hardlink_and_outside_path_are_rejected(self):
+        file = self.bytecode()
+        import os
+        os.link(file, self.root / 'outside.pyc')
+        with self.assertRaisesRegex(ValueError, 'linked or truncated'):
+            self.checks.verify(scope='source')
+        for name in ('../escape.pyc', 'D:/outside.pyc'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.checks.checked_path(name)
+
+
 if __name__ == '__main__':
     unittest.main()
