@@ -50,17 +50,17 @@ def sha(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def run(args, *, cwd=ROOT, env=None, log=None):
+def run(args, *, cwd=ROOT, env=None, log=None, timeout=None):
     args = [str(arg) for arg in args]
     if log:
         Path(log).parent.mkdir(parents=True, exist_ok=True)
         with Path(log).open('w', encoding='utf-8') as output:
-            result = subprocess.run(args, cwd=cwd, env=env, stdout=output, stderr=subprocess.STDOUT)
+            result = subprocess.run(args, cwd=cwd, env=env, stdout=output, stderr=subprocess.STDOUT, timeout=timeout)
         if result.returncode:
             raise RuntimeError(f'{Path(args[0]).name} failed ({result.returncode}); see {log}')
         return ''
     return subprocess.run(args, cwd=cwd, env=env, check=True, capture_output=True,
-                          text=True, encoding='utf-8', errors='replace').stdout.strip()
+                          text=True, encoding='utf-8', errors='replace', timeout=timeout).stdout.strip()
 
 
 def identifier(value):
@@ -528,6 +528,176 @@ def release_candidate(candidate_id=None):
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         state.update(status='failed', error=str(error))
         write(evidence / 'candidate-state.json', state)
+        raise
+
+
+def signature_check(file, identity_path, *, source_root=ROOT):
+    """Check Windows' file digest, then the pinned CMS/RFC3161 signatures."""
+    import ctypes
+    from ctypes import wintypes
+    _, context = dev_paths('default')
+    sys.path.insert(0, str(ROOT / 'workspace/benchmark'))
+    # Reuse the existing Windows SDK ABI used for NVIDIA tool verification.
+    from WorkerControl import Guid, TrustFile, TrustData
+    file = context.checked_absolute(file)
+    identity_path = context.checked_absolute(identity_path)
+    context.require_unprotected(file)
+    trust = ctypes.WinDLL(str(Path(os.environ['SystemRoot']) / 'System32/wintrust.dll'), use_last_error=True)
+    trust.WinVerifyTrust.argtypes = [wintypes.HWND, ctypes.POINTER(Guid), ctypes.POINTER(TrustData)]
+    trust.WinVerifyTrust.restype = wintypes.LONG
+    action = Guid.from_buffer_copy(uuid.UUID('00aac56b-cd44-11d0-8cc2-00c04fc295ee').bytes_le)
+    subject = TrustFile(ctypes.sizeof(TrustFile), str(file), None, None)
+    data = TrustData()
+    data.size, data.ui, data.choice, data.action = ctypes.sizeof(TrustData), 2, 1, 1
+    data.file, data.flags = ctypes.pointer(subject), 0x1000
+    try:
+        status = trust.WinVerifyTrust(None, ctypes.byref(action), ctypes.byref(data)) & 0xffffffff
+    finally:
+        data.action = 2
+        trust.WinVerifyTrust(None, ctypes.byref(action), ctypes.byref(data))
+    if status not in (0, 0x800b0109):
+        raise ValueError(f'SIGNATURE_WINDOWS_STATUS: 0x{status:08X}')
+    powershell = shutil.which('pwsh')
+    if not powershell:
+        raise RuntimeError('SIGNING_POWERSHELL7_REQUIRED')
+    try:
+        result = json.loads(run([powershell, '-NoProfile', '-NonInteractive', '-File',
+            source_root / 'tools/SignatureChecks.ps1', '-FilePath', file, '-IdentityPath', identity_path], timeout=90))
+    except subprocess.CalledProcessError as error:
+        raise ValueError('SIGNATURE_CHECK: ' + error.stderr.strip()) from error
+    if result.get('result') != 'passed' or result.get('file_sha256') != sha(file):
+        raise ValueError('SIGNATURE_CHECK_RESULT')
+    return {**result, 'windows_status': f'0x{status:08X}'}
+
+
+def signing_tool(source_root):
+    lock = read(source_root / 'shared/toolchain.lock.json')
+    tool = Path(lock['tools']['windows_sdk']['signtool'])
+    records = [entry for entry in lock['pe_metadata'] if Path(entry['path']) == tool]
+    if len(records) != 1 or not tool.is_absolute() or not tool.is_file() or sha(tool) != records[0]['sha256']:
+        raise ValueError('SIGNATURE_TOOL_LOCK')
+    return tool
+
+
+def signed_inventory(original, package, first_party, runtime):
+    members = candidate_members(package, runtime)
+    if set(members) != set(original):
+        raise ValueError('SIGNATURE_MEMBER_SET_CHANGED')
+    allowed = set(first_party) | {'release.json'}
+    changed = [name for name in members if name not in allowed and members[name] != original[name]]
+    if changed:
+        raise ValueError('SIGNATURE_SUPPLIER_OR_PAYLOAD_CHANGED: ' + ', '.join(changed))
+    return members
+
+
+def sign_candidate(candidate_id):
+    """R07/R08: sign an independent payload; R09 requires isolated trust evidence."""
+    sys.path.insert(0, str(ROOT / 'tools'))
+    from PeReleaseChecks import signing_policy, verify_package
+    _, context = dev_paths('default')
+    context._identifier(candidate_id)
+    inputs = context.checked_absolute(BUILD / 'release-inputs' / candidate_id)
+    evidence = context.checked_absolute(BUILD / 'verification' / candidate_id)
+    state_file = evidence / 'candidate-state.json'
+    state = context.read_json(state_file)
+    unsigned = context.checked_absolute(BUILD / 'staging' / candidate_id / 'AIMe-v2.0-win-x64')
+    if (state.get('candidate_id') != candidate_id or state.get('status') != 'payload-ready'
+            or state.get('next_step') != 'R07' or Path(state['package']) != unsigned):
+        raise ValueError('SIGNATURE_CANDIDATE_STATE')
+    private = context.checked_absolute(evidence / 'signing')
+    package = context.checked_absolute(BUILD / 'staging' / candidate_id / 'signed/AIMe-v2.0-win-x64')
+    for path in (private, package):
+        context.require_unprotected(path)
+        if path.exists():
+            raise ValueError('SIGNATURE_ALREADY_ATTEMPTED')
+    runtime = read(inputs / 'shared/r2.lock.json')
+    original = candidate_members(unsigned, runtime)
+    if hashlib.sha256(canonical(original)).hexdigest() != state['steps']['R06']['inventory_sha256']:
+        raise ValueError('SIGNATURE_UNSIGNED_PAYLOAD_CHANGED')
+    for name, digest in state['steps']['R01']['files'].items():
+        if sha(inputs / name) != digest:
+            raise ValueError('SIGNATURE_FROZEN_INPUT_CHANGED: ' + name)
+    policy = signing_policy(inputs)
+    identity = signing_identity()['identity']
+    if identity != read(unsigned / policy['public_identity']):
+        raise ValueError('SIGNATURE_IDENTITY_CHANGED')
+    if (read(unsigned / 'licenses/signing/signing-policy.json') != policy
+            or sha(unsigned / policy['public_certificate']) != identity['certificate_der_sha256']):
+        raise ValueError('SIGNATURE_PUBLIC_POLICY_CHANGED')
+    tool = signing_tool(inputs)
+    verify_package(unsigned, inputs)
+    metadata = read(unsigned / 'release.json')
+    first_party = {entry['path']: entry['role'] for entry in policy['first_party']}
+    if (metadata.get('distribution_status') != 'unsigned-internal-candidate'
+            or metadata.get('candidate_id') != candidate_id
+            or any(metadata['components'][role]['path'] != name or
+                   metadata['components'][role]['artifact_sha256'] != original[name] for name, role in first_party.items())):
+        raise ValueError('SIGNATURE_UNSIGNED_METADATA')
+    suppliers = read(unsigned / 'licenses/provenance.json')['supplier_files']
+    if (set(suppliers) & set(first_party) or not set(suppliers) <= set(original)
+            or any(original[name] != entry['sha256'] for name, entry in suppliers.items())):
+        raise ValueError('SIGNATURE_SUPPLIER_PROVENANCE')
+    private.mkdir()
+    result = {'candidate_id': candidate_id, 'status': 'in-progress', 'unsigned_package': str(unsigned),
+              'signed_package': str(package), 'signtool': str(tool), 'signtool_sha256': sha(tool), 'files': {}}
+    def checkpoint():
+        write(private / 'result.json', result)
+        write(state_file, state)
+    checkpoint()
+    try:
+        python = ROOT / 'shared/runtime/r2/python/python.exe'
+        run([python, '-I', '-B', '-X', 'utf8', ROOT / 'workspace/tests/CandidateRuntimeChecks.py',
+             '--package', unsigned], log=private / 'R07-runtime.log', timeout=180)
+        if candidate_members(unsigned, runtime) != original:
+            raise ValueError('SIGNATURE_UNSIGNED_PAYLOAD_CHANGED')
+        state['steps']['R07'] = {'result': 'passed', 'log': str(private / 'R07-runtime.log'),
+                                'inventory_sha256': state['steps']['R06']['inventory_sha256']}
+        for name, digest in original.items():
+            candidate_copy(unsigned / name, package / name, digest, output_root=package)
+        for name, role in first_party.items():
+            attempts = []
+            for attempt in range(1, 4):
+                file = private / f'{role}-attempt-{attempt}.exe'
+                candidate_copy(unsigned / name, file, original[name], output_root=private)
+                log = private / f'{role}-attempt-{attempt}.log'
+                try:
+                    run([tool, 'sign', '/v', '/fd', 'SHA256', '/sha1', identity['thumbprint'], '/s', 'My',
+                         '/tr', policy['timestamp_url'], '/td', 'SHA256', file], log=log, timeout=90)
+                except (RuntimeError, subprocess.TimeoutExpired) as error:
+                    attempts.append({'attempt': attempt, 'result': 'failed', 'error': str(error), 'log': str(log)})
+                    result['files'][name] = {'attempts': attempts}
+                    checkpoint()
+                    if attempt == 3:
+                        raise RuntimeError('SIGNATURE_TIMESTAMP_ATTEMPTS_EXHAUSTED: ' + name) from error
+                    continue
+                checks = signature_check(file, package / policy['public_identity'], source_root=inputs)
+                file.replace(package / name)
+                attempts.append({'attempt': attempt, 'result': 'passed', 'log': str(log)})
+                result['files'][name] = {'checks': checks, 'unsigned_sha256': original[name], 'attempts': attempts}
+                metadata['components'][role]['artifact_sha256'] = checks['file_sha256']
+                checkpoint()
+                break
+        metadata['distribution_status'] = 'signed-development-candidate'
+        write(package / 'release.json', metadata)
+        members = signed_inventory(original, package, first_party, runtime)
+        verify_package(package, inputs)
+        run([python, '-I', '-B', '-X', 'utf8', ROOT / 'workspace/tests/CandidateRuntimeChecks.py',
+             '--package', package], log=private / 'signed-runtime.log', timeout=180)
+        if signed_inventory(original, package, first_party, runtime) != members:
+            raise ValueError('SIGNATURE_SIGNED_PAYLOAD_CHANGED')
+        if candidate_members(unsigned, runtime) != original:
+            raise ValueError('SIGNATURE_UNSIGNED_PAYLOAD_CHANGED')
+        result.update(status='signed-awaiting-dual-environment', runtime_result='passed',
+                      suppliers_unchanged=len(suppliers), inventory_sha256=hashlib.sha256(canonical(members)).hexdigest(),
+                      release_metadata_sha256=members['release.json'], next_step='R09')
+        state['steps']['R08'] = dict(result)
+        state.update(status=result['status'], next_step='R09')
+        checkpoint()
+        return result
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        result.update(status='failed', error=str(error))
+        state.update(status='failed', next_step='R08', error=str(error))
+        checkpoint()
         raise
 
 
@@ -1529,7 +1699,7 @@ def sync(target):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('build', 'version', 'sync', 'dev-build', 'dev-prepare', 'dev-sync', 'dev-run', 'release-candidate', 'internal-zip', 'signing-identity'))
+    parser.add_argument('action', choices=('build', 'version', 'sync', 'dev-build', 'dev-prepare', 'dev-sync', 'dev-run', 'release-candidate', 'internal-zip', 'signing-identity', 'sign-candidate'))
     parser.add_argument('--initialize-signing-identity', action='store_true')
     parser.add_argument('target', nargs='?', choices=('desktop', 'core', 'affected', 'python'), default='affected')
     parser.add_argument('--explain', action='store_true')
@@ -1558,6 +1728,10 @@ def main():
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         if args.action == 'signing-identity':
             print(json.dumps(signing_identity(args.initialize_signing_identity), ensure_ascii=False))
+        elif args.action == 'sign-candidate':
+            if not args.candidate_id:
+                parser.error('sign-candidate requires --candidate-id')
+            print(json.dumps(sign_candidate(args.candidate_id), ensure_ascii=False))
         elif args.action == 'internal-zip':
             if not args.candidate_id:
                 parser.error('internal-zip requires --candidate-id')

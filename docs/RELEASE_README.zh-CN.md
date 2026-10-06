@@ -1,6 +1,6 @@
-# AIMe v2.0 内部测试包
+# AIMe v2.0 测试候选
 
-本包为完整、未签名的内部候选，用于评审和测试。发行身份及组件摘要见 release.json，内部载荷校验清单见 SHA256SUMS.json。正式签名发行需另行通过签名、许可和最终验收门禁。
+本候选用于评审和测试。发行身份、当前候选阶段及实际组件摘要见 release.json。ZIP 交付的载荷校验清单见 SHA256SUMS.json；正式发行须通过签名、许可和最终验收门禁。
 
 将整个目录解压到新位置，启动唯一普通入口 AIMe.exe。保留 core、runtime、tools、models、contracts、defaults、licenses、Qt DLL 和插件目录的相对位置。支持中文和空格路径；程序目录可只读。不要只复制 EXE，也不要在程序、Core 或 Benchmark 仍运行时覆盖目录。
 
@@ -10,6 +10,6 @@
 
 若 Windows 在界面出现前报告 Qt、OpenCV 或 CRT 缺失，请先对照 SHA256SUMS.json 确认完整解压及文件摘要，并检查系统安全软件的隔离记录。不要从随机网站补 DLL 或复制 System32 文件。GUI 可运行而 Core 启动失败时，查看界面错误代码和独立日志。GPU 或驱动要求不满足时，应修复运行环境后重试。
 
-SHA256SUMS.json 包含全部载荷的相对路径、大小和 SHA-256，不包含自身。包外 INTERNAL_CANDIDATE.json 提供 ZIP 摘要和内部状态；清单只能核对完整性，来源真实性需通过受控交付渠道确认。当前候选第一方 PE 尚未签名，不能作为最终签名发行。
+SHA256SUMS.json 包含全部载荷的相对路径、大小和 SHA-256，不包含自身。ZIP 摘要和验证记录随包外交付材料提供；清单用于核对完整性，来源真实性须通过受控交付渠道确认。第一方签名状态以实际 PE、release.json 中的候选阶段和包外验证记录为准。开发签名使用自签名身份，普通系统可能报告不受信任根；公开证书和公钥摘要见 licenses/signing，安装不要求导入根证书。
 
 供应商许可、公开来源、对应 Qt 源码下载地址、原始签名状态及供应商 SHA-256 见 licenses。Qt 动态库允许依照其许可替换，替换后的运行环境需另行验证。应用采用 PolyForm Noncommercial 1.0.0，模型和 NVIDIA 组件受各自许可约束；任何对外分发或 Benchmark 外部披露须通过对应发布门禁。

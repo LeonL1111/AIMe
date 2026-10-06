@@ -281,6 +281,10 @@ if(AIME_BUILD_CORE)
                 "${PROJECT_SOURCE_DIR}/tests/SigningMetadataTests.py"
                 --desktop "$<TARGET_FILE:AIMeDesktop>" --core "$<TARGET_FILE:AIMeCore>")
         set_tests_properties(SigningMetadataTests PROPERTIES RUN_SERIAL TRUE TIMEOUT 90)
+        add_test(NAME SignaturePolicyTests
+            COMMAND "${AIME_RUNTIME_ROOT}/python/python.exe" -I -B -X utf8
+                "${PROJECT_SOURCE_DIR}/tests/SignatureTests.py" SignaturePolicyTests)
+        set_tests_properties(SignaturePolicyTests PROPERTIES RUN_SERIAL TRUE TIMEOUT 90)
     endif()
     if(DEFINED AIME_CANDIDATE_ID)
         install(TARGETS AIMeCore
