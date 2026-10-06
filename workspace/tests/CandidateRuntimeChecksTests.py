@@ -1,0 +1,506 @@
+"""Developer checks for exact lab boundaries, observations and short-run resource budgets."""
+from __future__ import annotations
+
+import copy
+import zipfile
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import aime
+import CandidateRuntimeChecks as checks
+
+
+class CandidateRuntimeChecksTests(unittest.TestCase):
+    def snapshot(self, moment=0, **changes):
+        value = {'pid': 123, 'creation_filetime': '123456789', 'executable': 'D:/fixture/AIMe.exe',
+                 'private_bytes': 100 * 1024 * 1024, 'handles': 100, 'threads': 10,
+                 'observed_monotonic': moment}
+        value.update(changes)
+        return value
+
+    def test_missing_observations_and_pid_reuse_are_rejected(self):
+        snapshots = {label: self.snapshot(index) for index, label in enumerate(('B0', 'B1', 'B2'))}
+        with self.assertRaisesRegex(ValueError, 'SAMPLES_MISSING'):
+            checks.resource_budgets(snapshots, [])
+        del snapshots['B1']
+        with self.assertRaisesRegex(ValueError, 'SAMPLES_MISSING'):
+            checks.resource_budgets(snapshots, [self.snapshot()])
+        snapshots['B1'] = self.snapshot(1, creation_filetime='99999')
+        with self.assertRaisesRegex(ValueError, 'PID_REUSE'):
+            checks.resource_budgets(snapshots, [self.snapshot()])
+
+    def test_simple_budgets_distinguish_growth_stable_step_and_recovery(self):
+        for metric, over in [('handles', 20), ('threads', 3), ('private_bytes', 70 * 1024 * 1024)]:
+            with self.subTest(metric=metric):
+                b0 = self.snapshot()
+                b1 = self.snapshot(1, **{metric: b0[metric] + over // 2})
+                b2 = self.snapshot(2, **{metric: b0[metric] + over})
+                snapshots = {'B0': b0, 'B1': b1, 'B2': b2}
+                result = checks.resource_budgets(snapshots, [b0, b1, b2])
+                self.assertEqual(result['result'], 'failed')
+                snapshots['B1'][metric] = snapshots['B2'][metric]
+                self.assertEqual(checks.resource_budgets(snapshots, list(snapshots.values()))['result'], 'review-required')
+                snapshots['B2'][metric] = b0[metric]
+                self.assertEqual(checks.resource_budgets(snapshots, list(snapshots.values()))['result'], 'passed')
+
+    def test_private_bytes_budget_uses_twenty_percent_for_large_baseline(self):
+        snapshots = {label: self.snapshot(index, private_bytes=1024 * 1024 * 1024)
+                     for index, label in enumerate(('B0', 'B1', 'B2'))}
+        result = checks.resource_budgets(snapshots, list(snapshots.values()))
+        self.assertEqual(result['comparisons']['private_bytes']['budget'], 1024 * 1024 * 1024 // 5)
+
+    def test_corrupt_or_reordered_observations_are_rejected(self):
+        base = {label: self.snapshot(index) for index, label in enumerate(('B0', 'B1', 'B2'))}
+        for changes in ({'handles': True}, {'threads': -1}, {'private_bytes': None},
+                        {'pid': True}, {'creation_filetime': 'not-a-time'}):
+            snapshots = copy.deepcopy(base)
+            snapshots['B1'].update(changes)
+            with self.assertRaisesRegex(ValueError, 'SAMPLE_INVALID'):
+                checks.resource_budgets(snapshots, list(snapshots.values()))
+        for moment in (0, float('nan'), float('inf')):
+            snapshots = copy.deepcopy(base)
+            snapshots['B1']['observed_monotonic'] = moment
+            with self.assertRaisesRegex(ValueError, 'TIMELINE_INVALID'):
+                checks.resource_budgets(snapshots, list(snapshots.values()))
+
+    def test_lab_paths_reject_overlap_payload_drift_and_links(self):
+        with tempfile.TemporaryDirectory(prefix='dd04-paths-', dir=ROOT / 'build') as folder:
+            base = Path(folder)
+            package, evidence = base / '中文 程序', base / '证据'
+            package.mkdir(); evidence.mkdir()
+            member = package / 'AIMe.exe'; member.write_bytes(b'developer path fixture')
+            before = aime.inventory(package)
+            self.assertEqual(checks.lab_paths(package, evidence, expected_inventory=before), (package, evidence))
+            for wrong in (package, package / 'inside', base):
+                wrong.mkdir(exist_ok=True)
+                with self.assertRaisesRegex(ValueError, 'PATH_OVERLAP'):
+                    checks.lab_paths(package, wrong)
+            with self.assertRaisesRegex(ValueError, 'ABSOLUTE_PATH'):
+                checks.lab_paths(Path('relative'), evidence)
+            member.write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError, 'PAYLOAD_DRIFT'):
+                checks.lab_paths(package, evidence, expected_inventory=before)
+            alias = package / 'alias.exe'; os.link(member, alias)
+            with self.assertRaisesRegex(ValueError, 'CTX_HARDLINK'):
+                checks.lab_paths(package, evidence)
+
+    def test_lab_binding_rejects_zip_manifest_and_extracted_payload_drift(self):
+        with tempfile.TemporaryDirectory(prefix='dd04-bind-', dir=ROOT / 'build') as folder:
+            base = Path(folder); package = base / 'package'; package.mkdir()
+            (package / 'AIMe.exe').write_bytes(b'payload binding mechanism fixture')
+            identity = {'candidate_id': 'dd04-fixture', 'build_id': 'fixture-build', 'release_id': 'fixture-release'}
+            aime.write(package / 'release.json', identity)
+            files = {name: {'sha256': value, 'size': (package / name).stat().st_size}
+                     for name, value in aime.inventory(package).items()}
+            manifest = {'schema': 'aime.v2.hash-manifest.v1', 'distribution_status': 'signed-development-candidate', 'files': files}
+            aime.write(package / 'SHA256SUMS.json', manifest)
+            original_manifest = (package / 'SHA256SUMS.json').read_bytes()
+            archive = base / 'fixture.zip'
+            with zipfile.ZipFile(archive, 'x') as bundle:
+                for file in package.iterdir():
+                    bundle.write(file, 'AIMe-v2.0-win-x64/' + file.name)
+            seal_file = base / 'SEALED_CANDIDATE.json'
+            seal = {'schema': 'aime.v2.sealed-candidate.v1', 'status': 'sealed-zip-candidate', **identity,
+                    'source_commit': '0'*40, 'archive': str(archive),
+                    'zip': {'sha256': aime.sha(archive), 'size': archive.stat().st_size},
+                    'payload_manifest': {'sha256': aime.sha(package / 'SHA256SUMS.json'), 'size': len(original_manifest)}}
+            aime.write(seal_file, seal)
+            binding = checks.lab_binding(package, seal_file)
+            self.assertEqual(binding['inventory'], aime.inventory(package, include_bytecode=True))
+            extra = package / 'unexpected.pyc'; extra.write_bytes(b'not part of sealed payload')
+            with self.assertRaisesRegex(ValueError, 'PAYLOAD_DRIFT'):
+                checks.lab_binding(package, seal_file)
+            extra.unlink()
+            aime.write(package / 'SHA256SUMS.json', {})
+            with self.assertRaisesRegex(ValueError, 'MANIFEST_DRIFT'):
+                checks.lab_binding(package, seal_file)
+            (package / 'SHA256SUMS.json').write_bytes(original_manifest)
+            with archive.open('ab') as stream:
+                stream.write(b'archive changed')
+            with self.assertRaisesRegex(ValueError, 'ZIP_DRIFT'):
+                checks.lab_binding(package, seal_file)
+
+    def test_lab_identity_rejects_wrong_sid_account_and_profile(self):
+        with tempfile.TemporaryDirectory(prefix='dd04-users-', dir=ROOT / 'build') as folder:
+            base = Path(folder); name = 'AIMeSig012345abcdef'; sid = 'S-1-5-21-1-2-3-1001'
+            profile = base / name
+            checks.lab_user(name, sid, profile, base)
+            checks.lab_user(name, sid, base / (name + '.PC'), base)
+            for wrong in ('Administrator', name + 'suffix', '../' + name):
+                with self.assertRaisesRegex(ValueError, 'ACCOUNT_NAME'):
+                    checks.lab_user(wrong, sid, profile, base)
+            for wrong in ('S-1-5-18', 'S-1-5-32-544', 'S-1-5-21-1-2-3-500', sid + 'junk'):
+                with self.assertRaisesRegex(ValueError, 'ACCOUNT_SID'):
+                    checks.lab_user(name, wrong, profile, base)
+            for wrong in (base / 'other', base / 'nested' / name, base.parent / name):
+                with self.assertRaisesRegex(ValueError, 'PROFILE_BOUNDARY'):
+                    checks.lab_user(name, sid, wrong, base)
+
+    def test_module_origins_require_loaded_modules_and_exact_approved_paths(self):
+        with tempfile.TemporaryDirectory(prefix='dd04-modules-', dir=ROOT / 'build') as folder:
+            package = Path(folder) / 'package'; package.mkdir()
+            library = package / 'Qt6Core.dll'; library.write_bytes(b'payload origin fixture')
+            module = {'path': str(library), 'sha256': aime.sha(library)}
+            self.assertEqual(checks.module_origins([module], package, {}, {'qt6core.dll'}, payload_inventory=aime.inventory(package))['result'], 'passed')
+            with self.assertRaisesRegex(ValueError, 'REQUIRED_MISSING'):
+                checks.module_origins([module], package, {}, {'qwindows.dll'}, payload_inventory=aime.inventory(package))
+            with self.assertRaisesRegex(ValueError, 'PAYLOAD_HASH'):
+                checks.module_origins([{**module, 'sha256': '0' * 64}], package, {}, set(), payload_inventory=aime.inventory(package))
+            external = Path(folder) / 'Qt6Core.dll'; external.write_bytes(b'outside payload')
+            external_module = {'path': str(external), 'sha256': aime.sha(external)}
+            with self.assertRaisesRegex(ValueError, 'EXTERNAL_ORIGIN'):
+                checks.module_origins([external_module], package, {}, set(), payload_inventory=aime.inventory(package))
+            allowed = {str(external.resolve()): aime.sha(external)}
+            with self.assertRaisesRegex(ValueError, 'EXTERNAL_ORIGIN'):
+                checks.module_origins([external_module], package, allowed, set(), payload_inventory=aime.inventory(package))
+            system = Path(os.environ['SystemRoot']) / 'System32/kernel32.dll'
+            system_module = {'path': str(system), 'sha256': aime.sha(system)}
+            allowed = {str(system.resolve()): aime.sha(system)}
+            self.assertEqual(checks.module_origins([system_module], package, allowed, {'kernel32.dll'},
+                                                  payload_inventory=aime.inventory(package))['result'], 'passed')
+            with self.assertRaisesRegex(ValueError, 'SAMPLES_MISSING'):
+                checks.module_origins([], package, allowed, set(), payload_inventory=aime.inventory(package))
+
+
+    def test_acl_cleanup_only_restores_this_transaction_and_profile_boundaries(self):
+        script = r"""
+$ErrorActionPreference='Stop'
+$tokens=$null;$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile('DD04_SCRIPT_PATH',[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'parse errors'}
+$functions=$ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and
+ $n.Name -in @('Restore-LabAcl','Assert-LabProfileBoundary','Save-Json')},$true)
+if($functions.Count -ne 3){throw 'missing functions'}
+foreach($f in $functions){. ([ScriptBlock]::Create($f.Extent.Text))}
+class AclFixture {
+ [string]$Sddl
+ AclFixture([string]$s){$this.Sddl=$s}
+ [string]GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]$sections){return $this.Sddl}
+ [void]SetSecurityDescriptorSddlForm([string]$s,[Security.AccessControl.AccessControlSections]$sections){$this.Sddl=$s}
+}
+$script:current='original';$script:writes=0;$script:failWrite=$false
+function Get-Acl {param($LiteralPath) return [AclFixture]::new($script:current)}
+function Set-Acl {param($LiteralPath,$AclObject) $script:writes++;if(-not $script:failWrite){$script:current=$AclObject.Sddl}}
+if(-not (Restore-LabAcl 'D:\fixture' 'original' $null) -or $script:writes -ne 0){throw 'no-change cleanup'}
+$script:current='ours'
+if(-not (Restore-LabAcl 'D:\fixture' 'original' 'ours') -or $script:writes -ne 1){throw 'owned cleanup'}
+$script:current='external';$script:writes=0
+try {Restore-LabAcl 'D:\fixture' 'original' 'ours';throw 'external change accepted'}
+catch {if($_.Exception.Message -cne 'SIGNATURE_LAB_ACL_EXTERNAL_CHANGE'){throw}}
+if($script:writes -ne 0 -or $script:current -cne 'external'){throw 'external ACL overwritten'}
+$script:current='ours';$script:failWrite=$true
+try {Restore-LabAcl 'D:\fixture' 'original' 'ours';throw 'failed write accepted'}
+catch {if($_.Exception.Message -cne 'SIGNATURE_LAB_ACL_RESTORE'){throw}}
+Assert-LabProfileBoundary 'AIMeSig012345abcdef' 'S-1-5-21-1-2-3-1001' 'D:\fixture\AIMeSig012345abcdef.PC' 'D:\fixture'
+foreach($bad in @(@('Administrator','S-1-5-21-1-2-3-1001','D:\fixture\Administrator'),
+ @('AIMeSig012345abcdef','S-1-5-18','D:\fixture\AIMeSig012345abcdef'),
+ @('AIMeSig012345abcdef','S-1-5-21-1-2-3-1001','D:\fixture\nested\AIMeSig012345abcdef'))){
+ try {Assert-LabProfileBoundary $bad[0] $bad[1] $bad[2] 'D:\fixture';throw 'bad boundary accepted'}
+ catch {if($_.Exception.Message -notmatch '^SIGNATURE_LAB_(ACCOUNT|PROFILE)_BOUNDARY$'){throw}}
+}
+'passed'
+"""
+        script = script.replace('DD04_SCRIPT_PATH', str(ROOT / 'tools/SignatureTrustLab.ps1').replace("'", "''"))
+        powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        with tempfile.TemporaryDirectory(prefix='dd04-receipt-', dir=ROOT / 'build') as folder:
+            script += "\n$Directory='" + folder.replace("'", "''") + "'; Save-Json @{stage='before'}; Save-Json @{stage='after'}\n"
+            result = subprocess.run([str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+                                    capture_output=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
+            self.assertIn(b'passed', result.stdout)
+            self.assertEqual(aime.read(Path(folder) / 'trust-result.json'), {'stage': 'after'})
+            self.assertEqual([file.name for file in Path(folder).iterdir()], ['trust-result.json'])
+
+    def test_native_preflight_is_read_only_and_rejects_overlapping_directories(self):
+        powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        with tempfile.TemporaryDirectory(prefix='dd04-preflight-', dir=ROOT / 'build') as folder:
+            package, evidence = Path(folder) / '程序 目录', Path(folder) / '证据'
+            package.mkdir(); evidence.mkdir()
+            command = [str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-File',
+                       str(ROOT / 'tools/SignatureTrustLab.ps1'), '-Directory', str(evidence),
+                       '-PackageDirectory', str(package), '-SignTool', 'D:/fixture/signtool.exe',
+                       '-ExpectedThumbprint', 'A' * 40, '-ValidatePathsOnly']
+            result = subprocess.run(command, capture_output=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
+            self.assertIn(b'"result": "passed"', result.stdout)
+            self.assertFalse((evidence / 'trust-result.json').exists())
+            command[command.index('-PackageDirectory') + 1] = str(evidence)
+            result = subprocess.run(command, capture_output=True, timeout=20)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b'LOCAL_LAB_PATH_OVERLAP', result.stdout + result.stderr)
+
+    def test_recovery_record_boundaries_and_failure_cancel_cleanup_without_system_changes(self):
+        script = r"""
+$ErrorActionPreference='Stop';Set-StrictMode -Version Latest
+$tokens=$null;$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile('DD04_SCRIPT_PATH',[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'parse errors'}
+$functions=$ast.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and
+ $n.Name -in @('Assert-LabProfileBoundary','Assert-LabRecovery','Convert-LabJson','Assert-LabAccount','Complete-LabCleanup')},$true)
+foreach($function in $functions){Invoke-Expression $function.Extent.Text}
+$projectRoot=Split-Path -Parent 'DD04_TOOLS_PATH';$Directory='DD04_EVIDENCE_PATH';$package='DD04_PACKAGE_PATH'
+$profiles='DD04_PROFILES_PATH';$sid='S-1-5-21-1-2-3-1001';$thumb='A'*40;$dacl='D:(A;;FA;;;SY)'
+$stores=@(foreach($store in @('Cert:\CurrentUser\My','Cert:\CurrentUser\Root','Cert:\CurrentUser\TrustedPublisher',
+ 'Cert:\LocalMachine\My','Cert:\LocalMachine\Root','Cert:\LocalMachine\TrustedPublisher')){
+ $my=$store -ceq 'Cert:\CurrentUser\My';@{store=$store;present=$my;has_private_key=$my;private_key_verified=$my;der_sha256=if($my){'b'*64}else{$null}}
+})
+$baseline=@{schema='aime.v2.signature-trust-lab.v1';run_id='012345abcdef';user_name='AIMeSig012345abcdef';user_sid=$null
+ initiator_sid=$sid;initiator_session=1;machine_name=[Environment]::MachineName;expected_thumbprint=$thumb;certificate_der_sha256='b'*64
+ profiles_root=$profiles;profile_path=$null;account_created=$false;account_removed=$false;profile_removed=$false;separate_payload=$true
+ evidence_directory=$Directory;package_directory=$package;full_local_acceptance=$false;previous_package=$null;result='in-progress'
+ directory_dacl_original=$dacl;directory_dacl_changed=$null;desktop_dacl_original=@{window_station=$dacl;desktop=$dacl};desktop_dacl_changed=@{}
+ host_stores_before=$stores;cleanup_errors=@();owned_processes=@();journal_dacl_original=$null;journal_dacl_changed=$null
+ package_dacl_original=$dacl;package_dacl_changed=$null;parent_dacl_original=$dacl;parent_dacl_changed=$null
+ old_package_dacl_original=$null;old_package_dacl_changed=$null;root_import_attempted=$false;root_restored=$false;initial_root_absent=$false
+ hive_mount_attempted=$false;hive_mounted_by_lab=$false}
+function Clone {Convert-LabJson ($baseline|ConvertTo-Json -Depth 10|ConvertFrom-Json)}
+$record=Clone
+Assert-LabRecovery $record $Directory $thumb $sid 1 $profiles
+if($record.cleanup_errors.Count -ne 0 -or $record.desktop_dacl_changed -isnot [hashtable]){throw 'JSON roundtrip shape'}
+foreach($mutation in @(
+ @{key='initiator_sid';value='S-1-5-21-1-2-3-1002'},@{key='initiator_session';value=2},@{key='expected_thumbprint';value=('B'*40)},
+ @{key='package_directory';value='C:\Windows'},@{key='package_directory';value=$Directory},
+ @{key='account_created';value='false'},@{key='host_stores_before';value=@()},@{key='directory_dacl_original';value=$null})) {
+ $record=Clone;$record[$mutation.key]=$mutation.value
+ try{Assert-LabRecovery $record $Directory $thumb $sid 1 $profiles;throw 'invalid recovery accepted'}
+ catch{if($_.Exception.Message -notmatch '^SIGNATURE_LAB_RECOVERY_'){throw}}
+}
+$record=Clone;$record.account_created=$true;$record.user_sid='S-1-5-18'
+try{Assert-LabRecovery $record $Directory $thumb $sid 1 $profiles;throw 'system SID accepted'}
+catch{if($_.Exception.Message -notmatch '^SIGNATURE_LAB_ACCOUNT_BOUNDARY'){throw}}
+Add-Type -TypeDefinition 'public static class AIMeLabDesktop {public static int Calls; public static bool Replace(string k,string e,string r){Calls++;return true;}}'
+function Save-Json($Value){$script:saves++}
+function Restore-LabRoot{$script:steps+='root';$result.root_restored=$true}
+function Restore-LabAcl([string]$Path,[string]$Original,[string]$Changed){
+ $script:steps+=$Path;if($script:fail -and $Path -eq $package){throw 'SIGNATURE_LAB_ACL_EXTERNAL_CHANGE'};return $true
+}
+function Host-SigningState{return $stores}
+function Get-LocalUser{return $script:accounts}
+function Get-CimInstance{return $null}
+function Remove-LocalUser{throw 'unexpected account mutation'}
+function Remove-CimInstance{throw 'unexpected profile mutation'}
+$script:accounts=@()
+$result=Clone;$result.account_created=$true;$result.user_sid='S-1-5-21-1-2-3-1002'
+$script:accounts=@([pscustomobject]@{Name='builtin-admin';SID=[Security.Principal.SecurityIdentifier]::new('S-1-5-21-1-2-3-500')},
+ [pscustomobject]@{Name='existing-user';SID=[Security.Principal.SecurityIdentifier]::new($result.user_sid)})
+try{Assert-LabAccount;throw 'foreign account SID accepted'}catch{if($_.Exception.Message -notmatch '^SIGNATURE_LAB_ACCOUNT_BOUNDARY'){throw}}
+$script:accounts=@()
+foreach($failCleanup in @($false,$true)) {
+ $result=Clone;$script:fail=$failCleanup;$script:saves=0;$script:steps=@()
+ Complete-LabCleanup
+ if($result.cleanup_complete -eq $failCleanup -or $result.result -cne 'failed' -or
+  -not $result.account_removed -or -not $result.profile_removed -or -not $result.root_restored -or
+  -not $result.my_private_key_preserved -or -not $result.host_stores_unchanged -or $script:saves -lt 2){throw 'cleanup verdict or continuation'}
+ if($failCleanup -and $result.cleanup_errors -notcontains 'SIGNATURE_LAB_ACL_EXTERNAL_CHANGE'){throw 'cleanup error lost'}
+ if($script:steps[0] -cne 'root'){throw 'cleanup order'}
+}
+if([AIMeLabDesktop]::Calls -ne 4){throw 'desktop cleanup not reused'}
+'passed'
+"""
+        powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        with tempfile.TemporaryDirectory(prefix='dd04-recovery-', dir=ROOT / 'build') as folder:
+            base = Path(folder); package = base / '程序'; evidence = base / '证据'; profiles = base / 'profiles'
+            package.mkdir(); evidence.mkdir(); profiles.mkdir()
+            values = {'DD04_SCRIPT_PATH': ROOT / 'tools/SignatureTrustLab.ps1', 'DD04_TOOLS_PATH': ROOT / 'tools',
+                      'DD04_EVIDENCE_PATH': evidence, 'DD04_PACKAGE_PATH': package, 'DD04_PROFILES_PATH': profiles}
+            for key, value in values.items():
+                script = script.replace(key, str(value).replace("'", "''"))
+            result = subprocess.run([str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+                                    capture_output=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
+            self.assertIn(b'passed', result.stdout)
+            self.assertEqual(list(evidence.iterdir()), [])
+
+    def test_local_cli_guard_and_recovery_do_not_depend_on_drifted_payload_or_tool(self):
+        with tempfile.TemporaryDirectory(prefix='dd04-cli-', dir=ROOT / 'build') as folder:
+            root = Path(folder); candidate = 'dd04-fixture'; build = root / 'build'
+            seal_file = root / 'dist/local' / candidate / 'SEALED_CANDIDATE.json'
+            seal_file.parent.mkdir(parents=True)
+            archive = seal_file.parent / 'fixture.zip'; archive.write_bytes(b'CLI boundary fixture')
+            seal = {'candidate_id': candidate, 'status': 'sealed-zip-candidate', 'archive': str(archive),
+                    'zip': {'sha256': aime.sha(archive), 'size': archive.stat().st_size}}
+            aime.write(seal_file, seal)
+            state_file = build / 'verification' / candidate / 'candidate-state.json'
+            state = {'candidate_id': candidate, 'status': 'sealed-zip-candidate',
+                     'seal': str(seal_file), 'seal_sha256': aime.sha(seal_file)}
+            aime.write(state_file, state)
+            with patch.object(aime, 'ROOT', root), patch.object(aime, 'BUILD', build):
+                with self.assertRaisesRegex(ValueError, 'ATTENDED_TRUST_REQUIRED'):
+                    aime.verify_local(candidate)
+                with self.assertRaisesRegex(ValueError, 'PREVIOUS_ZIP_REQUIRED'):
+                    aime.verify_local(candidate, allow_interactive_trust=True)
+                evidence = build / 'verification' / candidate / 'local/fixture/evidence'
+                evidence.mkdir(parents=True)
+                package = evidence.parent / '程序/package'; package.mkdir(parents=True)
+                state.update(status='failed', local_lab={'evidence_directory': str(evidence),
+                                                        'package_directory': str(package), 'cleanup_complete': False})
+                aime.write(state_file, state)
+                with self.assertRaisesRegex(ValueError, 'RECOVERY_REQUIRED'):
+                    state['status'] = 'local-verifying'; aime.write(state_file, state)
+                    aime.verify_local(candidate, allow_interactive_trust=True)
+                receipt_file = evidence / 'trust-result.json'
+                receipt = {'candidate_seal': str(seal_file), 'evidence_directory': str(evidence),
+                           'package_directory': str(package), 'expected_thumbprint': 'A'*40, 'cleanup_complete': False}
+                aime.write(receipt_file, receipt)
+                state['status'] = 'failed'; aime.write(state_file, state)
+                archive.unlink(); seal_file.unlink()
+                commands = []
+                def restored(command, **kwargs):
+                    commands.append(list(map(str, command)))
+                    aime.write(receipt_file, {**receipt, 'cleanup_complete': True, 'result': 'failed'})
+                with (patch.object(aime, 'run', side_effect=restored),
+                      patch.object(aime.shutil, 'which', return_value=None),
+                      patch.object(aime, 'signing_tool', side_effect=AssertionError('recovery used SignTool'))):
+                    result = aime.verify_local(candidate, lab_directory=evidence, recover=True)
+                self.assertEqual(result['result'], 'restored')
+                self.assertFalse(result['validation_completed'])
+                self.assertIn('-Recover', commands[0]); self.assertNotIn('-FullLocalAcceptance', commands[0])
+                self.assertNotIn('-SignTool', commands[0])
+                self.assertTrue(aime.read(state_file)['local_lab']['cleanup_complete'])
+                self.assertEqual(aime.read(state_file)['status'], 'failed')
+
+    def test_prepared_recovery_entry_is_idempotent_without_account_trust_or_acl_mutation(self):
+        script = r"""
+$ErrorActionPreference='Stop';[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+$tokens=$null;$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile('DD04_SCRIPT_PATH',[ref]$tokens,[ref]$errors)
+$native=$ast.FindAll({param($n)$n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Add-Type'},$true)
+Add-Type -TypeDefinition $native[0].CommandElements[2].Value
+$functions=$ast.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Host-SigningState'},$true)
+Invoke-Expression $functions[0].Extent.Text
+$ExpectedThumbprint='269BD31FCFB22F8A5A5327A1F258F4E197289815'
+$Directory='DD04_EVIDENCE_PATH';$package='DD04_PACKAGE_PATH'
+$access=[Security.AccessControl.AccessControlSections]::Access
+$hostStores=@(Host-SigningState)
+$descriptor=@{window_station=[AIMeLabDesktop]::Read('window_station');desktop=[AIMeLabDesktop]::Read('desktop')}
+$record=@{schema='aime.v2.signature-trust-lab.v1';run_id='012345abcdef';user_name='AIMeSig012345abcdef';user_sid=$null
+ initiator_sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;initiator_session=[Diagnostics.Process]::GetCurrentProcess().SessionId
+ machine_name=[Environment]::MachineName;expected_thumbprint=$ExpectedThumbprint;certificate_der_sha256='c247ae46d97b2b679cd712e1bfe3da17191e974ceb472e9aeeedf44f26434444'
+ profiles_root=[Environment]::ExpandEnvironmentVariables((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList').ProfilesDirectory)
+ profile_path=$null;account_created=$false;account_removed=$false;profile_removed=$false;separate_payload=$true
+ evidence_directory=$Directory;package_directory=$package;full_local_acceptance=$false;previous_package=$null;result='in-progress'
+ directory_dacl_original=(Get-Acl -LiteralPath $Directory).GetSecurityDescriptorSddlForm($access);directory_dacl_changed=$null
+ desktop_dacl_original=$descriptor;desktop_dacl_changed=@{};host_stores_before=$hostStores;cleanup_errors=@();owned_processes=@()
+ journal_dacl_original=$null;journal_dacl_changed=$null;package_dacl_original=(Get-Acl -LiteralPath $package).GetSecurityDescriptorSddlForm($access)
+ package_dacl_changed=$null;parent_dacl_original=(Get-Acl -LiteralPath (Split-Path -Parent $package)).GetSecurityDescriptorSddlForm($access)
+ parent_dacl_changed=$null;old_package_dacl_original=$null;old_package_dacl_changed=$null;root_import_attempted=$false;root_restored=$false
+ initial_root_absent=$false;hive_mount_attempted=$false;hive_mounted_by_lab=$false;candidate_seal=$null;previous_zip=$null}
+[IO.File]::WriteAllText((Join-Path $Directory 'trust-result.json'),($record|ConvertTo-Json -Depth 10),[Text.UTF8Encoding]::new($false))
+"""
+        powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        with tempfile.TemporaryDirectory(prefix='dd04-prepared-', dir=ROOT / 'build') as folder:
+            base = Path(folder); package = base / '程序'; evidence = base / '证据'
+            package.mkdir(); evidence.mkdir()
+            before = {str(path): self._directory_acl(path) for path in (base, package, evidence)}
+            for key, value in {'DD04_SCRIPT_PATH': ROOT / 'tools/SignatureTrustLab.ps1',
+                               'DD04_EVIDENCE_PATH': evidence, 'DD04_PACKAGE_PATH': package}.items():
+                script = script.replace(key, str(value).replace("'", "''"))
+            prepared = subprocess.run([str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+                                      capture_output=True, timeout=20,
+                                      env={k: v for k, v in os.environ.items() if k.casefold() != 'psmodulepath'})
+            self.assertEqual(prepared.returncode, 0, prepared.stderr.decode('utf-8', errors='replace'))
+            command = [str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-File',
+                       str(ROOT / 'tools/SignatureTrustLab.ps1'), '-Directory', str(evidence),
+                       '-ExpectedThumbprint', '269BD31FCFB22F8A5A5327A1F258F4E197289815', '-Recover']
+            for _ in range(2):
+                result = subprocess.run(command, capture_output=True, timeout=20)
+                self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
+                report = aime.read(evidence / 'trust-result.json')
+                self.assertTrue(report['cleanup_complete']); self.assertTrue(report['recovery_only'])
+                self.assertEqual(report['result'], 'failed')
+                self.assertFalse(report['account_created']); self.assertFalse(report['root_import_attempted'])
+                self.assertTrue(report['host_stores_unchanged']); self.assertTrue(report['my_private_key_preserved'])
+                self.assertEqual(report['owned_processes'], [])
+            self.assertEqual(before, {str(path): self._directory_acl(path) for path in (base, package, evidence)})
+
+    def _directory_acl(self, path):
+        powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        script = ("(Get-Acl -LiteralPath '" + str(path).replace("'", "''") +
+                  "').GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access)")
+        result = subprocess.run([str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+                                capture_output=True, timeout=10,
+                                env={k: v for k, v in os.environ.items() if k.casefold() != 'psmodulepath'})
+        self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
+        return result.stdout.strip()
+
+    def test_actual_windows_observer_reads_this_process_without_injection(self):
+        identity = aime.process_info(os.getpid())
+        result = checks.sample_process(identity)
+        self.assertEqual(result['state'], 'alive')
+        self.assertEqual(result['pid'], os.getpid())
+        self.assertEqual(result['creation_filetime'], identity['creation_filetime'])
+        self.assertGreater(result['private_bytes'], 0)
+        self.assertGreater(result['handles'], 0)
+        self.assertGreater(result['threads'], 0)
+
+
+    def test_ui_actions_reject_stale_process_and_ambiguous_missing_selector(self):
+        expected = {'pid': 123, 'creation_filetime': '1', 'executable': 'D:/fixture.exe'}
+        with patch.object(aime, 'process_info', return_value={**expected, 'creation_filetime': '2'}):
+            with self.assertRaisesRegex(ValueError, 'UI_PROCESS_IDENTITY'):
+                checks.ui_action(expected, 'invoke', object_name='startCoreButton')
+        with patch.object(aime, 'process_info', return_value=expected):
+            with self.assertRaisesRegex(ValueError, 'UI_SELECTOR'):
+                checks.ui_action(expected, 'invoke')
+        with self.assertRaisesRegex(ValueError, 'UI_ACTION'):
+            checks.ui_action(expected, 'unrecognized')
+
+    def test_sampler_explains_confirmed_exit_race_and_rejects_live_observation_failure(self):
+        import ast
+        import threading
+        import time
+        tree = ast.parse(Path(checks.__file__).read_text(encoding='utf-8'))
+        runtime = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'local_runtime')
+        sampler = next(node for node in runtime.body if isinstance(node, ast.FunctionDef) and node.name == 'sampler')
+        code = compile(ast.Module(body=[sampler], type_ignores=[]), str(checks.__file__), 'exec')
+        for exited in (False, True):
+            expected = self.snapshot(); watched = {'gui': expected}; done = threading.Event()
+            report = {'samples': []}; errors = []
+            def observer(value):
+                self.assertEqual(value, expected)
+                if exited:
+                    watched.pop('gui')
+                raise RuntimeError('observation failed')
+            class OneTick:
+                def is_set(self):
+                    return done.is_set()
+                def set(self):
+                    done.set()
+                def wait(self, interval):
+                    done.set()
+            namespace = {'time': time, 'lock': threading.Lock(), 'watched': watched, 'done': OneTick(),
+                         'sample_process': observer, 'report': report, 'errors': errors, 'subprocess': subprocess}
+            exec(code, namespace)
+            namespace['sampler']()
+            if exited:
+                self.assertEqual(errors, [])
+                self.assertEqual(report['samples'][0]['state'], 'exited')
+                self.assertIn('confirmed exit', report['samples'][0]['reason'])
+            else:
+                self.assertEqual(errors, ['observation failed'])
+                self.assertEqual(report['samples'], [])
+
+    def test_observer_failure_is_not_misclassified_as_exit(self):
+        expected = {'pid': 123, 'creation_filetime': '1', 'executable': 'D:/fixture.exe'}
+        with (patch.object(aime, 'process_info', return_value=expected),
+              patch.object(checks.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, b'', b'Access denied'))):
+            with self.assertRaisesRegex(RuntimeError, 'OBSERVATION_FAILED'):
+                checks.sample_process(expected)
+        with patch.object(aime, 'process_info', return_value={**expected, 'creation_filetime': '2'}):
+            with self.assertRaisesRegex(ValueError, 'PROCESS_IDENTITY'):
+                checks.sample_process(expected)
+        with patch.object(aime, 'process_info', side_effect=[expected, None]):
+            with patch.object(checks.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, b'', b'Process exited')):
+                self.assertEqual(checks.sample_process(expected)['state'], 'exited')
+
+
+if __name__ == '__main__':
+    unittest.main()

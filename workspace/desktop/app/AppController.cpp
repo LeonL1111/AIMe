@@ -61,6 +61,7 @@ AppController::AppController(QObject *parent) : QObject(parent), supervisor_(new
         const bool restart = restart_pending_;
         const bool forced = forced_;
         startup_timer_->stop(); startup_deadline_->stop(); stop_deadline_->stop();
+        core_ready_ = false;
         starting_ = false; stopping_ = false; attaching_ = false; restart_pending_ = false;
         if (client_) client_->disconnectCore();
         pending_.clear(); uncertain_ = false; forced_ = false;
@@ -124,7 +125,7 @@ void AppController::failure(const QString &code, const QString &explicitStage) {
     starting_ = false; stopping_ = false; attaching_ = false; restart_pending_ = false;
     operation_text_ = ErrorPresenter::text(ErrorPresenter::describe(code, stage,
         context_ ? QString::fromStdString(context_->instance_id) : QString{}));
-    if (cancelStartup) { forced_ = true; supervisor_->cancelOwned(1); }
+    if (cancelStartup) { core_ready_ = false; forced_ = true; supervisor_->cancelOwned(1); }
     QPointer<AppController> guard(this);
     emit changed();
     if (guard) emit errorOccurred(code, stage);
@@ -150,6 +151,7 @@ void AppController::observePeer(const QByteArray &bytes) {
             if (!observed || observed->pid != identity.pid || observed->creation_filetime != identity.creation_filetime)
                 throw std::runtime_error("APP_PROCESS_IDENTITY");
         }
+        core_ready_ = true;
     } catch (const std::exception &) { failure(QStringLiteral("APP_PROCESS_IDENTITY")); }
 }
 void AppController::acceptStatus(const QByteArray &bytes) {
@@ -211,7 +213,7 @@ bool AppController::start() {
         launch.stdout_file = validated.logs_root / ("core-" + id + ".stdout.log");
         launch.stderr_file = validated.logs_root / ("core-" + id + ".stderr.log");
         client_->disconnectCore(); context_ = validated;
-        starting_ = true; attaching_ = false; forced_ = false;
+        core_ready_ = false; starting_ = true; attaching_ = false; forced_ = false;
         configuration_ready_ = !configuration_required_;
         operation_text_ = tr("正在启动 Core，等待真实初始化阶段");
         emit instanceChanged(); emit changed();
@@ -258,10 +260,19 @@ bool AppController::setPreview(const QString &name, bool enabled) {
     return previewOption(name.toStdString()) && command(name, enabled);
 }
 bool AppController::refresh() { return client_ && client_->refreshStatus(); }
+bool AppController::detachReadyReleaseCore() {
+    if (!context_ || context_->mode != "release" || starting_ || stopping_ || !client_
+            || !core_ready_ || !supervisor_->hasProcess()) return false;
+    client_->disconnectCore();
+    supervisor_->detach();
+    pending_.clear(); uncertain_ = false; core_ready_ = false;
+    return true;
+}
 bool AppController::stop() {
     if (client_ && client_->benchmarkProtected()) return false;
     restart_pending_ = false;
     if (!client_ || stopping_ || !supervisor_->hasProcess()) return false;
+    core_ready_ = false;
     if (starting_) {
         startup_timer_->stop(); startup_deadline_->stop(); starting_ = false;
         stopping_ = true; operation_text_ = tr("正在取消本次 Core 启动");

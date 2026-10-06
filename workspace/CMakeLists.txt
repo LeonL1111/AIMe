@@ -174,6 +174,10 @@ if(BUILD_TESTING)
     add_test(NAME CandidateTests
         COMMAND "${AIME_RUNTIME_ROOT}/python/python.exe" -I -B -X utf8
             "${PROJECT_SOURCE_DIR}/tests/CandidateTests.py")
+    add_test(NAME CandidateRuntimeChecksTests
+        COMMAND "${AIME_RUNTIME_ROOT}/python/python.exe" -I -B -X utf8
+            "${PROJECT_SOURCE_DIR}/tests/CandidateRuntimeChecksTests.py")
+    set_tests_properties(CandidateRuntimeChecksTests PROPERTIES TIMEOUT 60)
     add_test(NAME InternalZipTests
         COMMAND "${AIME_RUNTIME_ROOT}/python/python.exe" -I -B -X utf8
             "${PROJECT_SOURCE_DIR}/tests/InternalZipTests.py")

@@ -296,6 +296,9 @@ if(BUILD_TESTING)
     target_include_directories(AIMeDesktopTests PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     target_compile_definitions(AIMeDesktopTests PRIVATE
         "AIME_GUI_TEST_ARTIFACT_DIR=\"${CMAKE_BINARY_DIR}/tests\"")
+    add_dependencies(AIMeDesktopTests ProcessTestChild)
+    target_compile_definitions(AIMeDesktopTests PRIVATE
+        "AIME_PROCESS_TEST_CHILD=\"${CMAKE_BINARY_DIR}/tests/ProcessTestChild.exe\"")
     target_compile_definitions(AIMeDesktopTests PRIVATE
         "AIME_CONTEXT_FIXTURE_ROOT=\"${CMAKE_BINARY_DIR}/context-fixtures\"")
     target_compile_definitions(AIMeDesktopTests PRIVATE

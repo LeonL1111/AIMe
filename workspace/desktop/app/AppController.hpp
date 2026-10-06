@@ -25,6 +25,7 @@ public:
     bool pause();
     bool resume();
     bool stop();
+    bool detachReadyReleaseCore();
     bool setTarget(const QString &target);
     bool setGameSensitivity(double value);
     bool setTrackingStrength(double value);
@@ -67,6 +68,7 @@ private:
     QString target_ = QStringLiteral("ct_head");
     double sensitivity_ = 1.0;
     double strength_ = 1.0;
+    bool core_ready_ = false;
     bool starting_ = false;
     bool stopping_ = false;
     bool attaching_ = false;

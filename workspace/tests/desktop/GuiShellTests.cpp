@@ -14,6 +14,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QHeaderView>
 #include "../../desktop/ui/Theme.hpp"
 #include "../../desktop/services/PathService.hpp"
+#include "../../desktop/services/WindowsChildProcess.hpp"
 #include "../../desktop/services/PreviewOptions.hpp"
 #include "../../desktop/services/HotkeyCodec.hpp"
 #include "../../desktop/ui/HotkeyEditor.hpp"
@@ -53,6 +54,9 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QTableView>
 #include <QtTest>
 #include <stdexcept>
+#include <fstream>
+#include <array>
+#include <utility>
 #include <cmath>
 #include <windows.h>
 
@@ -486,6 +490,120 @@ private slots:
             QVERIFY_EXCEPTION_THROWN(service.checkedWritePath(QStringLiteral("D:/AIMe/forbidden.json")), std::runtime_error);
             QVERIFY_EXCEPTION_THROWN(service.checkedWritePath(service.dataRoot() + QStringLiteral("/COM¹.txt")), std::runtime_error);
         }
+    }
+    void releaseReconnectIdentityBoundaries() {
+        try {
+        namespace rt = aime::runtime;
+        namespace dt = aime::desktop;
+        using Json = rt::detail::Json;
+        QTemporaryDir temporary(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + QStringLiteral("/DD04-release-XXXXXX"));
+        QVERIFY(temporary.isValid());
+        const auto root = rt::fs::path(temporary.path().toStdWString());
+        QFile casesFile(QString::fromUtf8(AIME_CONTEXT_FIXTURE_ROOT) + QStringLiteral("/cases.json"));
+        const bool opened = casesFile.open(QIODevice::ReadOnly);
+        QVERIFY(opened);
+        QVERIFY(casesFile.size() <= 1024 * 1024);
+        const auto rows = Json::parse(casesFile.readAll().toStdString());
+        QVERIFY(rows.is_array());
+        Json releaseRow;
+        for (const auto &row : rows) {
+            const auto document = rt::detail::objectFromFile(rt::pathFromUtf8(row.at("file").get<std::string>()));
+            if (document.at("mode") == "release") releaseRow = row;
+        }
+        QVERIFY(!releaseRow.is_null());
+        const auto source = rt::detail::objectFromFile(rt::pathFromUtf8(releaseRow.at("file").get<std::string>()));
+        const auto package = root / L"中文 发布包";
+        rt::fs::copy(rt::pathFromUtf8(source.at("package_root").get<std::string>()), package, rt::fs::copy_options::recursive);
+        const auto executable = package / "core/AIMeCore.exe";
+        rt::fs::copy_file(rt::pathFromUtf8(AIME_PROCESS_TEST_CHILD), executable, rt::fs::copy_options::overwrite_existing);
+        // Context fixtures provide empty contract directories; peer checks use their pinned fixture bytes.
+        for (const auto &[name, bytes] : std::array<std::pair<const char *, const char *>, 2>{{
+                {"MODEL_CONTRACT.json", "model contract"}, {"TRACKING_PARAMETERS.json", "parameter contract"}}}) {
+            std::ofstream output(package / "contracts" / name, std::ios::binary); output << bytes; QVERIFY(output.good());
+        }
+        auto manifest = rt::detail::objectFromFile(package / "release.json");
+        manifest["components"]["core"]["artifact_sha256"] = rt::sha256File(executable);
+        { std::ofstream output(package / "release.json", std::ios::binary); output << manifest.dump(); QVERIFY(output.good()); }
+        rt::LoadOptions options; options.consumer_file = package / "AIMe.exe"; options.local_app_data_override = root / L"模拟 用户";
+        const auto old = rt::createReleaseRuntimeContext(options, "10000000-0000-4000-8000-000000000001");
+        const auto fresh = rt::createReleaseRuntimeContext(options, "10000000-0000-4000-8000-000000000002");
+        const auto freshFile = QString::fromStdWString((fresh.state_root / "context.json").native());
+        // Historical GUI contexts are streamed without imposing a lifetime launch limit.
+        for (int i = 0; i < 1030; ++i)
+            rt::fs::create_directory(fresh.state_root.parent_path() / ("historical-" + std::to_string(i)));
+        QCOMPARE(dt::PathService::selectReleaseContext(fresh, options), freshFile);
+        const auto launch = old.state_root / "launch-context.json";
+        rt::writeRuntimeJson(old, launch, rt::detail::objectFromFile(old.state_root / "context.json").dump());
+        rt::fs::create_directories(old.logs_root);
+        dt::ChildProcessLaunch process;
+        process.context = old; process.executable = executable; process.working_directory = package;
+        process.arguments = {L"--sleep", L"10000"};
+        process.environment[L"SystemRoot"] = qEnvironmentVariable("SystemRoot").toStdWString();
+        process.environment[L"PATH"] = (qEnvironmentVariable("SystemRoot") + QStringLiteral("/System32")).toStdWString();
+        auto child = dt::WindowsChildProcess::launch(process);
+        const auto cleanup = qScopeGuard([&] {
+            try {
+                if (!child.exitCode()) child.terminateOwned(0);
+                for (int i = 0; i < 200 && !child.exitCode(); ++i) QTest::qWait(5);
+                if (!child.exitCode()) QTest::qFail("Release reconnect fixture child cleanup deadline", __FILE__, __LINE__);
+            } catch (const std::exception &error) { QTest::qFail(error.what(), __FILE__, __LINE__); }
+        });
+        Json components = Json::object();
+        for (const auto &[role, component] : old.components) components[role] = component.component_id;
+        Json identity = {{"schema", "aime.v2.instance.v1"}, {"protocol_schema", "aime.v2.control.v1"},
+            {"ready", true}, {"stage", "ready"}, {"control_host", "127.0.0.1"}, {"control_port", 49001U},
+            {"application_id", old.application_id}, {"app_version", old.app_version}, {"runtime_id", old.runtime_id},
+            {"mode", old.mode}, {"artifact_origin", old.artifact_origin}, {"workspace_id", old.workspace_id},
+            {"dev_channel", old.dev_channel}, {"release_id", old.release_id}, {"test_run_id", old.test_run_id},
+            {"namespace_id", old.namespace_id}, {"instance_id", old.instance_id}, {"settings_schema", old.settings_schema},
+            {"build_id", old.build_id}, {"component_ids", components},
+            {"core_artifact_sha256", old.components.at("core").artifact_sha256},
+            {"model_sha256", rt::sha256File(old.model_file)},
+            {"model_contract_sha256", rt::sha256File(old.contracts_dir / "MODEL_CONTRACT.json")},
+            {"parameter_manifest_sha256", rt::sha256File(old.contracts_dir / "TRACKING_PARAMETERS.json")},
+            {"core_exe", rt::pathToUtf8(old.core_exe)}, {"package_root", rt::pathToUtf8(old.package_root)},
+            {"core_pid", child.identity().pid}, {"process_creation_filetime", std::to_string(child.identity().creation_filetime)}};
+        const auto identityFile = old.state_root / "instance.json";
+        rt::writeRuntimeJson(old, identityFile, identity.dump());
+        QCOMPARE(dt::PathService::selectReleaseContext(fresh, options), QString::fromStdWString(launch.native()));
+        // Transient command reconciliation and a lost connection must preserve a ready peer.
+        for (const bool lostConnection : {false, true}) {
+            dt::ControlClient client;
+            dt::AppController controller;
+            controller.bind(client, old, QString::fromStdWString(launch.native()), options);
+            QVERIFY(!controller.detachReadyReleaseCore());
+            client.identityReady(QByteArray::fromStdString(identity.dump()));
+            QVERIFY(!client.canWrite());
+            if (lostConnection) client.operationFailed(QStringLiteral("CTRL_CONNECTION_FAILED"));
+            else client.commandUncertain(QStringLiteral("pause"));
+            QVERIFY(controller.detachReadyReleaseCore());
+            QVERIFY(!child.exitCode());
+            QVERIFY(!controller.detachReadyReleaseCore());
+        }
+        auto invalid = identity; invalid["process_creation_filetime"] = std::to_string(child.identity().creation_filetime + 1);
+        rt::writeRuntimeJson(old, identityFile, invalid.dump());
+        QCOMPARE(dt::PathService::selectReleaseContext(fresh, options), freshFile);
+        invalid = identity; invalid["namespace_id"] = "other";
+        rt::writeRuntimeJson(old, identityFile, invalid.dump());
+        QVERIFY_EXCEPTION_THROWN(dt::PathService::selectReleaseContext(fresh, options), std::runtime_error);
+        invalid = identity; invalid["stage"] = "initializing"; invalid["ready"] = false;
+        rt::writeRuntimeJson(old, identityFile, invalid.dump());
+        QVERIFY_EXCEPTION_THROWN(dt::PathService::selectReleaseContext(fresh, options), std::runtime_error);
+        rt::writeRuntimeJson(old, identityFile, identity.dump());
+        const auto second = rt::createReleaseRuntimeContext(options, "10000000-0000-4000-8000-000000000003");
+        rt::writeRuntimeJson(second, second.state_root / "launch-context.json", rt::detail::objectFromFile(second.state_root / "context.json").dump());
+        invalid = identity; invalid["instance_id"] = second.instance_id;
+        rt::writeRuntimeJson(second, second.state_root / "instance.json", invalid.dump());
+        QVERIFY_EXCEPTION_THROWN(dt::PathService::selectReleaseContext(fresh, options), std::runtime_error);
+        child.terminateOwned(0);
+        QTRY_VERIFY_WITH_TIMEOUT(child.exitCode().has_value(), 2000);
+        // A dead record is screened before opening its obsolete context or hashing its package.
+        QVERIFY(rt::fs::remove(launch));
+        QVERIFY(rt::fs::remove(second.state_root / "launch-context.json"));
+        QCOMPARE(dt::PathService::selectReleaseContext(fresh, options), freshFile);
+        auto dev = fresh; dev.mode = "dev";
+        QVERIFY_EXCEPTION_THROWN(dt::PathService::selectReleaseContext(dev, options), std::runtime_error);
+        } catch (const std::exception &error) { QFAIL(error.what()); }
     }
     void initTestCase() {
         auto *nativeStyle = qApp->style();

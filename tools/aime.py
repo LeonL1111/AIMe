@@ -523,7 +523,7 @@ def release_candidate(candidate_id=None):
         raise
 
 
-def signature_check(file, identity_path, *, source_root=ROOT):
+def signature_check(file, identity_path, *, source_root=ROOT, powershell=None):
     """Check Windows' file digest, then the pinned CMS/RFC3161 signatures."""
     import ctypes
     from ctypes import wintypes
@@ -549,7 +549,7 @@ def signature_check(file, identity_path, *, source_root=ROOT):
         trust.WinVerifyTrust(None, ctypes.byref(action), ctypes.byref(data))
     if status not in (0, 0x800b0109):
         raise ValueError(f'SIGNATURE_WINDOWS_STATUS: 0x{status:08X}')
-    powershell = shutil.which('pwsh')
+    powershell = powershell or shutil.which('pwsh')
     if not powershell:
         raise RuntimeError('SIGNING_POWERSHELL7_REQUIRED')
     try:
@@ -913,6 +913,124 @@ def signed_zip(candidate_id):
         write(private / 'result.json', result)
         write(state_file, state)
         raise
+
+
+def verify_local(candidate_id, previous_zip=None, *, allow_interactive_trust=False, lab_directory=None, recover=False):
+    """One sealed-byte standard-user transaction, with an explicit recovery-only entry."""
+    _, context = dev_paths('default')
+    context._identifier(candidate_id)
+    state_file = context.checked_absolute(BUILD / 'verification' / candidate_id / 'candidate-state.json')
+    state = context.read_json(state_file)
+    seal_path = context.checked_absolute(ROOT / 'dist/local' / candidate_id / 'SEALED_CANDIDATE.json')
+    seal = context.read_json(seal_path) if not recover else None
+    archive = context.checked_absolute(Path(seal['archive'])) if not recover else None
+    if not recover and (state.get('candidate_id') != candidate_id or state.get('seal') != str(seal_path)
+            or state.get('seal_sha256') != sha(seal_path) or seal.get('candidate_id') != candidate_id
+            or seal.get('status') != 'sealed-zip-candidate' or sha(archive) != seal['zip']['sha256']
+            or archive.stat().st_size != seal['zip']['size']):
+        raise ValueError('LOCAL_LAB_SEAL_BINDING')
+    if not recover and state.get('status') not in ('sealed-zip-candidate', 'local-verifying'):
+        raise ValueError('LOCAL_LAB_STATE')
+    pending = state.get('local_lab')
+    if recover:
+        if not pending or lab_directory is None:
+            raise ValueError('LOCAL_LAB_RECOVERY_DIRECTORY_REQUIRED')
+        evidence = context.checked_absolute(lab_directory)
+        if str(evidence) != pending.get('evidence_directory'):
+            raise ValueError('LOCAL_LAB_RECOVERY_DIRECTORY_MISMATCH')
+        receipt = context.read_json(evidence / 'trust-result.json')
+        if (receipt.get('candidate_seal') != str(seal_path)
+                or receipt.get('evidence_directory') != str(evidence)
+                or receipt.get('package_directory') != pending.get('package_directory')):
+            raise ValueError('LOCAL_LAB_RECOVERY_BINDING')
+        pin = {'thumbprint': receipt['expected_thumbprint']}
+    else:
+        if not allow_interactive_trust:
+            raise ValueError('LOCAL_LAB_ATTENDED_TRUST_REQUIRED')
+        if pending and pending.get('cleanup_complete') is not True:
+            raise ValueError('LOCAL_LAB_RECOVERY_REQUIRED')
+        if previous_zip is None:
+            raise ValueError('LOCAL_LAB_PREVIOUS_ZIP_REQUIRED')
+        previous_zip = context.checked_absolute(previous_zip)
+        if not previous_zip.is_relative_to(ROOT / 'dist/internal'):
+            raise ValueError('LOCAL_LAB_PREVIOUS_ZIP_BOUNDARY')
+        reference = context.read_json(previous_zip.parent / 'INTERNAL_CANDIDATE.json')
+        if (reference.get('candidate_id') != 'a30-20261006-02' or reference.get('status') != 'internal-zip-ready'
+                or reference.get('zip') != str(previous_zip) or reference.get('zip_sha256') != sha(previous_zip)):
+            raise ValueError('LOCAL_LAB_PREVIOUS_ZIP_IDENTITY')
+        internal_archive_members(previous_zip)
+        base = context.checked_absolute(BUILD / 'verification' / candidate_id / 'local' / uuid.uuid4().hex)
+        context.require_unprotected(base)
+        current = extract_internal_archive(archive, base / '程序 目录', distribution_status='signed-development-candidate')
+        previous = extract_internal_archive(previous_zip, base / '旧版 程序')
+        evidence = base / 'evidence'; evidence.mkdir()
+        public_identity = current / 'licenses/signing/development-identity.json'
+        if state['status'] == 'sealed-zip-candidate':
+            state = local_candidate_transition(candidate_id, 'local-verifying')
+        state['local_lab'] = {'evidence_directory': str(evidence), 'package_directory': str(current),
+                              'previous_package': str(previous), 'previous_zip': str(previous_zip),
+                              'previous_zip_sha256': sha(previous_zip), 'cleanup_complete': False}
+        write(state_file, state)
+    if not recover:
+        pin = context.read_json(public_identity)
+    if not re.fullmatch('[A-F0-9]{40}', pin.get('thumbprint', '')):
+        raise ValueError('LOCAL_LAB_PUBLIC_PIN')
+    shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    pwsh = shutil.which('pwsh')
+    if not recover and not pwsh:
+        raise RuntimeError('LOCAL_LAB_POWERSHELL7_REQUIRED')
+    command = [shell, '-NoLogo', '-NoProfile', '-File', ROOT / 'tools/SignatureTrustLab.ps1',
+               '-Directory', evidence, '-ExpectedThumbprint', pin['thumbprint']]
+    if not recover:
+        command += ['-SignTool', signing_tool(ROOT / 'build/release-inputs' / candidate_id)]
+    if allow_interactive_trust:
+        command += ['-AllowInteractiveTrust']
+    if recover:
+        command += ['-Recover']
+    else:
+        command += ['-PackageDirectory', current, '-FullLocalAcceptance', '-CandidateSeal', seal_path,
+                    '-PreviousPackageDirectory', previous, '-PreviousZip', previous_zip, '-PowerShell7', pwsh]
+    try:
+        run(command, log=evidence / ('recovery.log' if recover else 'acceptance.log'))
+    finally:
+        receipt_file = evidence / 'trust-result.json'
+        if receipt_file.is_file():
+            receipt = context.read_json(receipt_file)
+            state = context.read_json(state_file)
+            state['local_lab'].update(cleanup_complete=receipt.get('cleanup_complete') is True,
+                                      trust_result=str(receipt_file), trust_result_sha256=sha(receipt_file))
+            write(state_file, state)
+    receipt = context.read_json(evidence / 'trust-result.json')
+    if receipt.get('cleanup_complete') is not True:
+        raise ValueError('LOCAL_LAB_RESTORATION_INCOMPLETE')
+    if recover:
+        return {'result': 'restored', 'evidence_directory': str(evidence), 'validation_completed': False}
+    if (receipt.get('result') != 'passed' or receipt.get('payload_unchanged') is not True
+            or receipt.get('full_local_acceptance') is not True or receipt.get('user_is_admin') is not False):
+        raise ValueError('LOCAL_LAB_ACCEPTANCE_INCOMPLETE')
+    identity = {key: seal[key] for key in ('candidate_id', 'build_id', 'release_id', 'source_commit', 'input_manifest_sha256')}
+    identity.update(zip_sha256=seal['zip']['sha256'], payload_manifest_sha256=seal['payload_manifest']['sha256'])
+    if any(receipt['binding'].get(key) != identity[key] for key in ('candidate_id', 'build_id', 'release_id',
+                                                                 'source_commit', 'zip_sha256', 'payload_manifest_sha256')):
+        raise ValueError('LOCAL_LAB_RESULT_BINDING')
+    if len(receipt['runtime'].get('rounds', [])) != 3 or receipt['runtime']['resource_budgets']['result'] != 'passed':
+        raise ValueError('LOCAL_LAB_RUNTIME_EVIDENCE')
+    if any(receipt.get(phase, {}).get('phase') != phase or receipt[phase].get('result') != 'passed' for phase in ('T0','T1','T2')):
+        raise ValueError('LOCAL_LAB_TRUST_EVIDENCE')
+    if receipt.get('rollback', {}).get('result') != 'passed':
+        raise ValueError('LOCAL_LAB_ROLLBACK_EVIDENCE')
+    common = {'trust_result': str(evidence / 'trust-result.json'), 'trust_result_sha256': sha(evidence / 'trust-result.json'),
+              'user_sid': receipt['user_sid'], 'profile_path': receipt['profile_path']}
+    for task, details in (
+            ('DD07', {'runtime_binding': receipt['runtime']['binding'], 'gui_command': receipt['runtime']['gui_command'],
+                      'environment': receipt['runtime']['environment'], 'modules': receipt['runtime']['module_observations'],
+                      'data_root': receipt['runtime']['data_root'], 'readonly_probe': receipt['runtime']['readonly_probe'], 'T0': receipt['T0']}),
+            ('DD08', {'runtime': receipt['runtime']}),
+            ('DD09', {'T0': receipt['T0'], 'T1': receipt['T1'], 'T2': receipt['T2'], 'rollback': receipt['rollback'],
+                      'restoration': {key: receipt[key] for key in ('cleanup_complete','account_removed','profile_removed','root_restored',
+                          'directory_dacl_restored','desktop_dacl_restored','owned_processes_exited','host_stores_unchanged','my_private_key_preserved')}})):
+        write(evidence / (task + '-result.json'), {'task_id': task, 'status': 'complete', **identity, **common, 'details': details})
+    return {'result': 'passed', **identity, 'evidence_directory': str(evidence), 'next_step': 'DD10'}
 
 
 def local_candidate_transition(candidate_id, target, acceptance_path=None):
@@ -1899,7 +2017,7 @@ def sync(target):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('build', 'version', 'sync', 'dev-build', 'dev-prepare', 'dev-sync', 'dev-run', 'release-candidate', 'internal-zip', 'signing-identity', 'sign-candidate', 'signed-zip', 'finalize-local'))
+    parser.add_argument('action', choices=('build', 'version', 'sync', 'dev-build', 'dev-prepare', 'dev-sync', 'dev-run', 'release-candidate', 'internal-zip', 'signing-identity', 'sign-candidate', 'signed-zip', 'verify-local', 'recover-local', 'finalize-local'))
     parser.add_argument('--initialize-signing-identity', action='store_true')
     parser.add_argument('target', nargs='?', choices=('desktop', 'core', 'affected', 'python'), default='affected')
     parser.add_argument('--explain', action='store_true')
@@ -1911,6 +2029,9 @@ def main():
     parser.add_argument('--inherit', type=Path)
     parser.add_argument('--candidate-id')
     parser.add_argument('--acceptance', type=Path)
+    parser.add_argument('--previous-zip', type=Path)
+    parser.add_argument('--lab-directory', type=Path)
+    parser.add_argument('--allow-interactive-trust', action='store_true')
     args = parser.parse_args()
     if args.initialize_signing_identity and args.action != 'signing-identity':
         parser.error('--initialize-signing-identity requires signing-identity')
@@ -1937,6 +2058,12 @@ def main():
             if not args.candidate_id:
                 parser.error('signed-zip requires --candidate-id')
             print(json.dumps(signed_zip(args.candidate_id), ensure_ascii=False))
+        elif args.action in ('verify-local', 'recover-local'):
+            if not args.candidate_id:
+                parser.error('local acceptance requires --candidate-id')
+            print(json.dumps(verify_local(args.candidate_id, args.previous_zip,
+                allow_interactive_trust=args.allow_interactive_trust, lab_directory=args.lab_directory,
+                recover=args.action == 'recover-local'), ensure_ascii=False))
         elif args.action == 'finalize-local':
             if not args.candidate_id or not args.acceptance:
                 parser.error('finalize-local requires --candidate-id and --acceptance')

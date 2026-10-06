@@ -12,6 +12,7 @@ namespace aime::desktop {
 class PathService final {
 public:
     static PathService load(const QString &contextFile, const runtime::LoadOptions &options);
+    static QString selectReleaseContext(const runtime::RuntimeContext &fresh, const runtime::LoadOptions &options);
     const runtime::RuntimeContext &context() const noexcept;
     QString dataRoot() const;
     QString stateRoot() const;

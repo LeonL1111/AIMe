@@ -944,6 +944,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("正在等待 worker 启动确认后关闭；测试将继续在后台运行"));
         return;
     }
+    if (controller_->detachReadyReleaseCore()) { event->accept(); return; }
     if (!close_confirmed_ && controller_->ownsCore() && !(benchmark_ && benchmark_->protectedSession())) {
         event->ignore();
         if (!closing_) { closing_ = true; controller_->stop(); renderControls(); }

@@ -58,7 +58,7 @@ int main(int argc, char **argv) {
             if (!arguments.isSet(QStringLiteral("context"))) {
                 const auto context = aime::runtime::createReleaseRuntimeContext(options,
                     QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString());
-                contextFile = QString::fromStdWString((context.state_root / "context.json").native());
+                contextFile = aime::desktop::PathService::selectReleaseContext(context, options);
             }
             const auto paths = aime::desktop::PathService::load(contextFile, options);
             window.setDataLocation(paths.dataRoot());
