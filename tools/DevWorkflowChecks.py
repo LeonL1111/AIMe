@@ -3,12 +3,19 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+import argparse
+from datetime import datetime
+import hashlib
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import aime
@@ -142,5 +149,175 @@ def main():
                      'live query error rejection', 'failed wait rejection']}))
 
 
+def incremental_matrix():
+    """Use real source changes, Ninja builds and copy counters; restore every input."""
+    output = aime.BUILD / 'verification/A35' / ('matrix-' + uuid.uuid4().hex[:8])
+    output.mkdir(parents=True)
+    report = {'status': 'incomplete', 'date': datetime.now().strftime('%Y/%m/%d'),
+              'time': datetime.now().strftime('%H:%M'), 'channel': 'a35-' + uuid.uuid4().hex[:8], 'cases': {}}
+    files = {'ui': 'workspace/desktop/app/MainWindow.cpp', 'core': 'workspace/src/RuntimeControl.cpp',
+             'python': 'workspace/tools/AIMeBenchmark.py', 'shared': 'workspace/common/RuntimeContext.hpp'}
+    dirty = aime.run(['git', 'diff', '--name-only', 'HEAD', '--', *files.values()])
+    if dirty:
+        raise RuntimeError('A35_MATRIX_INPUT_ALREADY_MODIFIED: ' + dirty)
+    for file in files.values():
+        if not (aime.ROOT / file).resolve(strict=True).is_relative_to(aime.ROOT.resolve(strict=True)):
+            raise RuntimeError('A35_MATRIX_PATH_ESCAPES_PROJECT: ' + file)
+    originals = {label: (aime.ROOT / file).read_bytes() for label, file in files.items()}
+    for label, data in originals.items():
+        (output / (label + '.original')).write_bytes(data)
+
+    def require(condition, code):
+        if not condition:
+            raise RuntimeError(code)
+
+    def snapshot():
+        return {role: {'component_id': item['component_id'], 'artifact_sha256': aime.sha(item['file'])}
+                for role, item in aime.dev_artifacts().items()}
+
+    def build(label, target='affected'):
+        result = aime.dev_build(target, explain=True)
+        for record in result.get('logs', []):
+            source = Path(record['path'])
+            destination = output / (label + '-' + source.name)
+            shutil.copyfile(source, destination)
+            record['path'] = str(destination)
+        report['cases'][label] = result
+        aime.write(output / 'result.json', report)
+        print(label + ': built', file=sys.stderr, flush=True)
+        return result
+
+    try:
+        build('adopt-current')
+        for role in ('desktop', 'core'):
+            for attempt in (1, 2):
+                result = build(role + '-unchanged-' + str(attempt), role)
+                require(all(log['no_work'] and log['compiled_objects'] == 0 for log in result['logs']),
+                        'A35_UNCHANGED_BUILD_RECOMPILED: ' + role)
+        channel = report['channel']
+        report['first_prepare'] = aime.dev_prepare(channel)
+        aime.dev_sync(channel)
+        _, context, _ = aime.dev_context(channel, 'core')
+        data_root = Path(context['paths']['data_root'])
+        sentinel = data_root / 'a35-persistence.json'
+        aime.write(sentinel, {'schema': 'aime.acceptance-persistence.v1', 'value': 129})
+        sentinel_hash = aime.sha(sentinel)
+        require(aime.dev_prepare(channel)['copied_runtime_files'] == 0, 'A35_RUNTIME_RECOPIED')
+        for label, expected in (('ui', {'desktop'}), ('core', {'core'}), ('python', set()),
+                                ('shared', {'desktop', 'core'})):
+            path = aime.ROOT / files[label]
+            original = originals[label]
+            marker = b'\n# AIMe incremental verification\n' if label == 'python' else b'\n// AIMe incremental verification\n'
+            before = snapshot()
+            mutated = False
+            try:
+                path.write_bytes(original + marker)
+                mutated = True
+                result = build(label)
+                after = snapshot()
+                changed = {role for role in ('desktop', 'core') if after[role] != before[role]}
+                require(changed == expected, 'A35_TARGET_DEPENDENCY_MATRIX: ' + label)
+                require(result['cmake_called'] == bool(expected), 'A35_UNEXPECTED_CMAKE: ' + label)
+                require((after['benchmark'] != before['benchmark']) == (label == 'python'), 'A35_WORKER_IDENTITY')
+                for log in result.get('logs', []):
+                    require(log['compiled_objects'] > 0, 'A35_MODIFIED_SOURCE_NOT_COMPILED')
+                preparation = aime.dev_prepare(channel)
+                require(preparation['copied_runtime_files'] == 0 and not preparation['collector_called'],
+                        'A35_COMPONENT_CHANGE_RECOLLECTED_RUNTIME')
+                synchronization = aime.dev_sync(channel)
+                require(synchronization['copied_first_party_files'] == (len(expected) or 1), 'A35_COPY_COUNT')
+                _, current, _ = aime.dev_context(channel, 'core')
+                require(Path(current['paths']['data_root']) == data_root and aime.sha(sentinel) == sentinel_hash,
+                        'A35_BUILD_CHANGED_PERSISTENT_DATA')
+                require(current['paths']['cache_root'] == context['paths']['cache_root'], 'A35_BUILD_CHANGED_CACHE_DOMAIN')
+                result.update(changed_native_roles=sorted(changed), preparation=preparation,
+                              synchronization=synchronization, data_preserved=True, cache_domain_preserved=True)
+            finally:
+                if mutated:
+                    require(path.read_bytes() == original + marker, 'A35_CONCURRENT_SOURCE_EDIT: ' + str(path))
+                    path.write_bytes(original)
+                    build(label + '-restore')
+                    aime.dev_sync(channel)
+            require({role: item['component_id'] for role, item in snapshot().items()} ==
+                    {role: item['component_id'] for role, item in before.items()}, 'A35_COMPONENT_ID_NOT_RESTORED')
+            aime.write(output / 'result.json', report)
+        require(all((aime.ROOT / files[label]).read_bytes() == data for label, data in originals.items()),
+                'A35_SOURCE_NOT_RESTORED')
+        require(aime.dev_sync(channel)['copied_first_party_files'] == 0, 'A35_UNCHANGED_SYNC_COPIED')
+        report.update(status='complete', source_restored=True, persistent_migration_count=0,
+                      source_sha256={files[label]: hashlib.sha256(data).hexdigest() for label, data in originals.items()})
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        report['error'] = type(error).__name__ + ': ' + str(error)
+        raise
+    finally:
+        aime.write(output / 'result.json', report)
+        aime.write(aime.BUILD / 'verification/A35/incremental.json', {**report, 'run_evidence': str(output / 'result.json')})
+    return {'status': report['status'], 'evidence': str(output / 'result.json')}
+
+
+def core_cache():
+    """Two serial real GPU starts in one dev data domain, with exact owned processes."""
+    channel = 'a35-cache-' + uuid.uuid4().hex[:8]
+    output = aime.BUILD / 'verification/A35' / channel
+    output.mkdir(parents=True)
+    reports = []
+    report = {'status': 'incomplete', 'channel': channel, 'reports': reports, 'hardware_execution': 'serial',
+              'date': datetime.now().strftime('%Y/%m/%d'), 'time': datetime.now().strftime('%H:%M')}
+    try:
+        aime.dev_prepare(channel)
+        aime.dev_sync(channel)
+        for attempt in (1, 2):
+            file, context, executable = aime.dev_context(channel, 'core')
+            temporary = Path(context['paths']['temp_root'])
+            temporary.mkdir(parents=True, exist_ok=True)
+            environment = {key: os.environ[key] for key in ('SystemRoot', 'WINDIR', 'USERPROFILE', 'LOCALAPPDATA') if key in os.environ}
+            environment.update(PATH=str(Path(os.environ['SystemRoot']) / 'System32'), TEMP=str(temporary), TMP=str(temporary))
+            with (output / ('stdout-' + str(attempt) + '.log')).open('wb') as stdout, \
+                    (output / ('stderr-' + str(attempt) + '.log')).open('wb') as stderr:
+                child = subprocess.Popen([str(executable), '--context', str(file), '--workspace', str(aime.ROOT),
+                                          '--name', 'cs2', '--target', 'ct_head', '--inference-smoke'],
+                                         cwd=temporary, env=environment, stdin=subprocess.DEVNULL,
+                                         stdout=stdout, stderr=stderr, creationflags=subprocess.CREATE_NO_WINDOW)
+                try:
+                    exit_code = child.wait(timeout=180)
+                finally:
+                    if child.poll() is None:
+                        child.terminate()
+                        child.wait(timeout=10)
+            if exit_code:
+                raise RuntimeError('A35_REAL_CACHE_START_FAILED: ' + str(exit_code))
+            messages = (output / ('stdout-' + str(attempt) + '.log')).read_text(encoding='utf-8').splitlines()
+            matches = [line[len('CoreInferenceSmoke:'):] for line in messages if line.startswith('CoreInferenceSmoke:')]
+            if len(matches) != 1:
+                raise RuntimeError('A35_INFERENCE_REPORT')
+            value = json.loads(matches[0])
+            if value['result'] != 'passed' or value['instance_id'] != context['instance_id'] or child.poll() != 0:
+                raise RuntimeError('A35_INFERENCE_IDENTITY')
+            reports.append(value)
+        if (reports[0]['cache_compatibility_id'] != reports[1]['cache_compatibility_id'] or
+                reports[0]['descriptor'] != reports[1]['descriptor'] or
+                reports[0]['cache_reused'] is not False or reports[1]['cache_reused'] is not True or
+                reports[0]['model_runtime_cache_path'] != reports[1]['model_runtime_cache_path']):
+            raise RuntimeError('A35_REAL_WARM_CACHE_MISMATCH')
+        report['status'] = 'complete'
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+        report['error'] = type(error).__name__ + ': ' + str(error)
+        raise
+    finally:
+        aime.write(output / 'result.json', report)
+        aime.write(aime.BUILD / 'verification/A35/core-cache.json', {**report, 'run_evidence': str(output / 'result.json')})
+    return {'status': report['status'], 'evidence': str(output / 'result.json')}
+
+
 if __name__ == '__main__':
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--matrix', action='store_true')
+    group.add_argument('--core-cache', action='store_true')
+    args = parser.parse_args()
+    if args.matrix:
+        print(json.dumps(incremental_matrix()))
+    elif args.core_cache:
+        print(json.dumps(core_cache()))
+    else:
+        main()

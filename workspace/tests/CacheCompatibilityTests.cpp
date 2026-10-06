@@ -91,6 +91,10 @@ int main() {
         auto changed = input;
         changed["driver"]["sha256"] = rt::sha256Text("new-driver");
         require(rt::cacheCompatibilityId(changed.dump()) != id, "Driver identity unchanged");
+        changed = input; changed["driver"]["version"] = "synthetic-driver-2";
+        require(rt::cacheCompatibilityId(changed.dump()) != id, "Driver version unchanged");
+        changed = input; changed["driver"]["api_version"] = 13000;
+        require(rt::cacheCompatibilityId(changed.dump()) != id, "Driver API version unchanged");
         changed = input; changed["gpu"]["compute_major"] = 9;
         require(rt::cacheCompatibilityId(changed.dump()) != id, "GPU capability unchanged");
         changed = input; changed["options"]["enable_cuda_graph"] = "0";
