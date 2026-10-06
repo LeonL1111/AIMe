@@ -127,6 +127,12 @@ if(EXISTS "${Python3_EXECUTABLE}")
 endif()
 if(Python3_Interpreter_FOUND)
     add_test(
+        NAME CompatibilityChecksTests
+        COMMAND "${Python3_EXECUTABLE}" -I -B -X utf8
+                "${PROJECT_SOURCE_DIR}/tests/CompatibilityChecksTests.py"
+    )
+    set_tests_properties(CompatibilityChecksTests PROPERTIES TIMEOUT 30 LABELS compatibility)
+    add_test(
         NAME BenchmarkTests
         COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/BenchmarkTests.py"
     )

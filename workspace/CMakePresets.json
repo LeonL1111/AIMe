@@ -98,6 +98,11 @@
     {
       "name": "test-release",
       "configurePreset": "test-release",
+      "environment": {
+        "PATH": "D:/SDKs/Qt/6.11.3/msvc2022_64/bin;${sourceDir}/../shared/runtime/r2/opencv/bin;${sourceDir}/../shared/runtime/r2;${sourceDir}/../shared/runtime/r2/onnxruntime-win-x64-1.25.1/lib;${sourceDir}/../shared/runtime/r2/TensorRT-RTX-EP-ABI-v0.3.0-cu12;${sourceDir}/../shared/runtime/r2/CUDA 12.9/bin;$penv{PATH}",
+        "QT_PLUGIN_PATH": "D:/SDKs/Qt/6.11.3/msvc2022_64/plugins",
+        "QT_QPA_PLATFORM_PLUGIN_PATH": "D:/SDKs/Qt/6.11.3/msvc2022_64/plugins/platforms"
+      },
       "output": {
         "outputOnFailure": true
       }

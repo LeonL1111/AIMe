@@ -97,7 +97,9 @@ class SigningMetadataTests(unittest.TestCase):
             command = [shutil.which('pwsh'), '-NoProfile', '-NonInteractive', '-File',
                        str(target / 'tools/SigningIdentity.ps1'), '-Action', 'Check']
             def run():
-                return subprocess.run(command, capture_output=True, text=True, encoding='utf-8')
+                # Native Windows diagnostics may use the console code page; the
+                # ASCII failure codes below must still be present in every case.
+                return subprocess.run(command, capture_output=True, text=True, encoding='utf-8', errors='replace')
             self.assertEqual(run().returncode, 0)
             identity = target / 'docs/signing/development-identity.json'
             original = identity.read_bytes()

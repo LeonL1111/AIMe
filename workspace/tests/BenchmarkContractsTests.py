@@ -164,12 +164,13 @@ def main():
         for source in metric['sources']:
             allowed = samples['performance_payload']['fields'] if source['stream_id'] == 'performance_telemetry' else samples['fields']
             require(source['fields'] and all(field in allowed for field in source['fields']), 'Registered source fields: ' + metric['metric_id'])
-    unknown = copy.deepcopy(references)
-    unknown['metrics_spec']['schema_version'] = '2.0.0'
-    rejects(lambda: contracts.validate_versions(unknown, registry), 'BENCH_VERSION_UNSUPPORTED')
-    unknown = copy.deepcopy(references)
-    unknown['metrics_spec']['definition_sha256'] = '0' * 64
-    rejects(lambda: contracts.validate_versions(unknown, registry), 'BENCH_VERSION_IDENTITY')
+    for family in contracts.FAMILIES:
+        unknown = copy.deepcopy(references)
+        unknown[family]['schema_version'] = '99.0.0'
+        rejects(lambda: contracts.validate_versions(unknown, registry), 'BENCH_VERSION_UNSUPPORTED')
+        unknown = copy.deepcopy(references)
+        unknown[family]['definition_sha256'] = '0' * 64
+        rejects(lambda: contracts.validate_versions(unknown, registry), 'BENCH_VERSION_IDENTITY')
     rejects(lambda: contracts.decode_document(b'{"x":0,"x":1}'), 'BENCH_JSON_DUPLICATE_KEY')
     rejects(lambda: contracts.decode_document(b'{"x":1e9999}'), 'BENCH_JSON_NONFINITE')
     fixtures = ROOT / 'workspace/benchmark/fixtures'
