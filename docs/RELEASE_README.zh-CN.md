@@ -1,6 +1,10 @@
-# AIMe v2.0 测试候选
+# AIMe v2.0 本地发行包
 
-本候选用于评审和测试。发行身份、当前候选阶段及实际组件摘要见 release.json。ZIP 交付的载荷校验清单见 SHA256SUMS.json；正式发行须通过签名、许可和最终验收门禁。
+发行身份、固定载荷阶段及实际组件摘要见 release.json，全载荷校验清单见 SHA256SUMS.json。包外封存记录提供清单自身和最终 ZIP 的 SHA256；包外本地验收索引记录实际验证范围及 local-complete 状态。仅有候选或 ZIP 不表示本地验收已完成。
+
+第一方 AIMe.exe 和 core/AIMeCore.exe 使用开发自签名证书及 RFC3161 时间戳。公开证书和公钥 pin 位于 licenses/signing；它们用于核对来源与完整性。普通 Windows 可能报告不受信任根或 SmartScreen 提示，不能把摘要损坏、缺签、错证书或无效时间戳视为正常自签名结果。日常使用不需要导入开发根证书，也不修改系统安全配置。供应商 DLL/PYD 保持原字节和原签名状态。
+
+本地验收结论绑定验收索引中的 Windows、GPU/driver 和实际产物。其他机器、更多版本、公共信誉、第三方环境及公开再分发条件属于后续 External Release Validation。长期游戏运行、控制效果和业务稳定性由实际使用继续观察。
 
 将整个目录解压到新位置，启动唯一普通入口 AIMe.exe。保留 core、runtime、tools、models、contracts、defaults、licenses、Qt DLL 和插件目录的相对位置。支持中文和空格路径；程序目录可只读。不要只复制 EXE，也不要在程序、Core 或 Benchmark 仍运行时覆盖目录。
 

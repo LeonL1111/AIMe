@@ -115,8 +115,8 @@ class SignaturePolicyTests(unittest.TestCase):
                 self.assertEqual(component['artifact_sha256'], aime.sha(signed / component['path']))
                 self.assertNotEqual(component['artifact_sha256'], metadata['components'][role]['artifact_sha256'])
             self.assertEqual(aime.sha(signed / 'core/vendor.dll'), original['core/vendor.dll'])
-            self.assertEqual(aime.read(state_file)['next_step'], 'R09')
-            self.assertEqual(result['status'], 'signed-awaiting-dual-environment')
+            self.assertEqual(aime.read(state_file)['next_step'], 'signed-zip')
+            self.assertEqual(result['status'], 'signed-candidate-ready')
             self.assertEqual(len([command for command in commands if 'sign' in command]), 2)
             self.assertNotIn('checks', final)
 

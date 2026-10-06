@@ -376,7 +376,8 @@ def release_candidate(candidate_id=None):
         context.require_unprotected(path)
         if path.exists():
             raise ValueError('CANDIDATE_ALREADY_EXISTS: ' + str(path))
-    state = {'candidate_id': candidate_id, 'status': 'in-progress', 'steps': {}}
+    state = {'candidate_id': candidate_id, 'status': 'in-progress', 'steps': {},
+             'source_commit': run(['git', 'rev-parse', 'HEAD'])}
     evidence.mkdir(parents=True)
     def checkpoint(step, result):
         state['steps'][step] = result
@@ -582,7 +583,7 @@ def signed_inventory(original, package, first_party, runtime):
 
 
 def sign_candidate(candidate_id):
-    """R07/R08: sign an independent payload; R09 requires isolated trust evidence."""
+    """R07/R08: sign an independent payload for subsequent sealing and local acceptance."""
     sys.path.insert(0, str(ROOT / 'tools'))
     from PeReleaseChecks import signing_policy, verify_package
     _, context = dev_paths('default')
@@ -678,11 +679,11 @@ def sign_candidate(candidate_id):
             raise ValueError('SIGNATURE_SIGNED_PAYLOAD_CHANGED')
         if candidate_members(unsigned, runtime) != original:
             raise ValueError('SIGNATURE_UNSIGNED_PAYLOAD_CHANGED')
-        result.update(status='signed-awaiting-dual-environment', runtime_result='passed',
+        result.update(status='signed-candidate-ready', runtime_result='passed',
                       suppliers_unchanged=len(suppliers), inventory_sha256=hashlib.sha256(canonical(members)).hexdigest(),
-                      release_metadata_sha256=members['release.json'], next_step='R09')
+                      release_metadata_sha256=members['release.json'], next_step='signed-zip')
         state['steps']['R08'] = dict(result)
-        state.update(status=result['status'], next_step='R09')
+        state.update(status=result['status'], next_step='signed-zip')
         checkpoint()
         return result
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
@@ -692,9 +693,11 @@ def sign_candidate(candidate_id):
         raise
 
 
-def internal_archive_members(archive):
+def internal_archive_members(archive, *, distribution_status='unsigned-internal-candidate'):
     """Validate every ZIP64 member before any extraction or execution."""
     _, context = dev_paths('default')
+    if distribution_status not in ('unsigned-internal-candidate', 'signed-development-candidate'):
+        raise ValueError('ZIP_DISTRIBUTION_STATUS')
     root = 'AIMe-v2.0-win-x64/'
     members, total = {}, 0
     with zipfile.ZipFile(archive) as bundle:
@@ -733,7 +736,7 @@ def internal_archive_members(archive):
             raise ValueError('INTERNAL_ZIP_HASH_MANIFEST')
         if (set(manifest) != {'schema', 'distribution_status', 'files'}
                 or manifest['schema'] != 'aime.v2.hash-manifest.v1'
-                or manifest['distribution_status'] != 'unsigned-internal-candidate'
+                or manifest['distribution_status'] != distribution_status
                 or not isinstance(manifest['files'], dict)
                 or set(manifest['files']) != set(members) - {'SHA256SUMS.json'}):
             raise ValueError('INTERNAL_ZIP_HASH_MANIFEST')
@@ -749,9 +752,9 @@ def internal_archive_members(archive):
     return manifest
 
 
-def extract_internal_archive(archive, destination):
+def extract_internal_archive(archive, destination, *, distribution_status='unsigned-internal-candidate'):
     """Extract a verified single-root archive into a new isolated directory."""
-    manifest = internal_archive_members(archive)
+    manifest = internal_archive_members(archive, distribution_status=distribution_status)
     _, context = dev_paths('default')
     destination = context.checked_absolute(destination)
     context.require_unprotected(destination)
@@ -773,6 +776,216 @@ def extract_internal_archive(archive, destination):
     return package
 
 
+def release_layout(members):
+    if any(Path(name).parts[0] not in ('core', 'runtime', 'tools', 'models', 'contracts', 'defaults', 'licenses',
+            'platforms', 'styles', 'imageformats', 'tls', 'translations', 'iconengines', 'networkinformation', 'generic')
+            and name not in ('AIMe.exe', 'release.json', 'README.zh-CN.md', 'qt.conf')
+            and not (len(Path(name).parts) == 1 and Path(name).suffix.lower() == '.dll') for name in members):
+        raise ValueError('INTERNAL_ZIP_LAYOUT')
+
+
+def check_signed_payload(unsigned, package, inputs, signing, *, unsigned_inventory_sha256):
+    """Bind actual signed bytes and static metadata to the unchanged unsigned inventory."""
+    from PeReleaseChecks import signing_policy, verify_package
+    _, context = dev_paths('default')
+    policy = signing_policy(inputs)
+    first_party = {entry['path'] for entry in policy['first_party']}
+    if set(signing.get('files', {})) != first_party or signing.get('runtime_result') != 'passed':
+        raise ValueError('SEALED_SIGNATURE_EVIDENCE')
+    runtime = read(inputs / 'shared/r2.lock.json')
+    original = candidate_members(unsigned, runtime)
+    if hashlib.sha256(canonical(original)).hexdigest() != unsigned_inventory_sha256:
+        raise ValueError('SEALED_UNSIGNED_INVENTORY')
+    members = signed_inventory(original, package, first_party, runtime)
+    release_layout(members)
+    if hashlib.sha256(canonical(members)).hexdigest() != signing.get('inventory_sha256'):
+        raise ValueError('SEALED_SIGNED_INVENTORY')
+    expected = context.read_json(unsigned / 'release.json')
+    actual = context.read_json(package / 'release.json')
+    for component in expected['components'].values():
+        if component['path'] in first_party:
+            component['artifact_sha256'] = members[component['path']]
+    expected['distribution_status'] = 'signed-development-candidate'
+    if expected != actual or members['release.json'] != signing.get('release_metadata_sha256'):
+        raise ValueError('SEALED_STATIC_METADATA')
+    for component in actual['components'].values():
+        if members.get(component['path']) != component['artifact_sha256']:
+            raise ValueError('SEALED_COMPONENT_ARTIFACT')
+    verify_package(package, inputs)
+    checks = {}
+    for name in sorted(first_party):
+        if original[name] != signing['files'][name]['unsigned_sha256']:
+            raise ValueError('SEALED_UNSIGNED_ARTIFACT_CHANGED')
+        checks[name] = signature_check(package / name, package / policy['public_identity'], source_root=inputs)
+        if checks[name]['file_sha256'] != signing['files'][name]['checks']['file_sha256']:
+            raise ValueError('SEALED_SIGNATURE_CHANGED')
+    return members, checks
+
+
+def signed_zip(candidate_id):
+    """Seal verified signed payload bytes; acceptance remains a separate local transaction."""
+    _, context = dev_paths('default')
+    context._identifier(candidate_id)
+    evidence = context.checked_absolute(BUILD / 'verification' / candidate_id)
+    state_file = evidence / 'candidate-state.json'
+    state = context.read_json(state_file)
+    if (state.get('candidate_id') != candidate_id or state.get('status') != 'signed-candidate-ready'
+            or state.get('next_step') != 'signed-zip'):
+        raise ValueError('SEALED_CANDIDATE_STATE')
+    inputs = context.checked_absolute(BUILD / 'release-inputs' / candidate_id)
+    unsigned = context.checked_absolute(BUILD / 'staging' / candidate_id / 'AIMe-v2.0-win-x64')
+    package = context.checked_absolute(BUILD / 'staging' / candidate_id / 'signed/AIMe-v2.0-win-x64')
+    signing = state['steps']['R08']
+    if (Path(signing['signed_package']) != package or Path(signing['unsigned_package']) != unsigned
+            or signing.get('status') != 'signed-candidate-ready'):
+        raise ValueError('SEALED_CANDIDATE_PATH')
+    for name, digest in state['steps']['R01']['files'].items():
+        if sha(context._child(inputs, name)) != digest:
+            raise ValueError('SEALED_FROZEN_INPUT_CHANGED: ' + name)
+    if not re.fullmatch('[0-9a-f]{40}', state.get('source_commit', '')):
+        raise ValueError('SEALED_SOURCE_COMMIT')
+    output = context.checked_absolute(ROOT / 'dist/local' / candidate_id)
+    private = context.checked_absolute(evidence / 'signed-zip')
+    for path in (output, private):
+        context.require_unprotected(path)
+        if path.exists():
+            raise ValueError('SEALED_OUTPUT_EXISTS')
+    private.mkdir(parents=True)
+    archive = private / ('AIMe-v2.0-win-x64-' + candidate_id + '.zip')
+    pending = output.with_name('.' + candidate_id + '-' + uuid.uuid4().hex + '.tmp')
+    context.require_unprotected(pending)
+    result = {'schema': 'aime.v2.sealed-candidate.v1', 'candidate_id': candidate_id, 'status': 'sealing'}
+    write(private / 'result.json', result)
+    try:
+        members, signatures = check_signed_payload(unsigned, package, inputs, signing,
+            unsigned_inventory_sha256=state['steps']['R06']['inventory_sha256'])
+        metadata = context.read_json(package / 'release.json')
+        if metadata.get('candidate_id') != candidate_id or 'README.zh-CN.md' not in members:
+            raise ValueError('SEALED_PACKAGE_IDENTITY')
+        manifest = {'schema': 'aime.v2.hash-manifest.v1', 'distribution_status': 'signed-development-candidate',
+                    'files': {name: {'size': (package / name).stat().st_size, 'sha256': digest}
+                              for name, digest in sorted(members.items())}}
+        manifest_bytes = canonical(manifest) + b'\n'
+        with zipfile.ZipFile(archive, 'x', zipfile.ZIP_DEFLATED, allowZip64=True, compresslevel=6) as bundle:
+            for name in sorted([*members, 'SHA256SUMS.json']):
+                if name == 'SHA256SUMS.json':
+                    bundle.writestr('AIMe-v2.0-win-x64/' + name, manifest_bytes)
+                else:
+                    bundle.write(package / name, 'AIMe-v2.0-win-x64/' + name)
+        if internal_archive_members(archive, distribution_status='signed-development-candidate') != manifest:
+            raise ValueError('SEALED_ARCHIVE_MANIFEST')
+        if candidate_members(package, read(inputs / 'shared/r2.lock.json')) != members:
+            raise ValueError('SEALED_PAYLOAD_CHANGED')
+        with zipfile.ZipFile(archive) as bundle:
+            if bundle.read('AIMe-v2.0-win-x64/SHA256SUMS.json') != manifest_bytes:
+                raise ValueError('SEALED_MANIFEST_BYTES')
+        result.update(status='sealed-zip-candidate', source_commit=state['source_commit'],
+                      input_manifest_sha256=hashlib.sha256(canonical(state['steps']['R01']['files'])).hexdigest(),
+                      build_id=metadata['build_id'], release_id=metadata['release_id'],
+                      components=metadata['components'], release_metadata_sha256=members['release.json'],
+                      signed_inventory_sha256=hashlib.sha256(canonical(members)).hexdigest(),
+                      signatures=signatures, supplier_files_unchanged=signing['suppliers_unchanged'],
+                      signature_evidence_sha256=sha(evidence / 'signing/result.json'),
+                      runtime_lock_sha256=sha(inputs / 'shared/r2.lock.json'),
+                      zip={'name': archive.name, 'size': archive.stat().st_size, 'sha256': sha(archive)},
+                      payload_manifest={'path': 'SHA256SUMS.json', 'size': len(manifest_bytes),
+                                        'sha256': hashlib.sha256(manifest_bytes).hexdigest()},
+                      archive=str(output / archive.name), next_step='local-verifying')
+        output.parent.mkdir(parents=True, exist_ok=True)
+        pending.mkdir()
+        copied = pending / archive.name
+        shutil.copyfile(archive, copied)
+        if sha(copied) != result['zip']['sha256'] or copied.stat().st_size != result['zip']['size']:
+            raise ValueError('SEALED_PUBLISH_HASH')
+        internal_archive_members(copied, distribution_status='signed-development-candidate')
+        write(pending / 'SEALED_CANDIDATE.json', result)
+        (pending / (archive.name + '.sha256')).write_text(result['zip']['sha256'] + '  ' + archive.name + '\n', encoding='ascii')
+        # Windows same-volume rename refuses an existing destination; never replace a release.
+        pending.rename(output)
+        state.update(status=result['status'], next_step='local-verifying', seal=str(output / 'SEALED_CANDIDATE.json'),
+                     seal_sha256=sha(output / 'SEALED_CANDIDATE.json'))
+        write(state_file, state)
+        write(private / 'result.json', result)
+        return result
+    except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, KeyboardInterrupt) as error:
+        result.update(status='failed', error=str(error), retained_temporary=str(pending))
+        state.update(status='failed', next_step='signed-zip', error=str(error))
+        write(private / 'result.json', result)
+        write(state_file, state)
+        raise
+
+
+def local_candidate_transition(candidate_id, target, acceptance_path=None):
+    """Advance sealed bytes only with the matching final acceptance and restoration evidence."""
+    _, context = dev_paths('default')
+    context._identifier(candidate_id)
+    before = {'local-verifying': 'sealed-zip-candidate', 'local-complete': 'local-verifying'}
+    if target not in before:
+        raise ValueError('LOCAL_STATE_TARGET')
+    state_file = context.checked_absolute(BUILD / 'verification' / candidate_id / 'candidate-state.json')
+    state = context.read_json(state_file)
+    if state.get('candidate_id') != candidate_id or state.get('status') != before[target]:
+        raise ValueError('LOCAL_STATE_ORDER')
+    seal_path = context.checked_absolute(ROOT / 'dist/local' / candidate_id / 'SEALED_CANDIDATE.json')
+    if state.get('seal') != str(seal_path) or state.get('seal_sha256') != sha(seal_path):
+        raise ValueError('LOCAL_SEAL_PATH')
+    seal = context.read_json(seal_path)
+    archive = context.checked_absolute(seal_path.parent / seal['zip']['name'])
+    if (seal.get('candidate_id') != candidate_id or seal.get('status') != 'sealed-zip-candidate'
+            or str(archive) != seal.get('archive') or sha(archive) != seal['zip']['sha256']
+            or archive.stat().st_size != seal['zip']['size']):
+        raise ValueError('LOCAL_SEALED_BYTES_CHANGED')
+    internal_archive_members(archive, distribution_status='signed-development-candidate')
+    with zipfile.ZipFile(archive) as bundle:
+        manifest_bytes = bundle.read('AIMe-v2.0-win-x64/SHA256SUMS.json')
+    if (len(manifest_bytes) != seal['payload_manifest']['size']
+            or hashlib.sha256(manifest_bytes).hexdigest() != seal['payload_manifest']['sha256']):
+        raise ValueError('LOCAL_MANIFEST_BYTES_CHANGED')
+    if target == 'local-complete':
+        acceptance_path = context.checked_absolute(acceptance_path)
+        if not acceptance_path.is_relative_to(seal_path.parent):
+            raise ValueError('LOCAL_ACCEPTANCE_PATH')
+        report = context.read_json(acceptance_path)
+        if (report.get('schema') != 'aime.v2.local-acceptance.v1'
+                or report.get('status') != 'local-complete'
+                or report.get('candidate_id') != candidate_id
+                or report.get('zip_sha256') != seal['zip']['sha256']
+                or report.get('payload_manifest_sha256') != seal['payload_manifest']['sha256']
+                or report.get('build_id') != seal['build_id'] or report.get('release_id') != seal['release_id']
+                or report.get('source_commit') != seal['source_commit']
+                or report.get('input_manifest_sha256') != seal['input_manifest_sha256']
+                or any(report.get('gates', {}).get('DD' + str(n).zfill(2)) != 'pass' for n in range(1, 10))
+                or report.get('restoration', {}).get('result') != 'passed'
+                or any(report.get('restoration', {}).get(key) is not True for key in
+                       ('account_removed', 'profile_removed', 'root_restored', 'directory_dacl_restored',
+                        'owned_processes_exited', 'host_stores_unchanged', 'my_private_key_preserved'))
+                or not isinstance(report.get('evidence'), list) or not report['evidence']):
+            raise ValueError('LOCAL_ACCEPTANCE_INCOMPLETE')
+        direct = set()
+        for entry in report['evidence']:
+            if (not isinstance(entry, dict) or not isinstance(entry.get('path'), str)
+                    or not isinstance(entry.get('sha256'), str)
+                    or not re.fullmatch('[0-9a-f]{64}', entry['sha256'])):
+                raise ValueError('LOCAL_ACCEPTANCE_EVIDENCE_FORMAT')
+            file = context.checked_absolute(entry['path'])
+            if not file.is_relative_to(ROOT) or sha(file) != entry['sha256']:
+                raise ValueError('LOCAL_ACCEPTANCE_EVIDENCE_CHANGED')
+            task = entry.get('task_id')
+            if task in ('DD07', 'DD08', 'DD09'):
+                proof = context.read_json(file)
+                if (task in direct or proof.get('task_id') != task or proof.get('status') != 'complete'
+                        or any(proof.get(key) != report[key] for key in
+                               ('candidate_id', 'build_id', 'release_id', 'zip_sha256', 'payload_manifest_sha256'))):
+                    raise ValueError('LOCAL_ACCEPTANCE_DIRECT_RESULT')
+                direct.add(task)
+        if direct != {'DD07', 'DD08', 'DD09'}:
+            raise ValueError('LOCAL_ACCEPTANCE_DIRECT_RESULTS_MISSING')
+        state['acceptance'] = {'path': str(acceptance_path), 'sha256': sha(acceptance_path)}
+    state.update(status=target, next_step='DD07-DD09' if target == 'local-verifying' else 'local-use')
+    write(state_file, state)
+    return state
+
+
 def internal_zip(candidate_id):
     """Verify an unsigned payload, then publish its fully tested internal ZIP."""
     _, context = dev_paths('default')
@@ -792,11 +1005,7 @@ def internal_zip(candidate_id):
     metadata = context.read_json(package / 'release.json')
     if metadata.get('distribution_status') != 'unsigned-internal-candidate' or 'README.zh-CN.md' not in members:
         raise ValueError('INTERNAL_ZIP_UNSIGNED_STATE')
-    if any(Path(name).parts[0] not in ('core', 'runtime', 'tools', 'models', 'contracts', 'defaults', 'licenses',
-            'platforms', 'styles', 'imageformats', 'tls', 'translations', 'iconengines', 'networkinformation', 'generic')
-            and name not in ('AIMe.exe', 'release.json', 'README.zh-CN.md', 'qt.conf')
-            and not (len(Path(name).parts) == 1 and Path(name).suffix.lower() == '.dll') for name in members):
-        raise ValueError('INTERNAL_ZIP_LAYOUT')
+    release_layout(members)
     private = evidence / 'internal-zip'
     if private.exists():
         raise ValueError('INTERNAL_ZIP_ALREADY_ATTEMPTED')
@@ -1690,7 +1899,7 @@ def sync(target):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('build', 'version', 'sync', 'dev-build', 'dev-prepare', 'dev-sync', 'dev-run', 'release-candidate', 'internal-zip', 'signing-identity', 'sign-candidate'))
+    parser.add_argument('action', choices=('build', 'version', 'sync', 'dev-build', 'dev-prepare', 'dev-sync', 'dev-run', 'release-candidate', 'internal-zip', 'signing-identity', 'sign-candidate', 'signed-zip', 'finalize-local'))
     parser.add_argument('--initialize-signing-identity', action='store_true')
     parser.add_argument('target', nargs='?', choices=('desktop', 'core', 'affected', 'python'), default='affected')
     parser.add_argument('--explain', action='store_true')
@@ -1701,6 +1910,7 @@ def main():
     parser.add_argument('--version')
     parser.add_argument('--inherit', type=Path)
     parser.add_argument('--candidate-id')
+    parser.add_argument('--acceptance', type=Path)
     args = parser.parse_args()
     if args.initialize_signing_identity and args.action != 'signing-identity':
         parser.error('--initialize-signing-identity requires signing-identity')
@@ -1723,6 +1933,14 @@ def main():
             if not args.candidate_id:
                 parser.error('sign-candidate requires --candidate-id')
             print(json.dumps(sign_candidate(args.candidate_id), ensure_ascii=False))
+        elif args.action == 'signed-zip':
+            if not args.candidate_id:
+                parser.error('signed-zip requires --candidate-id')
+            print(json.dumps(signed_zip(args.candidate_id), ensure_ascii=False))
+        elif args.action == 'finalize-local':
+            if not args.candidate_id or not args.acceptance:
+                parser.error('finalize-local requires --candidate-id and --acceptance')
+            print(json.dumps(local_candidate_transition(args.candidate_id, 'local-complete', args.acceptance), ensure_ascii=False))
         elif args.action == 'internal-zip':
             if not args.candidate_id:
                 parser.error('internal-zip requires --candidate-id')
