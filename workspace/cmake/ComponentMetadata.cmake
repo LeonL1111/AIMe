@@ -14,7 +14,9 @@ function(aime_component_metadata target component)
     else()
         set(headers "${PROJECT_SOURCE_DIR}/include/TrackingConfig.hpp" "${PROJECT_SOURCE_DIR}/include/ProfileCodec.hpp")
     endif()
-    set(inputs ${source_inputs} ${headers} src/TrackingConfig.cpp src/ProfileCodec.cpp common/BuildInfo.cpp common/BuildInfo.hpp
+    set(inputs ${source_inputs} ${headers}
+        cmake/PeResources.cmake resources/VersionInfo.rc.in resources/AIMe.ico
+        src/TrackingConfig.cpp src/ProfileCodec.cpp common/BuildInfo.cpp common/BuildInfo.hpp
         common/RuntimeContext.cpp common/RuntimeContext.hpp
         common/RuntimeLog.cpp common/RuntimeLog.hpp
         common/CoreInstance.cpp common/CoreInstance.hpp
@@ -31,10 +33,10 @@ function(aime_component_metadata target component)
         "${AIME_PROJECT_ROOT}/shared/third_party/CMakeLists.txt")
     if(component STREQUAL "desktop")
         list(APPEND inputs "${AIME_PROJECT_ROOT}/shared/native-dependencies.lock.json"
-            desktop/CMakeLists.txt desktop/resources/theme.qss contracts/DesktopSettings.schema.json)
+            resources/Desktop.manifest desktop/CMakeLists.txt desktop/resources/theme.qss contracts/DesktopSettings.schema.json)
     else()
         list(APPEND inputs ${AIME_INFERENCE_SOURCE_FILES} "${AIME_PROJECT_ROOT}/shared/r2.lock.json" MODEL_CONTRACT.json
-            common/InferenceSources.inc include/GeneratedInferenceInputs.hpp.in cmake/GenerateInferenceInputs.cmake
+            resources/Core.manifest common/InferenceSources.inc include/GeneratedInferenceInputs.hpp.in cmake/GenerateInferenceInputs.cmake
             include/GeneratedCoreIdentity.hpp.in benchmark/contracts/registry.json
             benchmark/contracts/samples/1.0.0/definition.json
             cmake/ValidateModelContract.cmake include/GeneratedModelContract.hpp.in)

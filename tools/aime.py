@@ -83,6 +83,24 @@ def canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
 
 
+def signing_identity(initialize=False):
+    """Explicit PKI initialization, or read-only validation of the pinned CNG key."""
+    sys.path.insert(0, str(ROOT / 'tools'))
+    from PeReleaseChecks import signing_policy
+    signing_policy()
+    powershell = shutil.which('pwsh')
+    if not powershell:
+        raise RuntimeError('SIGNING_POWERSHELL7_REQUIRED')
+    try:
+        result = json.loads(run([powershell, '-NoProfile', '-NonInteractive', '-File', ROOT / 'tools/SigningIdentity.ps1',
+                                 '-Action', 'Initialize' if initialize else 'Check']))
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError('SIGNING_IDENTITY: ' + error.stderr.strip()) from error
+    if result.get('result') != 'passed':
+        raise ValueError('SIGNING_IDENTITY_CHECK')
+    return result
+
+
 def python_producer():
     sys.path.insert(0, str(ROOT / 'tools'))
     from WorkerRuntime import source_manifest
@@ -123,7 +141,7 @@ def candidate_inputs(destination):
     import importlib.util
     names = run(['git', 'ls-files', '--cached', '--others', '--exclude-standard', '--',
                  'AIMe.json', 'LICENSE', 'workspace', 'tools', 'shared/*.json',
-                 'shared/third_party', 'shared/toolchain-licenses', 'docs/RELEASE_README.zh-CN.md']).splitlines()
+                 'shared/third_party', 'shared/toolchain-licenses', 'docs/RELEASE_README.zh-CN.md', 'docs/signing']).splitlines()
     locked = read(ROOT / 'shared/r2.lock.json')['files']
     actual = {p.relative_to(ROOT).as_posix() for folder in ('shared/runtime/r2', 'shared/models')
               for p in (ROOT / folder).rglob('*') if p.is_file()}
@@ -373,8 +391,14 @@ def release_candidate(candidate_id=None):
         state['steps'][step] = result
         write(evidence / 'candidate-state.json', state)
     try:
-        checkpoint('preflight', {'toolchain': ToolchainChecks.verify(True), 'native': DependencyChecks.verify()})
+        checkpoint('preflight', {'toolchain': ToolchainChecks.verify(True), 'native': DependencyChecks.verify(),
+                                 'signing_identity': signing_identity()})
         frozen = candidate_inputs(inputs)
+        if (read(inputs / 'docs/signing/development-identity.json') !=
+                state['steps']['preflight']['signing_identity']['identity']):
+            raise ValueError('CANDIDATE_SIGNING_IDENTITY_CHANGED')
+        if sha(inputs / 'docs/signing/development.cer') != read(inputs / 'docs/signing/development-identity.json')['certificate_der_sha256']:
+            raise ValueError('CANDIDATE_SIGNING_CER')
         tools = read(inputs / 'shared/toolchain.lock.json')
         producer = worker.source_manifest(inputs / 'workspace')
         import importlib.util
@@ -419,7 +443,8 @@ def release_candidate(candidate_id=None):
         for role, filename in [('desktop', 'AIMe.exe'), ('core', 'core/AIMeCore.exe')]:
             if sha(package / filename) != records[role]['artifact_sha256']:
                 raise ValueError('CANDIDATE_INSTALLED_ARTIFACT_HASH')
-        checkpoint('R03', {'files': inventory(package)})
+        from PeReleaseChecks import verify_package
+        checkpoint('R03', {'files': inventory(package), 'pe_resources': verify_package(package, inputs)})
         generated = (tree / 'generated/GeneratedInferenceInputs.hpp').read_text(encoding='utf-8')
         adopted = re.search(r'libraries = R"aime\((.*?)\)aime";', generated, re.DOTALL)
         if adopted is None:
@@ -458,6 +483,14 @@ def release_candidate(candidate_id=None):
         write(artifact, producer)
         worker.freeze_payload(package / 'tools/benchmark/payload', artifact, source_root=inputs / 'workspace')
         candidate_licenses(package, inputs, tools, suppliers)
+        from PeReleaseChecks import signing_policy
+        policy = signing_policy(inputs)
+        for source, destination in [('shared/signing-policy.json', 'signing-policy.json'),
+                                    ('docs/signing/development-identity.json', 'development-identity.json'),
+                                    ('docs/signing/development.cer', 'development.cer'),
+                                    ('docs/signing/README.zh-CN.md', 'README.zh-CN.md')]:
+            candidate_copy(inputs / source, package / 'licenses/signing' / destination, output_root=package)
+        identity = read(inputs / 'docs/signing/development-identity.json')
         manifest = {'layout_schema': 'aime.v2.package.v1', 'application_id': owner['application_id'],
                     'app_version': owner['version'], 'runtime_id': owner['runtime'], 'workspace_id': owner['workspace_id'],
                     'candidate_id': candidate_id, 'release_id': state['steps']['R01']['release_id'],
@@ -471,7 +504,12 @@ def release_candidate(candidate_id=None):
                     'dependency_locks': {name: sha(inputs / 'shared' / name) for name in
                                          ('r2.lock.json', 'toolchain.lock.json', 'native-dependencies.lock.json')},
                     'benchmark_registry': read(inputs / 'workspace/benchmark/contracts/registry.json'),
-                    'provenance': 'licenses/provenance.json', 'distribution_status': 'unsigned-internal-candidate'}
+                    'provenance': 'licenses/provenance.json', 'distribution_status': 'unsigned-internal-candidate',
+                    'signature_policy_id': policy['policy_id'],
+                    'signing_identity': {'policy': 'licenses/signing/signing-policy.json',
+                        'public_certificate': 'licenses/signing/development.cer',
+                        'certificate_der_sha256': identity['certificate_der_sha256'],
+                        'subject_public_key_info_sha256': identity['subject_public_key_info_sha256']}}
         write(package / 'release.json', manifest)
         candidate_copy(inputs / 'docs/RELEASE_README.zh-CN.md', package / 'README.zh-CN.md', output_root=package)
         for name, digest in suppliers.items():
@@ -1491,7 +1529,8 @@ def sync(target):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('build', 'version', 'sync', 'dev-build', 'dev-prepare', 'dev-sync', 'dev-run', 'release-candidate', 'internal-zip'))
+    parser.add_argument('action', choices=('build', 'version', 'sync', 'dev-build', 'dev-prepare', 'dev-sync', 'dev-run', 'release-candidate', 'internal-zip', 'signing-identity'))
+    parser.add_argument('--initialize-signing-identity', action='store_true')
     parser.add_argument('target', nargs='?', choices=('desktop', 'core', 'affected', 'python'), default='affected')
     parser.add_argument('--explain', action='store_true')
     parser.add_argument('--channel', default='default')
@@ -1502,6 +1541,8 @@ def main():
     parser.add_argument('--inherit', type=Path)
     parser.add_argument('--candidate-id')
     args = parser.parse_args()
+    if args.initialize_signing_identity and args.action != 'signing-identity':
+        parser.error('--initialize-signing-identity requires signing-identity')
     version = identifier(args.version or read(META)['version'])
     if not re.fullmatch(r'r[0-9]+', read(META)['runtime']):
         raise ValueError('Invalid runtime identifier')
@@ -1515,7 +1556,9 @@ def main():
             lock.flush()
         lock.seek(0)
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-        if args.action == 'internal-zip':
+        if args.action == 'signing-identity':
+            print(json.dumps(signing_identity(args.initialize_signing_identity), ensure_ascii=False))
+        elif args.action == 'internal-zip':
             if not args.candidate_id:
                 parser.error('internal-zip requires --candidate-id')
             print(json.dumps(internal_zip(args.candidate_id), ensure_ascii=False))

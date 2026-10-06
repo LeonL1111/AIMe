@@ -1,8 +1,9 @@
 cmake_minimum_required(VERSION 3.28...3.31)
-project(AIMe VERSION 2.0 LANGUAGES C CXX)
+project(AIMe VERSION 2.0 LANGUAGES C CXX RC)
 if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "AIMe v2 requires Windows x64 and the locked MSVC toolchain")
 endif()
+include(cmake/PeResources.cmake)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
@@ -260,7 +261,8 @@ if(AIME_BUILD_CORE)
     add_subdirectory("${AIME_PROJECT_ROOT}/shared/third_party/CLI11"
         "${CMAKE_BINARY_DIR}/third_party/CLI11" EXCLUDE_FROM_ALL)
     add_executable(AIMeCore ${AIME_CORE_SOURCES} src/CoreHardwareIdentity.cpp include/CoreHardwareIdentity.hpp
-        src/CoreRuntime.cpp include/CoreRuntime.hpp resources/Core.manifest)
+        src/CoreRuntime.cpp include/CoreRuntime.hpp)
+    aime_pe_resources(AIMeCore core)
     target_include_directories(AIMeCore PRIVATE ${OpenCV_INCLUDE_DIRS}
         "${AIME_NVML_INCLUDE_DIR}"
         "${PROJECT_SOURCE_DIR}/deps/IbInputSimulator"
@@ -273,6 +275,13 @@ if(AIME_BUILD_CORE)
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/core")
     aime_compile_options(AIMeCore)
     aime_component_metadata(AIMeCore core)
+    if(BUILD_TESTING AND AIME_BUILD_DESKTOP)
+        add_test(NAME SigningMetadataTests
+            COMMAND "${AIME_RUNTIME_ROOT}/python/python.exe" -I -B -X utf8
+                "${PROJECT_SOURCE_DIR}/tests/SigningMetadataTests.py"
+                --desktop "$<TARGET_FILE:AIMeDesktop>" --core "$<TARGET_FILE:AIMeCore>")
+        set_tests_properties(SigningMetadataTests PROPERTIES RUN_SERIAL TRUE TIMEOUT 90)
+    endif()
     if(DEFINED AIME_CANDIDATE_ID)
         install(TARGETS AIMeCore
             RUNTIME DESTINATION core

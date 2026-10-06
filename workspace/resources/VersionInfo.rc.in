@@ -1,0 +1,32 @@
+#include <windows.h>
+#pragma code_page(65001)
+
+1 ICON "@AIME_PE_ICON@"
+1 VERSIONINFO
+ FILEVERSION @AIME_PE_VERSION@
+ PRODUCTVERSION @AIME_PE_VERSION@
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS 0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "AIMe"
+            VALUE "FileDescription", "@AIME_PE_DESCRIPTION@"
+            VALUE "FileVersion", "@AIME_PE_VERSION_STRING@"
+            VALUE "InternalName", "@AIME_PE_INTERNAL_NAME@"
+            VALUE "LegalCopyright", "Copyright (c) 2026 AIMe"
+            VALUE "OriginalFilename", "@AIME_PE_NAME@"
+            VALUE "ProductName", "AIMe"
+            VALUE "ProductVersion", "@AIME_PE_VERSION_STRING@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

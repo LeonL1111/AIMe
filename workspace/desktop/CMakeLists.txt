@@ -81,6 +81,7 @@ set_target_properties(AIMeDesktop PROPERTIES OUTPUT_NAME AIMe
     AUTORCC ON RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/desktop")
 aime_compile_options(AIMeDesktop)
 aime_desktop_resources(AIMeDesktop)
+aime_pe_resources(AIMeDesktop desktop)
 aime_component_metadata(AIMeDesktop desktop)
 qt_finalize_executable(AIMeDesktop)
 if(DEFINED AIME_CANDIDATE_ID)
