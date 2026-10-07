@@ -394,7 +394,7 @@ def lab_system_modules(modules: list[dict], closure: dict) -> dict[str, str]:
         'msasn1 clbcatq windows.storage textinputframework inputhost coremessaging coreuicomponents '
         'twinapi.appcore msctf wintrust imagehlp cfgmgr32 devobj ntmarta wldp sspicli cryptnet cryptui '
         'dpapi schannel dhcpcsvc dhcpcsvc6 nsi mswsock nlansp_c fwpuclnt winrnr napinsp winnsi '
-        'srvcli netutils apphelp windowscodecs explorerframe edputil d3d10warp hid msimg32 avrt icuin icudt').split())
+        'srvcli netutils apphelp windowscodecs explorerframe edputil d3d10warp hid msimg32 avrt icu icuin icudt').split())
     native = {name.lower() + '.dll' for name in closure['system_dlls']} | {name + '.dll' for name in transitive}
     drivers = {name.lower() for name in closure['driver_dlls']} | {'nvapi64.dll', 'nvwgf2umx.dll', 'nvgpucomp64.dll'}
     windows = Path(os.environ['SystemRoot']).resolve(strict=True)
@@ -427,7 +427,11 @@ def lab_control(core: dict, data: Path, package: Path, command: str) -> dict:
     if (set(credentials) != {'schema', 'namespace_id', 'instance_id', 'auth_token'}
             or credentials['schema'] != 'aime.v2.credentials.v1' or credentials['namespace_id'] != 'default'
             or credentials['instance_id'] != core['instance_id']
-            or not re.fullmatch('[0-9a-f]{64}', credentials['auth_token'])):
+            or not isinstance(credentials['auth_token'], str)
+            or not re.fullmatch('[A-Za-z0-9_-]{43}', credentials['auth_token'])):
+        raise ValueError('LOCAL_CONTROL_CREDENTIAL_SCOPE')
+    decoded = base64.urlsafe_b64decode(credentials['auth_token'] + '=')
+    if len(decoded) != 32 or base64.urlsafe_b64encode(decoded).decode('ascii').rstrip('=') != credentials['auth_token']:
         raise ValueError('LOCAL_CONTROL_CREDENTIAL_SCOPE')
     process = WorkerControl.NativeProcess(core)
     try:
@@ -546,6 +550,7 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
             done.wait(max(0, 2 - (time.monotonic() - tick)))
 
     def launch_gui():
+        report['gui_started_monotonic'] = time.monotonic()
         child = subprocess.Popen([str(package / 'AIMe.exe')], cwd=unrelated, env=environment,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         processes.append(child)
@@ -586,8 +591,9 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
 
     def start_core(expected, warm):
         nonlocal core
-        launch_time = time.monotonic()
-        button(expected, 'startCoreButton')
+        launch_time = time.monotonic() if warm else report['gui_started_monotonic']
+        if warm:
+            button(expected, 'startCoreButton')
         def ready():
             live = []
             for file in (data / 'state/instances').glob('*/instance.json'):

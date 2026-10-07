@@ -168,6 +168,35 @@ class CandidateRuntimeChecksTests(unittest.TestCase):
                                                   payload_inventory=aime.inventory(package))['result'], 'passed')
             with self.assertRaisesRegex(ValueError, 'SAMPLES_MISSING'):
                 checks.module_origins([], package, allowed, set(), payload_inventory=aime.inventory(package))
+            icu = system.with_name('icu.dll')
+            if icu.is_file():
+                icu_module = {'path': str(icu), 'sha256': aime.sha(icu)}
+                approved = checks.lab_system_modules([icu_module], {'system_dlls': [], 'driver_dlls': []})
+                self.assertEqual(checks.module_origins([icu_module], package, approved, {'icu.dll'},
+                                                      payload_inventory=aime.inventory(package))['result'], 'passed')
+
+    def test_lab_control_requires_canonical_existing_protocol_credentials(self):
+        import base64
+        sys.path.insert(0, str(ROOT / 'workspace/benchmark'))
+        import WorkerControl
+        package = ROOT / 'build/control-credential-fixture'
+        core = {'core_exe': str(package / 'core/AIMeCore.exe'), 'namespace_id': 'default', 'instance_id': 'fixture'}
+        token = base64.urlsafe_b64encode(bytes(range(32))).decode('ascii').rstrip('=')
+        credentials = {'schema': 'aime.v2.credentials.v1', 'namespace_id': 'default',
+                       'instance_id': 'fixture', 'auth_token': token}
+        process, client = Mock(), Mock()
+        client.request.return_value = {'ok': True, 'paused': True}
+        with patch.object(aime, 'read', return_value=credentials), \
+                patch.object(WorkerControl, 'NativeProcess', return_value=process), \
+                patch.object(WorkerControl, 'ControlClient', return_value=client) as factory:
+            self.assertTrue(checks.lab_control(core, package / 'data', package, 'get_status')['paused'])
+            self.assertEqual(factory.call_args.args[0]['auth_token'], token)
+            process.close.assert_called_once()
+            for bad in ('0' * 64, 'a' * 43, token + '=', None):
+                credentials['auth_token'] = bad
+                with self.assertRaisesRegex(ValueError, 'LOCAL_CONTROL_CREDENTIAL_SCOPE'):
+                    checks.lab_control(core, package / 'data', package, 'get_status')
+            self.assertEqual(factory.call_count, 1)
 
 
     def test_trust_store_observer_reads_native_provider_and_reports_subprocess_errors(self):
