@@ -851,6 +851,7 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
         if not run['legacy_payload']['tracking_parameter_lock']['release_ok']:
             raise ValueError('LOCAL_WORKER_LEASE_RELEASE')
         if not cancelled:
+            ui_action(expected, 'select', name='Benchmark')
             wait(lambda: '报告状态：完成' in ui_action(expected, 'read', object_name='benchmarkResultState')['name'],
                  10, 'LOCAL_GUI_REPORT_READBACK')
             versions = ui_action(expected, 'read', object_name='benchmarkResultVersions')['name']
@@ -959,6 +960,7 @@ def local_io_faults(gui: dict, data: Path, report_directory: str, sid: str, evid
     if not good_report.is_relative_to(data):
         raise ValueError('LOCAL_FAULT_DATA_BOUNDARY')
     saved_report_sha = aime.sha(good_report)
+    ui_action(gui, 'select', name='Benchmark')
     old_path = ui_action(gui, 'read', object_name='benchmarkResultPath')['name']
     bad = data / '临时损坏报告.json'
     with bad.open('xb') as stream:
