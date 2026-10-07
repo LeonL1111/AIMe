@@ -328,16 +328,18 @@ def lab_trust(package: Path, phase: str, powershell: Path) -> dict:
     if not re.fullmatch('[A-F0-9]{40}', thumbprint):
         raise ValueError('LOCAL_TRUST_PIN')
     script = ("$ErrorActionPreference='Stop';[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);"
+              "$env:PSModulePath=[IO.Path]::Combine($PSHOME,'Modules')+';'+[IO.Path]::Combine($env:ProgramFiles,'WindowsPowerShell','Modules');"
               "$rows=@();foreach($name in @('My','Root','TrustedPublisher')){"
               "$certs=@(Get-ChildItem -LiteralPath ('Cert:\\CurrentUser\\'+$name) | Where-Object {$_.Thumbprint -ceq '" + thumbprint + "'});"
               "$values=@();foreach($c in $certs){$h=[Security.Cryptography.SHA256]::Create();try{"
-              "$values+=@{has_private_key=$c.HasPrivateKey;der_sha256=([BitConverter]::ToString($h.ComputeHash($c.RawData))).Replace('-','').ToLowerInvariant()}"
+              "$values+=@{has_private_key=$c.HasPrivateKey;der_sha256=([BitConverter]::ToString($h.ComputeHash($c.RawData))).Replace('-','').ToLowerInvariant()}}"
               "finally{$h.Dispose()}};$rows+=@{store=$name;certificates=$values}};ConvertTo-Json -InputObject $rows -Depth 6 -Compress")
     observer = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
     result = subprocess.run([str(observer), '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
                             capture_output=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
     if result.returncode:
-        raise RuntimeError('LOCAL_TRUST_STORE_OBSERVATION')
+        detail = result.stderr.decode('utf-8-sig', errors='replace').strip()
+        raise RuntimeError(f'LOCAL_TRUST_STORE_OBSERVATION({result.returncode}): {detail}')
     stores = json.loads(result.stdout.decode('utf-8-sig'))
     if len(stores) != 3 or {value['store'] for value in stores} != {'My', 'Root', 'TrustedPublisher'}:
         raise ValueError('LOCAL_TRUST_STORE_SET')

@@ -170,6 +170,18 @@ class CandidateRuntimeChecksTests(unittest.TestCase):
                 checks.module_origins([], package, allowed, set(), payload_inventory=aime.inventory(package))
 
 
+    def test_trust_store_observer_reads_native_provider_and_reports_subprocess_errors(self):
+        # Signature verification is separate; this check exercises the real legacy certificate provider with an absent pin.
+        with patch.object(aime, 'signature_check', return_value={'windows_status': '0x800B0109'}), \
+                patch.object(aime, 'read', return_value={'thumbprint': '0' * 40}):
+            result = checks.lab_trust(ROOT, 'T0', Path('powershell-not-invoked-by-signature-fixture'))
+            self.assertEqual({store['store'] for store in result['user_stores']}, {'My', 'Root', 'TrustedPublisher'})
+            self.assertTrue(all(not store['certificates'] for store in result['user_stores']))
+            failed = subprocess.CompletedProcess([], 5, stdout=b'', stderr=b'certificate provider unavailable')
+            with patch.object(checks.subprocess, 'run', return_value=failed):
+                with self.assertRaisesRegex(RuntimeError, r'LOCAL_TRUST_STORE_OBSERVATION\(5\).*certificate provider unavailable'):
+                    checks.lab_trust(ROOT, 'T0', Path('unused'))
+
     def test_logon_sid_uses_native_token_query_and_rejects_invalid_handles(self):
         script = r"""
 $ErrorActionPreference='Stop'
