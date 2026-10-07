@@ -158,6 +158,12 @@ class CandidateRuntimeChecksTests(unittest.TestCase):
             external_module = {'path': str(external), 'sha256': aime.sha(external)}
             with self.assertRaisesRegex(ValueError, 'EXTERNAL_ORIGIN'):
                 checks.module_origins([external_module], package, {}, set(), payload_inventory=aime.inventory(package))
+            second = external.with_name('second.dll'); second.write_bytes(b'another outside payload')
+            with self.assertRaises(ValueError) as rejected:
+                checks.module_origins([external_module, {'path': str(second), 'sha256': aime.sha(second)}], package,
+                                     {}, set(), payload_inventory=aime.inventory(package))
+            self.assertIn(str(external).replace('\\', '\\\\'), str(rejected.exception))
+            self.assertIn(str(second).replace('\\', '\\\\'), str(rejected.exception))
             allowed = {str(external.resolve()): aime.sha(external)}
             with self.assertRaisesRegex(ValueError, 'EXTERNAL_ORIGIN'):
                 checks.module_origins([external_module], package, allowed, set(), payload_inventory=aime.inventory(package))
@@ -168,12 +174,13 @@ class CandidateRuntimeChecksTests(unittest.TestCase):
                                                   payload_inventory=aime.inventory(package))['result'], 'passed')
             with self.assertRaisesRegex(ValueError, 'SAMPLES_MISSING'):
                 checks.module_origins([], package, allowed, set(), payload_inventory=aime.inventory(package))
-            icu = system.with_name('icu.dll')
-            if icu.is_file():
-                icu_module = {'path': str(icu), 'sha256': aime.sha(icu)}
-                approved = checks.lab_system_modules([icu_module], {'system_dlls': [], 'driver_dlls': []})
-                self.assertEqual(checks.module_origins([icu_module], package, approved, {'icu.dll'},
-                                                      payload_inventory=aime.inventory(package))['result'], 'passed')
+            for name in ('icu.dll', 'WinTypes.dll'):
+                system_file = system.with_name(name)
+                if system_file.is_file():
+                    system_module = {'path': str(system_file), 'sha256': aime.sha(system_file)}
+                    approved = checks.lab_system_modules([system_module], {'system_dlls': [], 'driver_dlls': []})
+                    self.assertEqual(checks.module_origins([system_module], package, approved, {name.lower()},
+                                                          payload_inventory=aime.inventory(package))['result'], 'passed')
 
     def test_lab_control_requires_canonical_existing_protocol_credentials(self):
         import base64

@@ -236,7 +236,7 @@ def module_origins(modules: list[dict], package: Path, system_allowlist: dict[st
     _, checked = aime.dev_paths('default')
     package = checked.checked_absolute(package)
     system_root = Path(os.environ['SystemRoot']).resolve(strict=True)
-    seen, result = set(), []
+    seen, result, external = set(), [], []
     if not modules:
         raise ValueError('LOCAL_MODULE_SAMPLES_MISSING')
     for module in modules:
@@ -257,9 +257,12 @@ def module_origins(modules: list[dict], package: Path, system_allowlist: dict[st
                 raise ValueError('LOCAL_MODULE_SYSTEM_HASH')
             origin = 'approved-host-dependency'
         else:
-            raise ValueError('LOCAL_MODULE_EXTERNAL_ORIGIN: ' + str(path))
+            external.append(str(path))
+            continue
         seen.add(path.name.lower())
         result.append({'path': str(path), 'sha256': digest, 'origin': origin})
+    if external:
+        raise ValueError('LOCAL_MODULE_EXTERNAL_ORIGIN: ' + json.dumps(external, ensure_ascii=False))
     if not required <= seen:
         raise ValueError('LOCAL_MODULE_REQUIRED_MISSING')
     return {'result': 'passed', 'modules': result}
@@ -394,7 +397,7 @@ def lab_system_modules(modules: list[dict], closure: dict) -> dict[str, str]:
         'msasn1 clbcatq windows.storage textinputframework inputhost coremessaging coreuicomponents '
         'twinapi.appcore msctf wintrust imagehlp cfgmgr32 devobj ntmarta wldp sspicli cryptnet cryptui '
         'dpapi schannel dhcpcsvc dhcpcsvc6 nsi mswsock nlansp_c fwpuclnt winrnr napinsp winnsi '
-        'srvcli netutils apphelp windowscodecs explorerframe edputil d3d10warp hid msimg32 avrt icu icuin icudt').split())
+        'srvcli netutils apphelp windowscodecs explorerframe edputil d3d10warp hid msimg32 avrt wintypes icu icuin icudt').split())
     native = {name.lower() + '.dll' for name in closure['system_dlls']} | {name + '.dll' for name in transitive}
     drivers = {name.lower() for name in closure['driver_dlls']} | {'nvapi64.dll', 'nvwgf2umx.dll', 'nvgpucomp64.dll'}
     windows = Path(os.environ['SystemRoot']).resolve(strict=True)
@@ -583,10 +586,13 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
         value = sample_process(expected, modules=True)
         if value['state'] != 'alive':
             raise ValueError('LOCAL_MODULE_PROCESS_EXITED')
+        observation = {'role': role, 'process': expected, 'observed_monotonic': value['observed_monotonic'],
+                       'result': 'in-progress', 'modules': value['modules']}
+        report['module_observations'].append(observation)
+        save()
         checked = module_origins(value['modules'], package, lab_system_modules(value['modules'], closure), required,
                                  payload_inventory=binding['inventory'])
-        report['module_observations'].append({'role': role, 'process': expected,
-            'observed_monotonic': value['observed_monotonic'], **checked})
+        observation.update(checked)
         save()
 
     def start_core(expected, warm):
