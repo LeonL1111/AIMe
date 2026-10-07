@@ -921,6 +921,45 @@ SELECTOR
         self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
         self.assertIn(b'passed', result.stdout)
 
+    def test_fault_acl_roundtrip_preserves_rules_and_denies_atomic_replacement(self):
+        import ast
+        tree = ast.parse(Path(checks.__file__).read_text(encoding='utf-8'))
+        faults = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'local_io_faults')
+        helper = next(node for node in faults.body if isinstance(node, ast.FunctionDef) and node.name == 'ps')
+        with tempfile.TemporaryDirectory(prefix='AIMeFaultAcl-') as folder:
+            root = Path(folder)
+            settings = root / 'settings.json'
+            settings.write_bytes(b'{"valid":true}')
+            scope = {'settings': settings, 'base64': base64, 'subprocess': subprocess, 'json': __import__('json'),
+                     'powershell': Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'}
+            exec(compile(ast.Module(body=[helper], type_ignores=[]), str(checks.__file__), 'exec'), scope)
+            ps = scope['ps']
+            sid = ps('[Security.Principal.WindowsIdentity]::GetCurrent().User.Value|ConvertTo-Json -Compress')
+            entries = []
+            try:
+                for path, rights in ((settings, 'Write,Delete'), (root, 'CreateFiles,DeleteSubdirectoriesAndFiles')):
+                    original = ps('AccessSddl (Get-Acl -LiteralPath $p)|ConvertTo-Json -Compress', path)
+                    changed = ps("$a=Get-Acl -LiteralPath $p;$a.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new("
+                                 "[Security.Principal.SecurityIdentifier]::new('" + sid + "'),'" + rights + "','Deny'));"
+                                 "AccessSddl $a|ConvertTo-Json -Compress", path)
+                    entries.append((path, original))
+                    encoded = base64.b64encode(changed.encode()).decode()
+                    ps("SetAccessSddl ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encoded + "')))", path)
+                    self.assertEqual(ps('AccessSddl (Get-Acl -LiteralPath $p)|ConvertTo-Json -Compress', path), changed)
+                    self.assertNotEqual(original, changed)
+                with self.assertRaises(PermissionError):
+                    settings.open('wb')
+                with self.assertRaises(PermissionError):
+                    (root / 'atomic-save.tmp').open('xb')
+                self.assertEqual(settings.read_bytes(), b'{"valid":true}')
+            finally:
+                for path, original in reversed(entries):
+                    encoded = base64.b64encode(original.encode()).decode()
+                    ps("SetAccessSddl ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encoded + "')))", path)
+                    self.assertEqual(ps('AccessSddl (Get-Acl -LiteralPath $p)|ConvertTo-Json -Compress', path), original)
+            settings.write_bytes(b'{"recovered":true}')
+            self.assertEqual(settings.read_bytes(), b'{"recovered":true}')
+
     def test_sampler_explains_confirmed_exit_race_and_rejects_live_observation_failure(self):
         import ast
         import threading

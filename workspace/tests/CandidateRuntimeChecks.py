@@ -977,19 +977,34 @@ def local_io_faults(gui: dict, data: Path, report_directory: str, sid: str, evid
         raise ValueError('LOCAL_CORRUPT_REPORT_NOT_PRESERVED')
     result = {'corrupt_input': {'rejected': True, 'gui_message': rejection, 'previous_report_preserved': True}}
     powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
-    encoded_path = base64.b64encode(str(settings).encode('utf-8')).decode('ascii')
-
-    def ps(script):
-        command = ("$ErrorActionPreference='Stop';[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);"
+    def ps(script, path=settings):
+        encoded_path = base64.b64encode(str(path).encode('utf-8')).decode('ascii')
+        command = ("$ErrorActionPreference='Stop';$env:PSModulePath=Join-Path $PSHOME 'Modules';"
+                   "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);"
+                   "function AccessSddl($acl){$raw=[Security.AccessControl.RawSecurityDescriptor]::new("
+                   "$acl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access));"
+                   "$raw.SetFlags($raw.ControlFlags -band (-bnot [Security.AccessControl.ControlFlags]::DiscretionaryAclAutoInherited));"
+                   "$raw.GetSddlForm([Security.AccessControl.AccessControlSections]::Access)};"
+                   "Add-Type -TypeDefinition 'using System;using System.IO;using System.ComponentModel;"
+                   "using System.Security.AccessControl;using System.Runtime.InteropServices;"
+                   "public static class AIMeFaultDacl {"
+                   "[DllImport(\"advapi32.dll\",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool SetFileSecurityW("
+                   "string path,uint info,byte[] descriptor);"
+                   "public static void Set(string path,string sddl){var sd=new RawSecurityDescriptor(sddl);"
+                   "if(!Path.IsPathRooted(path)||sd.DiscretionaryAcl==null)throw new ArgumentException(\"DACL boundary\");"
+                   "var bytes=new byte[sd.BinaryLength];sd.GetBinaryForm(bytes,0);"
+                   "if(!SetFileSecurityW(path,4,bytes))throw new Win32Exception(Marshal.GetLastWin32Error());}}';"
+                   "function SetAccessSddl($s){[AIMeFaultDacl]::Set($p,$s)};"
                    "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encoded_path + "'));" + script)
         run = subprocess.run([str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command],
                              capture_output=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
         if run.returncode:
-            raise RuntimeError('LOCAL_FAULT_ACL_COMMAND_FAILED')
+            raise RuntimeError('LOCAL_FAULT_ACL_COMMAND_FAILED: ' + run.stderr.decode('utf-8', errors='replace'))
         return json.loads(run.stdout.decode('utf-8-sig')) if run.stdout.strip() else None
 
     def failed_save():
         before = settings.read_bytes()
+        ui_action(gui, 'select', name='运行与状态')
         ui_action(gui, 'invoke', object_name='restoreDefaultsButton')
         deadline = time.monotonic() + 30
         message = None
@@ -1005,6 +1020,7 @@ def local_io_faults(gui: dict, data: Path, report_directory: str, sid: str, evid
 
     def recover_save():
         before_sequence = aime.read(settings)['commit_sequence']
+        ui_action(gui, 'select', name='跟踪诊断')
         ui_action(gui, 'invoke', object_name='restoreSavedSettingsButton')
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
@@ -1014,16 +1030,19 @@ def local_io_faults(gui: dict, data: Path, report_directory: str, sid: str, evid
             time.sleep(.1)
         raise TimeoutError('LOCAL_IO_RETRY_COMMIT_TIMEOUT')
 
-    original = ps("(Get-Acl -LiteralPath $p).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access)|ConvertTo-Json -Compress")
-    script = ("$a=Get-Acl -LiteralPath $p;$a.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new("
-              "[Security.Principal.SecurityIdentifier]::new('" + sid + "'),'Write,Delete','Deny'));"
-              "$a.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access)|ConvertTo-Json -Compress")
-    changed = ps(script)
-    record = {'schema': 'aime.v2.local-fault-acl.v1', 'sid': sid, 'path': str(settings), 'original': original, 'changed': changed}
+    entries = []
+    for path, rights in ((settings, 'Write,Delete'), (data, 'CreateFiles,DeleteSubdirectoriesAndFiles')):
+        original = ps("AccessSddl (Get-Acl -LiteralPath $p)|ConvertTo-Json -Compress", path)
+        changed = ps("$a=Get-Acl -LiteralPath $p;$a.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new("
+                     "[Security.Principal.SecurityIdentifier]::new('" + sid + "'),'" + rights + "','Deny'));"
+                     "AccessSddl $a|ConvertTo-Json -Compress", path)
+        entries.append({'path': str(path), 'original': original, 'changed': changed})
+    record = {'schema': 'aime.v2.local-fault-acl.v1', 'sid': sid, 'entries': entries}
     aime.write(evidence / 'fault-acl.json', record)
-    sddl = base64.b64encode(changed.encode('utf-8')).decode('ascii')
-    ps("$a=Get-Acl -LiteralPath $p;$a.SetSecurityDescriptorSddlForm([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + sddl + "')),[Security.AccessControl.AccessControlSections]::Access);Set-Acl -LiteralPath $p -AclObject $a")
     try:
+        for entry in entries:
+            sddl = base64.b64encode(entry['changed'].encode('utf-8')).decode('ascii')
+            ps("SetAccessSddl ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + sddl + "')))", Path(entry['path']))
         try:
             with settings.open('wb'):
                 pass
@@ -1032,15 +1051,17 @@ def local_io_faults(gui: dict, data: Path, report_directory: str, sid: str, evid
             pass
         result['write_denial'] = {'rejected': True, 'gui_message': failed_save()}
     finally:
-        current = ps("(Get-Acl -LiteralPath $p).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access)|ConvertTo-Json -Compress")
-        if current not in (original, changed):
-            raise ValueError('LOCAL_FAULT_ACL_EXTERNAL_CHANGE')
-        if current != original:
-            prior = base64.b64encode(original.encode('utf-8')).decode('ascii')
-            ps("$a=Get-Acl -LiteralPath $p;$a.SetSecurityDescriptorSddlForm([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + prior + "')),[Security.AccessControl.AccessControlSections]::Access);Set-Acl -LiteralPath $p -AclObject $a")
-        restored = ps("(Get-Acl -LiteralPath $p).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access)|ConvertTo-Json -Compress")
-        if restored != original:
-            raise ValueError('LOCAL_FAULT_ACL_RESTORE')
+        for entry in reversed(entries):
+            path = Path(entry['path'])
+            current = ps("AccessSddl (Get-Acl -LiteralPath $p)|ConvertTo-Json -Compress", path)
+            if current not in (entry['original'], entry['changed']):
+                raise ValueError('LOCAL_FAULT_ACL_EXTERNAL_CHANGE')
+            if current != entry['original']:
+                prior = base64.b64encode(entry['original'].encode('utf-8')).decode('ascii')
+                ps("SetAccessSddl ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + prior + "')))", path)
+            restored = ps("AccessSddl (Get-Acl -LiteralPath $p)|ConvertTo-Json -Compress", path)
+            if restored != entry['original']:
+                raise ValueError('LOCAL_FAULT_ACL_RESTORE')
         record['restored'] = True
         aime.write(evidence / 'fault-acl.json', record)
     result['write_denial']['recovery'] = recover_save()
@@ -1057,6 +1078,7 @@ def local_io_faults(gui: dict, data: Path, report_directory: str, sid: str, evid
     try:
         # Reading the locked file is intentionally performed through this held handle, not another open.
         before_sha = result['write_denial']['recovery']['settings_sha256']
+        ui_action(gui, 'select', name='运行与状态')
         ui_action(gui, 'invoke', object_name='restoreDefaultsButton')
         deadline = time.monotonic() + 30
         message = None
@@ -1075,6 +1097,7 @@ def local_io_faults(gui: dict, data: Path, report_directory: str, sid: str, evid
     if aime.sha(settings) != before_sha:
         raise ValueError('LOCAL_SHARING_CHANGED_VALID_SETTINGS')
     result['sharing_conflict']['recovery'] = recover_save()
+    ui_action(gui, 'select', name='Benchmark')
     ui_action(gui, 'invoke', object_name='benchmarkOpenReportButton')
     ui_action(gui, 'file', value=str(good_report))
     deadline = time.monotonic() + 10
