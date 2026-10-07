@@ -222,6 +222,57 @@ catch {if($_.Exception.Message -cne 'SIGNATURE_LAB_KEYBOARD_RESULT'){throw}}
         self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
         self.assertIn(b'passed', result.stdout)
 
+    def test_native_long_commands_preserve_unicode_exit_status_and_remove_command_files(self):
+        script = r"""
+$ErrorActionPreference='Stop';Set-StrictMode -Version Latest
+$env:PSModulePath=[IO.Path]::Combine($PSHOME,'Modules')+';'+[IO.Path]::Combine($env:ProgramFiles,'WindowsPowerShell','Modules')
+$tokens=$null;$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile('DD04_SCRIPT_PATH',[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'parse errors'}
+foreach($function in $ast.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @('Native','Quote','Save-Json')},$true)){
+ . ([ScriptBlock]::Create($function.Extent.Text))
+}
+class AIMeCredentialProcess : IDisposable {
+ [string]$UserSid='S-1-5-21-1-2-3-1001';[string]$LogonSid='S-1-5-5-1-0'
+ [uint32]$Pid=1;[long]$CreationFileTime=1;[string]$Executable;[string]$Arguments;[string]$Directory
+ static [AIMeCredentialProcess]Start([string]$user,[string]$domain,[string]$password,[string]$app,[string]$commandLine,[string]$cwd,[Action[string,string]]$prepare){
+  if($commandLine.Length -ge 1024){throw 'long command reached secondary logon'}
+  $child=[AIMeCredentialProcess]::new();$child.Executable=$app;$child.Arguments=$commandLine.Substring($commandLine.IndexOf('"',1)+1);$child.Directory=$cwd;return $child
+ }
+ [void]Resume(){}
+ [uint32]Wait([uint32]$timeout){
+  $start=[Diagnostics.ProcessStartInfo]::new();$start.FileName=$this.Executable;$start.Arguments=$this.Arguments
+  $start.WorkingDirectory=$this.Directory;$start.UseShellExecute=$false;$start.CreateNoWindow=$true
+  $child=[Diagnostics.Process]::Start($start)
+  try{if(-not $child.WaitForExit($timeout)){$child.Kill();$child.WaitForExit();throw 'command timeout'};return [uint32]$child.ExitCode}finally{$child.Dispose()}
+ }
+ [void]Abort(){}
+ [void]Dispose(){}
+}
+$Directory='DD04_EVIDENCE_PATH';$runtimeEvidence=Join-Path $Directory 'runtime-evidence';$null=New-Item -ItemType Directory -Path $runtimeEvidence
+$user=@{Name='unused';SID=[Security.Principal.SecurityIdentifier]::new('S-1-5-21-1-2-3-1001')}
+$credential=[Management.Automation.PSCredential]::new('unused',(ConvertTo-SecureString 'fixture' -AsPlainText -Force))
+$result=@{command_files=@();owned_processes=@()}
+$code="print('中文路径') #"+('x'*1500)
+$entry=Native 'DD04_PYTHON_PATH' @('-I','-B','-X','utf8','-c',$code) 'unicode-long'
+if($entry.exit_code -ne 0 -or (Get-Content -LiteralPath (Join-Path $Directory $entry.log) -Raw -Encoding UTF8).Trim() -cne '中文路径'){throw 'unicode command failed'}
+$failed=Native 'DD04_PYTHON_PATH' @('-I','-c',("import sys;sys.exit(7) #"+('x'*1500))) 'nonzero-long'
+if($failed.exit_code -ne 7){throw 'exit status changed'}
+if(@(Get-ChildItem -LiteralPath $Directory -Filter 'native-command-*.cmd').Count -ne 0 -or $result.command_files.Count -ne 2){throw 'command file cleanup failed'}
+try {Native 'DD04_PYTHON_PATH' @('unsafe&argument') 'unsafe';throw 'unsafe argument accepted'}
+catch {if($_.Exception.Message -cne 'SIGNATURE_LAB_COMMAND_ARGUMENT'){throw}}
+'passed'
+"""
+        with tempfile.TemporaryDirectory(prefix='dd04-command-', dir=ROOT / 'build') as folder:
+            for key, value in {'DD04_SCRIPT_PATH': ROOT / 'tools/SignatureTrustLab.ps1',
+                               'DD04_EVIDENCE_PATH': folder, 'DD04_PYTHON_PATH': sys.executable}.items():
+                script = script.replace(key, str(value).replace("'", "''"))
+            powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+            result = subprocess.run([str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+                                    capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
+            self.assertIn(b'passed', result.stdout)
+
     def test_lab_control_requires_canonical_existing_protocol_credentials(self):
         import base64
         sys.path.insert(0, str(ROOT / 'workspace/benchmark'))

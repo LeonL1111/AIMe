@@ -357,6 +357,20 @@ function Native([string]$Executable, [string[]]$Arguments, [string]$Label, [uint
  $command=(Quote $Executable)+' '+(($Arguments|ForEach-Object {Quote $_})-join ' ')+' > '+(Quote $log)+' 2>&1'
  $cmd=Join-Path $env:SystemRoot 'System32/cmd.exe'
  $line=(Quote $cmd)+' /d /s /c "'+$command+'"'
+ $commandFile=$null
+ if($line.Length -ge 1024) {
+  if($command.Length -gt 8000){throw 'SIGNATURE_LAB_COMMAND_LENGTH'}
+  $leaf='native-command-'+[Guid]::NewGuid().ToString('N')+'.cmd'
+  $commandFile=Join-Path $Directory $leaf
+  $result.command_files+=@($leaf);Save-Json $result
+  $bytes=[Text.UTF8Encoding]::new($false).GetBytes("@echo off`r`nchcp 65001 >nul`r`n"+$command+"`r`n")
+  $stream=[IO.FileStream]::new($commandFile,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+  try {$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
+  $commandAcl=Get-Acl -LiteralPath $commandFile
+  $commandAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user.SID,'Write,Delete,ChangePermissions,TakeOwnership','Deny'))
+  Set-Acl -LiteralPath $commandFile -AclObject $commandAcl
+  $line=(Quote $cmd)+' /d /s /c "'+(Quote $commandFile)+'"'
+ }
  $prepare=[Action[string,string]]{
   param($owner,$desktopSid)
   if($owner -cne $user.SID.Value -or $desktopSid -cne $owner){throw 'SIGNATURE_LAB_PROCESS_SID'}
@@ -368,8 +382,9 @@ function Native([string]$Executable, [string[]]$Arguments, [string]$Label, [uint
    $null=[AIMeLabDesktop]::Replace($kind,$prior,$changed)
   }
  }
- $running=[AIMeCredentialProcess]::Start($user.Name,$env:COMPUTERNAME,$credential.GetNetworkCredential().Password,$cmd,$line,$Directory,$prepare)
+ $running=$null
  try {
+  $running=[AIMeCredentialProcess]::Start($user.Name,$env:COMPUTERNAME,$credential.GetNetworkCredential().Password,$cmd,$line,$Directory,$prepare)
   if($running.UserSid -cne $user.SID.Value){throw 'SIGNATURE_LAB_PROCESS_SID'}
   $result.owned_processes+=@{pid=$running.Pid;creation_filetime=[string]$running.CreationFileTime;executable=$cmd;label=$Label;logon_sid=$running.LogonSid;state='suspended'}
   $result.current_phase=$Label;Save-Json $result
@@ -377,7 +392,10 @@ function Native([string]$Executable, [string[]]$Arguments, [string]$Label, [uint
   $code=$running.Wait($TimeoutMilliseconds)
   $result.owned_processes[-1].state='exited';$result.owned_processes[-1].exit_code=[long]$code;Save-Json $result
   return @{exit_code=[long]$code;log=('runtime-evidence/'+[IO.Path]::GetFileName($log))}
- } finally {try{$running.Abort()}finally{$running.Dispose()}}
+ } finally {
+  if($running){try{$running.Abort()}finally{$running.Dispose()}}
+  if($commandFile -and [IO.File]::Exists($commandFile)){[IO.File]::Delete($commandFile)}
+ }
 
 }
 function Verify([string]$Name,[string]$Phase) {
@@ -469,6 +487,11 @@ function Assert-LabRecovery($Record,[string]$Evidence,[string]$Thumbprint,[strin
   $null=[Security.AccessControl.RawSecurityDescriptor]::new($Record.desktop_dacl_original[$kind])
   if($Record.desktop_dacl_changed.ContainsKey($kind)){$null=[Security.AccessControl.RawSecurityDescriptor]::new($Record.desktop_dacl_changed[$kind])}
  }
+ if($Record.ContainsKey('command_files')) {
+  foreach($leaf in @($Record.command_files)) {
+   if($leaf -isnot [string] -or $leaf -cnotmatch '^native-command-[0-9a-f]{32}\.cmd$'){throw 'SIGNATURE_LAB_RECOVERY_COMMAND_FILE'}
+  }
+ }
  $storeNames=@('Cert:\CurrentUser\My','Cert:\CurrentUser\Root','Cert:\CurrentUser\TrustedPublisher','Cert:\LocalMachine\My','Cert:\LocalMachine\Root','Cert:\LocalMachine\TrustedPublisher')
  if([string]::IsNullOrEmpty($Record.directory_dacl_original) -or @($Record.host_stores_before).Count -ne 6 -or
   @(Compare-Object ($storeNames|Sort-Object) (@($Record.host_stores_before|ForEach-Object {$_.store})|Sort-Object)).Count -ne 0){throw 'SIGNATURE_LAB_RECOVERY_BASELINE'}
@@ -559,6 +582,16 @@ function Complete-LabCleanup {
  } catch {$result.cleanup_errors+=$_.Exception.Message}
  try {Restore-LabRoot} catch {$result.cleanup_errors+=$_.Exception.Message}
  $result.desktop_dacl_restored=$true
+ $result.command_files_removed=$true
+ if($result.ContainsKey('command_files')) {
+  foreach($leaf in @($result.command_files)) {
+   try {
+    $file=Join-Path $Directory $leaf
+    if([IO.File]::Exists($file)){[IO.File]::Delete($file)}
+    if([IO.File]::Exists($file)){throw 'SIGNATURE_LAB_COMMAND_FILE_CLEANUP'}
+   }catch{$result.command_files_removed=$false;$result.cleanup_errors+=$_.Exception.Message}
+  }
+ }
  foreach($kind in $result.desktop_dacl_original.Keys) {
   try {
    $changed=if($result.desktop_dacl_changed.ContainsKey($kind)){$result.desktop_dacl_changed[$kind]}else{$result.desktop_dacl_original[$kind]}
@@ -675,6 +708,7 @@ $result=@{schema='aime.v2.signature-trust-lab.v1';result='in-progress';user_name
  journal_dacl_original=$null;journal_dacl_changed=$null;journal_dacl_restored=$false
  old_package_dacl_original=$oldDacl;old_package_dacl_changed=$null;old_package_dacl_restored=(-not $FullLocalAcceptance)
  desktop_dacl_original=$desktopOriginal;desktop_dacl_changed=@{};desktop_dacl_restored=$false;owned_processes=@();current_phase='prepared'
+ command_files=@();command_files_removed=$false
  validation_scope='signature-only';evidence_directory=$Directory;package_directory=$PackageDirectory
  host_stores_before=$hostBefore;host_stores_unchanged=$false;my_private_key_preserved=$false
  package_dacl_changed=$null;parent_dacl_changed=$null;package_dacl_original=$packageDacl;parent_dacl_original=$parentDacl;directory_dacl_original=$originalDacl;directory_dacl_changed=$null
