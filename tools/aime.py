@@ -1600,13 +1600,13 @@ def process_info(pid):
             raise RuntimeError('Cannot verify development process wait state')
         created, exited, user, system = (wintypes.FILETIME() for _ in range(4))
         if not kernel.GetProcessTimes(handle, created, exited, user, system):
-            if kernel.WaitForSingleObject(handle, 0) == 0:
+            if kernel.WaitForSingleObject(handle, 100) == 0:
                 return None
             raise RuntimeError('Cannot verify development process creation time')
         image = ctypes.create_unicode_buffer(32768)
         size = wintypes.DWORD(len(image))
         if not kernel.QueryFullProcessImageNameW(handle, 0, image, size):
-            if kernel.WaitForSingleObject(handle, 0) == 0:
+            if kernel.WaitForSingleObject(handle, 100) == 0:
                 return None
             raise RuntimeError('Cannot verify development process image')
         if kernel.WaitForSingleObject(handle, 0) == 0:

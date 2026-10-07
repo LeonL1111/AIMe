@@ -239,6 +239,23 @@ catch {if($_.Exception.Message -cne 'SIGNATURE_LAB_KEYBOARD_RESULT'){throw}}
             with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, 'LOCAL_CACHE_GENERATION'):
                 checks.finalized_cache(active, {**completed, **changes})
 
+    def test_process_query_race_requires_signalled_owned_handle(self):
+        kernel = Mock()
+        kernel.OpenProcess.return_value = 123
+        kernel.GetProcessTimes.return_value = 1
+        kernel.QueryFullProcessImageNameW.return_value = 0
+        with patch('ctypes.WinDLL', return_value=kernel):
+            kernel.WaitForSingleObject.side_effect = [258, 0]
+            self.assertIsNone(aime.process_info(123))
+            kernel.WaitForSingleObject.assert_called_with(123, 100)
+            kernel.CloseHandle.assert_called_with(123)
+            kernel.WaitForSingleObject.side_effect = [258, 258]
+            with self.assertRaisesRegex(RuntimeError, 'process image'):
+                aime.process_info(123)
+            kernel.WaitForSingleObject.side_effect = [0xffffffff]
+            with self.assertRaisesRegex(RuntimeError, 'wait state'):
+                aime.process_info(123)
+
     def test_native_long_commands_preserve_unicode_exit_status_and_remove_command_files(self):
         script = r"""
 $ErrorActionPreference='Stop';Set-StrictMode -Version Latest

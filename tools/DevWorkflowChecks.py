@@ -40,6 +40,7 @@ def main():
     with patch('ctypes.WinDLL', return_value=kernel):
         kernel.WaitForSingleObject.side_effect = [258, 0]
         assert aime.process_info(123) is None
+        kernel.WaitForSingleObject.assert_called_with(123, 100)
         kernel.CloseHandle.assert_called_with(123)
         kernel.WaitForSingleObject.side_effect = [258, 258]
         rejected(lambda: aime.process_info(123), 'process image')
