@@ -526,6 +526,17 @@ def lab_control(core: dict, data: Path, package: Path, command: str) -> dict:
         process.close()
 
 
+def observed_json(path: Path) -> dict:
+    deadline = time.monotonic() + 1.0
+    while True:
+        try:
+            return aime.read(path)
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(.01)
+
+
 def finalized_cache(before: dict, after: dict) -> dict:
     if (set(after) != set(before)
             or any(after[key] != value for key, value in before.items() if key not in ('initialized', 'artifact_count'))
@@ -691,7 +702,7 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
         def ready():
             live = []
             for file in (data / 'state/instances').glob('*/instance.json'):
-                value = aime.read(file)
+                value = observed_json(file)
                 actual = aime.process_info(value['core_pid'])
                 if actual is None or str(actual['creation_filetime']) != value['process_creation_filetime']:
                     continue
@@ -766,7 +777,7 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
 
     def idle(label, expected):
         wait(lambda: not [file for file in (data / 'state/benchmarks').glob('*/benchmark-session.json')
-            if aime.process_info(aime.read(file)['pid']) is not None], 10, 'LOCAL_WORKER_RESIDUAL')
+            if aime.process_info(observed_json(file)['pid']) is not None], 10, 'LOCAL_WORKER_RESIDUAL')
         sample = sample_process(expected)
         if sample['state'] != 'alive':
             raise ValueError('LOCAL_IDLE_GUI_MISSING')
@@ -787,7 +798,7 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
                 raise ValueError('LOCAL_WORKER_MULTIPLE_NEW_SESSIONS')
             if not fresh:
                 return False
-            value = aime.read(fresh[0])
+            value = observed_json(fresh[0])
             if value['state'] in ('failed', 'interrupted'):
                 raise ValueError('LOCAL_WORKER_INITIALIZATION')
             return (fresh[0], value) if value['state'] in ('warmup', 'recording') else False
@@ -804,7 +815,7 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
         if cancelled:
             begin = time.monotonic()
             button(expected, 'stopBenchmarkButton')
-        terminal = wait(lambda: (value if (value := aime.read(file))['state'] in ('complete', 'interrupted', 'failed') else False),
+        terminal = wait(lambda: (value if (value := observed_json(file))['state'] in ('complete', 'interrupted', 'failed') else False),
                         10 if cancelled else 160, 'LOCAL_WORKER_TERMINAL_TIMEOUT')
         wanted = 'interrupted' if cancelled else 'complete'
         if terminal['state'] != wanted:
@@ -1131,7 +1142,7 @@ def local_rollback(package: Path, previous: Path, previous_zip: Path, evidence: 
         def ready():
             peers = []
             for file in (data / 'state/instances').glob('*/instance.json'):
-                value = aime.read(file)
+                value = observed_json(file)
                 actual = aime.process_info(value['core_pid'])
                 if actual is None or str(actual['creation_filetime']) != value['process_creation_filetime']:
                     continue

@@ -241,6 +241,23 @@ catch {if($_.Exception.Message -cne 'SIGNATURE_LAB_KEYBOARD_RESULT'){throw}}
             with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, 'LOCAL_CACHE_GENERATION'):
                 checks.finalized_cache(active, {**completed, **changes})
 
+    def test_live_metadata_read_retries_brief_denial_and_rejects_persistent_or_invalid_data(self):
+        denied = PermissionError(13, 'fixture sharing window')
+        value = {'state': 'complete'}
+        with patch.object(checks.aime, 'read', side_effect=[denied, value]) as reader, \
+                patch.object(checks.time, 'monotonic', side_effect=[0, .1]), patch.object(checks.time, 'sleep'):
+            self.assertIs(checks.observed_json(Path('fixture.json')), value)
+            self.assertEqual(reader.call_count, 2)
+        with patch.object(checks.aime, 'read', side_effect=denied), \
+                patch.object(checks.time, 'monotonic', side_effect=[0, 1.1]), \
+                self.assertRaises(PermissionError) as raised:
+            checks.observed_json(Path('fixture.json'))
+        self.assertIs(raised.exception, denied)
+        with patch.object(checks.aime, 'read', side_effect=ValueError('invalid JSON')) as reader, \
+                self.assertRaisesRegex(ValueError, 'invalid JSON'):
+            checks.observed_json(Path('fixture.json'))
+        self.assertEqual(reader.call_count, 1)
+
     def test_process_query_race_requires_signalled_owned_handle(self):
         kernel = Mock()
         kernel.OpenProcess.return_value = 123
