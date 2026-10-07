@@ -165,9 +165,18 @@ try {
 if($owned.HasExited -or [string]$owned.StartTime.ToUniversalTime().ToFileTimeUtc() -cne $spec.creation_filetime -or
    -not $owned.MainModule.FileName.Equals($spec.executable,[StringComparison]::OrdinalIgnoreCase)){throw 'LOCAL_UI_PROCESS_IDENTITY'}
 $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty,PROCESS_ID)
+$main=@()
+$owned.Refresh()
+if($owned.MainWindowHandle -ne [IntPtr]::Zero){
+ $window=[Windows.Automation.AutomationElement]::FromHandle($owned.MainWindowHandle)
+ if($window.Current.ProcessId -eq PROCESS_ID -and $window.Current.AutomationId -ceq 'QApplication.mainWindow'){$main=@($window)}
+}
 $windows=[Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children,$condition)
-$main=@($windows | Where-Object {$_.Current.AutomationId -ceq 'QApplication.mainWindow'})
-if($main.Count -ne 1){throw 'LOCAL_UI_WINDOW_MISSING_OR_AMBIGUOUS'}
+if($main.Count -ne 1){
+ $observed=@($windows|ForEach-Object {@{automation_id=$_.Current.AutomationId;name=$_.Current.Name;
+  text=@($_.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Text))|Select-Object -First 16|ForEach-Object {$_.Current.Name})}})
+ throw ('LOCAL_UI_WINDOW_MISSING_OR_AMBIGUOUS: '+($observed|ConvertTo-Json -Depth 4 -Compress))
+}
 $target=$main[0]
 if($spec.action -ceq 'file'){
  $dialogs=@($windows|Where-Object {$_.Current.Name -ceq '打开 Benchmark 报告'})
@@ -552,6 +561,7 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
             except RuntimeError as error:
                 if 'LOCAL_UI_WINDOW_MISSING_OR_AMBIGUOUS' not in str(error):
                     raise
+                report['last_gui_observation_error'] = str(error)
                 return False
         wait(window_ready, 10, 'LOCAL_ORDINARY_GUI_READY_TIMEOUT')
         return child, expected
