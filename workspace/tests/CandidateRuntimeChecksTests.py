@@ -199,6 +199,21 @@ class CandidateRuntimeChecksTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'EXTERNAL_ORIGIN'):
                     checks.module_origins([injected], package, approved, set(), payload_inventory=aime.inventory(package))
 
+    def test_host_shell_classification_cannot_satisfy_business_dependencies(self):
+        with tempfile.TemporaryDirectory(prefix='dd04-shell-', dir=ROOT / 'build') as folder:
+            package = Path(folder) / 'package'; package.mkdir()
+            library = Path(folder) / 'Qt6Core.dll'; library.write_bytes(b'host extension mechanism fixture')
+            module = {'path': str(library), 'sha256': aime.sha(library)}
+            approved = {str(library): {'sha256': module['sha256'], 'scope': 'host fixture'}}
+            result = checks.module_origins([module], package, {}, set(), payload_inventory={}, host_shell_extensions=approved)
+            self.assertEqual(result['modules'][0]['origin'], 'registered-host-shell-extension')
+            with self.assertRaisesRegex(ValueError, 'REQUIRED_MISSING'):
+                checks.module_origins([module], package, {}, {'qt6core.dll'}, payload_inventory={}, host_shell_extensions=approved)
+            with self.assertRaisesRegex(ValueError, 'EXTERNAL_ORIGIN'):
+                checks.module_origins([{**module, 'sha256': '0' * 64}], package, {}, set(), payload_inventory={}, host_shell_extensions=approved)
+            self.assertEqual(checks.lab_shell_extensions([module], 'core'), {})
+            self.assertEqual(checks.lab_shell_extensions([module], 'gui-recovered'), {})
+
     def test_keyboard_preparation_binds_account_and_verifies_builtin_profile_without_system_changes(self):
         self.assertIn("`$ProgressPreference='SilentlyContinue'", (ROOT / 'tools/SignatureTrustLab.ps1').read_text(encoding='utf-8'))
         script = r"""

@@ -311,7 +311,7 @@ $r|ConvertTo-Json -Compress
     return json.loads(result.stdout.decode('utf-8-sig'))
 
 def module_origins(modules: list[dict], package: Path, system_allowlist: dict[str, str], required: set[str],
-                   *, payload_inventory: dict[str, str]) -> dict:
+                   *, payload_inventory: dict[str, str], host_shell_extensions: dict | None = None) -> dict:
     """Require exact payload/system paths and hashes, including the actual requested modules."""
     _, checked = aime.dev_paths('default')
     package = checked.checked_absolute(package)
@@ -336,6 +336,12 @@ def module_origins(modules: list[dict], package: Path, system_allowlist: dict[st
             if aime.sha(path) != digest:
                 raise ValueError('LOCAL_MODULE_SYSTEM_HASH')
             origin = 'approved-host-dependency'
+        elif (host_shell_extensions or {}).get(str(path), {}).get('sha256') == digest:
+            if aime.sha(path) != digest:
+                raise ValueError('LOCAL_MODULE_SHELL_HASH')
+            result.append({'path': str(path), 'sha256': digest, 'origin': 'registered-host-shell-extension',
+                           'registration': host_shell_extensions[str(path)]})
+            continue
         else:
             external.append(str(path))
             continue
@@ -479,7 +485,10 @@ def lab_system_modules(modules: list[dict], closure: dict) -> dict[str, str]:
         'dpapi schannel dhcpcsvc dhcpcsvc6 nsi mswsock nlansp_c fwpuclnt winrnr napinsp winnsi '
         'srvcli netutils apphelp windowscodecs explorerframe edputil d3d10warp hid msimg32 avrt wintypes icu icuin icudt '
         'kernel.appcore umpdc windows.ui windows.ui.immersive directxdatabasehelper dataexchange input ktmw32 textshaping onecorecommonproxystub '
-        'psapi drvstore mfcore rtworkq gpapi').split())
+        'psapi drvstore mfcore rtworkq gpapi oleacc networkexplorer dui70 duser thumbcache policymanager msvcp110_win '
+        'windows.ui.fileexplorer xmllite windows.fileexplorer.common iertutil atlthunk msiltcfg msi structuredquery '
+        'windows.storage.search iconcodecservice cldapi linkinfo ntshrui cscapi coml2 twinapi actxprxy mfc140u ehstorshell '
+        'urlmon windows.system.launcher windows.staterepositorycore windows.staterepositoryps zipfldr').split())
     native = {name.lower() + '.dll' for name in closure['system_dlls']} | {name + '.dll' for name in transitive}
     drivers = {name.lower() for name in closure['driver_dlls']} | {
         'nvapi64.dll', 'nvwgf2umx.dll', 'nvgpucomp64.dll', 'nvcuda64.dll', 'nvdxgdmal64.dll',
@@ -490,12 +499,69 @@ def lab_system_modules(modules: list[dict], closure: dict) -> dict[str, str]:
         path = Path(module['path']).resolve(strict=True)
         if path.parent == windows / 'System32' and path.name.lower() in native | drivers:
             approved[str(path)] = aime.sha(path)
-        elif (path.is_relative_to(windows / 'WinSxS') and path.name.lower() == 'comctl32.dll'
-              and 'microsoft.windows.common-controls' in path.parent.name.lower()):
+        elif (path.is_relative_to(windows / 'WinSxS') and (
+                path.name.lower() == 'comctl32.dll' and 'microsoft.windows.common-controls' in path.parent.name.lower()
+                or path.name.lower() == 'gdiplus.dll' and 'microsoft.windows.gdiplus' in path.parent.name.lower())):
             approved[str(path)] = aime.sha(path)
         elif (path.is_relative_to(windows / 'System32/DriverStore/FileRepository')
               and path.name.lower() in drivers and path.parent.name.lower().startswith('nv')):
             approved[str(path)] = aime.sha(path)
+    return approved
+
+
+def lab_shell_extensions(modules: list[dict], role: str) -> dict:
+    """Bind this host's observed file-dialog extensions to exact bytes, signer and Shell registration."""
+    if role != 'gui-recovered':
+        return {}
+    import winreg
+    policy = {
+        'idmshellext64.dll': ('{CDC95B92-E27C-4745-A8C5-64A52A78855D}', '64C026FC83C3575D0A9948CD28A4BBC52FE23B7E', '48e5c5916f100880e68c9e667c4457eb0065c5c7ab40fb6d85028fd23d3e4838'),
+        'yunshellextv164.dll': ('{2433C980-3DAB-43CA-99EB-01D5771054D0}', '2C84136BC977C46EC8144CDD45A56FBBFAA86E95', '5155cdb4759557c4e51d01b1f1688e936fbd8742b125d861b5944727ee1a6bc8'),
+        'coresync_x64.dll': ('{AB9CF9F8-8A96-4F9D-BF21-CE85714C3A47}', 'D782F88F1BB6E0ADC3E9E98A0BADA643FD7F1E5D', 'ac35bd17d90a80bc463ab7b414dee00548cf570b3a55f345362e4c454425071a'),
+        'nutstoreshell.dll': ('{5D652B62-B702-496A-92BC-92C308251FEA}', 'D9D4C2A141042794B84446F83B03B79273C32174', 'b522cca33a221c688f6ed31c3942dcd1f0a33c3626c274fabaff576b669de2ec'),
+        'acsignicon.dll': ('{36A21736-36C2-4C11-8ACB-D4136F2B57BD}', '0EED7BDE30B520D241B29B47A7B168742C70F036', 'bd4592d232c17ee4d5a278fc38f9c08336be7c3544900e2a3a6c96dfd8aabc9f'),
+    }
+    candidates = [module for module in modules if Path(module['path']).name.lower() in policy]
+    if not candidates:
+        return {}
+    overlays = set()
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\ShellIconOverlayIdentifiers') as key:
+        for index in range(winreg.QueryInfoKey(key)[0]):
+            with winreg.OpenKey(key, winreg.EnumKey(key, index)) as item:
+                overlays.add(str(winreg.QueryValueEx(item, '')[0]).upper())
+    approved = {}
+    for module in candidates:
+        path = Path(module['path']).resolve(strict=True)
+        match = policy.get(path.name.lower())
+        if match is None:
+            continue
+        clsid, pin, digest = match
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, 'SOFTWARE\\Classes\\CLSID\\' + clsid + '\\InprocServer32') as key:
+            registered = os.path.expandvars(str(winreg.QueryValueEx(key, '')[0])).strip('"')
+        registered_path = Path(registered)
+        if not registered_path.is_absolute():
+            if registered.lower() != path.name.lower():
+                raise ValueError('LOCAL_SHELL_REGISTRATION_PATH')
+            registered_path = Path(os.environ['SystemRoot']) / 'System32' / registered
+        if (clsid not in overlays or registered_path.resolve(strict=True) != path
+                or module['sha256'] != digest or aime.sha(path) != digest):
+            raise ValueError('LOCAL_SHELL_REGISTRATION_OR_HASH')
+        encoded = base64.b64encode(str(path).encode('utf-8')).decode('ascii')
+        script = ("$ErrorActionPreference='Stop';$env:PSModulePath=Join-Path $PSHOME 'Modules';"
+                  "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);"
+                  "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encoded + "'));"
+                  "$s=Get-AuthenticodeSignature -LiteralPath $p;"
+                  "@{status=$s.Status.ToString();thumbprint=$s.SignerCertificate.Thumbprint;subject=$s.SignerCertificate.Subject}|ConvertTo-Json -Compress")
+        powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        run = subprocess.run([str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+                             capture_output=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
+        if run.returncode:
+            raise RuntimeError('LOCAL_SHELL_SIGNATURE_OBSERVATION: ' + run.stderr.decode('utf-8', errors='replace'))
+        signature = json.loads(run.stdout.decode('utf-8-sig'))
+        if signature['status'] != 'Valid' or signature['thumbprint'] != pin or aime.sha(path) != digest:
+            raise ValueError('LOCAL_SHELL_SIGNATURE_IDENTITY')
+        approved[str(path)] = {'sha256': digest, 'clsid': clsid, 'signature': signature,
+                               'scope': 'current host native file dialog; not a packaged business dependency'}
     return approved
 
 
@@ -696,7 +762,8 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
         report['module_observations'].append(observation)
         save()
         checked = module_origins(value['modules'], package, lab_system_modules(value['modules'], closure), required,
-                                 payload_inventory=binding['inventory'])
+                                 payload_inventory=binding['inventory'],
+                                 host_shell_extensions=lab_shell_extensions(value['modules'], role))
         observation.update(checked)
         save()
 
