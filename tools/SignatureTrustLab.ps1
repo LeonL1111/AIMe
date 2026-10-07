@@ -827,7 +827,7 @@ try {
  }
  if($FullLocalAcceptance) {
   $result.T1=Local-Check ($userArguments+@('--local-trust','T1','--powershell',$PowerShell7)) 'T1'
-  $remove=Native $certutil @('-user','-delstore','Root',$ExpectedThumbprint) 'root-remove'
+  $remove=Native $certutil @('-user','-delstore','Root',$ExpectedThumbprint) 'root-remove' 300000
   if($remove.exit_code -ne 0){throw 'SIGNATURE_LAB_ROOT_REMOVE'}
   $imported=$false
   $result.T2=Local-Check ($userArguments+@('--local-trust','T2','--powershell',$PowerShell7)) 'T2'
