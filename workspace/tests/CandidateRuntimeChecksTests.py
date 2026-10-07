@@ -170,6 +170,33 @@ class CandidateRuntimeChecksTests(unittest.TestCase):
                 checks.module_origins([], package, allowed, set(), payload_inventory=aime.inventory(package))
 
 
+    def test_logon_sid_uses_native_token_query_and_rejects_invalid_handles(self):
+        script = r"""
+$ErrorActionPreference='Stop'
+$tokens=$null;$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile('DD04_SCRIPT_PATH',[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'parse errors'}
+$types=$ast.FindAll({param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Add-Type'},$true)
+if($types.Count -ne 1){throw 'missing native helper'}
+Invoke-Expression $types[0].Extent.Text
+$identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+try {
+ $sid=[AIMeCredentialProcess]::ReadLogonSid($identity.Token)
+ if($sid -cnotmatch '^S-1-5-5-[0-9]+-[0-9]+$'){throw 'native logon SID invalid'}
+ if(@($identity.Groups|Where-Object {$_.Value -ceq $sid}).Count){throw 'managed groups unexpectedly include logon SID'}
+ if(-not [AIMeLabDesktop]::Read('desktop').Contains($sid)){throw 'native logon SID does not match this desktop'}
+ try {[AIMeCredentialProcess]::ReadLogonSid([IntPtr]::Zero);throw 'invalid token accepted'}
+ catch {if($_.Exception.InnerException -isnot [ComponentModel.Win32Exception] -or $_.Exception.InnerException.NativeErrorCode -ne 6){throw}}
+ 'passed'
+}finally{$identity.Dispose()}
+"""
+        script = script.replace('DD04_SCRIPT_PATH', str(ROOT / 'tools/SignatureTrustLab.ps1').replace("'", "''"))
+        powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        result = subprocess.run([str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+                                capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
+        self.assertIn(b'passed', result.stdout)
+
     def test_acl_cleanup_only_restores_this_transaction_and_profile_boundaries(self):
         script = r"""
 $ErrorActionPreference='Stop'
@@ -177,8 +204,8 @@ $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile('DD04_SCRIPT_PATH',[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'parse errors'}
 $functions=$ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and
- $n.Name -in @('Restore-LabAcl','Assert-LabProfileBoundary','Save-Json')},$true)
-if($functions.Count -ne 3){throw 'missing functions'}
+ $n.Name -in @('Test-LabDaclEqual','Restore-LabAcl','Assert-LabProfileBoundary','Save-Json')},$true)
+if($functions.Count -ne 4){throw 'missing functions'}
 foreach($f in $functions){. ([ScriptBlock]::Create($f.Extent.Text))}
 class AclFixture {
  [string]$Sddl
@@ -186,18 +213,22 @@ class AclFixture {
  [string]GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]$sections){return $this.Sddl}
  [void]SetSecurityDescriptorSddlForm([string]$s,[Security.AccessControl.AccessControlSections]$sections){$this.Sddl=$s}
 }
-$script:current='original';$script:writes=0;$script:failWrite=$false
+$original='D:(A;;FA;;;SY)';$ours='D:(A;;FA;;;SY)(A;;FR;;;BU)';$external='D:(A;;FA;;;SY)(A;;FW;;;BU)'
+$script:current=$original;$script:writes=0;$script:failWrite=$false
 function Get-Acl {param($LiteralPath) return [AclFixture]::new($script:current)}
-function Set-Acl {param($LiteralPath,$AclObject) $script:writes++;if(-not $script:failWrite){$script:current=$AclObject.Sddl}}
-if(-not (Restore-LabAcl 'D:\fixture' 'original' $null) -or $script:writes -ne 0){throw 'no-change cleanup'}
-$script:current='ours'
-if(-not (Restore-LabAcl 'D:\fixture' 'original' 'ours') -or $script:writes -ne 1){throw 'owned cleanup'}
-$script:current='external';$script:writes=0
-try {Restore-LabAcl 'D:\fixture' 'original' 'ours';throw 'external change accepted'}
-catch {if($_.Exception.Message -cne 'SIGNATURE_LAB_ACL_EXTERNAL_CHANGE'){throw}}
-if($script:writes -ne 0 -or $script:current -cne 'external'){throw 'external ACL overwritten'}
-$script:current='ours';$script:failWrite=$true
-try {Restore-LabAcl 'D:\fixture' 'original' 'ours';throw 'failed write accepted'}
+function Set-Acl {param($LiteralPath,$AclObject) $script:writes++;if(-not $script:failWrite){$script:current=$AclObject.Sddl.Replace('D:','D:AI')}}
+if(-not (Restore-LabAcl 'D:\fixture' $original $null) -or $script:writes -ne 0){throw 'no-change cleanup'}
+$script:current=$ours.Replace('D:','D:AI')
+if(-not (Restore-LabAcl 'D:\fixture' $original $ours) -or $script:writes -ne 1){throw 'owned cleanup with kernel inheritance flag'}
+if(-not (Restore-LabAcl 'D:\fixture' $original $null) -or $script:writes -ne 1){throw 'repeated cleanup wrote ACL'}
+foreach($changed in @($external,$ours.Replace('D:','D:P'),$ours.Replace('FR','FW'),$ours.Replace(';;;BU',';;;BA'))){
+ $script:current=$changed;$script:writes=0
+ try {Restore-LabAcl 'D:\fixture' $original $ours;throw 'external change accepted'}
+ catch {if($_.Exception.Message -cne 'SIGNATURE_LAB_ACL_EXTERNAL_CHANGE'){throw}}
+ if($script:writes -ne 0 -or $script:current -cne $changed){throw 'external ACL overwritten'}
+}
+$script:current=$ours;$script:failWrite=$true
+try {Restore-LabAcl 'D:\fixture' $original $ours;throw 'failed write accepted'}
 catch {if($_.Exception.Message -cne 'SIGNATURE_LAB_ACL_RESTORE'){throw}}
 Assert-LabProfileBoundary 'AIMeSig012345abcdef' 'S-1-5-21-1-2-3-1001' 'D:\fixture\AIMeSig012345abcdef.PC' 'D:\fixture'
 foreach($bad in @(@('Administrator','S-1-5-21-1-2-3-1001','D:\fixture\Administrator'),

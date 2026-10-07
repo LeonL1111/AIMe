@@ -42,16 +42,27 @@ if ($separatePayload) {
  $PackageDirectory=$Directory
  if ($ValidatePathsOnly -and -not $Recover) {throw 'SIGNATURE_LAB_PACKAGE_REQUIRED'}
 }
+function Test-LabDaclEqual([string]$Actual,[string]$Expected) {
+ if ($Actual -ceq $Expected) {return $true}
+ if ([string]::IsNullOrEmpty($Expected)) {return $false}
+ $left=[Security.AccessControl.RawSecurityDescriptor]::new($Actual)
+ $right=[Security.AccessControl.RawSecurityDescriptor]::new($Expected)
+ # Windows sets this bookkeeping flag when it persists an inheritable DACL; retain every ACE and protection flag.
+ foreach($descriptor in @($left,$right)) {
+  $descriptor.SetFlags($descriptor.ControlFlags -band (-bnot [Security.AccessControl.ControlFlags]::DiscretionaryAclAutoInherited))
+ }
+ return $left.GetSddlForm([Security.AccessControl.AccessControlSections]::Access) -ceq $right.GetSddlForm([Security.AccessControl.AccessControlSections]::Access)
+}
 function Restore-LabAcl([string]$Path,[string]$Original,[string]$Changed) {
  if (-not [IO.Path]::IsPathRooted($Path) -or [string]::IsNullOrEmpty($Original)) {throw 'SIGNATURE_LAB_ACL_BOUNDARY'}
  $acl=Get-Acl -LiteralPath $Path
  $current=$acl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access)
- if ($current -cne $Original) {
-  if ([string]::IsNullOrEmpty($Changed) -or $current -cne $Changed) {throw 'SIGNATURE_LAB_ACL_EXTERNAL_CHANGE'}
+ if (-not (Test-LabDaclEqual $current $Original)) {
+  if (-not (Test-LabDaclEqual $current $Changed)) {throw 'SIGNATURE_LAB_ACL_EXTERNAL_CHANGE'}
   $acl.SetSecurityDescriptorSddlForm($Original,[Security.AccessControl.AccessControlSections]::Access)
   Set-Acl -LiteralPath $Path -AclObject $acl
  }
- if ((Get-Acl -LiteralPath $Path).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access) -cne $Original) {
+ if (-not (Test-LabDaclEqual ((Get-Acl -LiteralPath $Path).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access)) $Original)) {
   throw 'SIGNATURE_LAB_ACL_RESTORE'
  }
  return $true
@@ -113,6 +124,25 @@ public sealed class AIMeCredentialProcess : IDisposable {
  [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool CreateProcessWithLogonW(
   string user,string domain,string password,uint logon,string app,StringBuilder args,uint flags,IntPtr env,string cwd,ref SI si,out PI pi);
  [DllImport("advapi32.dll", SetLastError=true)] static extern bool OpenProcessToken(IntPtr process,uint access,out IntPtr token);
+ [StructLayout(LayoutKind.Sequential)] struct LogonGroup { public uint Count; public IntPtr Sid; public uint Attributes; }
+ [DllImport("advapi32.dll", SetLastError=true)] static extern bool GetTokenInformation(IntPtr token,int information,IntPtr buffer,uint length,out uint needed);
+ public static string ReadLogonSid(IntPtr token) {
+  const int TokenLogonSid=28;uint needed;
+  bool queried=GetTokenInformation(token,TokenLogonSid,IntPtr.Zero,0,out needed);int error=Marshal.GetLastWin32Error();
+  if(queried||error!=122)throw new Win32Exception(error);
+  if(needed<Marshal.SizeOf(typeof(LogonGroup))||needed>65536)throw new InvalidOperationException("SIGNATURE_LAB_LOGON_SID_SIZE");
+  IntPtr buffer=Marshal.AllocHGlobal((int)needed);
+  try {
+   if(!GetTokenInformation(token,TokenLogonSid,buffer,needed,out needed))throw new Win32Exception(Marshal.GetLastWin32Error());
+   var group=(LogonGroup)Marshal.PtrToStructure(buffer,typeof(LogonGroup));
+   if(group.Count==0)throw new InvalidOperationException("SIGNATURE_LAB_LOGON_SID_MISSING");
+   if(group.Count!=1)throw new InvalidOperationException("SIGNATURE_LAB_LOGON_SID_AMBIGUOUS");
+   if(group.Sid==IntPtr.Zero||(group.Attributes&0xc0000000)!=0xc0000000)throw new InvalidOperationException("SIGNATURE_LAB_LOGON_SID_BOUNDARY");
+   string sid=new SecurityIdentifier(group.Sid).Value;
+   if(!System.Text.RegularExpressions.Regex.IsMatch(sid,@"^S-1-5-5-[0-9]+-[0-9]+$"))throw new InvalidOperationException("SIGNATURE_LAB_LOGON_SID_BOUNDARY");
+   return sid;
+  }finally{Marshal.FreeHGlobal(buffer);}
+ }
  [DllImport("kernel32.dll", SetLastError=true)] static extern bool GetProcessTimes(IntPtr process,out long created,out long exited,out long kernel,out long user);
  [DllImport("kernel32.dll", SetLastError=true)] static extern uint ResumeThread(IntPtr thread);
  [DllImport("kernel32.dll", SetLastError=true)] static extern uint WaitForSingleObject(IntPtr handle,uint ms);
@@ -153,13 +183,7 @@ public sealed class AIMeCredentialProcess : IDisposable {
    if(!OpenProcessToken(child.process,8,out token))throw new Win32Exception(Marshal.GetLastWin32Error());
    try {using(var identity=new WindowsIdentity(token)){
     child.UserSid=identity.User.Value;
-    foreach(IdentityReference group in identity.Groups) {
-     var sid=(SecurityIdentifier)group;
-     if(sid.Value.StartsWith("S-1-5-5-",StringComparison.Ordinal)) {
-      if(child.LogonSid!=null)throw new InvalidOperationException("SIGNATURE_LAB_LOGON_SID_AMBIGUOUS");
-      child.LogonSid=sid.Value;
-     }
-    }
+    child.LogonSid=ReadLogonSid(token);
    }} finally {CloseHandle(token);}
    if(child.LogonSid==null)throw new InvalidOperationException("SIGNATURE_LAB_LOGON_SID_MISSING");
    return child;
