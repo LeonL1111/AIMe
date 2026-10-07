@@ -182,10 +182,9 @@ public sealed class AIMeCredentialProcess : IDisposable {
   if(!LogonUserW(user,domain,password,2,0,out logon))throw new Win32Exception(Marshal.GetLastWin32Error());
   try {
    string owner;using(var identity=new WindowsIdentity(logon)){owner=identity.User.Value;}
-   string logonSid;using(var caller=WindowsIdentity.GetCurrent()){logonSid=ReadLogonSid(caller.Token);}
-   // Secondary Logon retains the caller's interactive logon SID for the session object namespace.
-   // Verify the alternate account separately; keep desktop changes inside the existing recovery journal.
-   beforeCreate(owner,logonSid);
+   // Secondary Logon authenticates a fresh session. Prepare its unique account before creation,
+   // then verify and record the actual process account and logon SID before resuming it.
+   beforeCreate(owner,owner);
    SI si=new SI();si.cb=Marshal.SizeOf(typeof(SI));si.desktop="winsta0\\default";PI pi;
    if(!CreateProcessWithLogonW(user,domain,password,1,app,new StringBuilder(args),0x08000004,IntPtr.Zero,cwd,ref si,out pi))
     throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -199,7 +198,8 @@ public sealed class AIMeCredentialProcess : IDisposable {
     try {
      using(var identity=new WindowsIdentity(token)){child.UserSid=identity.User.Value;}
      child.LogonSid=ReadLogonSid(token);
-     if(child.UserSid!=owner||child.LogonSid!=logonSid)throw new InvalidOperationException("SIGNATURE_LAB_PROCESS_SID");
+     // Secondary Logon creates a fresh authentication session; bind its actual logon SID to the receipt.
+     if(child.UserSid!=owner)throw new InvalidOperationException("SIGNATURE_LAB_PROCESS_SID");
     }finally{CloseHandle(token);}
     return child;
    }catch {try{child.Abort();}finally{child.Dispose();}throw;}
@@ -242,16 +242,16 @@ public static class AIMeLabDesktop {
   var bytes=new byte[needed];if(!GetUserObjectSecurity(handle,ref info,bytes,needed,out needed))throw new Win32Exception(Marshal.GetLastWin32Error());
   return new RawSecurityDescriptor(bytes,0).GetSddlForm(AccessControlSections.Access);
  }
- public static string Granted(string current,string logonSid,string kind) {
-  if(!System.Text.RegularExpressions.Regex.IsMatch(logonSid,@"^S-1-5-5-[0-9]+-[0-9]+$"))throw new InvalidOperationException("SIGNATURE_LAB_LOGON_SID_BOUNDARY");
-  // Mapped GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE for the authenticated interactive logon.
+ public static string Granted(string current,string recipientSid,string kind) {
+  if(!System.Text.RegularExpressions.Regex.IsMatch(recipientSid,@"^(S-1-5-5-[0-9]+-[0-9]+|S-1-5-21(?:-[0-9]+){3}-[0-9]+)$"))throw new InvalidOperationException("SIGNATURE_LAB_LOGON_SID_BOUNDARY");
+  // Mapped GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE for the exact account or logon.
   int rights=kind=="window_station"?0x2037f:kind=="desktop"?0x201ff:0;
   if(rights==0)throw new InvalidOperationException("SIGNATURE_LAB_DESKTOP_KIND");
   var descriptor=new RawSecurityDescriptor(current);
   if(descriptor.DiscretionaryAcl==null)throw new InvalidOperationException("SIGNATURE_LAB_DESKTOP_NULL_DACL");
   int index=descriptor.DiscretionaryAcl.Count;
   for(int i=0;i<index;i++)if((descriptor.DiscretionaryAcl[i].AceFlags&AceFlags.Inherited)!=0){index=i;break;}
-  descriptor.DiscretionaryAcl.InsertAce(index,new CommonAce(AceFlags.None,AceQualifier.AccessAllowed,rights,new SecurityIdentifier(logonSid),false,null));
+  descriptor.DiscretionaryAcl.InsertAce(index,new CommonAce(AceFlags.None,AceQualifier.AccessAllowed,rights,new SecurityIdentifier(recipientSid),false,null));
   return descriptor.GetSddlForm(AccessControlSections.Access);
  }
  public static bool Replace(string kind,string expected,string replacement) {
@@ -324,12 +324,12 @@ function Native([string]$Executable, [string[]]$Arguments, [string]$Label, [uint
  $cmd=Join-Path $env:SystemRoot 'System32/cmd.exe'
  $line=(Quote $cmd)+' /d /s /c "'+$command+'"'
  $prepare=[Action[string,string]]{
-  param($owner,$logonSid)
-  if($owner -cne $user.SID.Value){throw 'SIGNATURE_LAB_PROCESS_SID'}
+  param($owner,$desktopSid)
+  if($owner -cne $user.SID.Value -or $desktopSid -cne $owner){throw 'SIGNATURE_LAB_PROCESS_SID'}
   $result.current_phase=$Label+'-desktop-prepare';Save-Json $result
   foreach($kind in @('window_station','desktop')) {
    $prior=if($result.desktop_dacl_changed.ContainsKey($kind)){$result.desktop_dacl_changed[$kind]}else{$result.desktop_dacl_original[$kind]}
-   $changed=[AIMeLabDesktop]::Granted($prior,$logonSid,$kind)
+   $changed=[AIMeLabDesktop]::Granted($prior,$desktopSid,$kind)
    $result.desktop_dacl_changed[$kind]=$changed;Save-Json $result
    $null=[AIMeLabDesktop]::Replace($kind,$prior,$changed)
   }

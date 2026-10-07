@@ -304,6 +304,14 @@ try {
   if(-not [AIMeDesktopAccessFixture]::Allowed($dacl,$identity.Token,($kind -eq 'window_station'))){throw ('mapped desktop access denied:'+ $kind)}
   $other=[AIMeLabDesktop]::Granted('D:','S-1-5-5-1-0',$kind)
   if([AIMeDesktopAccessFixture]::Allowed($other,$identity.Token,($kind -eq 'window_station'))){throw 'different logon session accepted'}
+  $account=[AIMeLabDesktop]::Granted('D:',$identity.User.Value,$kind)
+  if(-not [AIMeDesktopAccessFixture]::Allowed($account,$identity.Token,($kind -eq 'window_station'))){throw 'exact account denied'}
+  $otherAccount=[AIMeLabDesktop]::Granted('D:','S-1-5-21-1-2-3-1001',$kind)
+  if([AIMeDesktopAccessFixture]::Allowed($otherAccount,$identity.Token,($kind -eq 'window_station'))){throw 'different account accepted'}
+  foreach($invalid in @('S-1-1-0','S-1-5-18','S-1-5-32-545')){
+   try {[AIMeLabDesktop]::Granted('D:',$invalid,$kind);throw 'broad principal accepted'}
+   catch {if($_.Exception.InnerException.Message -cne 'SIGNATURE_LAB_LOGON_SID_BOUNDARY'){throw}}
+  }
  }
  'passed'
 }finally{$identity.Dispose()}
