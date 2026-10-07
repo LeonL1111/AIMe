@@ -881,6 +881,46 @@ $record=@{schema='aime.v2.signature-trust-lab.v1';run_id='012345abcdef';user_nam
         with self.assertRaisesRegex(ValueError, 'UI_ACTION'):
             checks.ui_action(expected, 'unrecognized')
 
+    def test_ui_selector_waits_for_publication_and_rejects_duplicate_or_missing(self):
+        script = next(value for value in checks.ui_action.__code__.co_consts
+                      if isinstance(value, str) and 'public static class AIMeLabUiDpi' in value)
+        start = script.index("if($spec.action -cne 'close'){\n") + len("if($spec.action -cne 'close'){\n")
+        selector = script[start:script.index(' $target=$matches[0]')]
+        probe = r"""
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName UIAutomationClient;Add-Type -AssemblyName UIAutomationTypes
+$spec=@{action='read';object_name='benchmarkResultState';name=$null}
+$owned=@{HasExited=$false}
+$item=[pscustomobject]@{Current=@{AutomationId='QApplication.mainWindow.benchmarkResultState';Name='ready'}}
+foreach($mode in @('delayed','duplicate','missing')){
+ $script:attempt=0;$script:mode=$mode
+ $target=[pscustomobject]@{}
+ $target|Add-Member ScriptMethod FindAll {
+  param($scope,$condition)
+  $script:attempt++
+  if($script:mode -eq 'duplicate'){return @($item,$item)}
+  if($script:mode -eq 'delayed' -and $script:attempt -gt 1){return $item}
+  return @()
+ }
+ $failed=$false
+ try {
+SELECTOR
+ } catch {
+  if($_.Exception.Message -notmatch 'LOCAL_UI_ELEMENT_MISSING_OR_AMBIGUOUS:'){throw}
+  $failed=$true
+ }
+ if($mode -eq 'delayed' -and ($failed -or $matches.Count -ne 1 -or $script:attempt -ne 2)){throw 'publication not observed'}
+ if($mode -ne 'delayed' -and -not $failed){throw 'invalid selector accepted'}
+ if($mode -eq 'duplicate' -and $script:attempt -ne 1){throw 'ambiguity retried'}
+}
+'passed'
+""".replace('SELECTOR', selector)
+        powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        result = subprocess.run([str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-Mta', '-Command', probe],
+                                capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
+        self.assertIn(b'passed', result.stdout)
+
     def test_sampler_explains_confirmed_exit_race_and_rejects_live_observation_failure(self):
         import ast
         import threading

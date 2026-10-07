@@ -270,12 +270,17 @@ if($spec.action -ceq 'file'){
  return
 }
 if($spec.action -cne 'close'){
- $all=$target.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
- $matches=@($all|Where-Object {
-  (-not $spec.object_name -or $_.Current.AutomationId.EndsWith('.'+$spec.object_name,[StringComparison]::Ordinal)) -and
-  (-not $spec.name -or $_.Current.Name -ceq $spec.name) -and
-  ($spec.action -cne 'select' -or $_.GetCurrentPropertyValue([Windows.Automation.AutomationElement]::IsSelectionItemPatternAvailableProperty))})
- if($matches.Count -ne 1){throw 'LOCAL_UI_ELEMENT_MISSING_OR_AMBIGUOUS'}
+ $deadline=[DateTime]::UtcNow.AddSeconds(2)
+ do {
+  $all=$target.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
+  $matches=@($all|Where-Object {
+   (-not $spec.object_name -or $_.Current.AutomationId.EndsWith('.'+$spec.object_name,[StringComparison]::Ordinal)) -and
+   (-not $spec.name -or $_.Current.Name -ceq $spec.name) -and
+   ($spec.action -cne 'select' -or $_.GetCurrentPropertyValue([Windows.Automation.AutomationElement]::IsSelectionItemPatternAvailableProperty))})
+  if($matches.Count -ne 0){break}
+  Start-Sleep -Milliseconds 100
+ } while([DateTime]::UtcNow -lt $deadline -and -not $owned.HasExited)
+ if($matches.Count -ne 1){throw ('LOCAL_UI_ELEMENT_MISSING_OR_AMBIGUOUS: '+(@{selector=$spec.object_name;name=$spec.name;count=$matches.Count;available=@($all|ForEach-Object {$_.Current.AutomationId})}|ConvertTo-Json -Compress))}
  $target=$matches[0]
  if($spec.action -cne 'read' -and -not $target.Current.IsEnabled){throw 'LOCAL_UI_ELEMENT_DISABLED'}
 }
