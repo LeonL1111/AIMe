@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -213,6 +213,27 @@ foreach($t0 in @(@{result='failed';user_stores=@(@{store='Root';certificates=@()
                                 capture_output=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
         self.assertIn(b'passed', result.stdout)
+
+    def test_readonly_probe_requires_exact_windows_denial_and_cleans_owned_writable_probe(self):
+        with tempfile.TemporaryDirectory(prefix='dd07-write-probe-', dir=ROOT / 'build') as folder:
+            package = Path(folder)
+            result = checks.lab_readonly_probe(package)
+            self.assertEqual(result['result'], 'unexpectedly-writable')
+            self.assertFalse(Path(result['path']).exists())
+            self.assertEqual(list(package.iterdir()), [])
+            kernel = Mock()
+            kernel.CreateFileW.return_value = checks.ctypes.c_void_p(-1).value
+            with patch.object(checks.ctypes, 'WinDLL', return_value=kernel), \
+                    patch.object(checks.ctypes, 'get_last_error', return_value=5):
+                denied = checks.lab_readonly_probe(package)
+                self.assertEqual((denied['result'], denied['winerror']), ('access-denied', 5))
+                kernel.CloseHandle.assert_not_called()
+                kernel.DeleteFileW.assert_not_called()
+            with patch.object(checks.ctypes, 'WinDLL', return_value=kernel), \
+                    patch.object(checks.ctypes, 'get_last_error', return_value=3):
+                with self.assertRaises(OSError) as error:
+                    checks.lab_readonly_probe(package)
+                self.assertEqual(error.exception.winerror, 3)
 
     def test_logon_sid_uses_native_token_query_and_rejects_invalid_handles(self):
         script = r"""

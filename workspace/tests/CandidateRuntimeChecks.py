@@ -311,6 +311,30 @@ def lab_environment(sid: str, profile: Path, *, observer_cwd: Path) -> dict:
             'PATH': str(windows / 'System32')}
 
 
+def lab_readonly_probe(package: Path) -> dict:
+    """Obtain the direct Windows create/write denial, without C runtime errno translation."""
+    probe = package / ('.aime-readonly-' + uuid.uuid4().hex + '.tmp')
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                  ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.CloseHandle.restype = wintypes.BOOL
+    kernel.DeleteFileW.argtypes = [wintypes.LPCWSTR]
+    kernel.DeleteFileW.restype = wintypes.BOOL
+    handle = kernel.CreateFileW(str(probe), 0x40000000, 0, None, 1, 0x80, None)
+    if handle == ctypes.c_void_p(-1).value:
+        code = ctypes.get_last_error()
+        if code != 5:
+            raise ctypes.WinError(code)
+        return {'path': str(probe), 'result': 'access-denied', 'winerror': code}
+    if not kernel.CloseHandle(handle):
+        raise ctypes.WinError(ctypes.get_last_error())
+    if not kernel.DeleteFileW(str(probe)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return {'path': str(probe), 'result': 'unexpectedly-writable'}
+
+
 def lab_trust(package: Path, phase: str, powershell: Path) -> dict:
     """Run in a new standard-user process for each real Windows trust phase."""
     if phase not in ('T0', 'T1', 'T2'):
@@ -703,16 +727,8 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
     save()
     thread.start()
     try:
-        probe = package / ('.aime-readonly-' + uuid.uuid4().hex + '.tmp')
-        try:
-            with probe.open('xb'):
-                pass
-        except PermissionError as error:
-            if error.winerror != 5:
-                raise
-            report['readonly_probe'] = {'path': str(probe), 'result': 'access-denied', 'winerror': error.winerror}
-        else:
-            report['readonly_probe'] = {'path': str(probe), 'result': 'unexpectedly-writable'}
+        report['readonly_probe'] = lab_readonly_probe(package)
+        if report['readonly_probe']['result'] != 'access-denied':
             raise ValueError('LOCAL_PROGRAM_NOT_READ_ONLY')
         gui, expected_gui = launch_gui()
         gui_modules = {'qt6core.dll', 'qt6gui.dll', 'qt6widgets.dll', 'qwindows.dll', 'vcruntime140.dll'}
