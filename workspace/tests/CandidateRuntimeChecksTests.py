@@ -176,13 +176,19 @@ class CandidateRuntimeChecksTests(unittest.TestCase):
                 checks.module_origins([], package, allowed, set(), payload_inventory=aime.inventory(package))
             for name in ('icu.dll', 'WinTypes.dll', 'kernel.appcore.dll', 'umpdc.dll', 'Windows.UI.dll',
                          'Windows.UI.Immersive.dll', 'directxdatabasehelper.dll', 'DataExchange.dll',
-                         'input.dll', 'ktmw32.dll', 'TextShaping.dll', 'OneCoreCommonProxyStub.dll'):
+                         'input.dll', 'ktmw32.dll', 'TextShaping.dll', 'OneCoreCommonProxyStub.dll',
+                         'psapi.dll', 'drvstore.dll', 'mfcore.dll', 'RTWorkQ.dll', 'gpapi.dll'):
                 system_file = system.with_name(name)
                 if system_file.is_file():
                     system_module = {'path': str(system_file), 'sha256': aime.sha(system_file)}
                     approved = checks.lab_system_modules([system_module], {'system_dlls': [], 'driver_dlls': []})
                     self.assertEqual(checks.module_origins([system_module], package, approved, {name.lower()},
                                                           payload_inventory=aime.inventory(package))['result'], 'passed')
+            for driver in system.parent.joinpath('DriverStore/FileRepository').glob('nv*/nvcuda64.dll'):
+                module = {'path': str(driver), 'sha256': aime.sha(driver)}
+                approved = checks.lab_system_modules([module], {'system_dlls': [], 'driver_dlls': []})
+                self.assertEqual(checks.module_origins([module], package, approved, {'nvcuda64.dll'},
+                                                      payload_inventory=aime.inventory(package))['result'], 'passed')
             tip = system.with_name('wetype_tip.dll')
             if tip.is_file():
                 injected = {'path': str(tip), 'sha256': aime.sha(tip)}

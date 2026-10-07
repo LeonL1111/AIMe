@@ -398,9 +398,12 @@ def lab_system_modules(modules: list[dict], closure: dict) -> dict[str, str]:
         'twinapi.appcore msctf wintrust imagehlp cfgmgr32 devobj ntmarta wldp sspicli cryptnet cryptui '
         'dpapi schannel dhcpcsvc dhcpcsvc6 nsi mswsock nlansp_c fwpuclnt winrnr napinsp winnsi '
         'srvcli netutils apphelp windowscodecs explorerframe edputil d3d10warp hid msimg32 avrt wintypes icu icuin icudt '
-        'kernel.appcore umpdc windows.ui windows.ui.immersive directxdatabasehelper dataexchange input ktmw32 textshaping onecorecommonproxystub').split())
+        'kernel.appcore umpdc windows.ui windows.ui.immersive directxdatabasehelper dataexchange input ktmw32 textshaping onecorecommonproxystub '
+        'psapi drvstore mfcore rtworkq gpapi').split())
     native = {name.lower() + '.dll' for name in closure['system_dlls']} | {name + '.dll' for name in transitive}
-    drivers = {name.lower() for name in closure['driver_dlls']} | {'nvapi64.dll', 'nvwgf2umx.dll', 'nvgpucomp64.dll'}
+    drivers = {name.lower() for name in closure['driver_dlls']} | {
+        'nvapi64.dll', 'nvwgf2umx.dll', 'nvgpucomp64.dll', 'nvcuda64.dll', 'nvdxgdmal64.dll',
+        'nvldumdx.dll', 'nvmemmapstoragex.dll', 'nvppex.dll'}
     windows = Path(os.environ['SystemRoot']).resolve(strict=True)
     approved = {}
     for module in modules:
