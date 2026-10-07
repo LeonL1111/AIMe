@@ -182,6 +182,38 @@ class CandidateRuntimeChecksTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, r'LOCAL_TRUST_STORE_OBSERVATION\(5\).*certificate provider unavailable'):
                     checks.lab_trust(ROOT, 'T0', Path('unused'))
 
+    def test_full_local_root_baseline_reuses_complete_t0_and_rejects_missing_or_present_root(self):
+        script = r"""
+$ErrorActionPreference='Stop';Set-StrictMode -Version Latest
+$tokens=$null;$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile('DD04_SCRIPT_PATH',[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'parse errors'}
+$gate=$ast.FindAll({param($n) $n -is [Management.Automation.Language.IfStatementAst] -and
+ $n.Extent.Text.Contains('$roots=@($result.T0.user_stores')},$true)
+if($gate.Count -ne 1){throw 'missing root baseline gate'}
+$check=[ScriptBlock]::Create($gate[0].Extent.Text)
+$FullLocalAcceptance=$true
+function Native {throw 'duplicate certutil observation'}
+function Verify {throw 'duplicate untrusted signature observation'}
+$result=@{T0=@{result='passed';user_stores=@(@{store='Root';certificates=@()})}}
+& $check
+foreach($t0 in @(@{result='failed';user_stores=@(@{store='Root';certificates=@()})},
+ @{result='passed';user_stores=@()},
+ @{result='passed';user_stores=@(@{store='Root';certificates=@(@{pin='present'})})},
+ @{result='passed';user_stores=@(@{store='Root';certificates=@()},@{store='Root';certificates=@()})})) {
+ $result=@{T0=$t0}
+ try {& $check;throw 'invalid root baseline accepted'}
+ catch {if($_.Exception.Message -cne 'SIGNATURE_LAB_INITIAL_TRUST'){throw}}
+}
+'passed'
+"""
+        script = script.replace('DD04_SCRIPT_PATH', str(ROOT / 'tools/SignatureTrustLab.ps1').replace("'", "''"))
+        powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        result = subprocess.run([str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+                                capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
+        self.assertIn(b'passed', result.stdout)
+
     def test_logon_sid_uses_native_token_query_and_rejects_invalid_handles(self):
         script = r"""
 $ErrorActionPreference='Stop'

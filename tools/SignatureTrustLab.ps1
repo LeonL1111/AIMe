@@ -682,17 +682,23 @@ try {
   $result.T0=Local-Check ($userArguments+@('--local-trust','T0','--powershell',$PowerShell7)) 'T0'
   Save-Json $result
  }
- $initial=Native $certutil @('-user','-store','Root',$ExpectedThumbprint) 'root-before'
- if ($initial.exit_code -eq 0 -or (Get-Content -LiteralPath (Join-Path $Directory $initial.log) -Raw) -notmatch '(?i)0x(80092004|80070002)') {throw 'SIGNATURE_LAB_INITIAL_TRUST'}
- $result.initial_root_absent=$true;Save-Json $result
- foreach($file in @('AIMe.exe','core/AIMeCore.exe')) {
-  $entry=Verify $file 'clean'
-  $logText=Get-Content -LiteralPath (Join-Path $Directory $entry.log) -Raw
-  if ($entry.exit_code -eq 0 -or $logText -notmatch 'Number of errors:\s+1' -or
-   $logText -notmatch 'A certificate chain processed, but terminated in a root\s+certificate which is not trusted by the trust provider' -or
-   $logText -notmatch [regex]::Escape($ExpectedThumbprint)) {throw 'SIGNATURE_LAB_CLEAN_RESULT'}
-  $entry.classification='self-signed-untrusted-root';$result.clean+=$entry
+ if($FullLocalAcceptance) {
+  # T0 already records the precise Windows status and this user's certificate stores for both final PE files.
+  $roots=@($result.T0.user_stores|Where-Object {$_.store -ceq 'Root'})
+  if($result.T0.result -cne 'passed' -or $roots.Count -ne 1 -or $roots[0].certificates.Count -ne 0) {throw 'SIGNATURE_LAB_INITIAL_TRUST'}
+ } else {
+  $initial=Native $certutil @('-user','-store','Root',$ExpectedThumbprint) 'root-before'
+  if ($initial.exit_code -eq 0 -or (Get-Content -LiteralPath (Join-Path $Directory $initial.log) -Raw) -notmatch '(?i)0x(80092004|80070002|80090011)') {throw 'SIGNATURE_LAB_INITIAL_TRUST'}
+  foreach($file in @('AIMe.exe','core/AIMeCore.exe')) {
+   $entry=Verify $file 'clean'
+   $logText=Get-Content -LiteralPath (Join-Path $Directory $entry.log) -Raw
+   if ($entry.exit_code -eq 0 -or $logText -notmatch 'Number of errors:\s+1' -or
+    $logText -notmatch 'A certificate chain processed, but terminated in a root\s+certificate which is not trusted by the trust provider' -or
+    $logText -notmatch [regex]::Escape($ExpectedThumbprint)) {throw 'SIGNATURE_LAB_CLEAN_RESULT'}
+   $entry.classification='self-signed-untrusted-root';$result.clean+=$entry
+  }
  }
+ $result.initial_root_absent=$true;Save-Json $result
  if($FullLocalAcceptance) {
   $result.runtime=Local-Check ($userArguments+@('--local-runtime','--seal',$CandidateSeal)) 'DD07-DD08-runtime' 1800000
   Save-Json $result
