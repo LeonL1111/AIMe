@@ -155,7 +155,7 @@ def ui_action(expected: dict, action: str, *, object_name=None, name=None, value
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 if([Threading.Thread]::CurrentThread.GetApartmentState() -ne [Threading.ApartmentState]::MTA){throw 'LOCAL_UI_COM_APARTMENT'}
-Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public static class AIMeLabUiDpi{[DllImport("user32.dll",SetLastError=true)]public static extern bool SetProcessDpiAwarenessContext(IntPtr context);[DllImport("user32.dll")]public static extern IntPtr GetThreadDpiAwarenessContext();[DllImport("user32.dll")]public static extern bool AreDpiAwarenessContextsEqual(IntPtr a,IntPtr b);}'
+Add-Type -TypeDefinition 'using System;using System.Collections.Generic;using System.ComponentModel;using System.Runtime.InteropServices;public static class AIMeLabUiDpi{[DllImport("user32.dll",SetLastError=true)]public static extern bool SetProcessDpiAwarenessContext(IntPtr context);[DllImport("user32.dll")]public static extern IntPtr GetThreadDpiAwarenessContext();[DllImport("user32.dll")]public static extern bool AreDpiAwarenessContextsEqual(IntPtr a,IntPtr b);delegate bool Visitor(IntPtr window,IntPtr data);[DllImport("user32.dll",SetLastError=true)]static extern bool EnumWindows(Visitor visitor,IntPtr data);[DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr window,out uint pid);[DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr window);public static IntPtr[] WindowsFor(uint pid){if(pid==0)throw new ArgumentOutOfRangeException("pid");var found=new List<IntPtr>();if(!EnumWindows(delegate(IntPtr window,IntPtr data){uint owner;GetWindowThreadProcessId(window,out owner);if(owner==pid&&IsWindowVisible(window))found.Add(window);return true;},IntPtr.Zero))throw new Win32Exception(Marshal.GetLastWin32Error());return found.ToArray();}}'
 $dpi=[IntPtr]::new(-4)
 if(-not [AIMeLabUiDpi]::SetProcessDpiAwarenessContext($dpi) -and -not [AIMeLabUiDpi]::AreDpiAwarenessContextsEqual([AIMeLabUiDpi]::GetThreadDpiAwarenessContext(),$dpi)){throw 'LOCAL_UI_DPI_AWARENESS'}
 Add-Type -AssemblyName UIAutomationClient
@@ -166,14 +166,13 @@ $null=$owned.Handle
 try {
 if($owned.HasExited -or [string]$owned.StartTime.ToUniversalTime().ToFileTimeUtc() -cne $spec.creation_filetime -or
    -not $owned.MainModule.FileName.Equals($spec.executable,[StringComparison]::OrdinalIgnoreCase)){throw 'LOCAL_UI_PROCESS_IDENTITY'}
-$condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty,PROCESS_ID)
 $main=@()
 $owned.Refresh()
 if($owned.MainWindowHandle -ne [IntPtr]::Zero){
  $window=[Windows.Automation.AutomationElement]::FromHandle($owned.MainWindowHandle)
  if($window.Current.ProcessId -eq PROCESS_ID -and $window.Current.AutomationId -ceq 'QApplication.mainWindow'){$main=@($window)}
 }
-$windows=[Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children,$condition)
+$windows=@([AIMeLabUiDpi]::WindowsFor(PROCESS_ID)|ForEach-Object {[Windows.Automation.AutomationElement]::FromHandle($_)})
 if($main.Count -ne 1){
  $observed=@($windows|ForEach-Object {@{automation_id=$_.Current.AutomationId;name=$_.Current.Name;
   text=@($_.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Text))|Select-Object -First 16|ForEach-Object {$_.Current.Name})}})
@@ -181,10 +180,18 @@ if($main.Count -ne 1){
 }
 $target=$main[0]
 if($spec.action -ceq 'file'){
- $dialogs=@($windows|Where-Object {$_.Current.Name -ceq '打开 Benchmark 报告'})
- if($dialogs.Count -ne 1){throw 'LOCAL_UI_FILE_DIALOG_MISSING_OR_AMBIGUOUS'}
+ $deadline=[DateTime]::UtcNow.AddSeconds(8)
+ do {
+  $windows=@([AIMeLabUiDpi]::WindowsFor(PROCESS_ID)|ForEach-Object {[Windows.Automation.AutomationElement]::FromHandle($_)})
+  $dialogs=@($windows|Where-Object {$_.Current.ProcessId -eq PROCESS_ID -and $_.Current.Name -ceq '打开 Benchmark 报告'})
+  if($dialogs.Count -eq 1){break}
+  if($dialogs.Count -gt 1){throw 'LOCAL_UI_FILE_DIALOG_MISSING_OR_AMBIGUOUS'}
+  Start-Sleep -Milliseconds 100
+ } while([DateTime]::UtcNow -lt $deadline -and -not $owned.HasExited)
+ if($dialogs.Count -ne 1){throw ('LOCAL_UI_FILE_DIALOG_MISSING_OR_AMBIGUOUS: '+(@($windows|ForEach-Object {@{name=$_.Current.Name;automation_id=$_.Current.AutomationId}})|ConvertTo-Json -Compress))}
  $all=$dialogs[0].FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
  $fields=@($all|Where-Object {$_.Current.Name -match '^(文件名|File name)' -and
+   $_.Current.ControlType -eq [Windows.Automation.ControlType]::Edit -and
    $_.GetCurrentPropertyValue([Windows.Automation.AutomationElement]::IsValuePatternAvailableProperty)})
  $buttons=@($all|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and
    ($_.Current.Name.Replace('&','') -match '^(打开|Open)(\([A-Za-z]\))?$')})

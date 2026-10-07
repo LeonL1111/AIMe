@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import zipfile
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -255,6 +256,33 @@ catch {if($_.Exception.Message -cne 'SIGNATURE_LAB_KEYBOARD_RESULT'){throw}}
             kernel.WaitForSingleObject.side_effect = [0xffffffff]
             with self.assertRaisesRegex(RuntimeError, 'wait state'):
                 aime.process_info(123)
+
+    def test_native_window_enumeration_is_bound_to_the_exact_process(self):
+        script = next(value for value in checks.ui_action.__code__.co_consts
+                      if isinstance(value, str) and 'public static class AIMeLabUiDpi' in value)
+        native = re.search(r"Add-Type -TypeDefinition '([^']+)'", script).group(1)
+        probe = r"""
+$ErrorActionPreference='Stop'
+$env:PSModulePath=Join-Path $PSHOME 'Modules'
+Add-Type -TypeDefinition 'NATIVE_DEFINITION'
+Add-Type -AssemblyName System.Windows.Forms
+$form=[Windows.Forms.Form]::new();$form.Text='AIMe native window check';$form.ShowInTaskbar=$false
+try {
+ $form.Show()
+ $found=@([AIMeLabUiDpi]::WindowsFor([uint32]$PID))
+ if($found -notcontains $form.Handle){throw 'owned window missing'}
+ if(@([AIMeLabUiDpi]::WindowsFor(OTHER_PROCESS_ID)) -contains $form.Handle){throw 'foreign PID accepted'}
+ $rejected=$false;try{[AIMeLabUiDpi]::WindowsFor(0)}catch{$rejected=$true}
+ if(-not $rejected){throw 'zero PID accepted'}
+} finally {$form.Close();$form.Dispose()}
+'passed'
+""".replace('NATIVE_DEFINITION', native)
+        probe = probe.replace('OTHER_PROCESS_ID', str(os.getpid()))
+        powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        result = subprocess.run([str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-Sta', '-Command', probe],
+                                capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
+        self.assertIn(b'passed', result.stdout)
 
     def test_native_long_commands_preserve_unicode_exit_status_and_remove_command_files(self):
         script = r"""
