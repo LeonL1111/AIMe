@@ -313,6 +313,14 @@ try {
    catch {if($_.Exception.InnerException.Message -cne 'SIGNATURE_LAB_LOGON_SID_BOUNDARY'){throw}}
   }
  }
+ $before=[AIMeLabDesktop]::Read('session_namespace')
+ $grant=[AIMeLabDesktop]::Granted('D:',$identity.User.Value,'session_namespace')
+ $acl=([Security.AccessControl.RawSecurityDescriptor]::new($grant)).DiscretionaryAcl
+ if($acl.Count -ne 1 -or $acl[0].AccessMask -ne 12 -or $acl[0].SecurityIdentifier.Value -cne $identity.User.Value -or
+    $acl[0].AceFlags -ne [Security.AccessControl.AceFlags]::None){throw 'session namespace grant exceeds exact creation rights'}
+ try {[AIMeLabDesktop]::Replace('session_namespace','D:',$grant);throw 'unowned session namespace accepted'}
+ catch {if($_.Exception.InnerException.Message -cne 'SIGNATURE_LAB_DESKTOP_EXTERNAL_CHANGE'){throw}}
+ if([AIMeLabDesktop]::Read('session_namespace') -cne $before){throw 'read-only namespace check changed ACL'}
  'passed'
 }finally{$identity.Dispose()}
 """

@@ -221,6 +221,15 @@ public sealed class AIMeCredentialProcess : IDisposable {
  public void Dispose(){if(thread!=IntPtr.Zero){CloseHandle(thread);thread=IntPtr.Zero;}if(process!=IntPtr.Zero){CloseHandle(process);process=IntPtr.Zero;}}
 }
 public static class AIMeLabDesktop {
+ [StructLayout(LayoutKind.Sequential)] struct UN {public ushort length,maximum;public IntPtr buffer;}
+ [StructLayout(LayoutKind.Sequential)] struct OA {public int length;public IntPtr root,name;public uint flags;public IntPtr security,qos;}
+ [DllImport("ntdll.dll")] static extern int NtOpenDirectoryObject(out IntPtr handle,uint access,ref OA attributes);
+ [DllImport("ntdll.dll")] static extern uint RtlNtStatusToDosError(int status);
+ [DllImport("kernel32.dll")] static extern uint GetCurrentProcessId();
+ [DllImport("kernel32.dll",SetLastError=true)] static extern bool ProcessIdToSessionId(uint pid,out uint session);
+ [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+ [DllImport("advapi32.dll",SetLastError=true)] static extern bool GetKernelObjectSecurity(IntPtr handle,uint info,byte[] bytes,uint length,out uint needed);
+ [DllImport("advapi32.dll",SetLastError=true)] static extern bool SetKernelObjectSecurity(IntPtr handle,uint info,byte[] bytes);
  [DllImport("user32.dll", SetLastError=true)] static extern IntPtr GetProcessWindowStation();
  [DllImport("user32.dll", SetLastError=true)] static extern IntPtr GetThreadDesktop(uint tid);
  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
@@ -228,6 +237,21 @@ public static class AIMeLabDesktop {
  [DllImport("user32.dll", SetLastError=true)] static extern bool SetUserObjectSecurity(IntPtr handle,ref uint info,byte[] bytes);
  [DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool GetUserObjectInformation(IntPtr handle,int index,StringBuilder name,uint length,out uint needed);
  static IntPtr Handle(string kind) {
+  if(kind=="session_namespace") {
+   Handle("desktop");
+   uint session;if(!ProcessIdToSessionId(GetCurrentProcessId(),out session))throw new Win32Exception(Marshal.GetLastWin32Error());
+   if(session==0)throw new InvalidOperationException("SIGNATURE_LAB_INTERACTIVE_DESKTOP_REQUIRED");
+   string path=@"\Sessions\"+session+@"\BaseNamedObjects";
+   IntPtr text=Marshal.StringToHGlobalUni(path),nativeName=Marshal.AllocHGlobal(Marshal.SizeOf(typeof(UN)));
+   try {
+    var value=new UN{length=(ushort)(path.Length*2),maximum=(ushort)((path.Length+1)*2),buffer=text};
+    Marshal.StructureToPtr(value,nativeName,false);
+    var attributes=new OA{length=Marshal.SizeOf(typeof(OA)),name=nativeName,flags=0x40};
+    IntPtr directory;int status=NtOpenDirectoryObject(out directory,0x60000,ref attributes);
+    if(status<0)throw new Win32Exception((int)RtlNtStatusToDosError(status));
+    return directory;
+   }finally{Marshal.FreeHGlobal(nativeName);Marshal.FreeHGlobal(text);}
+  }
   IntPtr handle=kind=="window_station"?GetProcessWindowStation():kind=="desktop"?GetThreadDesktop(GetCurrentThreadId()):IntPtr.Zero;
   if(handle==IntPtr.Zero)throw new InvalidOperationException("SIGNATURE_LAB_DESKTOP_KIND");
   uint needed;var name=new StringBuilder(256);
@@ -237,15 +261,21 @@ public static class AIMeLabDesktop {
   return handle;
  }
  public static string Read(string kind) {
-  uint info=4,needed;IntPtr handle=Handle(kind);GetUserObjectSecurity(handle,ref info,null,0,out needed);
-  if(needed==0||needed>65536)throw new InvalidOperationException("SIGNATURE_LAB_DESKTOP_DESCRIPTOR_SIZE");
-  var bytes=new byte[needed];if(!GetUserObjectSecurity(handle,ref info,bytes,needed,out needed))throw new Win32Exception(Marshal.GetLastWin32Error());
-  return new RawSecurityDescriptor(bytes,0).GetSddlForm(AccessControlSections.Access);
+  uint info=4,needed;IntPtr handle=Handle(kind);
+  try {
+   if(kind=="session_namespace")GetKernelObjectSecurity(handle,info,null,0,out needed);
+   else GetUserObjectSecurity(handle,ref info,null,0,out needed);
+   if(needed==0||needed>65536)throw new InvalidOperationException("SIGNATURE_LAB_DESKTOP_DESCRIPTOR_SIZE");
+   var bytes=new byte[needed];bool read=kind=="session_namespace"?GetKernelObjectSecurity(handle,info,bytes,needed,out needed):GetUserObjectSecurity(handle,ref info,bytes,needed,out needed);
+   if(!read)throw new Win32Exception(Marshal.GetLastWin32Error());
+   return new RawSecurityDescriptor(bytes,0).GetSddlForm(AccessControlSections.Access);
+  }finally{if(kind=="session_namespace")CloseHandle(handle);}
  }
  public static string Granted(string current,string recipientSid,string kind) {
   if(!System.Text.RegularExpressions.Regex.IsMatch(recipientSid,@"^(S-1-5-5-[0-9]+-[0-9]+|S-1-5-21(?:-[0-9]+){3}-[0-9]+)$"))throw new InvalidOperationException("SIGNATURE_LAB_LOGON_SID_BOUNDARY");
   // Mapped GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE for the exact account or logon.
-  int rights=kind=="window_station"?0x2037f:kind=="desktop"?0x201ff:0;
+  // Session directories already allow traversal; only this disposable account may create objects/subdirectories.
+  int rights=kind=="window_station"?0x2037f:kind=="desktop"?0x201ff:kind=="session_namespace"?0x0c:0;
   if(rights==0)throw new InvalidOperationException("SIGNATURE_LAB_DESKTOP_KIND");
   var descriptor=new RawSecurityDescriptor(current);
   if(descriptor.DiscretionaryAcl==null)throw new InvalidOperationException("SIGNATURE_LAB_DESKTOP_NULL_DACL");
@@ -258,7 +288,11 @@ public static class AIMeLabDesktop {
   string current=Read(kind);if(current==replacement)return true;
   if(current!=expected)throw new InvalidOperationException("SIGNATURE_LAB_DESKTOP_EXTERNAL_CHANGE");
   var descriptor=new RawSecurityDescriptor(replacement);var bytes=new byte[descriptor.BinaryLength];descriptor.GetBinaryForm(bytes,0);
-  uint info=4;if(!SetUserObjectSecurity(Handle(kind),ref info,bytes))throw new Win32Exception(Marshal.GetLastWin32Error());
+  uint info=4;IntPtr handle=Handle(kind);
+  try {
+   bool written=kind=="session_namespace"?SetKernelObjectSecurity(handle,info,bytes):SetUserObjectSecurity(handle,ref info,bytes);
+   if(!written)throw new Win32Exception(Marshal.GetLastWin32Error());
+  }finally{if(kind=="session_namespace")CloseHandle(handle);}
   if(Read(kind)!=replacement)throw new InvalidOperationException("SIGNATURE_LAB_DESKTOP_RESTORE");return true;
  }
 }
@@ -327,7 +361,7 @@ function Native([string]$Executable, [string[]]$Arguments, [string]$Label, [uint
   param($owner,$desktopSid)
   if($owner -cne $user.SID.Value -or $desktopSid -cne $owner){throw 'SIGNATURE_LAB_PROCESS_SID'}
   $result.current_phase=$Label+'-desktop-prepare';Save-Json $result
-  foreach($kind in @('window_station','desktop')) {
+  foreach($kind in @('window_station','desktop','session_namespace')) {
    $prior=if($result.desktop_dacl_changed.ContainsKey($kind)){$result.desktop_dacl_changed[$kind]}else{$result.desktop_dacl_original[$kind]}
    $changed=[AIMeLabDesktop]::Granted($prior,$desktopSid,$kind)
    $result.desktop_dacl_changed[$kind]=$changed;Save-Json $result
@@ -413,6 +447,9 @@ function Assert-LabRecovery($Record,[string]$Evidence,[string]$Thumbprint,[strin
  }
  foreach($kind in @('window_station','desktop')) {
   if(-not $Record.desktop_dacl_original.ContainsKey($kind)){throw 'SIGNATURE_LAB_RECOVERY_DESKTOP'}
+ }
+ foreach($kind in $Record.desktop_dacl_original.Keys) {
+  if($kind -cnotin @('window_station','desktop','session_namespace')){throw 'SIGNATURE_LAB_RECOVERY_DESKTOP'}
   $null=[Security.AccessControl.RawSecurityDescriptor]::new($Record.desktop_dacl_original[$kind])
   if($Record.desktop_dacl_changed.ContainsKey($kind)){$null=[Security.AccessControl.RawSecurityDescriptor]::new($Record.desktop_dacl_changed[$kind])}
  }
@@ -506,7 +543,7 @@ function Complete-LabCleanup {
  } catch {$result.cleanup_errors+=$_.Exception.Message}
  try {Restore-LabRoot} catch {$result.cleanup_errors+=$_.Exception.Message}
  $result.desktop_dacl_restored=$true
- foreach($kind in @('window_station','desktop')) {
+ foreach($kind in $result.desktop_dacl_original.Keys) {
   try {
    $changed=if($result.desktop_dacl_changed.ContainsKey($kind)){$result.desktop_dacl_changed[$kind]}else{$result.desktop_dacl_original[$kind]}
    $null=[AIMeLabDesktop]::Replace($kind,$changed,$result.desktop_dacl_original[$kind])
@@ -611,7 +648,7 @@ if ($separatePayload) {
  $packageDacl=$packageAcl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access)
  $parentDacl=$parentAcl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access)
 }
-$desktopOriginal=@{window_station=[AIMeLabDesktop]::Read('window_station');desktop=[AIMeLabDesktop]::Read('desktop')}
+$desktopOriginal=@{window_station=[AIMeLabDesktop]::Read('window_station');desktop=[AIMeLabDesktop]::Read('desktop');session_namespace=[AIMeLabDesktop]::Read('session_namespace')}
 $originalDacl=$acl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access)
 $result=@{schema='aime.v2.signature-trust-lab.v1';result='in-progress';user_name=$name;account_created=$false
  account_removed=$false;profile_removed=$false;root_imported=$false;root_import_attempted=$false;root_restored=$false;directory_dacl_restored=$false
