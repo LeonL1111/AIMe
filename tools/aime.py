@@ -1589,9 +1589,10 @@ def process_info(pid):
     kernel.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
     handle = kernel.OpenProcess(0x00101000, False, int(pid))
     if not handle:
-        if ctypes.get_last_error() == 87:
+        error = ctypes.get_last_error()
+        if error == 87:
             return None
-        raise RuntimeError('Cannot verify development process handle')
+        raise RuntimeError(f'Cannot verify development process handle (PID={pid}, WinError={error})')
     try:
         wait = kernel.WaitForSingleObject(handle, 0)
         if wait == 0:

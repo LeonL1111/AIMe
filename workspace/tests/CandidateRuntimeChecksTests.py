@@ -199,6 +199,33 @@ class CandidateRuntimeChecksTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'EXTERNAL_ORIGIN'):
                     checks.module_origins([injected], package, approved, set(), payload_inventory=aime.inventory(package))
 
+    def test_new_core_observation_does_not_query_historical_pids(self):
+        import ast
+        tree = ast.parse(Path(checks.__file__).read_text(encoding='utf-8'))
+        with tempfile.TemporaryDirectory(prefix='dd04-instance-history-', dir=ROOT / 'build') as folder:
+            data = Path(folder)
+            package = data / 'package'; package.mkdir()
+            for name, value in (('history', {'core_pid': 123, 'stage': 'exited'}),
+                                ('fresh', {'core_pid': 321, 'stage': 'ready', 'process_creation_filetime': '456'})):
+                file = data / 'state/instances' / name / 'instance.json'
+                file.parent.mkdir(parents=True)
+                aime.write(file, value)
+            for owner, nested in (('local_runtime', 'start_core'), ('local_rollback', 'visit')):
+                outer = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == owner)
+                parent = next(node for node in outer.body if isinstance(node, ast.FunctionDef) and node.name == nested)
+                ready = next(node for node in parent.body if isinstance(node, ast.FunctionDef) and node.name == 'ready')
+                query = Mock(side_effect=lambda pid: {'creation_filetime': '456', 'executable': str(package / 'core/AIMeCore.exe')}
+                             if pid == 321 else (_ for _ in ()).throw(RuntimeError('historical PID must not be queried')))
+                scope = {'data': data, 'existing': {'history'}, 'observed_json': aime.read,
+                         'aime': Mock(process_info=query), 'package': package, 'tree': package,
+                         'RuntimeContext': Mock(), 'WorkerControl': Mock(), 'release': {}, 'Path': Path}
+                exec(compile(ast.Module(body=[ready], type_ignores=[]), str(checks.__file__), 'exec'), scope)
+                self.assertEqual(scope['ready']()['core_pid'], 321)
+                query.assert_called_once_with(321)
+                query.side_effect = RuntimeError('current process is not verifiable')
+                with self.assertRaisesRegex(RuntimeError, 'current process'):
+                    scope['ready']()
+
     def test_resource_repeat_preserves_initial_failure_and_rejects_continued_growth(self):
         import ast
         tree = ast.parse(Path(checks.__file__).read_text(encoding='utf-8'))

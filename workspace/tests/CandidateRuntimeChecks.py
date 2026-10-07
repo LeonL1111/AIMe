@@ -671,6 +671,7 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
               'module_observations': [], 'cache_observations': [], 'idle_snapshots': {}, 'cleanup_errors': []}
     output = evidence / 'runtime-result.json'
     watched, errors = {}, []
+    finished_workers = set()
     lock = threading.RLock()
     done = threading.Event()
     gui = None
@@ -770,11 +771,14 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
     def start_core(expected, warm):
         nonlocal core
         launch_time = time.monotonic() if warm else report['gui_started_monotonic']
+        existing = {file.parent.name for file in (data / 'state/instances').glob('*/instance.json')} if warm else set()
         if warm:
             button(expected, 'startCoreButton')
         def ready():
             live = []
             for file in (data / 'state/instances').glob('*/instance.json'):
+                if file.parent.name in existing:
+                    continue
                 value = observed_json(file)
                 actual = aime.process_info(value['core_pid'])
                 if actual is None or str(actual['creation_filetime']) != value['process_creation_filetime']:
@@ -814,6 +818,7 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
         return value
 
     def stop_core(expected):
+        nonlocal core
         context = RuntimeContext.load_context(data / 'state/instances' / core['instance_id'] / 'launch-context.json',
             consumer_file=package / 'core/AIMeCore.exe', consumer='core')
         status = request('get_status')
@@ -836,6 +841,7 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
         report['cache_observations'].append({'instance_id': core['instance_id'], 'phase': 'stopped', 'cache': cache_after})
         save()
         finalized_cache(cache_before, cache_after)
+        core = None
         return {'seconds': exit_seconds, 'stage': exited['stage'], 'exit_code': 0, 'exit_ui': exit_ui['name'], 'forced': False,
                 'shutdown_path': 'ordinary GUI stop and Core exited publication', 'cache': cache_after}
 
@@ -850,7 +856,8 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
 
     def idle(label, expected):
         wait(lambda: not [file for file in (data / 'state/benchmarks').glob('*/benchmark-session.json')
-            if aime.process_info(observed_json(file)['pid']) is not None], 10, 'LOCAL_WORKER_RESIDUAL')
+            if file.parent.name not in finished_workers and aime.process_info(observed_json(file)['pid']) is not None],
+             10, 'LOCAL_WORKER_RESIDUAL')
         sample = sample_process(expected)
         if sample['state'] != 'alive':
             raise ValueError('LOCAL_IDLE_GUI_MISSING')
@@ -895,6 +902,7 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
             raise ValueError('LOCAL_WORKER_TERMINAL_STATE')
         wait(lambda: aime.process_info(session['pid']) is None, max(.1, 10 - (time.monotonic() - begin)) if cancelled else 5,
              'LOCAL_WORKER_EXIT_TIMEOUT')
+        finished_workers.add(session['session_id'])
         with lock:
             watched.pop('worker', None)
         wait(lambda: not request('get_tracking_parameters')['locked'], 5, 'LOCAL_WORKER_LEASE_RESIDUAL')
@@ -1256,6 +1264,7 @@ def local_rollback(package: Path, previous: Path, previous_zip: Path, evidence: 
     def visit(tree, data, label, scenario, save_preference):
         nonlocal child, active_core, active_tree, active_data
         active_tree, active_data = tree, data
+        existing = {file.parent.name for file in (data / 'state/instances').glob('*/instance.json')}
         child = subprocess.Popen([str(tree / 'AIMe.exe')], cwd=work, env=environment,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         expected_gui = aime.process_info(child.pid)
@@ -1269,6 +1278,8 @@ def local_rollback(package: Path, previous: Path, previous_zip: Path, evidence: 
         def ready():
             peers = []
             for file in (data / 'state/instances').glob('*/instance.json'):
+                if file.parent.name in existing:
+                    continue
                 value = observed_json(file)
                 actual = aime.process_info(value['core_pid'])
                 if actual is None or str(actual['creation_filetime']) != value['process_creation_filetime']:
