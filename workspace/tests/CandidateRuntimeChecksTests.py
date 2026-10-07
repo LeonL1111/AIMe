@@ -203,7 +203,7 @@ if($function.Count -ne 1){throw 'missing keyboard helper'}
 $script:writes=0;$script:language=$null;$script:tip=$null
 function Set-WinUserLanguageList {param($LanguageList,[switch]$Force,$WarningAction,$WarningVariable) $script:writes++;$script:language=$LanguageList}
 function Set-WinDefaultInputMethodOverride {param($InputTip) $script:writes++;$script:tip=$InputTip}
-function Get-WinUserLanguageList {return $script:language}
+function Get-WinUserLanguageList {return ,$script:language}
 function Get-WinDefaultInputMethodOverride {return @{InputMethodTip=$script:tip}}
 try {Initialize-LabKeyboard 'S-1-5-21-1-2-3-1001';throw 'other account accepted'}
 catch {if($_.Exception.Message -cne 'SIGNATURE_LAB_KEYBOARD_IDENTITY'){throw}}

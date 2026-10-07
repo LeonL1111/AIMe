@@ -412,7 +412,7 @@ function Initialize-LabKeyboard {
  $warnings=@()
  Set-WinUserLanguageList -LanguageList $list -Force -WarningAction SilentlyContinue -WarningVariable warnings
  Set-WinDefaultInputMethodOverride -InputTip '0409:00000409'
- $actual=@(Get-WinUserLanguageList);$override=Get-WinDefaultInputMethodOverride
+ $actual=Get-WinUserLanguageList;$override=Get-WinDefaultInputMethodOverride
  if($actual.Count -ne 1 -or $actual[0].LanguageTag -cne 'en-US' -or $actual[0].InputMethodTips.Count -ne 1 -or
     $actual[0].InputMethodTips[0] -cne '0409:00000409' -or $override.InputMethodTip -cne '0409:00000409'){
   throw 'SIGNATURE_LAB_KEYBOARD_RESULT'
