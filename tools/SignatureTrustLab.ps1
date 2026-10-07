@@ -298,7 +298,7 @@ public static class AIMeLabDesktop {
 }
 public static class AIMeLabCertificate {
  [StructLayout(LayoutKind.Sequential)] struct Context { public uint encoding; public IntPtr bytes; public uint size; public IntPtr info,store; }
- [DllImport("crypt32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern IntPtr CertOpenStore(IntPtr provider,uint encoding,IntPtr crypt,uint flags,string name);
+ [DllImport("crypt32.dll",SetLastError=true)] static extern IntPtr CertOpenStore(IntPtr provider,uint encoding,IntPtr crypt,uint flags,IntPtr registry);
  [DllImport("crypt32.dll",SetLastError=true)] static extern IntPtr CertEnumCertificatesInStore(IntPtr store,IntPtr previous);
  [DllImport("crypt32.dll",SetLastError=true)] static extern IntPtr CertDuplicateCertificateContext(IntPtr context);
  [DllImport("crypt32.dll",SetLastError=true)] static extern bool CertDeleteCertificateFromStore(IntPtr context);
@@ -308,9 +308,15 @@ public static class AIMeLabCertificate {
   if(!System.Text.RegularExpressions.Regex.IsMatch(sid,@"^S-1-5-21(?:-[0-9]+){3}-[0-9]+$") ||
      !System.Text.RegularExpressions.Regex.IsMatch(thumbprint,@"^[A-F0-9]{40}$") ||
      !System.Text.RegularExpressions.Regex.IsMatch(derSha256,@"^[0-9a-f]{64}$"))throw new InvalidOperationException("SIGNATURE_LAB_ROOT_BOUNDARY");
-  // SYSTEM_REGISTRY_W opens only this user's physical store, without inherited machine roots.
-  IntPtr store=CertOpenStore(new IntPtr(13),0,IntPtr.Zero,0x00064000,sid+"\\Root");
-  if(store==IntPtr.Zero){int code=Marshal.GetLastWin32Error();if(code==2)return true;throw new Win32Exception(code);}
+  // Open the exact user registry store; inherited machine roots are outside this handle.
+  using(var registry=Microsoft.Win32.Registry.Users.OpenSubKey(sid+"\\Software\\Microsoft\\SystemCertificates\\Root",true)) {
+   if(registry==null)return true;
+   return RemovePinned(registry,thumbprint,derSha256);
+  }
+ }
+ static bool RemovePinned(Microsoft.Win32.RegistryKey registry,string thumbprint,string derSha256) {
+  IntPtr store=CertOpenStore(new IntPtr(4),0,IntPtr.Zero,0x00004000,registry.Handle.DangerousGetHandle());
+  if(store==IntPtr.Zero){int code=Marshal.GetLastWin32Error();if(code==2||code==unchecked((int)0x80070002))return true;throw new Win32Exception(code);}
   IntPtr current=IntPtr.Zero,found=IntPtr.Zero;
   try {
    for(int pass=0;pass<2;pass++) {
@@ -811,7 +817,7 @@ try {
    (Get-FileHash -LiteralPath $cer -Algorithm SHA256).Hash.ToLowerInvariant() -cne $identity.certificate_der_sha256) {throw 'SIGNATURE_LAB_CER_PIN'}
  } finally {$certificate.Dispose()}
  $result.root_import_attempted=$true;Save-Json $result
- $import=Native $certutil @('-user','-addstore','Root',$cer) 'root-import'
+ $import=Native $certutil @('-user','-addstore','Root',$cer) 'root-import' 300000
  if ($import.exit_code -ne 0) {throw 'SIGNATURE_LAB_IMPORT'}
  $imported=$true;$result.root_imported=$true;Save-Json $result
  foreach($file in @('AIMe.exe','core/AIMeCore.exe')) {

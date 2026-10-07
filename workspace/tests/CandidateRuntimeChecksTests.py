@@ -199,6 +199,59 @@ class CandidateRuntimeChecksTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'EXTERNAL_ORIGIN'):
                     checks.module_origins([injected], package, approved, set(), payload_inventory=aime.inventory(package))
 
+    def test_root_registry_cleanup_removes_only_exact_pin_in_private_fixture(self):
+        source = (ROOT / 'tools/SignatureTrustLab.ps1').read_text(encoding='utf-8')
+        native = re.search(r'Add-Type -TypeDefinition @"\n(.*?)\n"@', source, re.S).group(1)
+        probe = r"""
+$ErrorActionPreference='Stop'
+Add-Type -TypeDefinition @'
+NATIVE_DEFINITION
+'@
+Add-Type -TypeDefinition @'
+using System;using System.Runtime.InteropServices;
+public static class AIMeFixtureCertificate {
+ [DllImport("crypt32.dll",SetLastError=true)] static extern IntPtr CertOpenStore(IntPtr p,uint e,IntPtr c,uint f,IntPtr r);
+ [DllImport("crypt32.dll",SetLastError=true)] static extern bool CertAddEncodedCertificateToStore(IntPtr s,uint e,byte[] b,uint n,uint d,IntPtr o);
+ [DllImport("crypt32.dll")] static extern bool CertCloseStore(IntPtr s,uint f);
+ public static void Add(Microsoft.Win32.RegistryKey key,byte[] bytes){
+  IntPtr store=CertOpenStore(new IntPtr(4),0,IntPtr.Zero,0,key.Handle.DangerousGetHandle());
+  if(store==IntPtr.Zero)throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+  try{if(!CertAddEncodedCertificateToStore(store,1,bytes,(uint)bytes.Length,4,IntPtr.Zero))throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());}
+  finally{CertCloseStore(store,0);}
+ }
+}
+'@
+$path='Software\AIMeVerification\'+[Guid]::NewGuid().ToString('N')
+$key=$null;$rsa=$null;$cert=$null
+try {
+ $key=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($path)
+ $rsa=[Security.Cryptography.RSA]::Create(2048)
+ $request=[Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=AIMe registry cleanup fixture',$rsa,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
+ $cert=$request.CreateSelfSigned([DateTimeOffset]::Now.AddDays(-1),[DateTimeOffset]::Now.AddDays(1))
+ $bytes=$cert.Export([Security.Cryptography.X509Certificates.X509ContentType]::Cert)
+ [AIMeFixtureCertificate]::Add($key,$bytes)
+ $method=[AIMeLabCertificate].GetMethod('RemovePinned',[Reflection.BindingFlags]'NonPublic,Static')
+ $rejected=$false
+ try{$null=$method.Invoke($null,@($key,$cert.Thumbprint,('0'*64)))}catch{if($_.Exception.ToString() -notmatch 'SIGNATURE_LAB_ROOT_PIN'){throw};$rejected=$true}
+ $preserved=$key.OpenSubKey('Certificates\'+$cert.Thumbprint)
+ try{if(-not $rejected -or -not $preserved){throw 'mismatched pin removed certificate'}}finally{if($preserved){$preserved.Dispose()}}
+ $hash=[Security.Cryptography.SHA256]::Create()
+ try{$digest=([BitConverter]::ToString($hash.ComputeHash($bytes))).Replace('-','').ToLowerInvariant()}finally{$hash.Dispose()}
+ if(-not $method.Invoke($null,@($key,$cert.Thumbprint,$digest))){throw 'removal did not pass'}
+ $left=$key.OpenSubKey('Certificates\'+$cert.Thumbprint)
+ if($left){$left.Dispose();throw 'pinned certificate remains'}
+ if(-not $method.Invoke($null,@($key,$cert.Thumbprint,$digest))){throw 'repeat cleanup did not pass'}
+ 'passed'
+} finally {
+ if($cert){$cert.Dispose()};if($rsa){$rsa.Dispose()};if($key){$key.Dispose()}
+ [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($path,$false)
+}
+""".replace('NATIVE_DEFINITION', native)
+        result = subprocess.run(['pwsh', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', probe],
+                                capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
+        self.assertIn(b'passed', result.stdout)
+
     def test_new_core_observation_does_not_query_historical_pids(self):
         import ast
         tree = ast.parse(Path(checks.__file__).read_text(encoding='utf-8'))
