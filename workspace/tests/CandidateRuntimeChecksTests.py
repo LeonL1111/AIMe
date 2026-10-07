@@ -368,6 +368,22 @@ foreach($bad in @(@('Administrator','S-1-5-21-1-2-3-1001','D:\fixture\Administra
             self.assertEqual(aime.read(Path(folder) / 'trust-result.json'), {'stage': 'after'})
             self.assertEqual([file.name for file in Path(folder).iterdir()], ['trust-result.json'])
 
+    def test_attended_lab_requires_enabled_administrator_token_before_any_mutation(self):
+        shell = checks.ctypes.WinDLL('shell32', use_last_error=True)
+        shell.IsUserAnAdmin.argtypes = []
+        shell.IsUserAnAdmin.restype = checks.wintypes.BOOL
+        elevated = bool(shell.IsUserAnAdmin())
+        powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        with tempfile.TemporaryDirectory(prefix='dd07-admin-preflight-', dir=ROOT / 'build') as folder:
+            result = subprocess.run([str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-File',
+                str(ROOT / 'tools/SignatureTrustLab.ps1'), '-Directory', folder,
+                '-ExpectedThumbprint', 'A' * 40, '-AllowInteractiveTrust', '-SignTool', 'D:/fixture/signtool.exe'],
+                capture_output=True, timeout=20)
+            self.assertNotEqual(result.returncode, 0)
+            expected = b'SIGNATURE_LAB_SIGNTOOL' if elevated else b'SIGNATURE_LAB_ADMINISTRATIVE_SESSION_REQUIRED'
+            self.assertIn(expected, result.stdout + result.stderr)
+            self.assertEqual(list(Path(folder).iterdir()), [])
+
     def test_native_preflight_is_read_only_and_rejects_overlapping_directories(self):
         powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
         with tempfile.TemporaryDirectory(prefix='dd04-preflight-', dir=ROOT / 'build') as folder:

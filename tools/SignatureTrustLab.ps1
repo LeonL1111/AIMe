@@ -14,6 +14,10 @@ if (-not [IO.Path]::IsPathRooted($Directory) -or $ExpectedThumbprint -cnotmatch 
 if (-not $AllowInteractiveTrust -and -not $ValidatePathsOnly -and -not $Recover) {
  throw 'SIGNATURE_LAB_INTERACTIVE_TRUST_REQUIRED: Windows can request confirmation when adding/removing a root certificate. Use a dedicated attended lab session.'
 }
+if (-not $ValidatePathsOnly -and -not $Recover -and
+    -not ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+ throw 'SIGNATURE_LAB_ADMINISTRATIVE_SESSION_REQUIRED: Start the attended acceptance session as administrator before creating the temporary standard user.'
+}
 $Directory=[IO.Path]::GetFullPath($Directory)
 $projectRoot=Split-Path -Parent $PSScriptRoot
 $packageParent=$null
