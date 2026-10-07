@@ -153,6 +153,7 @@ def ui_action(expected: dict, action: str, *, object_name=None, name=None, value
     script = r"""
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+if([Threading.Thread]::CurrentThread.GetApartmentState() -ne [Threading.ApartmentState]::MTA){throw 'LOCAL_UI_COM_APARTMENT'}
 Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public static class AIMeLabUiDpi{[DllImport("user32.dll",SetLastError=true)]public static extern bool SetProcessDpiAwarenessContext(IntPtr context);[DllImport("user32.dll")]public static extern IntPtr GetThreadDpiAwarenessContext();[DllImport("user32.dll")]public static extern bool AreDpiAwarenessContextsEqual(IntPtr a,IntPtr b);}'
 $dpi=[IntPtr]::new(-4)
 if(-not [AIMeLabUiDpi]::SetProcessDpiAwarenessContext($dpi) -and -not [AIMeLabUiDpi]::AreDpiAwarenessContextsEqual([AIMeLabUiDpi]::GetThreadDpiAwarenessContext(),$dpi)){throw 'LOCAL_UI_DPI_AWARENESS'}
@@ -219,7 +220,7 @@ $r|ConvertTo-Json -Compress
 } finally {$owned.Dispose()}
 """.replace('SPECIFICATION', specification).replace('PROCESS_ID', str(expected['pid']))
     powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
-    result = subprocess.run([str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+    result = subprocess.run([str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-Mta', '-Command', script],
                             capture_output=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
     if result.returncode:
         raise RuntimeError('LOCAL_UI_AUTOMATION_FAILED: ' + result.stderr.decode('utf-8', errors='replace'))
