@@ -199,6 +199,57 @@ try {
         self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
         self.assertIn(b'passed', result.stdout)
 
+    def test_desktop_grant_passes_native_mapped_access_and_rejects_other_logon(self):
+        script = r"""
+$ErrorActionPreference='Stop'
+$tokens=$null;$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile('DD04_SCRIPT_PATH',[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'parse errors'}
+$types=$ast.FindAll({param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Add-Type'},$true)
+Invoke-Expression $types[0].Extent.Text
+Add-Type -TypeDefinition @"
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+public static class AIMeDesktopAccessFixture {
+ [StructLayout(LayoutKind.Sequential)] struct Mapping {public uint Read,Write,Execute,All;}
+ [DllImport("advapi32.dll",SetLastError=true)] static extern bool DuplicateToken(IntPtr original,int level,out IntPtr duplicate);
+ [DllImport("advapi32.dll")] static extern void MapGenericMask(ref uint mask,ref Mapping mapping);
+ [DllImport("advapi32.dll",SetLastError=true)] static extern bool AccessCheck(byte[] descriptor,IntPtr token,uint desired,ref Mapping mapping,byte[] privileges,ref uint length,out uint granted,out bool allowed);
+ [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+ public static bool Allowed(string dacl,IntPtr primary,bool station) {
+  var descriptor=new RawSecurityDescriptor("O:SYG:SY"+dacl);var bytes=new byte[descriptor.BinaryLength];descriptor.GetBinaryForm(bytes,0);
+  IntPtr token;if(!DuplicateToken(primary,2,out token))throw new Win32Exception(Marshal.GetLastWin32Error());
+  try {
+   var map=station?new Mapping{Read=0x20303,Write=0x2001c,Execute=0x20060,All=0xf037f}:new Mapping{Read=0x20041,Write=0x200be,Execute=0x20100,All=0xf01ff};
+   uint desired=0xe0000000;MapGenericMask(ref desired,ref map);
+   uint size=1024,granted;bool allowed;
+   if(!AccessCheck(bytes,token,desired,ref map,new byte[size],ref size,out granted,out allowed))throw new Win32Exception(Marshal.GetLastWin32Error());
+   return allowed;
+  }finally{CloseHandle(token);}
+ }
+}
+"@
+$identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+try {
+ $sid=[AIMeCredentialProcess]::ReadLogonSid($identity.Token)
+ foreach($kind in @('window_station','desktop')) {
+  $dacl=[AIMeLabDesktop]::Granted('D:',$sid,$kind)
+  if(-not [AIMeDesktopAccessFixture]::Allowed($dacl,$identity.Token,($kind -eq 'window_station'))){throw ('mapped desktop access denied:'+ $kind)}
+  $other=[AIMeLabDesktop]::Granted('D:','S-1-5-5-1-0',$kind)
+  if([AIMeDesktopAccessFixture]::Allowed($other,$identity.Token,($kind -eq 'window_station'))){throw 'different logon session accepted'}
+ }
+ 'passed'
+}finally{$identity.Dispose()}
+"""
+        script = script.replace('DD04_SCRIPT_PATH', str(ROOT / 'tools/SignatureTrustLab.ps1').replace("'", "''"))
+        powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        result = subprocess.run([str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+                                capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
+        self.assertIn(b'passed', result.stdout)
+
     def test_acl_cleanup_only_restores_this_transaction_and_profile_boundaries(self):
         script = r"""
 $ErrorActionPreference='Stop'

@@ -239,7 +239,8 @@ public static class AIMeLabDesktop {
  }
  public static string Granted(string current,string logonSid,string kind) {
   if(!System.Text.RegularExpressions.Regex.IsMatch(logonSid,@"^S-1-5-5-[0-9]+-[0-9]+$"))throw new InvalidOperationException("SIGNATURE_LAB_LOGON_SID_BOUNDARY");
-  int rights=kind=="window_station"?0x337:kind=="desktop"?0xc7:0;
+  // Mapped GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE for the authenticated interactive logon.
+  int rights=kind=="window_station"?0x2037f:kind=="desktop"?0x201ff:0;
   if(rights==0)throw new InvalidOperationException("SIGNATURE_LAB_DESKTOP_KIND");
   var descriptor=new RawSecurityDescriptor(current);
   if(descriptor.DiscretionaryAcl==null)throw new InvalidOperationException("SIGNATURE_LAB_DESKTOP_NULL_DACL");
