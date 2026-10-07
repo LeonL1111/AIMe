@@ -155,7 +155,64 @@ def ui_action(expected: dict, action: str, *, object_name=None, name=None, value
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 if([Threading.Thread]::CurrentThread.GetApartmentState() -ne [Threading.ApartmentState]::MTA){throw 'LOCAL_UI_COM_APARTMENT'}
-Add-Type -TypeDefinition 'using System;using System.Collections.Generic;using System.ComponentModel;using System.Runtime.InteropServices;public static class AIMeLabUiDpi{[DllImport("user32.dll",SetLastError=true)]public static extern bool SetProcessDpiAwarenessContext(IntPtr context);[DllImport("user32.dll")]public static extern IntPtr GetThreadDpiAwarenessContext();[DllImport("user32.dll")]public static extern bool AreDpiAwarenessContextsEqual(IntPtr a,IntPtr b);delegate bool Visitor(IntPtr window,IntPtr data);[DllImport("user32.dll",SetLastError=true)]static extern bool EnumWindows(Visitor visitor,IntPtr data);[DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr window,out uint pid);[DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr window);public static IntPtr[] WindowsFor(uint pid){if(pid==0)throw new ArgumentOutOfRangeException("pid");var found=new List<IntPtr>();if(!EnumWindows(delegate(IntPtr window,IntPtr data){uint owner;GetWindowThreadProcessId(window,out owner);if(owner==pid&&IsWindowVisible(window))found.Add(window);return true;},IntPtr.Zero))throw new Win32Exception(Marshal.GetLastWin32Error());return found.ToArray();}}'
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class AIMeLabUiDpi {
+    [DllImport("user32.dll", SetLastError=true)] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] public static extern IntPtr GetThreadDpiAwarenessContext();
+    [DllImport("user32.dll")] public static extern bool AreDpiAwarenessContextsEqual(IntPtr a, IntPtr b);
+    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+    [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent, IntPtr child);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassNameW(IntPtr window, StringBuilder text, int count);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr param, string text, uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr param, StringBuilder text, uint flags, uint timeout, out IntPtr result);
+    delegate bool Visitor(IntPtr window, IntPtr data);
+    [DllImport("user32.dll", SetLastError=true)] static extern bool EnumWindows(Visitor visitor, IntPtr data);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+
+    public static bool Control(IntPtr parent, IntPtr child, uint pid, string kind) {
+        uint owner;
+        GetWindowThreadProcessId(child, out owner);
+        var text = new StringBuilder(256);
+        return child != IntPtr.Zero && owner == pid && IsChild(parent, child) && IsWindowEnabled(child)
+            && GetClassNameW(child, text, text.Capacity) > 0 && text.ToString() == kind;
+    }
+    public static void SetText(IntPtr window, string text) {
+        if (text == null || text.Length > 32766) throw new ArgumentOutOfRangeException("text");
+        IntPtr result;
+        // WM_SETTEXT and WM_GETTEXT; SMTO_ABORTIFHUNG bounds both cross-process calls.
+        if (SendMessageTimeoutW(window, 0x000c, IntPtr.Zero, text, 2, 2000, out result) == IntPtr.Zero || result == IntPtr.Zero)
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        var read = new StringBuilder(text.Length + 1);
+        if (SendMessageTimeoutW(window, 0x000d, new IntPtr(read.Capacity), read, 2, 2000, out result) == IntPtr.Zero || read.ToString() != text)
+            throw new InvalidOperationException("LOCAL_UI_FILE_VALUE_READBACK");
+    }
+    public static void Click(IntPtr window) {
+        IntPtr result;
+        if (SendMessageTimeoutW(window, 0x00f5, IntPtr.Zero, (string)null, 2, 2000, out result) == IntPtr.Zero)
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+    }
+    public static IntPtr[] WindowsFor(uint pid) {
+        if (pid == 0) throw new ArgumentOutOfRangeException("pid");
+        var found = new List<IntPtr>();
+        if (!EnumWindows(delegate(IntPtr window, IntPtr data) {
+            uint owner;
+            GetWindowThreadProcessId(window, out owner);
+            if (owner == pid && IsWindowVisible(window)) found.Add(window);
+            return true;
+        }, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        return found.ToArray();
+    }
+}
+'@
 $dpi=[IntPtr]::new(-4)
 if(-not [AIMeLabUiDpi]::SetProcessDpiAwarenessContext($dpi) -and -not [AIMeLabUiDpi]::AreDpiAwarenessContextsEqual([AIMeLabUiDpi]::GetThreadDpiAwarenessContext(),$dpi)){throw 'LOCAL_UI_DPI_AWARENESS'}
 Add-Type -AssemblyName UIAutomationClient
@@ -182,23 +239,32 @@ $target=$main[0]
 if($spec.action -ceq 'file'){
  $deadline=[DateTime]::UtcNow.AddSeconds(8)
  do {
-  $windows=@([AIMeLabUiDpi]::WindowsFor(PROCESS_ID)|ForEach-Object {[Windows.Automation.AutomationElement]::FromHandle($_)})
-  $dialogs=@($windows|Where-Object {$_.Current.ProcessId -eq PROCESS_ID -and $_.Current.Name -ceq '打开 Benchmark 报告'})
+  $dialogs=@();$dialogHandle=[IntPtr]::Zero
+  foreach($handle in [AIMeLabUiDpi]::WindowsFor(PROCESS_ID)){
+   $element=[Windows.Automation.AutomationElement]::FromHandle($handle)
+   if($element.Current.ProcessId -eq PROCESS_ID -and $element.Current.Name -ceq '打开 Benchmark 报告'){$dialogs+=@($element);$dialogHandle=$handle}
+  }
   if($dialogs.Count -eq 1){break}
   if($dialogs.Count -gt 1){throw 'LOCAL_UI_FILE_DIALOG_MISSING_OR_AMBIGUOUS'}
   Start-Sleep -Milliseconds 100
  } while([DateTime]::UtcNow -lt $deadline -and -not $owned.HasExited)
  if($dialogs.Count -ne 1){throw ('LOCAL_UI_FILE_DIALOG_MISSING_OR_AMBIGUOUS: '+(@($windows|ForEach-Object {@{name=$_.Current.Name;automation_id=$_.Current.AutomationId}})|ConvertTo-Json -Compress))}
- $all=$dialogs[0].FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
- $fields=@($all|Where-Object {$_.Current.Name -match '^(文件名|File name)' -and
-   $_.Current.ControlType -eq [Windows.Automation.ControlType]::Edit -and
-   $_.GetCurrentPropertyValue([Windows.Automation.AutomationElement]::IsValuePatternAvailableProperty)})
- $buttons=@($all|Where-Object {$_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and
-   ($_.Current.Name.Replace('&','') -match '^(打开|Open)(\([A-Za-z]\))?$')})
- if($fields.Count -ne 1 -or $buttons.Count -ne 1){throw 'LOCAL_UI_FILE_CONTROLS_MISSING_OR_AMBIGUOUS'}
- ([Windows.Automation.ValuePattern]$fields[0].GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)).SetValue([string]$spec.value)
+ do {
+  $fieldHandle=[AIMeLabUiDpi]::GetDlgItem($dialogHandle,1148)
+  for($depth=0;$depth -lt 3 -and $fieldHandle -ne [IntPtr]::Zero;$depth++){
+   $nested=[AIMeLabUiDpi]::GetDlgItem($fieldHandle,1148)
+   if($nested -eq [IntPtr]::Zero){break};$fieldHandle=$nested
+  }
+  $openHandle=[AIMeLabUiDpi]::GetDlgItem($dialogHandle,1)
+  $fieldReady=[AIMeLabUiDpi]::Control($dialogHandle,$fieldHandle,PROCESS_ID,'Edit')
+  $openReady=[AIMeLabUiDpi]::Control($dialogHandle,$openHandle,PROCESS_ID,'Button')
+  if($fieldReady -and $openReady){break}
+  Start-Sleep -Milliseconds 100
+ } while([DateTime]::UtcNow -lt $deadline -and -not $owned.HasExited)
+ if(-not $fieldReady -or -not $openReady){throw 'LOCAL_UI_FILE_CONTROLS_MISSING_OR_AMBIGUOUS'}
+ [AIMeLabUiDpi]::SetText($fieldHandle,[string]$spec.value)
  $dialogName=$dialogs[0].Current.Name
- ([Windows.Automation.InvokePattern]$buttons[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)).Invoke()
+ [AIMeLabUiDpi]::Click($openHandle)
  @{result='passed';action='file';dialog=$dialogName}|ConvertTo-Json -Compress
  return
 }

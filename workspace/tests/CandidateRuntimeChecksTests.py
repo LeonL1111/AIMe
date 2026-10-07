@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import base64
 import zipfile
 import os
 import re
@@ -260,7 +261,7 @@ catch {if($_.Exception.Message -cne 'SIGNATURE_LAB_KEYBOARD_RESULT'){throw}}
     def test_native_window_enumeration_is_bound_to_the_exact_process(self):
         script = next(value for value in checks.ui_action.__code__.co_consts
                       if isinstance(value, str) and 'public static class AIMeLabUiDpi' in value)
-        native = re.search(r"Add-Type -TypeDefinition '([^']+)'", script).group(1)
+        native = re.search(r"Add-Type -TypeDefinition @'\n(.*?)\n'@", script, re.S).group(1)
         probe = r"""
 $ErrorActionPreference='Stop'
 $env:PSModulePath=Join-Path $PSHOME 'Modules'
@@ -283,6 +284,46 @@ try {
                                 capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
         self.assertIn(b'passed', result.stdout)
+
+    def test_native_file_dialog_selects_filename_and_idok_and_closes_fixture(self):
+        script = next(value for value in checks.ui_action.__code__.co_consts
+                      if isinstance(value, str) and 'public static class AIMeLabUiDpi' in value)
+        native = re.search(r"Add-Type -TypeDefinition @'\n(.*?)\n'@", script, re.S).group(1)
+        selector = script[script.index(' $deadline=[DateTime]::UtcNow.AddSeconds(8)'):script.index(' [AIMeLabUiDpi]::SetText($fieldHandle')]
+        powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        fixture = ("$ErrorActionPreference='Stop';$env:PSModulePath=Join-Path $PSHOME 'Modules';"
+                   "Add-Type -AssemblyName System.Windows.Forms;$dialog=[Windows.Forms.OpenFileDialog]::new();"
+                   "$dialog.Title='打开 Benchmark 报告';try{$null=$dialog.ShowDialog()}finally{$dialog.Dispose()}")
+        encoded = base64.b64encode(fixture.encode('utf-16-le')).decode('ascii')
+        child = subprocess.Popen([str(powershell), '-NoLogo', '-NoProfile', '-Sta', '-EncodedCommand', encoded],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 creationflags=subprocess.CREATE_NO_WINDOW)
+        try:
+            probe = r"""
+$ErrorActionPreference='Stop';$env:PSModulePath=Join-Path $PSHOME 'Modules'
+Add-Type -TypeDefinition 'NATIVE_DEFINITION'
+Add-Type -AssemblyName UIAutomationClient;Add-Type -AssemblyName UIAutomationTypes
+$owned=Get-Process -Id TARGET_PID;$null=$owned.Handle
+try {
+SELECTOR
+ if([AIMeLabUiDpi]::Control($dialogHandle,$fieldHandle,TARGET_PID,'Button') -or
+    [AIMeLabUiDpi]::Control($dialogHandle,$fieldHandle,OTHER_PID,'Edit')){throw 'wrong control identity accepted'}
+ [AIMeLabUiDpi]::SetText($fieldHandle,'D:\AIMe2.0\build\中文路径检查.json')
+ $cancel=[AIMeLabUiDpi]::GetDlgItem($dialogHandle,2)
+ if(-not [AIMeLabUiDpi]::Control($dialogHandle,$cancel,TARGET_PID,'Button')){throw 'cancel control missing'}
+ [AIMeLabUiDpi]::Click($cancel)
+ 'passed'
+} finally {$owned.Dispose()}
+""".replace('NATIVE_DEFINITION', native).replace('TARGET_PID', str(child.pid)).replace('OTHER_PID', str(os.getpid())).replace('SELECTOR', selector).replace('PROCESS_ID', str(child.pid))
+            result = subprocess.run([str(powershell), '-NoLogo', '-NoProfile', '-Mta', '-Command', probe],
+                                    capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
+            self.assertIn(b'passed', result.stdout)
+            self.assertEqual(child.wait(timeout=5), 0)
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=5)
 
     def test_native_long_commands_preserve_unicode_exit_status_and_remove_command_files(self):
         script = r"""
