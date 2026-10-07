@@ -10,6 +10,7 @@ import ctypes
 from ctypes import wintypes
 import os
 import re
+import shutil
 from pathlib import Path
 import socket
 import subprocess
@@ -504,6 +505,7 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
     sys.path.insert(0, str(ROOT / 'workspace/tools'))
     import RuntimeContext
     import WorkerControl
+    import BenchmarkContracts
     report = {'schema': 'aime.v2.local-runtime.v1', 'result': 'in-progress',
               'scope': 'ordinary release; real standard-user Profile and Known Folder',
               'binding': {k: v for k, v in binding.items() if k != 'inventory'},
@@ -749,12 +751,13 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
         if (run['state'] != wanted or run['source']['producer_id'] != release['components']['benchmark']['component_id']
                 or run['source']['instance_id'] != core['instance_id']):
             raise ValueError('LOCAL_WORKER_OUTPUT_IDENTITY')
-        if set(run['benchmark_versions']) != {'samples', 'result', 'metrics_spec', 'package'}:
-            raise ValueError('LOCAL_WORKER_VERSION_FAMILIES')
-        for family, reference in run['benchmark_versions'].items():
-            definition = package / 'tools/benchmark/payload/benchmark/contracts' / family / reference['version'] / 'definition.json'
-            if aime.sha(definition) != reference['definition_sha256']:
-                raise ValueError('LOCAL_WORKER_DEFINITION')
+        BenchmarkContracts.validate_versions(run.get('benchmark_versions'),
+            BenchmarkContracts.load_registry(package / 'tools/benchmark/payload/benchmark/contracts'))
+        saved_run = evidence / 'benchmark-reports' / directory.name / 'run.json'
+        saved_run.parent.mkdir(parents=True)
+        shutil.copyfile(runs[0], saved_run)
+        if aime.sha(saved_run) != aime.sha(runs[0]):
+            raise ValueError('LOCAL_WORKER_EVIDENCE_COPY')
         if not run['legacy_payload']['tracking_parameter_lock']['release_ok']:
             raise ValueError('LOCAL_WORKER_LEASE_RELEASE')
         if not cancelled:
@@ -765,7 +768,8 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
                 raise ValueError('LOCAL_GUI_REPORT_VERSIONS')
         save()
         return {'session_id': session['session_id'], 'state': wanted, 'seconds': time.monotonic() - begin,
-                'output': str(directory), 'versions': run['benchmark_versions'], 'worker_exited': True, 'lease_released': True}
+                'output': str(directory), 'versions': run['benchmark_versions'], 'worker_exited': True, 'lease_released': True,
+                'run_evidence': {'path': str(saved_run), 'sha256': aime.sha(saved_run)}}
 
     thread = threading.Thread(target=sampler, name='AIMe local resource observer', daemon=True)
     save()
