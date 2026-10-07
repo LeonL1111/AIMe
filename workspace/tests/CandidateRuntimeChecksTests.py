@@ -199,6 +199,35 @@ class CandidateRuntimeChecksTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'EXTERNAL_ORIGIN'):
                     checks.module_origins([injected], package, approved, set(), payload_inventory=aime.inventory(package))
 
+    def test_resource_repeat_preserves_initial_failure_and_rejects_continued_growth(self):
+        import ast
+        tree = ast.parse(Path(checks.__file__).read_text(encoding='utf-8'))
+        runtime = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'local_runtime')
+        block = next(node for node in ast.walk(runtime) if isinstance(node, ast.If)
+                     and "report['resource_budgets']['result'] != 'passed'" == ast.unparse(node.test))
+        code = compile(ast.Module(body=[block], type_ignores=[]), str(checks.__file__), 'exec')
+        with tempfile.TemporaryDirectory(prefix='dd04-resource-review-', dir=ROOT / 'build') as folder:
+            (Path(folder) / 'analysis_package.zip').write_bytes(b'resource-review history fixture')
+            for final_handles, passed in ((102, True), (130, False)):
+                initial = {'result': 'failed', 'comparisons': {'handles': {'over_budget': True}}}
+                baseline = self.snapshot(0, role='gui', state='alive')
+                report = {'resource_budgets': initial, 'idle_snapshots': {'B2': baseline}, 'samples': [baseline]}
+                scope = {'report': report, 'expected_gui': self.snapshot(), 'second': {'complete': {'output': folder}},
+                         'save': Mock(), 'Path': Path, 'aime': aime, 'ui_action': Mock(return_value={'name': '报告状态：完成'}),
+                         'wait': lambda predicate, seconds, error: predicate(), 'time': Mock(),
+                         'sample_process': Mock(side_effect=[self.snapshot(1, state='alive', handles=101),
+                                                            self.snapshot(2, state='alive', handles=final_handles)]),
+                         'resource_budgets': checks.resource_budgets}
+                if passed:
+                    exec(code, scope)
+                    self.assertEqual(report['resource_budgets']['result'], 'passed')
+                    self.assertIs(report['resource_budgets']['initial'], initial)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'BUDGET_REPEAT_FAILED'):
+                        exec(code, scope)
+                    self.assertIs(report['resource_budgets'], initial)
+                self.assertEqual(set(report['resource_review']['snapshots']), {'R0', 'R1', 'R2'})
+
     def test_host_shell_classification_cannot_satisfy_business_dependencies(self):
         with tempfile.TemporaryDirectory(prefix='dd04-shell-', dir=ROOT / 'build') as folder:
             package = Path(folder) / 'package'; package.mkdir()
