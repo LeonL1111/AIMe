@@ -223,6 +223,16 @@ catch {if($_.Exception.Message -cne 'SIGNATURE_LAB_KEYBOARD_RESULT'){throw}}
         self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
         self.assertIn(b'passed', result.stdout)
 
+    def test_cache_is_finalized_after_session_close_and_keeps_generation_identity(self):
+        active = {'schema': 'aime.v2.cache-status.v1', 'cache_compatibility_id': 'a' * 64,
+                  'initialized': False, 'generation': 'fixture-generation', 'artifact_count': 0}
+        completed = {**active, 'initialized': True, 'artifact_count': 2}
+        self.assertEqual(checks.finalized_cache(active, completed), completed)
+        for changes in ({'initialized': False}, {'artifact_count': 0}, {'artifact_count': True},
+                        {'generation': 'other-generation'}, {'cache_compatibility_id': 'b' * 64}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, 'LOCAL_CACHE_GENERATION'):
+                checks.finalized_cache(active, {**completed, **changes})
+
     def test_native_long_commands_preserve_unicode_exit_status_and_remove_command_files(self):
         script = r"""
 $ErrorActionPreference='Stop';Set-StrictMode -Version Latest

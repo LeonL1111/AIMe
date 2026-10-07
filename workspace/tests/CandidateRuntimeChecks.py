@@ -449,6 +449,15 @@ def lab_control(core: dict, data: Path, package: Path, command: str) -> dict:
         process.close()
 
 
+def finalized_cache(before: dict, after: dict) -> dict:
+    if (set(after) != set(before)
+            or any(after[key] != value for key, value in before.items() if key not in ('initialized', 'artifact_count'))
+            or after.get('initialized') is not True
+            or type(after.get('artifact_count')) is not int or after['artifact_count'] < 1):
+        raise ValueError('LOCAL_CACHE_GENERATION')
+    return after
+
+
 def lab_port_owner(core: dict) -> dict:
     port = core['control_port']
     if type(port) is not int or not 0 < port <= 65535 or port == 47639:
@@ -498,7 +507,7 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
               'user_sid': sid, 'profile': str(profile), 'data_root': str(data),
               'gui_command': [str(package / 'AIMe.exe')], 'working_directory': str(unrelated),
               'environment': environment, 'rounds': [], 'processes': [], 'samples': [],
-              'module_observations': [], 'idle_snapshots': {}, 'cleanup_errors': []}
+              'module_observations': [], 'cache_observations': [], 'idle_snapshots': {}, 'cleanup_errors': []}
     output = evidence / 'runtime-result.json'
     watched, errors = {}, []
     lock = threading.RLock()
@@ -633,8 +642,8 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
         if status.get('cache_reused') is not warm:
             raise ValueError('LOCAL_CACHE_REUSE')
         cache = aime.read(Path(context['paths']['cache_root']) / status['cache_compatibility_id'] / 'status.json')
-        if not cache['initialized'] or cache['artifact_count'] < 1:
-            raise ValueError('LOCAL_CACHE_GENERATION')
+        report['cache_observations'].append({'instance_id': core['instance_id'], 'phase': 'active', 'cache': cache})
+        save()
         value = {'instance': core, 'start_seconds': time.monotonic() - launch_time,
                  'cache': cache, 'cache_reused': warm, 'self_test': True, 'port_owner': lab_port_owner(core)}
         observe_modules('core', expected_core, {'onnxruntime.dll', 'onnxruntime_providers_nv_tensorrt_rtx.dll',
@@ -643,6 +652,11 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
         return value
 
     def stop_core(expected):
+        context = RuntimeContext.load_context(data / 'state/instances' / core['instance_id'] / 'launch-context.json',
+            consumer_file=package / 'core/AIMeCore.exe', consumer='core')
+        status = request('get_status')
+        cache_file = Path(context['paths']['cache_root']) / status['cache_compatibility_id'] / 'status.json'
+        cache_before = aime.read(cache_file)
         begin = time.monotonic()
         button(expected, 'stopCoreButton')
         wait(lambda: aime.process_info(core['core_pid']) is None, max(.1, 5 - (time.monotonic() - begin)), 'LOCAL_CORE_STOP_TIMEOUT')
@@ -656,9 +670,12 @@ def local_runtime(package: Path, evidence: Path, seal_file: Path, sid: str, prof
                        2, 'LOCAL_CORE_GUI_EXIT_CODE')
         if '强制终止' in exit_ui['name']:
             raise ValueError('LOCAL_CORE_FORCED_EXIT')
+        cache_after = aime.read(cache_file)
+        report['cache_observations'].append({'instance_id': core['instance_id'], 'phase': 'stopped', 'cache': cache_after})
         save()
+        finalized_cache(cache_before, cache_after)
         return {'seconds': exit_seconds, 'stage': exited['stage'], 'exit_code': 0, 'exit_ui': exit_ui['name'], 'forced': False,
-                'shutdown_path': 'ordinary GUI stop and Core exited publication'}
+                'shutdown_path': 'ordinary GUI stop and Core exited publication', 'cache': cache_after}
 
     def close_gui(child, expected):
         begin = time.monotonic()
