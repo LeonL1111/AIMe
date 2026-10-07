@@ -127,8 +127,8 @@ public sealed class AIMeCredentialProcess : IDisposable {
  [StructLayout(LayoutKind.Sequential)] struct PI { public IntPtr process, thread; public uint pid, tid; }
  [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool LogonUserW(
   string user,string domain,string password,uint type,uint provider,out IntPtr token);
- [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool CreateProcessWithTokenW(
-  IntPtr token,uint logon,string app,StringBuilder args,uint flags,IntPtr env,string cwd,ref SI si,out PI pi);
+ [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool CreateProcessWithLogonW(
+  string user,string domain,string password,uint logon,string app,StringBuilder args,uint flags,IntPtr env,string cwd,ref SI si,out PI pi);
  [DllImport("advapi32.dll", SetLastError=true)] static extern bool OpenProcessToken(IntPtr process,uint access,out IntPtr token);
  [StructLayout(LayoutKind.Sequential)] struct LogonGroup { public uint Count; public IntPtr Sid; public uint Attributes; }
  [DllImport("advapi32.dll", SetLastError=true)] static extern bool GetTokenInformation(IntPtr token,int information,IntPtr buffer,uint length,out uint needed);
@@ -182,11 +182,12 @@ public sealed class AIMeCredentialProcess : IDisposable {
   if(!LogonUserW(user,domain,password,2,0,out logon))throw new Win32Exception(Marshal.GetLastWin32Error());
   try {
    string owner;using(var identity=new WindowsIdentity(logon)){owner=identity.User.Value;}
-   string logonSid=ReadLogonSid(logon);
-   // Desktop access is required during process creation, before the primary thread can be resumed.
+   string logonSid;using(var caller=WindowsIdentity.GetCurrent()){logonSid=ReadLogonSid(caller.Token);}
+   // Secondary Logon retains the caller's interactive logon SID for the session object namespace.
+   // Verify the alternate account separately; keep desktop changes inside the existing recovery journal.
    beforeCreate(owner,logonSid);
    SI si=new SI();si.cb=Marshal.SizeOf(typeof(SI));si.desktop="winsta0\\default";PI pi;
-   if(!CreateProcessWithTokenW(logon,1,app,new StringBuilder(args),0x08000004,IntPtr.Zero,cwd,ref si,out pi))
+   if(!CreateProcessWithLogonW(user,domain,password,1,app,new StringBuilder(args),0x08000004,IntPtr.Zero,cwd,ref si,out pi))
     throw new Win32Exception(Marshal.GetLastWin32Error());
    var child=new AIMeCredentialProcess {process=pi.process,thread=pi.thread,Pid=pi.pid};
    try {
