@@ -385,6 +385,22 @@ function Verify([string]$Name,[string]$Phase) {
  $entry.file=$Name; $entry.file_sha256=(Get-FileHash -LiteralPath (Join-Path $PackageDirectory $Name) -Algorithm SHA256).Hash.ToLowerInvariant()
  return $entry
 }
+function Initialize-LabKeyboard {
+ param([string]$ExpectedSid)
+ if($ExpectedSid -cnotmatch '^S-1-5-21(?:-[0-9]+){3}-[0-9]+$' -or
+    [Security.Principal.WindowsIdentity]::GetCurrent().User.Value -cne $ExpectedSid){throw 'SIGNATURE_LAB_KEYBOARD_IDENTITY'}
+ $list=New-WinUserLanguageList -Language 'en-US'
+ $list[0].InputMethodTips.Clear();$list[0].InputMethodTips.Add('0409:00000409')
+ $warnings=@()
+ Set-WinUserLanguageList -LanguageList $list -Force -WarningAction SilentlyContinue -WarningVariable warnings
+ Set-WinDefaultInputMethodOverride -InputTip '0409:00000409'
+ $actual=@(Get-WinUserLanguageList);$override=Get-WinDefaultInputMethodOverride
+ if($actual.Count -ne 1 -or $actual[0].LanguageTag -cne 'en-US' -or $actual[0].InputMethodTips.Count -ne 1 -or
+    $actual[0].InputMethodTips[0] -cne '0409:00000409' -or $override.InputMethodTip -cne '0409:00000409'){
+  throw 'SIGNATURE_LAB_KEYBOARD_RESULT'
+ }
+ return @{result='passed';user_sid=$ExpectedSid;language='en-US';input_tip=$override.InputMethodTip;warnings=@($warnings|ForEach-Object {[string]$_})}
+}
 function Local-Check([string[]]$Arguments,[string]$Label,[uint32]$TimeoutMilliseconds=240000) {
  $commandArguments=@('-I','-B','-X','utf8',$runtimeScript,'--package',$PackageDirectory,'--evidence',$runtimeEvidence)+$Arguments
  $entry=Native $python $commandArguments $Label $TimeoutMilliseconds
@@ -719,6 +735,13 @@ try {
  $result.profile_path=$profile.LocalPath;$result.profiles_root=$profileBase;Save-Json $result
  if($FullLocalAcceptance) {
   $result.validation_scope='DD07-DD09 same-account ordinary release acceptance'
+  $keyboardScript='$ErrorActionPreference='+"'Stop';[Console]::OutputEncoding=[Text.UTF8Encoding]::new(`$false); & {"+
+   (Get-Command Initialize-LabKeyboard).Definition+"} '"+$user.SID.Value+"' | ConvertTo-Json -Depth 4 -Compress"
+  $keyboardEncoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($keyboardScript))
+  $keyboard=Native (Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe') @('-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',$keyboardEncoded) 'user-keyboard'
+  if($keyboard.exit_code -ne 0){throw 'SIGNATURE_LAB_KEYBOARD'}
+  $result.user_keyboard=Get-Content -LiteralPath (Join-Path $Directory $keyboard.log) -Raw -Encoding UTF8|ConvertFrom-Json
+  Save-Json $result
   $result.binding=Local-Check @('--bind-lab-payload','--seal',$CandidateSeal) 'payload-bind-before'
   $userArguments=@('--sid',$user.SID.Value,'--profile',$profile.LocalPath)
   $result.T0=Local-Check ($userArguments+@('--local-trust','T0','--powershell',$PowerShell7)) 'T0'

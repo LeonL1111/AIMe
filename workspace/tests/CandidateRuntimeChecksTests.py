@@ -174,13 +174,53 @@ class CandidateRuntimeChecksTests(unittest.TestCase):
                                                   payload_inventory=aime.inventory(package))['result'], 'passed')
             with self.assertRaisesRegex(ValueError, 'SAMPLES_MISSING'):
                 checks.module_origins([], package, allowed, set(), payload_inventory=aime.inventory(package))
-            for name in ('icu.dll', 'WinTypes.dll'):
+            for name in ('icu.dll', 'WinTypes.dll', 'kernel.appcore.dll', 'umpdc.dll', 'Windows.UI.dll',
+                         'Windows.UI.Immersive.dll', 'directxdatabasehelper.dll', 'DataExchange.dll',
+                         'input.dll', 'ktmw32.dll', 'TextShaping.dll', 'OneCoreCommonProxyStub.dll'):
                 system_file = system.with_name(name)
                 if system_file.is_file():
                     system_module = {'path': str(system_file), 'sha256': aime.sha(system_file)}
                     approved = checks.lab_system_modules([system_module], {'system_dlls': [], 'driver_dlls': []})
                     self.assertEqual(checks.module_origins([system_module], package, approved, {name.lower()},
                                                           payload_inventory=aime.inventory(package))['result'], 'passed')
+            tip = system.with_name('wetype_tip.dll')
+            if tip.is_file():
+                injected = {'path': str(tip), 'sha256': aime.sha(tip)}
+                approved = checks.lab_system_modules([injected], {'system_dlls': [], 'driver_dlls': []})
+                self.assertEqual(approved, {})
+                with self.assertRaisesRegex(ValueError, 'EXTERNAL_ORIGIN'):
+                    checks.module_origins([injected], package, approved, set(), payload_inventory=aime.inventory(package))
+
+    def test_keyboard_preparation_binds_account_and_verifies_builtin_profile_without_system_changes(self):
+        script = r"""
+$ErrorActionPreference='Stop'
+$tokens=$null;$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseFile('DD04_SCRIPT_PATH',[ref]$tokens,[ref]$errors)
+if($errors.Count){throw 'parse errors'}
+$function=$ast.FindAll({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Initialize-LabKeyboard'},$true)
+if($function.Count -ne 1){throw 'missing keyboard helper'}
+. ([ScriptBlock]::Create($function[0].Extent.Text))
+$script:writes=0;$script:language=$null;$script:tip=$null
+function Set-WinUserLanguageList {param($LanguageList,[switch]$Force,$WarningAction,$WarningVariable) $script:writes++;$script:language=$LanguageList}
+function Set-WinDefaultInputMethodOverride {param($InputTip) $script:writes++;$script:tip=$InputTip}
+function Get-WinUserLanguageList {return $script:language}
+function Get-WinDefaultInputMethodOverride {return @{InputMethodTip=$script:tip}}
+try {Initialize-LabKeyboard 'S-1-5-21-1-2-3-1001';throw 'other account accepted'}
+catch {if($_.Exception.Message -cne 'SIGNATURE_LAB_KEYBOARD_IDENTITY'){throw}}
+if($script:writes -ne 0){throw 'identity rejection mutated profile'}
+$result=Initialize-LabKeyboard ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+if($result.result -cne 'passed' -or $script:writes -ne 2 -or $result.input_tip -cne '0409:00000409'){throw 'builtin keyboard not verified'}
+$script:tip='0409:00000409'
+function Get-WinDefaultInputMethodOverride {return @{InputMethodTip='0804:wrong'}}
+try {Initialize-LabKeyboard ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value);throw 'wrong override accepted'}
+catch {if($_.Exception.Message -cne 'SIGNATURE_LAB_KEYBOARD_RESULT'){throw}}
+'passed'
+""".replace('DD04_SCRIPT_PATH', str(ROOT / 'tools/SignatureTrustLab.ps1').replace("'", "''"))
+        powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        result = subprocess.run([str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+                                capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
+        self.assertIn(b'passed', result.stdout)
 
     def test_lab_control_requires_canonical_existing_protocol_credentials(self):
         import base64
