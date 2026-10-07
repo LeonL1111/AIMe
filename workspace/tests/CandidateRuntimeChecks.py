@@ -230,6 +230,7 @@ if($owned.MainWindowHandle -ne [IntPtr]::Zero){
  if($window.Current.ProcessId -eq PROCESS_ID -and $window.Current.AutomationId -ceq 'QApplication.mainWindow'){$main=@($window)}
 }
 $windows=@([AIMeLabUiDpi]::WindowsFor(PROCESS_ID)|ForEach-Object {[Windows.Automation.AutomationElement]::FromHandle($_)})
+if($main.Count -ne 1){$main=@($windows|Where-Object {$_.Current.ProcessId -eq PROCESS_ID -and $_.Current.AutomationId -ceq 'QApplication.mainWindow'})}
 if($main.Count -ne 1){
  $observed=@($windows|ForEach-Object {@{automation_id=$_.Current.AutomationId;name=$_.Current.Name;
   text=@($_.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Text))|Select-Object -First 16|ForEach-Object {$_.Current.Name})}})
