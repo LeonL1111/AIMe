@@ -192,6 +192,7 @@ class CandidateRuntimeChecksTests(unittest.TestCase):
                     checks.module_origins([injected], package, approved, set(), payload_inventory=aime.inventory(package))
 
     def test_keyboard_preparation_binds_account_and_verifies_builtin_profile_without_system_changes(self):
+        self.assertIn("`$ProgressPreference='SilentlyContinue'", (ROOT / 'tools/SignatureTrustLab.ps1').read_text(encoding='utf-8'))
         script = r"""
 $ErrorActionPreference='Stop'
 $tokens=$null;$errors=$null

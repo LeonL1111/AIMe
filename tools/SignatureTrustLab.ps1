@@ -769,7 +769,7 @@ try {
  $result.profile_path=$profile.LocalPath;$result.profiles_root=$profileBase;Save-Json $result
  if($FullLocalAcceptance) {
   $result.validation_scope='DD07-DD09 same-account ordinary release acceptance'
-  $keyboardScript='$ErrorActionPreference='+"'Stop';[Console]::OutputEncoding=[Text.UTF8Encoding]::new(`$false); & {"+
+  $keyboardScript='$ErrorActionPreference='+"'Stop';`$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.UTF8Encoding]::new(`$false); & {"+
    (Get-Command Initialize-LabKeyboard).Definition+"} '"+$user.SID.Value+"' | ConvertTo-Json -Depth 4 -Compress"
   $keyboardEncoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($keyboardScript))
   $keyboard=Native (Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe') @('-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',$keyboardEncoded) 'user-keyboard'
