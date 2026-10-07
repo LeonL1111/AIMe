@@ -121,8 +121,10 @@ public sealed class AIMeCredentialProcess : IDisposable {
   public short show, reservedBytes; public IntPtr reservedPointer, input, output, error;
  }
  [StructLayout(LayoutKind.Sequential)] struct PI { public IntPtr process, thread; public uint pid, tid; }
- [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool CreateProcessWithLogonW(
-  string user,string domain,string password,uint logon,string app,StringBuilder args,uint flags,IntPtr env,string cwd,ref SI si,out PI pi);
+ [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool LogonUserW(
+  string user,string domain,string password,uint type,uint provider,out IntPtr token);
+ [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool CreateProcessWithTokenW(
+  IntPtr token,uint logon,string app,StringBuilder args,uint flags,IntPtr env,string cwd,ref SI si,out PI pi);
  [DllImport("advapi32.dll", SetLastError=true)] static extern bool OpenProcessToken(IntPtr process,uint access,out IntPtr token);
  [StructLayout(LayoutKind.Sequential)] struct LogonGroup { public uint Count; public IntPtr Sid; public uint Attributes; }
  [DllImport("advapi32.dll", SetLastError=true)] static extern bool GetTokenInformation(IntPtr token,int information,IntPtr buffer,uint length,out uint needed);
@@ -170,24 +172,33 @@ public sealed class AIMeCredentialProcess : IDisposable {
  IntPtr process,thread;
  public uint Pid {get;private set;} public long CreationFileTime {get;private set;}
  public string UserSid {get;private set;} public string LogonSid {get;private set;}
- public static AIMeCredentialProcess Start(string user,string domain,string password,string app,string args,string cwd) {
-  SI si=new SI(); si.cb=Marshal.SizeOf(typeof(SI)); si.desktop="winsta0\\default"; PI pi;
-  if(!CreateProcessWithLogonW(user,domain,password,1,app,new StringBuilder(args),0x08000004,IntPtr.Zero,cwd,ref si,out pi))
-   throw new Win32Exception(Marshal.GetLastWin32Error());
-  var child=new AIMeCredentialProcess {process=pi.process,thread=pi.thread,Pid=pi.pid};
+ public static AIMeCredentialProcess Start(string user,string domain,string password,string app,string args,string cwd,Action<string,string> beforeCreate) {
+  if(beforeCreate==null)throw new InvalidOperationException("SIGNATURE_LAB_DESKTOP_PREPARE_REQUIRED");
+  IntPtr logon;
+  if(!LogonUserW(user,domain,password,2,0,out logon))throw new Win32Exception(Marshal.GetLastWin32Error());
   try {
-   long created,exited,kernel,cpu;
-   if(!GetProcessTimes(child.process,out created,out exited,out kernel,out cpu))throw new Win32Exception(Marshal.GetLastWin32Error());
-   child.CreationFileTime=created;
-   IntPtr token;
-   if(!OpenProcessToken(child.process,8,out token))throw new Win32Exception(Marshal.GetLastWin32Error());
-   try {using(var identity=new WindowsIdentity(token)){
-    child.UserSid=identity.User.Value;
-    child.LogonSid=ReadLogonSid(token);
-   }} finally {CloseHandle(token);}
-   if(child.LogonSid==null)throw new InvalidOperationException("SIGNATURE_LAB_LOGON_SID_MISSING");
-   return child;
-  }catch {try{child.Abort();}finally{child.Dispose();}throw;}
+   string owner;using(var identity=new WindowsIdentity(logon)){owner=identity.User.Value;}
+   string logonSid=ReadLogonSid(logon);
+   // Desktop access is required during process creation, before the primary thread can be resumed.
+   beforeCreate(owner,logonSid);
+   SI si=new SI();si.cb=Marshal.SizeOf(typeof(SI));si.desktop="winsta0\\default";PI pi;
+   if(!CreateProcessWithTokenW(logon,1,app,new StringBuilder(args),0x08000004,IntPtr.Zero,cwd,ref si,out pi))
+    throw new Win32Exception(Marshal.GetLastWin32Error());
+   var child=new AIMeCredentialProcess {process=pi.process,thread=pi.thread,Pid=pi.pid};
+   try {
+    long created,exited,kernel,cpu;
+    if(!GetProcessTimes(child.process,out created,out exited,out kernel,out cpu))throw new Win32Exception(Marshal.GetLastWin32Error());
+    child.CreationFileTime=created;
+    IntPtr token;
+    if(!OpenProcessToken(child.process,8,out token))throw new Win32Exception(Marshal.GetLastWin32Error());
+    try {
+     using(var identity=new WindowsIdentity(token)){child.UserSid=identity.User.Value;}
+     child.LogonSid=ReadLogonSid(token);
+     if(child.UserSid!=owner||child.LogonSid!=logonSid)throw new InvalidOperationException("SIGNATURE_LAB_PROCESS_SID");
+    }finally{CloseHandle(token);}
+    return child;
+   }catch {try{child.Abort();}finally{child.Dispose();}throw;}
+  }finally{CloseHandle(logon);}
  }
  public void Resume(){if(ResumeThread(thread)==0xffffffff)throw new Win32Exception(Marshal.GetLastWin32Error());}
  public uint Wait(uint timeout) {
@@ -306,17 +317,22 @@ function Native([string]$Executable, [string[]]$Arguments, [string]$Label, [uint
  $command=(Quote $Executable)+' '+(($Arguments|ForEach-Object {Quote $_})-join ' ')+' > '+(Quote $log)+' 2>&1'
  $cmd=Join-Path $env:SystemRoot 'System32/cmd.exe'
  $line=(Quote $cmd)+' /d /s /c "'+$command+'"'
- $running=[AIMeCredentialProcess]::Start($user.Name,$env:COMPUTERNAME,$credential.GetNetworkCredential().Password,$cmd,$line,$Directory)
+ $prepare=[Action[string,string]]{
+  param($owner,$logonSid)
+  if($owner -cne $user.SID.Value){throw 'SIGNATURE_LAB_PROCESS_SID'}
+  $result.current_phase=$Label+'-desktop-prepare';Save-Json $result
+  foreach($kind in @('window_station','desktop')) {
+   $prior=if($result.desktop_dacl_changed.ContainsKey($kind)){$result.desktop_dacl_changed[$kind]}else{$result.desktop_dacl_original[$kind]}
+   $changed=[AIMeLabDesktop]::Granted($prior,$logonSid,$kind)
+   $result.desktop_dacl_changed[$kind]=$changed;Save-Json $result
+   $null=[AIMeLabDesktop]::Replace($kind,$prior,$changed)
+  }
+ }
+ $running=[AIMeCredentialProcess]::Start($user.Name,$env:COMPUTERNAME,$credential.GetNetworkCredential().Password,$cmd,$line,$Directory,$prepare)
  try {
   if($running.UserSid -cne $user.SID.Value){throw 'SIGNATURE_LAB_PROCESS_SID'}
   $result.owned_processes+=@{pid=$running.Pid;creation_filetime=[string]$running.CreationFileTime;executable=$cmd;label=$Label;logon_sid=$running.LogonSid;state='suspended'}
   $result.current_phase=$Label;Save-Json $result
-  foreach($kind in @('window_station','desktop')) {
-   $prior=if($result.desktop_dacl_changed.ContainsKey($kind)){$result.desktop_dacl_changed[$kind]}else{$result.desktop_dacl_original[$kind]}
-   $changed=[AIMeLabDesktop]::Granted($prior,$running.LogonSid,$kind)
-   $result.desktop_dacl_changed[$kind]=$changed;Save-Json $result
-   $null=[AIMeLabDesktop]::Replace($kind,$prior,$changed)
-  }
   $running.Resume()
   $code=$running.Wait($TimeoutMilliseconds)
   $result.owned_processes[-1].state='exited';$result.owned_processes[-1].exit_code=[long]$code;Save-Json $result

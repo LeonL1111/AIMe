@@ -187,6 +187,8 @@ try {
  if(-not [AIMeLabDesktop]::Read('desktop').Contains($sid)){throw 'native logon SID does not match this desktop'}
  try {[AIMeCredentialProcess]::ReadLogonSid([IntPtr]::Zero);throw 'invalid token accepted'}
  catch {if($_.Exception.InnerException -isnot [ComponentModel.Win32Exception] -or $_.Exception.InnerException.NativeErrorCode -ne 6){throw}}
+ try {[AIMeCredentialProcess]::Start('unused','unused','unused','unused','unused','unused',$null);throw 'missing desktop preparation accepted'}
+ catch {if($_.Exception.InnerException.Message -cne 'SIGNATURE_LAB_DESKTOP_PREPARE_REQUIRED'){throw}}
  'passed'
 }finally{$identity.Dispose()}
 """
