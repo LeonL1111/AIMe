@@ -1055,7 +1055,6 @@ def local_rollback(package: Path, previous: Path, previous_zip: Path, evidence: 
         def button(name):
             wait(lambda: ui_action(expected_gui, 'read', object_name=name)['enabled'], 10, 'LOCAL_ROLLBACK_BUTTON:'+name)
             ui_action(expected_gui, 'invoke', object_name=name)
-        button('startCoreButton')
         def ready():
             peers = []
             for file in (data / 'state/instances').glob('*/instance.json'):
