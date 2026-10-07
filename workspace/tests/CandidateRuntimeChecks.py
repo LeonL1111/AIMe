@@ -141,7 +141,7 @@ def sample_process(expected: dict, *, modules=False) -> dict:
 
 def ui_action(expected: dict, action: str, *, object_name=None, name=None, value=None) -> dict:
     """Operate only the exact observed Qt window through Windows UI Automation."""
-    if action not in ('invoke', 'select', 'value', 'close', 'read', 'file'):
+    if action not in ('invoke', 'select', 'value', 'type', 'close', 'read', 'file'):
         raise ValueError('LOCAL_UI_ACTION')
     actual = aime.process_info(expected['pid'])
     if actual is None or any(str(actual[key]) != str(expected[key]) for key in ('creation_filetime', 'executable')):
@@ -177,6 +177,13 @@ public static class AIMeLabUiDpi {
     [DllImport("user32.dll", SetLastError=true)] static extern bool EnumWindows(Visitor visitor, IntPtr data);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+
+    public static uint ForegroundOwner() {
+        uint owner;
+        GetWindowThreadProcessId(GetForegroundWindow(), out owner);
+        return owner;
+    }
 
     public static bool Control(IntPtr parent, IntPtr child, uint pid, string kind) {
         uint owner;
@@ -291,6 +298,23 @@ switch($spec.action){
  'invoke' {([Windows.Automation.InvokePattern]$target.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)).Invoke()}
  'select' {([Windows.Automation.SelectionItemPattern]$target.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern)).Select()}
  'value' {([Windows.Automation.ValuePattern]$target.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)).SetValue([string]$spec.value)}
+ 'type' {
+  $text=[string]$spec.value
+  if($target.Current.ControlType -ne [Windows.Automation.ControlType]::Edit -or
+     -not $target.Current.IsKeyboardFocusable -or $text.Length -gt 4096 -or $text -match '[\x00\r\n\t]'){throw 'LOCAL_UI_TEXT_INPUT'}
+  $target.SetFocus()
+  $focused=[Windows.Automation.AutomationElement]::FocusedElement
+  if([AIMeLabUiDpi]::ForegroundOwner() -ne $owned.Id -or $focused.Current.ProcessId -ne $owned.Id -or
+     $focused.Current.AutomationId -cne $target.Current.AutomationId){throw 'LOCAL_UI_TEXT_FOCUS'}
+  $keys=-join ([char[]]$text|ForEach-Object {
+   if($_ -ceq '{'){'{{}'}elseif($_ -ceq '}'){'{}}'}elseif('+^%~()[]'.Contains($_)){'{'+$_+'}'}else{$_}
+  })
+  Add-Type -AssemblyName System.Windows.Forms
+  [Windows.Forms.SendKeys]::SendWait('^a'+$keys)
+  $pattern=[Windows.Automation.ValuePattern]$target.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+  if([AIMeLabUiDpi]::ForegroundOwner() -ne $owned.Id -or $pattern.Current.Value -cne $text){throw 'LOCAL_UI_TEXT_READBACK'}
+  $r.value=$pattern.Current.Value
+ }
  'close' {([Windows.Automation.WindowPattern]$target.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern)).Close()}
 }
 if($spec.action -ceq 'read' -and $target.GetCurrentPropertyValue([Windows.Automation.AutomationElement]::IsValuePatternAvailableProperty)){
@@ -1303,7 +1327,7 @@ def local_rollback(package: Path, previous: Path, previous_zip: Path, evidence: 
         ui_action(expected_gui, 'select', name='Benchmark')
         if save_preference:
             before = aime.read(data / 'settings.json')['commit_sequence']
-            ui_action(expected_gui, 'value', object_name='benchmark_scenario', value=scenario)
+            ui_action(expected_gui, 'type', object_name='benchmark_scenario', value=scenario)
             button('saveBenchmarkDraftButton')
             wait(lambda: (value if (value := aime.read(data / 'settings.json'))['commit_sequence'] > before
                 and value['values']['benchmark_draft']['scenario'] == scenario else False), 30, 'LOCAL_ROLLBACK_COMMIT')

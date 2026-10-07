@@ -520,6 +520,7 @@ function Assert-LabAccount {
  }
 }
 function Restore-LabRoot {
+ if($result.root_restored){return}
  if(-not $result.root_import_attempted){$result.root_restored=$true;return}
  if(-not $result.initial_root_absent){throw 'SIGNATURE_LAB_ROOT_BASELINE'}
  $sid=$result.user_sid;$hive='Registry::HKEY_USERS\'+$sid

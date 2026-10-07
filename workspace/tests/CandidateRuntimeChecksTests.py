@@ -199,6 +199,55 @@ class CandidateRuntimeChecksTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'EXTERNAL_ORIGIN'):
                     checks.module_origins([injected], package, approved, set(), payload_inventory=aime.inventory(package))
 
+    def test_root_recovery_skips_already_confirmed_restoration(self):
+        source = (ROOT / 'tools/SignatureTrustLab.ps1').read_text(encoding='utf-8')
+        function = re.search(r'function Restore-LabRoot \{.*?\n\}', source, re.S).group(0)
+        probe = function + r"""
+$result=@{root_restored=$true;root_import_attempted=$true}
+Restore-LabRoot
+if(-not $result.root_restored){throw 'confirmed restoration changed'}
+$result=@{root_restored=$false;root_import_attempted=$false}
+Restore-LabRoot
+if(-not $result.root_restored){throw 'untouched root not restored'}
+$result=@{root_restored=$false;root_import_attempted=$true;initial_root_absent=$false}
+$rejected=$false;try{Restore-LabRoot}catch{if($_.Exception.Message -ceq 'SIGNATURE_LAB_ROOT_BASELINE'){$rejected=$true}else{throw}}
+if(-not $rejected){throw 'pending unsafe restoration accepted'}
+'passed'
+"""
+        powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        result = subprocess.run([str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', probe],
+                                capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
+        self.assertIn(b'passed', result.stdout)
+
+    def test_native_unicode_keyboard_input_roundtrips_escaped_text(self):
+        script = next(value for value in checks.ui_action.__code__.co_consts
+                      if isinstance(value, str) and 'public static class AIMeLabUiDpi' in value)
+        native = re.search(r"Add-Type -TypeDefinition @'\n(.*?)\n'@", script, re.S).group(1)
+        action = re.search(r"(  \$keys=-join .*?::SendWait\('\^a'\+\$keys\))", script, re.S).group(1)
+        probe = r"""
+$ErrorActionPreference='Stop'
+Add-Type -TypeDefinition 'NATIVE_DEFINITION'
+Add-Type -AssemblyName System.Windows.Forms
+$form=[Windows.Forms.Form]::new();$form.Text='AIMe keyboard entry check';$form.ShowInTaskbar=$false
+$edit=[Windows.Forms.TextBox]::new();$edit.Name='benchmark_scenario';$edit.Text='previous';$form.Controls.Add($edit)
+try {
+ $form.Show();$form.Activate();$null=$edit.Focus();[Windows.Forms.Application]::DoEvents()
+ if([AIMeLabUiDpi]::ForegroundOwner() -ne $PID){throw 'editor did not receive foreground'}
+ $text='回退 {+^%~()[]} 验证'
+ $operation={ACTION_DEFINITION}
+ & $operation
+ [Windows.Forms.Application]::DoEvents()
+ if($edit.Text -cne $text){throw 'Unicode input did not roundtrip'}
+} finally {$form.Close();$form.Dispose()}
+'passed'
+""".replace('NATIVE_DEFINITION', native).replace('ACTION_DEFINITION', action)
+        powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        result = subprocess.run([str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-Mta', '-Command', probe],
+                                capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
+        self.assertIn(b'passed', result.stdout)
+
     def test_root_registry_cleanup_removes_only_exact_pin_in_private_fixture(self):
         source = (ROOT / 'tools/SignatureTrustLab.ps1').read_text(encoding='utf-8')
         native = re.search(r'Add-Type -TypeDefinition @"\n(.*?)\n"@', source, re.S).group(1)
