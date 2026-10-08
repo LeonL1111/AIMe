@@ -260,6 +260,7 @@ if(BUILD_TESTING)
     set_tests_properties(BenchmarkWorkflowIntegrationChecks PROPERTIES TIMEOUT 540 LABELS integration)
     qt_add_executable(ControlClientTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/ControlClientTests.cpp"
+        app/AppController.cpp app/AppController.hpp services/ErrorPresenter.cpp
         services/ControlClient.cpp services/ControlClient.hpp
         services/WindowsChildProcess.cpp services/CoreSupervisor.cpp services/CoreSupervisor.hpp)
     target_link_libraries(ControlClientTests PRIVATE Qt6::Core Qt6::Network Qt6::Test aime_runtime aime_config)

@@ -5,6 +5,7 @@ Complete license text located at workspace/LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "ControlClient.hpp"
+#include "../../desktop/app/AppController.hpp"
 #include "PreviewOptions.hpp"
 #include "CoreInstance.hpp"
 #include "JsonSupport.hpp"
@@ -74,6 +75,7 @@ class ControlClientTests final : public QObject {
             commands_.append(QString::fromStdString(command));
             payloads_.append(QByteArray::fromStdString(payload.dump()));
             if (scenario_ == QStringLiteral("timeout") || (scenario_ == QStringLiteral("command-timeout") && command != "get_status")) return;
+            if (scenario_ == QStringLiteral("status-timeout") && command == "get_status") return;
             if (scenario_ == QStringLiteral("apply-timeout") && command == "apply_tracking_parameters") return;
             Json result = {{"ok", true}};
             if (command == "get_identity") {
@@ -194,6 +196,7 @@ private slots:
         QVERIFY(client.attach(context_));
         QTRY_COMPARE_WITH_TIMEOUT(status.size(), 1, 3000);
         QCOMPARE(identity.size(), 1); QCOMPARE(failed.size(), 0); QVERIFY(client.isConnected());
+        QVERIFY(!client.isAttaching());
         const auto value = rt::detail::objectFromJson(client.statusJson().toStdString());
         QCOMPARE(value.at("aim_anchor_revision").get<std::uint64_t>(), 9007199254740993ULL);
         QCOMPARE(commands_, QStringList({QStringLiteral("get_identity"), QStringLiteral("get_status")}));
@@ -208,6 +211,40 @@ private slots:
         QVERIFY(rt::detail::objectFromJson(delivered.toStdString()).at("paused").get<bool>());
         QVERIFY(!client.isConnected()); QVERIFY(!client.refreshStatus());
         QVERIFY(client.statusJson().isEmpty() && client.identityJson().isEmpty());
+    }
+    void cancelPeerAttachment_data() {
+        QTest::addColumn<QString>("scenario");
+        QTest::newRow("before-identity") << QStringLiteral("timeout");
+        QTest::newRow("before-status") << QStringLiteral("status-timeout");
+    }
+    void cancelPeerAttachment() {
+        QFETCH(QString, scenario);
+        scenario_ = scenario;
+        dt::ControlClient client;
+        dt::AppController controller;
+        controller.bind(client, context_, QStringLiteral("unused-peer-context"));
+        QSignalSpy failed(&controller, &dt::AppController::errorOccurred);
+        QSignalSpy stopped(&controller, &dt::AppController::stopped);
+        QVERIFY(client.attach(context_));
+        QTRY_VERIFY(commands_.contains(scenario == QStringLiteral("timeout")
+            ? QStringLiteral("get_identity") : QStringLiteral("get_status")));
+        QVERIFY(client.isAttaching()); QVERIFY(!controller.ownsCore());
+        QVERIFY(!controller.canStart());
+        QVERIFY(!controller.restart()); QVERIFY(client.isAttaching());
+        client.setBenchmarkProtected(true); QVERIFY(!controller.stop());
+        QVERIFY(client.isAttaching());
+        client.setBenchmarkProtected(false); QVERIFY(controller.stop());
+        QVERIFY(!client.isAttaching()); QVERIFY(!client.isConnected());
+        QVERIFY(!controller.isBusy()); QVERIFY(controller.canStart());
+        QVERIFY(!controller.stop());
+        QTest::qWait(50);
+        QCOMPARE(failed.size(), 0); QCOMPARE(stopped.size(), 0);
+        QVERIFY(!commands_.contains(QStringLiteral("shutdown")));
+        QVERIFY(controller.operationText().contains(QStringLiteral("外部 Core")));
+        scenario_.clear(); QVERIFY(client.attach(context_));
+        QTRY_VERIFY(client.canWrite());
+        QVERIFY(!controller.ownsCore());
+        QCOMPARE(failed.size(), 0);
     }
     void benchmarkCapabilitiesAndMutationProtection() {
         dt::ControlClient client;

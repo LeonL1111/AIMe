@@ -89,6 +89,7 @@ void ControlClient::setTimeouts(std::chrono::milliseconds interaction, std::chro
     interaction_timeout_ = interaction; handshake_timeout_ = handshake;
 }
 bool ControlClient::isConnected() const { requireThread(); return connected_; }
+bool ControlClient::isAttaching() const { requireThread(); return active_ && status_.isEmpty(); }
 bool ControlClient::canWrite() const { requireThread(); return connected_ && !status_.isEmpty() && !reconciling_; }
 bool ControlClient::benchmarkProtected() const { requireThread(); return benchmark_protected_; }
 void ControlClient::setBenchmarkProtected(bool active) {

@@ -35,6 +35,7 @@ public:
     void disconnectCore();
     void setTimeouts(std::chrono::milliseconds interaction, std::chrono::milliseconds handshake);
     bool isConnected() const;
+    bool isAttaching() const;
     bool canWrite() const;
     void setBenchmarkProtected(bool active);
     bool benchmarkProtected() const;

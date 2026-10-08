@@ -106,7 +106,7 @@ bool AppController::ownsCore() const noexcept { return supervisor_->hasProcess()
 bool AppController::isBusy() const noexcept { return starting_ || stopping_; }
 bool AppController::canStart() const noexcept {
     return context_.has_value() && !context_file_.isEmpty() && !isBusy() && !supervisor_->hasProcess()
-        && client_ && !client_->isConnected() && !client_->benchmarkProtected();
+        && client_ && !client_->isConnected() && !client_->isAttaching() && !client_->benchmarkProtected();
 }
 bool AppController::hasPending(const QString &command) const {
     const auto it = pending_.find(command);
@@ -271,7 +271,16 @@ bool AppController::detachReadyReleaseCore() {
 bool AppController::stop() {
     if (client_ && client_->benchmarkProtected()) return false;
     restart_pending_ = false;
-    if (!client_ || stopping_ || !supervisor_->hasProcess()) return false;
+    if (!client_ || stopping_) return false;
+    if (!ownsCore() && client_->isAttaching()) {
+        client_->disconnectCore(); supervisor_->detach();
+        startup_timer_->stop(); startup_deadline_->stop(); stop_deadline_->stop();
+        starting_ = false; attaching_ = false; core_ready_ = false;
+        pending_.clear(); uncertain_ = false;
+        operation_text_ = tr("已取消连接，外部 Core 会话继续运行");
+        emit changed(); return true;
+    }
+    if (!supervisor_->hasProcess()) return false;
     core_ready_ = false;
     if (starting_) {
         startup_timer_->stop(); startup_deadline_->stop(); starting_ = false;
@@ -290,7 +299,7 @@ bool AppController::stop() {
     emit changed(); return true;
 }
 bool AppController::restart() {
-    if (isBusy()) return false;
+    if (isBusy() || (client_ && client_->isAttaching())) return false;
     if (!stop()) return false;
     restart_pending_ = true;
     return true;

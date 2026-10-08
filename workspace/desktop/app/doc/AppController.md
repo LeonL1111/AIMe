@@ -1,5 +1,7 @@
 # AppController
 
+取消外部 Core 的附接时，`stop()` 仅断开尚未取得首个状态确认的连接并释放观察句柄；不发送 shutdown、不强制终止、不发出代表真实进程退出的 `stopped` 信号。Benchmark 保护期间拒绝取消。附接进行中不能启动或重启 Core，取消后可以重新连接原会话。
+
 `bool setPreview(const QString &command, bool enabled)` accepts exactly the nine original PreviewOptions commands and delegates to the existing authenticated command queue. It returns false when unavailable or already pending; it does not gate on parameter-editing protection or modify configuration/Profile data. Core status acknowledgements determine the displayed preview state.
 
 The existing 4000 ms stop deadline covers shutdown acknowledgement and observed process exit. Acknowledgement settles the request while retaining the remaining deadline for native preview/inference cleanup. Only the retained, identified owned process handle may be terminated if the deadline expires.

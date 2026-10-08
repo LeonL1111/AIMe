@@ -1,5 +1,7 @@
 # ControlClient
 
+`isAttaching()` 从 `attach()` 开始到首个已验证状态返回期间为 true，包括身份已认证但状态尚未确认的阶段；断开、失败或状态确认后为 false。
+
 ## Benchmark capabilities and protection
 
 `refreshBenchmarkCapabilities()` requests the authenticated original get_benchmark_capabilities command. `benchmarkCapabilitiesReady(const QByteArray &)` returns its verified collection schema and fields separately; the ordinary command acknowledgement settles controller pending state, while the status snapshot remains unchanged. Worker negotiation validates the concrete field set.
