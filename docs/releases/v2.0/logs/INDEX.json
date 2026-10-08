@@ -1,0 +1,127 @@
+{
+  "schema": "aime.release-diagnostic-log-index.v1",
+  "version": "v2.0",
+  "candidate_id": "dd05-20261007-01",
+  "product_source_commit": "cac922ebbad16dfd25994f4b52777198e6d07f82",
+  "source_root": "dist/local/dd05-20261007-01",
+  "transformation": [
+    "UTF-8 无 BOM 与 LF 换行",
+    "本机项目根替换为 <项目根>",
+    "移除多余的末尾空行"
+  ],
+  "scope": "本机已完成候选的精选诊断副本；原始封存保持不变",
+  "files": [
+    {
+      "path": "logs/DD02/candidate-tests.log",
+      "source": "evidence/DD02/candidate-tests.log",
+      "source_sha256": "06bc051895791759b6571b2849038a620d8d5ff12da72462f75291ce29ec41cd",
+      "sha256": "90e2459f917c58c29d5bc61972e2e664a1f9f12a2716a76c08d6a3f7543f7c9f",
+      "size": 110,
+      "purpose": "候选校验 11 项测试"
+    },
+    {
+      "path": "logs/DD02/compatibility-tests.log",
+      "source": "evidence/DD02/compatibility-tests.log",
+      "source_sha256": "a8a217dddc04f88764d337e0bc9aac025c1827945731730940ae3a0b25fdacbf",
+      "sha256": "98800759b13a22531fa06ec8930cf93cc9988685fc18b9f51f986a3477f8d7e8",
+      "size": 101,
+      "purpose": "兼容性 3 项测试"
+    },
+    {
+      "path": "logs/DD02/runtime-source.log",
+      "source": "evidence/DD02/runtime-source.log",
+      "source_sha256": "22fc69af621be71ca8983a683d2f673281a7509fce9137d7888e54f906299a81",
+      "sha256": "096f332d783565f4ab1bf5469a133af88f9017ab8283f62759d9e6b3c8a67a98",
+      "size": 117,
+      "purpose": "r2 来源清单校验"
+    },
+    {
+      "path": "logs/DD03/signature-policy-tests.log",
+      "source": "evidence/DD03/signature-policy-tests.log",
+      "source_sha256": "5ad00ed5d39402919de6330eb6ea2ca3dc48b37f9bb72d0300e3fff591a0c0d6",
+      "sha256": "1ec9e9c62f735a7c31e9699ce926d4b0cb0c222a6b5c67c27bfb6786683cd975",
+      "size": 104,
+      "purpose": "签名策略 6 项测试"
+    },
+    {
+      "path": "logs/DD03/zip-tests.log",
+      "source": "evidence/DD03/zip-tests.log",
+      "source_sha256": "a899fd7e96fa486feaa292cc3da3294794bcee16b464b5614da2f4ed8f0a86b5",
+      "sha256": "889d15eb84609a279a475023008eaab7e14b2f15cae9307bf95e4b1219f9f086",
+      "size": 1208,
+      "purpose": "ZIP 与真实签名副本 8 项测试"
+    },
+    {
+      "path": "logs/DD04/signed-copy-checks.log",
+      "source": "evidence/DD04/signed-copy-checks.log",
+      "source_sha256": "100facbd52127d4c578ef6c48d9cf516de5a5da24d367770d99669728286beb7",
+      "sha256": "5b16c226573abd2fc17fcbbb74d5539f251443f5db646d370e087a4ffa0c1546",
+      "size": 106,
+      "purpose": "签名副本与恢复相关 8 项测试"
+    },
+    {
+      "path": "logs/DD05/ctest-preset.log",
+      "source": "evidence/DD05/ctest-preset.log",
+      "source_sha256": "5e99dce042959ec50942b4308ee1b5a82a629fcbd7847076f536d3bd16d1580f",
+      "sha256": "10bf259e19692b4a967b15e877e18e21356d884c4bd1287c1e31bffdfddda4f1",
+      "size": 6516,
+      "purpose": "最终产品源码 55 项 CTest"
+    },
+    {
+      "path": "logs/signing/R07-runtime.log",
+      "source": "evidence/signing/R07-runtime.log",
+      "source_sha256": "d12749d9edbca20865250b15d448bc36046bd96bcfad8b1bee8434f8a67cfe97",
+      "sha256": "9de15a617c76c1385cf00dc025d351d91c42a72b36b3e48ec574131abcd83f89",
+      "size": 124,
+      "purpose": "签名前运行核验"
+    },
+    {
+      "path": "logs/signing/signed-runtime.log",
+      "source": "evidence/signing/signed-runtime.log",
+      "source_sha256": "2c90287d1522d84ea59f79c1fc86bca216a5bb18bf69073cc470a052bb81b3ee",
+      "sha256": "96703987f976b4f998307fb0c3edb1bd1d0cb78aaa569b7439ebfa10c80463d0",
+      "size": 124,
+      "purpose": "签后运行核验"
+    },
+    {
+      "path": "logs/signing/core-attempt-1.log",
+      "source": "evidence/signing/core-attempt-1.log",
+      "source_sha256": "6fd7f8fadddc826a0fb8128253f5fca5f6c828a6823b580f698df953834cbe66",
+      "sha256": "5be1157e3e89a28ab9d6165776af7725b088a8967e310d03f81fb4c78d172f3c",
+      "size": 430,
+      "purpose": "Core 实际签名记录"
+    },
+    {
+      "path": "logs/signing/desktop-attempt-1.log",
+      "source": "evidence/signing/desktop-attempt-1.log",
+      "source_sha256": "413fd719929ca7e41afdbf543db014b3dc066146ec1f5f3daa33c9107604ca6c",
+      "sha256": "8ac7897f69bc06b46027a2869e2751bf686617b8f2e83b9700414d832ac33de3",
+      "size": 433,
+      "purpose": "桌面实际签名记录"
+    },
+    {
+      "path": "logs/tool-verification/rollback-input-tests.txt",
+      "source": "evidence/tool-verification/rollback-input-tests.txt",
+      "source_sha256": "1f4acab70a8d401d1be464bbbae94ced6ac1246ceaae811fe4917de9a6b7e91e",
+      "sha256": "e4d4f860bb64d1d9f0dcc35400c31a7307743b7f578ebab88d0e240960003630",
+      "size": 139,
+      "purpose": "包外回退输入工具 39 项回归"
+    },
+    {
+      "path": "logs/tool-verification/root-registry-tests.txt",
+      "source": "evidence/tool-verification/root-registry-tests.txt",
+      "source_sha256": "2b618845e2c933c61373992d20c7cc0da0ac4db97a350497b958eac9b38be938",
+      "sha256": "2b668135d758cdfc24565c375d5b388470c6512e23dcd320700b92ee4f433b87",
+      "size": 137,
+      "purpose": "Root 注册表恢复工具 37 项回归"
+    },
+    {
+      "path": "logs/tool-verification/state-gate-tests.txt",
+      "source": "evidence/tool-verification/state-gate-tests.txt",
+      "source_sha256": "fdbc2566173607db6b66ae81a0f7b2026250d12399d289ddf35c7a0936162809",
+      "sha256": "da95254272f850a5cdaf83a794a33a1e48d6dc09fc3e90642d49753cc63ce5e4",
+      "size": 98,
+      "purpose": "最终状态门禁回归"
+    }
+  ]
+}

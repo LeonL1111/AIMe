@@ -8,6 +8,7 @@
 __pycache__/
 *.pyc
 *.log
+!/docs/releases/v2.0/logs/**/*.log
 *.pdb
 *.obj
 *.tmp

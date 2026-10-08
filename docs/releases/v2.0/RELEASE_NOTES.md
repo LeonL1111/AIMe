@@ -30,5 +30,8 @@ Windows x64 完整目录 ZIP，包含 Qt 6 Widgets + C++ 桌面控制面板、�
 - [版本维护规范](https://github.com/LeonL1111/AIMe/blob/v2.0.0/docs/MAINTENANCE.md)
 - [版本记录](https://github.com/LeonL1111/AIMe/blob/v2.0.0/CHANGELOG.md)
 - [签名与发布封装工作流](https://github.com/LeonL1111/AIMe/blob/v2.0.0/Plan/AIMe_Signing_Release_Workflow.md)
+- [14 份精选诊断日志及来源/Hash 索引](https://github.com/LeonL1111/AIMe/tree/main/docs/releases/v2.0/logs)
+
+Assets 中的 `AIMe-v2.0-validation-logs.zip` 和同名 `.sha256` 文件归档上述日志。副本统一换行并处理本机项目根路径；原始封存保持不变。日志作为本版补充验收资料单独提交，产品标签与运行包字节保持固定。
 
 后续升级使用独立分支、升级 Issue、Pull Request、新候选和新版本标签；每版保留验证范围、Hash 和上一版回退入口。许可证按根、workspace 及第三方组件的各自范围适用。

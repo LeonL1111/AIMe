@@ -34,6 +34,8 @@ Get-FileHash -Algorithm SHA256 .\AIMe-v2.0-win-x64-dd05-20261007-01.zip
 
 本地 `LOCAL_ACCEPTANCE.json` 绑定 95 项材料的 Hash，`LOCAL_COMPLETE.json` 保存最终状态，完整原始证据保存在 `dist/local/dd05-20261007-01/`。Git 中的版本资料与精选日志用于维护和诊断；完整证据索引的机器路径指向当时的本机封存。
 
+精选的 14 份 2.0 测试、签名与工具日志及原始/副本 Hash 见 [日志索引](logs/README.md)。GitHub Release 同时提供 `AIMe-v2.0-validation-logs.zip` 及其 SHA256 文件；副本处理了本机项目根路径，原始封存保持不变。
+
 此包使用开发 Authenticode 身份与 RFC3161 时间戳。独立 Windows、更多 GPU/driver、第三方环境、公众代码签名、SmartScreen/公共信誉及许可扩展验证仍属于外部分发验证；实际游戏效果与长期业务稳定性需要后续观察。
 
 ## 计划与维护入口

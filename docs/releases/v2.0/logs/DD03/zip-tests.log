@@ -1,0 +1,13 @@
+test_hash_mismatch_and_bad_record (__main__.InternalZipTests.test_hash_mismatch_and_bad_record) ... ok
+test_paths_duplicates_links_and_undeclared_members (__main__.InternalZipTests.test_paths_duplicates_links_and_undeclared_members) ... ok
+test_roundtrip_new_unicode_directory (__main__.InternalZipTests.test_roundtrip_new_unicode_directory) ... ok
+test_old_state_payload_metadata_and_signature_errors_are_rejected (__main__.SignedZipTests.test_old_state_payload_metadata_and_signature_errors_are_rejected) ... ok
+test_publish_failure_preserves_existing_output_and_failed_state (__main__.SignedZipTests.test_publish_failure_preserves_existing_output_and_failed_state) ... ok
+test_signed_archive_status_encryption_and_size_limits (__main__.SignedZipTests.test_signed_archive_status_encryption_and_size_limits) ... ok
+test_signed_roundtrip_manifest_hash_and_explicit_acceptance_state (__main__.SignedZipTests.test_signed_roundtrip_manifest_hash_and_explicit_acceptance_state) ... ok
+test_real_signed_copies_and_corrupted_digest (__main__.ActualSignedZipTests.test_real_signed_copies_and_corrupted_digest) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 2.358s
+
+OK
