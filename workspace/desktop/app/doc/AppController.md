@@ -1,5 +1,7 @@
 # AppController
 
+`detachCoreForBackground()` 是显式后台继续入口，要求已验证的 Core 且无启停过程；自有 Core 还要求没有未确认控制请求。关闭客户端连接并释放监督句柄，不发送 shutdown，外部会话保持归属。普通窗口关闭对受管实例使用 `stop()`，运行模式不改变默认行为。
+
 取消外部 Core 的附接时，`stop()` 仅断开尚未取得首个状态确认的连接并释放观察句柄；不发送 shutdown、不强制终止、不发出代表真实进程退出的 `stopped` 信号。Benchmark 保护期间拒绝取消。附接进行中不能启动或重启 Core，取消后可以重新连接原会话。
 
 `bool setPreview(const QString &command, bool enabled)` accepts exactly the nine original PreviewOptions commands and delegates to the existing authenticated command queue. It returns false when unavailable or already pending; it does not gate on parameter-editing protection or modify configuration/Profile data. Core status acknowledgements determine the displayed preview state.

@@ -260,9 +260,9 @@ bool AppController::setPreview(const QString &name, bool enabled) {
     return previewOption(name.toStdString()) && command(name, enabled);
 }
 bool AppController::refresh() { return client_ && client_->refreshStatus(); }
-bool AppController::detachReadyReleaseCore() {
-    if (!context_ || context_->mode != "release" || starting_ || stopping_ || !client_
-            || !core_ready_ || !supervisor_->hasProcess()) return false;
+bool AppController::detachCoreForBackground() {
+    if (!context_ || starting_ || stopping_ || !client_ || !core_ready_ || !supervisor_->hasProcess()
+            || (ownsCore() && (uncertain_ || !pending_.empty()))) return false;
     client_->disconnectCore();
     supervisor_->detach();
     pending_.clear(); uncertain_ = false; core_ready_ = false;

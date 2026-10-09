@@ -55,6 +55,7 @@ int main(int argc, char **argv) {
     parser.addOption({QStringLiteral("attach-only"), QStringLiteral("Close an attached window while preserving peer Core")});
     parser.addOption({QStringLiteral("stop-peer"), QStringLiteral("Explicitly stop only the authenticated peer")});
     parser.addOption({QStringLiteral("preview-check"), QStringLiteral("Verify original preview commands with the owned paused Core")});
+    parser.addOption({QStringLiteral("background-close"), QStringLiteral("Explicitly leave the owned Core running after window close")});
     parser.process(app);
     dt::ControlClient client;
     auto &controller = *window.findChild<dt::AppController *>();
@@ -205,8 +206,19 @@ int main(int argc, char **argv) {
                     {"tracking_strength", value.at("tracking_strength")}};
                 if (value.at("target") != "t_head" || value.at("game_sensitivity").get<float>() != 1.25F
                         || value.at("tracking_strength").get<float>() != 1.1F) { finish(7); return; }
+                if (parser.isSet(QStringLiteral("background-close"))) {
+                    auto *editor = window.findChild<QLineEdit *>(QStringLiteral("gameSensitivityEditor"));
+                    editor->setText(QStringLiteral("1.25")); editor->setProperty("draftDirty", false); editor->clearFocus();
+                    stage = 9; controller.refresh(); return;
+                }
                 stage = 3;
                 window.close();
+            } else if (stage == 9) {
+                auto *background = window.findChild<QPushButton *>(QStringLiteral("closeBackgroundButton"));
+                if (!background->isEnabled()) { finish(34); return; }
+                background->click();
+                report["explicit_background_close"] = !window.isVisible() && !controller.ownsCore();
+                finish(report.at("explicit_background_close").get<bool>() ? 0 : 35);
             }
         });
         QObject::connect(&controller, &dt::AppController::stopped, &app, [&](quint32 code, bool forced) {

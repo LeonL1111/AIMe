@@ -53,7 +53,7 @@ def cleanup(channel: str) -> None:
             time.sleep(.05)
 
 
-def run_case(channel: str, cancellation: bool, observe_ui: bool, preview: bool = False) -> dict:
+def run_case(channel: str, cancellation: bool, observe_ui: bool, preview: bool = False, background: bool = False) -> dict:
     aime.dev_prepare(channel)
     aime.dev_sync(channel)
     package, _ = aime.dev_paths(channel)
@@ -85,6 +85,8 @@ def run_case(channel: str, cancellation: bool, observe_ui: bool, preview: bool =
         command.append('--cancel-start')
     if preview:
         command.append('--preview-check')
+    if background:
+        command.append('--background-close')
     if observe_ui:
         command.append('--observe-ui')
     try:
@@ -101,13 +103,30 @@ def run_case(channel: str, cancellation: bool, observe_ui: bool, preview: bool =
         instances = report['instances']
         assert len(instances) == (1 if cancellation or preview else 2)
         assert len(set(instances)) == len(instances) and context['instance_id'] not in instances
-        for instance in instances:
+        for index, instance in enumerate(instances):
             uuid.UUID(instance)
             state = Path(context['paths']['data_root']) / 'state/instances' / instance / 'instance.json'
             if state.is_file():
                 identity = aime.read(state)
-                assert aime.process_info(identity['core_pid']) is None, 'Test Core remains live after confirmed exit'
-        if preview:
+                actual = aime.process_info(identity['core_pid'])
+                if background and index == len(instances) - 1:
+                    assert actual is not None and actual['creation_filetime'] == identity['process_creation_filetime']
+                    assert Path(actual['executable']) == package / 'core/AIMeCore.exe'
+                else:
+                    assert actual is None, 'Test Core remains live after confirmed exit'
+        if background:
+            assert report['ui_ready'] and report['draft_preserved'] and report['explicit_background_close']
+            assert all(ack['accepted'] and ack['paused'] for ack in report['acks'])
+            assert [ack['command'] for ack in report['acks']].count('shutdown') == 1
+            reopened_file, _, reopened = aime.dev_context(channel, 'desktop', instances[-1])
+            attached = subprocess.run([str(reopened), '--context', str(reopened_file), '--workspace', str(ROOT), '--attach-only'],
+                                      cwd=package, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                                      timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
+            reopened_report = json.loads(attached.stdout)
+            assert attached.returncode == 0 and reopened_report['attached_peer'] and reopened_report['closed_attached_window']
+            report['background_reconnected'] = True
+            aime.write(report_file, report)
+        elif preview:
             assert len(report['preview_checks']) == 18
             assert all(item['ui_confirmed'] and type(item['value']) is bool for item in report['preview_checks'])
             assert all(ack['accepted'] and ack['paused'] for ack in report['acks'])
@@ -258,7 +277,8 @@ def main() -> None:
         aime.write(output, {'result': 'passed', 'check': report, 'resume_sent': False})
         print(json.dumps({'result': 'passed', 'evidence': str(output)}))
         return
-    evidence = [run_case(args.channel, False, args.observe_ui), run_case(args.channel + '-cancel', True, False),
+    evidence = [run_case(args.channel, False, args.observe_ui), run_case(args.channel + '-background', False, False, background=True),
+                run_case(args.channel + '-cancel', True, False),
                 run_peer(args.channel + '-peer')]
     output = aime.BUILD / 'verification/A14-controller-integration.json'
     aime.write(output, {'result': 'passed', 'checks': evidence, 'resume_sent': False})

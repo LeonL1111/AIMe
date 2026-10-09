@@ -498,7 +498,13 @@ private slots:
         QCOMPARE(dt::ProfileService(context_, config).load(saved->settings.profile).parameters, config.defaultValues());
         QVERIFY(commands_.isEmpty());
     }
+    void benchmarkCloseSaveFailureRequiresExplicitRetry_data() {
+        QTest::addColumn<bool>("background");
+        QTest::newRow("ordinary-close") << false;
+        QTest::newRow("background-close") << true;
+    }
     void benchmarkCloseSaveFailureRequiresExplicitRetry() {
+        QFETCH(bool, background);
         aimer::TrackingConfig config; saved(config, config.defaultValues(), preferences_);
         dt::ControlClient client; dt::MainWindow window;
         window.bindRuntime(client, context_); window.show();
@@ -510,9 +516,14 @@ private slots:
         auto *page = window.findChild<dt::BenchmarkPage *>(); QVERIFY(page->hasUnsavedDraft());
         const auto current = dt::SettingsStore(context_, config).inspect().current; QVERIFY(current);
         auto external = preferences_; external["benchmark_draft"]["scenario"] = "external saved value";
-        (void)dt::SettingsStore(context_, config).commit(current->settings.profile, external.dump(), current->document_sha256);
+        const auto competing = dt::SettingsStore(context_, config).commit(current->settings.profile, external.dump(), current->document_sha256);
         QSignalSpy changed(operation, &dt::ProfileCoordinator::changed);
-        QVERIFY(!window.close()); QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::DraftUnsaved);
+        if (background) {
+            // Inject the close intent into this isolated peer fixture; process ownership is tested by the harness.
+            auto *button = window.findChild<QPushButton *>(QStringLiteral("closeBackgroundButton")); QVERIFY(button);
+            QVERIFY(QMetaObject::invokeMethod(button, "clicked", Qt::DirectConnection));
+        } else QVERIFY(!window.close());
+        QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::DraftUnsaved);
         const auto settled = changed.size(); QTest::qWait(350);
         QCOMPARE(changed.size(), settled); QVERIFY(window.isVisible()); QVERIFY(page->hasUnsavedDraft());
         QVERIFY(window.findChild<QLabel *>(QStringLiteral("operationState"))->text().contains(QStringLiteral("关闭已取消")));
@@ -520,6 +531,11 @@ private slots:
         QVERIFY(saveButton->isEnabled()); saveButton->click();
         QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::DraftUnsaved);
         QVERIFY(changed.size() > settled);
+        (void)dt::SettingsStore(context_, config).restore(current->document_sha256, competing.document_sha256);
+        saveButton->click(); QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+        QTRY_VERIFY(!page->hasUnsavedDraft());
+        QVERIFY(window.close());
+        QVERIFY(!window.isVisible());
     }
     void benchmarkConfigurationVectors() {
         auto draft = preferences_.at("benchmark_draft");

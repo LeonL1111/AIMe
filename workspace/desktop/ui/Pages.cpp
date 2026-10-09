@@ -114,6 +114,7 @@ QWidget *createRunPage(QWidget *parent) {
     addControl(QObject::tr("重启"), QStringLiteral("restartCoreButton"));
     addControl(QObject::tr("刷新"), QStringLiteral("refreshStatusButton"));
     addControl(QObject::tr("恢复基础设置默认值"), QStringLiteral("restoreDefaultsButton"));
+    addControl(QObject::tr("后台继续并关闭窗口"), QStringLiteral("closeBackgroundButton"));
     controlRow->addStretch();
     controls->addLayout(controlRow);
     layout->addWidget(controlBox);

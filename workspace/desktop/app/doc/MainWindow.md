@@ -35,6 +35,8 @@ Resize reflows two/four cards or a compact summary. A scrollable summary retains
 
 QObject parenting owns widgets/models/timers/watcher/controller/coordinator. Client destruction stops timers and marks execution unknown. Closing waits for active configuration transactions; owned Core then receives shutdown, while an attached Core is disconnected. Permanent close intent blocks automatic start/resume and cancels a pending restart. Binding twice throws.
 
+普通 X/Alt+F4 在所有运行模式下默认停止本窗口受管 Core，并等待 `stopped` 的真实进程终态。只有明确点击“后台继续并关闭窗口”才调用 `detachCoreForBackground`；该入口要求已确认的受管实例且没有未确认控制请求或配置草稿。Benchmark 仍受保护时普通关闭保持窗口并说明收尾要求。停止未开始或失败时保留窗口并恢复可操作状态；正在外部附接时取消连接，外部进程保持。
+
 ## Thread Safety
 
 The window, client and model belong to the GUI thread. Network operations are asynchronous. Refresh changes labels only, retaining draft text/selection/focus, saved state and parameter-table content.

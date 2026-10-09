@@ -222,7 +222,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
         statusProperties(label, QStringLiteral("success"));
     });
     connect(diagnostics_, &DiagnosticService::failed, this, [this](const QString &code) { presentError(code, QStringLiteral("diagnostic-export")); });
-    connect(controller_, &AppController::errorOccurred, this, [this](const QString &code, const QString &stage) { presentError(code, stage); });
+    connect(controller_, &AppController::errorOccurred, this, [this](const QString &code, const QString &stage) {
+        if (closing_) {
+            closing_ = false; close_requested_ = false; close_waiting_ = false;
+            background_requested_ = false; renderControls();
+        }
+        presentError(code, stage);
+    });
     connect(findChild<BenchmarkResultsView *>(), &BenchmarkResultsView::reportFailed, this,
         [this](const QString &code) { presentError(code, QStringLiteral("benchmark-report")); });
     const auto available = screen()->availableGeometry();
@@ -305,6 +311,9 @@ void MainWindow::connectActions() {
     action("startCoreButton", &AppController::start); action("pauseCoreButton", &AppController::pause);
     action("resumeCoreButton", &AppController::resume); action("stopCoreButton", &AppController::stop);
     action("restartCoreButton", &AppController::restart); action("refreshStatusButton", &AppController::refresh);
+    connect(findChild<QPushButton *>(QStringLiteral("closeBackgroundButton")), &QPushButton::clicked, this, [this] {
+        background_requested_ = true; close();
+    });
     for (const auto &option : previewOptions) {
         auto *check = findChild<QCheckBox *>(QString::fromLatin1(option.field));
         connect(check, &QCheckBox::clicked, this, [this, command = QString::fromLatin1(option.command)](bool enabled) {
@@ -603,7 +612,7 @@ void MainWindow::renderProfile() {
 void MainWindow::finishCloseWait() {
     if (!close_waiting_ || (profiles_ && profiles_->isBusy()) || (benchmark_ && benchmark_->preparing())) return;
     if (profiles_ && profiles_->state() == ProfileCoordinator::State::DraftUnsaved) {
-        close_waiting_ = false; close_requested_ = false; renderControls();
+        close_waiting_ = false; close_requested_ = false; background_requested_ = false; renderControls();
         findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("关闭已取消：Benchmark 草稿保存失败，草稿已保留，请检查错误并重新保存。"));
         return;
     }
@@ -895,6 +904,15 @@ void MainWindow::renderControls() {
         && !startup_pending_ && !close_requested_ && !closing_ && !close_waiting_ && editable);
     enable("resumeCoreButton", ready && profileReady && !settingsPending && !controller_->hasPending(QStringLiteral("resume")));
     enable("restartCoreButton", editable && !settingsPending);
+    enable("closeBackgroundButton", ready && controller_->ownsCore() && !settingsPending
+        && !startup_pending_ && !close_requested_ && !closing_ && !close_waiting_
+        && !parameter_edit_model_->dirtyCount() && !basicDraftActive()
+        && (!profiles_ || (!profiles_->isBusy() && profiles_->state() == ProfileCoordinator::State::Idle)));
+    auto *background = findChild<QPushButton *>(QStringLiteral("closeBackgroundButton"));
+    const auto backgroundReason = background->isEnabled()
+        ? tr("关闭窗口并让当前受管 Core 在后台继续；可重新打开窗口连接")
+        : tr("后台继续需要已确认的受管 Core，且配置事务和草稿已处理");
+    background->setToolTip(backgroundReason); background->setAccessibleDescription(backgroundReason);
     enable("refreshStatusButton", ready);
     enable("restoreDefaultsButton", editable && !settingsPending);
     enable("targetEditor", editable && !controller_->hasPending(QStringLiteral("set_target")));
@@ -926,12 +944,15 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     if (hotkeyCaptureActive()) {
         for (const auto &option : hotkeyOptions)
             findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"))->cancelCapture();
+        background_requested_ = false;
         event->ignore(); return;
     }
     close_requested_ = true;
     auto *benchmarkPage = findChild<BenchmarkPage *>();
     if (benchmarkPage->hasUnsavedDraft() && profiles_ && !profiles_->isBusy()) {
-        if (!benchmarkPage->saveDraft()) { close_requested_ = false; event->ignore(); return; }
+        if (!benchmarkPage->saveDraft()) {
+            close_requested_ = false; background_requested_ = false; event->ignore(); return;
+        }
     }
     if (profiles_ && profiles_->isBusy()) {
         close_waiting_ = true; event->ignore();
@@ -941,15 +962,34 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     }
     if (benchmark_ && benchmark_->preparing()) {
         close_waiting_ = true; event->ignore();
-        findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("正在等待 worker 启动确认后关闭；测试将继续在后台运行"));
+        findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("正在等待 worker 启动确认，窗口保持打开"));
         return;
     }
-    if (controller_->detachReadyReleaseCore()) { event->accept(); return; }
-    if (!close_confirmed_ && controller_->ownsCore() && !(benchmark_ && benchmark_->protectedSession())) {
+    if (background_requested_) {
+        if (controller_->detachCoreForBackground()) { event->accept(); return; }
+        background_requested_ = false; close_requested_ = false;
+        event->ignore(); renderControls();
+        findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("后台继续未确认，窗口保持打开，请核对当前实例与请求状态"));
+        return;
+    }
+    if (benchmark_ && benchmark_->protectedSession()) {
+        close_requested_ = false; event->ignore(); renderControls();
+        findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("测试仍受保护：请结束测试并等待收尾，或明确选择后台继续"));
+        return;
+    }
+    if (!close_confirmed_ && controller_->ownsCore()) {
         event->ignore();
-        if (!closing_) { closing_ = true; controller_->stop(); renderControls(); }
+        if (!closing_) {
+            closing_ = true;
+            if (!controller_->stop()) {
+                closing_ = false; close_requested_ = false;
+                renderControls();
+                findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("停止请求未开始，窗口保持打开，请核对运行保护或连接状态"));
+            } else renderControls();
+        }
         return;
     }
+    if (client_ && client_->isAttaching()) (void)controller_->stop();
     if (client_) client_->disconnectCore();
     event->accept();
 }

@@ -566,19 +566,19 @@ private slots:
         const auto identityFile = old.state_root / "instance.json";
         rt::writeRuntimeJson(old, identityFile, identity.dump());
         QCOMPARE(dt::PathService::selectReleaseContext(fresh, options), QString::fromStdWString(launch.native()));
-        // Transient command reconciliation and a lost connection must preserve a ready peer.
+        // Detaching a verified peer releases observation without terminating its process.
         for (const bool lostConnection : {false, true}) {
             dt::ControlClient client;
             dt::AppController controller;
             controller.bind(client, old, QString::fromStdWString(launch.native()), options);
-            QVERIFY(!controller.detachReadyReleaseCore());
+            QVERIFY(!controller.detachCoreForBackground());
             client.identityReady(QByteArray::fromStdString(identity.dump()));
             QVERIFY(!client.canWrite());
             if (lostConnection) client.operationFailed(QStringLiteral("CTRL_CONNECTION_FAILED"));
             else client.commandUncertain(QStringLiteral("pause"));
-            QVERIFY(controller.detachReadyReleaseCore());
+            QVERIFY(controller.detachCoreForBackground());
             QVERIFY(!child.exitCode());
-            QVERIFY(!controller.detachReadyReleaseCore());
+            QVERIFY(!controller.detachCoreForBackground());
         }
         auto invalid = identity; invalid["process_creation_filetime"] = std::to_string(child.identity().creation_filetime + 1);
         rt::writeRuntimeJson(old, identityFile, invalid.dump());

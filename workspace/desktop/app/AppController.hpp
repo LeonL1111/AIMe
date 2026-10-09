@@ -25,7 +25,7 @@ public:
     bool pause();
     bool resume();
     bool stop();
-    bool detachReadyReleaseCore();
+    bool detachCoreForBackground();
     bool setTarget(const QString &target);
     bool setGameSensitivity(double value);
     bool setTrackingStrength(double value);
