@@ -6,7 +6,7 @@
 
 ## Class Overview
 
-`aime::desktop::MainWindow` presents the five AIMe Qt Widgets pages, independent connection/Core/saved state, four cards and the original eight status groups.
+`aime::desktop::MainWindow` presents seven AIMe Qt Widgets pages through a fixed sidebar: run, preview, tracking parameters, other functions, benchmark, hotkeys and diagnostics. Existing page object names are stable identifiers; service polling and test navigation use those identifiers. Sidebar selection and the retained page container stay synchronized. Connection/Core/saved state, four cards and the original eight status groups keep their existing sources.
 
 ## Project Structure and Dependencies
 

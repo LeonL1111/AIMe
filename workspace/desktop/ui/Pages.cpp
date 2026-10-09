@@ -37,7 +37,6 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QListView>
 #include <QPushButton>
 #include <QScrollArea>
-#include <QSplitter>
 #include <QTableView>
 #include <QVBoxLayout>
 
@@ -425,13 +424,34 @@ QWidget *createBenchmarkPage(QWidget *parent) {
     return scroll;
 }
 
-QWidget *createHotkeysLogPage(QWidget *parent) {
+QWidget *createOtherFeaturesPage(QWidget *parent) {
     QWidget *content;
     QVBoxLayout *layout;
-    auto *scroll = page(QStringLiteral("hotkeysLogPage"), parent, content, layout);
-    auto *splitter = new QSplitter(Qt::Vertical, content);
+    auto *scroll = page(QStringLiteral("otherFeaturesPage"), parent, content, layout);
+    QVBoxLayout *settings;
+    auto *box = group(QObject::tr("身体与头身设置"), content, settings);
+    settings->addWidget(description(QObject::tr("身体瞄点高度仅作用于身体框，默认自上而下28%；头身自适应为身体优先，同一目标身体框不可用时回退头框。"), box));
+    for (const auto &[name, text] : {std::pair{"bodyParameterButton", "身体瞄点高度参数"},
+                                    std::pair{"headBodyParameterButton", "头身自适应参数"}}) {
+        auto *button = new QPushButton(QObject::tr(text), box);
+        button->setObjectName(QString::fromLatin1(name));
+        button->setAccessibleName(button->text());
+        button->setAccessibleDescription(QObject::tr("查看跟踪参数中的当前值、草稿、范围与生效方式。"));
+        button->setProperty("requiresCore", false);
+        button->setMinimumHeight(36);
+        settings->addWidget(button);
+    }
+    layout->addWidget(box);
+    layout->addStretch();
+    return scroll;
+}
+
+QWidget *createHotkeysPage(QWidget *parent) {
+    QWidget *content;
+    QVBoxLayout *layout;
+    auto *scroll = page(QStringLiteral("hotkeysPage"), parent, content, layout);
     QVBoxLayout *hotkeys;
-    auto *hotkeyBox = group(QObject::tr("热键"), splitter, hotkeys);
+    auto *hotkeyBox = group(QObject::tr("热键"), content, hotkeys);
     hotkeys->addWidget(description(QObject::tr("支持 Ctrl、Alt、Shift，F1–F24、Mouse3/4/5 和数字小键盘；none 表示未设置。录制生成草稿，Escape 或失焦取消；应用后确认 Core 并保存。"), hotkeyBox));
     auto *draftState = description(QObject::tr("等待加载设置与 Core 当前热键。"), hotkeyBox);
     draftState->setObjectName(QStringLiteral("hotkeyDraftState"));
@@ -485,8 +505,17 @@ QWidget *createHotkeysLogPage(QWidget *parent) {
         buttons->addWidget(button);
     }
     hotkeys->addLayout(buttons);
+    layout->addWidget(hotkeyBox);
+    layout->addStretch();
+    return scroll;
+}
+
+QWidget *createDiagnosticsPage(QWidget *parent) {
+    QWidget *content;
+    QVBoxLayout *layout;
+    auto *scroll = page(QStringLiteral("diagnosticsPage"), parent, content, layout);
     QVBoxLayout *logs;
-    auto *logBox = group(QObject::tr("日志"), splitter, logs);
+    auto *logBox = group(QObject::tr("诊断日志"), content, logs);
     auto *logState = description(QObject::tr("等待有效日志目录"), logBox);
     logState->setObjectName(QStringLiteral("logState"));
     logs->addWidget(logState);
@@ -531,10 +560,7 @@ QWidget *createHotkeysLogPage(QWidget *parent) {
     list->setSelectionMode(QAbstractItemView::ExtendedSelection);
     list->setWordWrap(true);
     logs->addWidget(list);
-    splitter->addWidget(hotkeyBox);
-    splitter->addWidget(logBox);
-    splitter->setStretchFactor(1, 1);
-    layout->addWidget(splitter, 1);
+    layout->addWidget(logBox, 1);
     return scroll;
 }
 }

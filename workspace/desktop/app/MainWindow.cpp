@@ -26,6 +26,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QAccessibilityHints>
 #include <QClipboard>
 #include <QListView>
+#include <QListWidget>
 #include <QItemSelectionModel>
 #include <QComboBox>
 #include <QLineEdit>
@@ -52,6 +53,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QShowEvent>
 #include <QStatusBar>
 #include <QTabWidget>
+#include <QTabBar>
 #include <QVBoxLayout>
 #include <QTimer>
 #include <QEvent>
@@ -180,14 +182,48 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     auto *tabs = new QTabWidget(root);
     tabs->setObjectName(QStringLiteral("pageTabs"));
     tabs->setAccessibleName(tr("控制面板页面"));
-    tabs->setAccessibleDescription(tr("Ctrl+1 至 Ctrl+5 切换页面；方向键选择页面。"));
+    tabs->setAccessibleDescription(tr("Ctrl+1 至 Ctrl+7 切换页面；左侧导航方向键选择页面。"));
     tabs->setUsesScrollButtons(true);
-    tabs->addTab(createRunPage(tabs), tr("运行与状态"));
+    tabs->addTab(createRunPage(tabs), tr("运行"));
     tabs->addTab(createPreviewPage(tabs), tr("实时预览"));
-    tabs->addTab(createTrackingPage(tabs, parameter_edit_model_), tr("跟踪诊断"));
-    tabs->addTab(createBenchmarkPage(tabs), QStringLiteral("Benchmark"));
-    tabs->addTab(createHotkeysLogPage(tabs), tr("热键与日志"));
-    layout->addWidget(tabs, 1);
+    tabs->addTab(createTrackingPage(tabs, parameter_edit_model_), tr("跟踪参数"));
+    tabs->addTab(createOtherFeaturesPage(tabs), tr("其它功能"));
+    tabs->addTab(createBenchmarkPage(tabs), tr("性能测试"));
+    tabs->addTab(createHotkeysPage(tabs), tr("热键"));
+    tabs->addTab(createDiagnosticsPage(tabs), tr("诊断"));
+    tabs->tabBar()->hide();
+    tabs->tabBar()->setFocusPolicy(Qt::NoFocus);
+    tabs->setFocusProxy(nullptr);
+    tabs->setFocusPolicy(Qt::NoFocus);
+    auto *navigation = new QListWidget(root);
+    navigation->setObjectName(QStringLiteral("pageNavigation"));
+    navigation->setAccessibleName(tr("页面导航"));
+    navigation->setAccessibleDescription(tr("方向键切换七个页面；Ctrl+1至Ctrl+7可直接选择。"));
+    navigation->setFixedWidth((std::max)(176, navigation->fontMetrics().horizontalAdvance(tr("实时预览")) + 48));
+    navigation->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    for (int index = 0; index < tabs->count(); ++index) {
+        auto *item = new QListWidgetItem(tabs->tabText(index), navigation);
+        item->setData(Qt::UserRole, tabs->widget(index)->objectName());
+        item->setSizeHint(QSize(0, (std::max)(44, navigation->fontMetrics().height() + 20)));
+    }
+    connect(navigation, &QListWidget::currentRowChanged, tabs, [tabs, navigation](int row) {
+        if (row < 0) return;
+        const auto id = navigation->item(row)->data(Qt::UserRole).toString();
+        auto *page = tabs->findChild<QWidget *>(id);
+        if (page) tabs->setCurrentWidget(page);
+    });
+    connect(tabs, &QTabWidget::currentChanged, navigation, [tabs, navigation](int index) {
+        if (index < 0) return;
+        const auto id = tabs->widget(index)->objectName();
+        for (int row = 0; row < navigation->count(); ++row)
+            if (navigation->item(row)->data(Qt::UserRole).toString() == id) navigation->setCurrentRow(row);
+    });
+    navigation->setCurrentRow(0);
+    auto *body = new QHBoxLayout;
+    body->setSpacing(16);
+    body->addWidget(navigation);
+    body->addWidget(tabs, 1);
+    layout->addLayout(body, 1);
     for (int index = 0; index < tabs->count(); ++index) {
         auto *shortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+%1").arg(index + 1)), this);
         connect(shortcut, &QShortcut::activated, tabs, [tabs, index] { tabs->setCurrentIndex(index); });
@@ -298,6 +334,18 @@ const ParameterEditModel *MainWindow::parameterEditModel() const noexcept { retu
 std::chrono::milliseconds MainWindow::parameterPollingInterval() const { return parameter_timer_->intervalAsDuration(); }
 std::chrono::milliseconds MainWindow::pollingInterval() const { return poll_timer_->intervalAsDuration(); }
 void MainWindow::connectActions() {
+    for (const auto &[button, module, parameter] : {
+            std::tuple{"bodyParameterButton", "control", "control.body_anchor_offset_ratio"},
+            std::tuple{"headBodyParameterButton", "selection", "selection.body_first_head_fallback_enabled"}}) {
+        connect(findChild<QPushButton *>(QString::fromLatin1(button)), &QPushButton::clicked, this,
+            [this, module, parameter] {
+                auto *tabs = findChild<QTabWidget *>(QStringLiteral("pageTabs"));
+                tabs->setCurrentWidget(findChild<QWidget *>(QStringLiteral("trackingPage")));
+                auto *filter = findChild<QComboBox *>(QStringLiteral("parameterModuleFilter"));
+                filter->setCurrentIndex(filter->findData(QString::fromLatin1(module)));
+                findChild<QLineEdit *>(QStringLiteral("parameterSearch"))->setText(QString::fromLatin1(parameter));
+            });
+    }
     const auto action = [this](const char *name, auto method) {
         auto *button = findChild<QPushButton *>(QString::fromLatin1(name));
         if (!button) throw std::runtime_error("WINDOW_CONTROL_WIDGETS");
@@ -1006,7 +1054,9 @@ void MainWindow::updatePollingBudget() {
     const auto parameterInterval = interval == std::chrono::seconds(10) ? interval : std::chrono::seconds(2);
     if (parameter_timer_->intervalAsDuration() != parameterInterval) parameter_timer_->setInterval(parameterInterval);
     if (automatic_polling_ && client_ && client_->isConnected() && !isMinimized()
-            && tabs && tabs->currentIndex() == 2) {
+            && tabs && tabs->currentWidget()
+            && (tabs->currentWidget()->objectName() == QStringLiteral("trackingPage")
+                || tabs->currentWidget()->objectName() == QStringLiteral("otherFeaturesPage"))) {
         if (!parameter_timer_->isActive()) parameter_timer_->start();
     }
     else parameter_timer_->stop();

@@ -26,6 +26,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QTemporaryDir>
 #include <QDirIterator>
 #include <QListView>
+#include <QListWidget>
 #include <QItemSelectionModel>
 #include <QAccessible>
 #include <QApplication>
@@ -116,7 +117,7 @@ private slots:
         const auto nativeBase = GetSysColor(COLOR_WINDOW);
         QCOMPARE(table->palette().color(QPalette::Base), QColor(GetRValue(nativeBase), GetGValue(nativeBase), GetBValue(nativeBase)));
         auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs"));
-        for (int page = 0; page < 5; ++page) {
+        for (int page = 0; page < tabs->count(); ++page) {
             tabs->setCurrentIndex(page); QCoreApplication::processEvents();
             auto *scroll = qobject_cast<QScrollArea *>(tabs->widget(page)); QVERIFY(scroll);
             scroll->setFocus(Qt::TabFocusReason); QTest::keyClick(scroll, Qt::Key_Tab);
@@ -227,6 +228,7 @@ private slots:
                 if (widget->focusProxy()) widget = widget->focusProxy();
                 QVERIFY2(chain.contains(widget), qPrintable(widget->objectName()));
             }
+            QCOMPARE(tabs->currentIndex(), page);
             scroll->verticalScrollBar()->setValue(0); scroll->horizontalScrollBar()->setValue(0);
             QCoreApplication::processEvents();
             const auto label = qEnvironmentVariable("AIME_UI_MATRIX_LABEL", QStringLiteral("native-dpi"));
@@ -302,9 +304,9 @@ private slots:
         QVERIFY(!bytes.contains("private-secret")); QVERIFY(!bytes.contains("unselected private text"));
         QVERIFY(bytes.contains("selected message"));
         QVERIFY(!files.hasNext());
-        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentIndex(4);
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(window.findChild<QWidget *>("diagnosticsPage"));
         window.resize(920, 760); window.show(); QVERIFY(QTest::qWaitForWindowExposed(&window));
-        auto *page = qobject_cast<QScrollArea *>(window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->widget(4));
+        auto *page = window.findChild<QScrollArea *>(QStringLiteral("diagnosticsPage"));
         QVERIFY(page); page->ensureWidgetVisible(window.findChild<QPushButton *>(QStringLiteral("exportSelectedDiagnosticsButton")));
         QCoreApplication::processEvents();
         QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + QStringLiteral("/A27-diagnostics.png")));
@@ -346,7 +348,7 @@ private slots:
     void benchmarkActionsRemainVisibleInSmallWindow() {
         aime::desktop::MainWindow window;
         window.resize(760, 460); window.show();
-        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentIndex(3);
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(window.findChild<QWidget *>("benchmarkPage"));
         QVERIFY(QTest::qWaitForWindowExposed(&window));
         auto *scroll = window.findChild<QScrollArea *>(QStringLiteral("benchmarkPage"));
         QVERIFY(scroll); scroll->verticalScrollBar()->setValue(0);
@@ -365,7 +367,7 @@ private slots:
         aime::desktop::MainWindow window;
         window.resize(1120, 860); window.show();
         auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs"));
-        QVERIFY(tabs); tabs->setCurrentIndex(3);
+        QVERIFY(tabs); tabs->setCurrentWidget(window.findChild<QWidget *>("benchmarkPage"));
         auto *view = window.findChild<aime::desktop::BenchmarkResultsView *>();
         QVERIFY(view); QVERIFY(view->isVisibleTo(&window));
         aime::desktop::BenchmarkResult result;
@@ -386,7 +388,7 @@ private slots:
     }
     void logFiltersPauseCopyAndLayout() {
         aime::desktop::MainWindow window; window.resize(1120, 860); window.show();
-        auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs")); tabs->setCurrentIndex(4);
+        auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs")); tabs->setCurrentWidget(window.findChild<QWidget *>("diagnosticsPage"));
         auto *model = window.findChild<aime::desktop::LogModel *>(); QVERIFY(model);
         model->appendBatch({{"time", "info", "core.stdout", "core", "one", "information row", false, false},
             {"time", "error", "core.stderr", "core", "one", "failure row", false, false}});
@@ -401,7 +403,7 @@ private slots:
         QVERIFY(text.contains(QStringLiteral("failure row"))); QVERIFY(!text.contains(QStringLiteral("information row")));
         auto *pause = window.findChild<QCheckBox *>(QStringLiteral("logPause")); pause->setChecked(true);
         QVERIFY(window.findChild<aime::desktop::LogService *>()->isPaused()); pause->setChecked(false);
-        auto *scroll = window.findChild<QScrollArea *>(QStringLiteral("hotkeysLogPage")); QVERIFY(scroll);
+        auto *scroll = window.findChild<QScrollArea *>(QStringLiteral("diagnosticsPage")); QVERIFY(scroll);
         scroll->ensureWidgetVisible(copy); QCoreApplication::processEvents();
         QVERIFY(copy->isVisibleTo(&window)); QVERIFY(view->height() >= 120);
         QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
@@ -619,12 +621,12 @@ private slots:
         QVERIFY(QFile::exists(QStringLiteral(":/aime/resources/theme.qss")));
         qInfo() << "screen_dpr" << qApp->primaryScreen()->devicePixelRatio();
     }
-    void disconnectedAndFivePages() {
+    void disconnectedAndSevenPages() {
         aime::desktop::MainWindow window;
         auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs"));
         QVERIFY(tabs);
-        const QStringList names{QStringLiteral("运行与状态"), QStringLiteral("实时预览"),
-            QStringLiteral("跟踪诊断"), QStringLiteral("Benchmark"), QStringLiteral("热键与日志")};
+        const QStringList names{QStringLiteral("运行"), QStringLiteral("实时预览"), QStringLiteral("跟踪参数"),
+            QStringLiteral("其它功能"), QStringLiteral("性能测试"), QStringLiteral("热键"), QStringLiteral("诊断")};
         QCOMPARE(tabs->count(), names.size());
         for (int index = 0; index < tabs->count(); ++index) {
             QCOMPARE(tabs->tabText(index), names[index]);
@@ -638,6 +640,12 @@ private slots:
         const auto buttons = window.findChildren<QPushButton *>();
         QVERIFY(buttons.size() >= 20);
         for (const auto *button : buttons) {
+            if (button->objectName() == QStringLiteral("bodyParameterButton")
+                    || button->objectName() == QStringLiteral("headBodyParameterButton")) {
+                QVERIFY(button->isEnabled()); QVERIFY(!button->property("requiresCore").toBool());
+                QVERIFY(!button->accessibleName().isEmpty()); QVERIFY(!button->accessibleDescription().isEmpty());
+                continue;
+            }
             if (button->objectName() == QStringLiteral("startBenchmarkButton")
                     || button->objectName() == QStringLiteral("stopBenchmarkButton")
                     || button->objectName() == QStringLiteral("saveBenchmarkDraftButton")
@@ -684,6 +692,30 @@ private slots:
         QVERIFY(accessible);
         QCOMPARE(accessible->text(QAccessible::Name), QStringLiteral("控制面板页面"));
     }
+    void sidebarUsesStablePageIdsAndKeepsParameterPaths() {
+        aime::desktop::MainWindow window;
+        auto *navigation = window.findChild<QListWidget *>(QStringLiteral("pageNavigation")); QVERIFY(navigation);
+        auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs")); QVERIFY(tabs);
+        QCOMPARE(navigation->count(), 7);
+        navigation->setCurrentRow(3);
+        QCOMPARE(tabs->currentWidget()->objectName(), QStringLiteral("otherFeaturesPage"));
+        window.findChild<QPushButton *>(QStringLiteral("bodyParameterButton"))->click();
+        QCOMPARE(tabs->currentWidget()->objectName(), QStringLiteral("trackingPage"));
+        QCOMPARE(navigation->currentRow(), 2);
+        QCOMPARE(window.findChild<QLineEdit *>(QStringLiteral("parameterSearch"))->text(), QStringLiteral("control.body_anchor_offset_ratio"));
+        QCOMPARE(window.findChild<QTableView *>(QStringLiteral("parameterTable"))->model()->rowCount(), 1);
+        navigation->setCurrentRow(3);
+        window.findChild<QPushButton *>(QStringLiteral("headBodyParameterButton"))->click();
+        QCOMPARE(window.findChild<QTableView *>(QStringLiteral("parameterTable"))->model()->rowCount(), 1);
+        QCOMPARE(window.findChild<QLineEdit *>(QStringLiteral("parameterSearch"))->text(), QStringLiteral("selection.body_first_head_fallback_enabled"));
+        tabs->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("diagnosticsPage")));
+        QCOMPARE(navigation->currentRow(), 6);
+        QVERIFY(tabs->currentWidget()->isAncestorOf(window.findChild<QListView *>(QStringLiteral("logView"))));
+        tabs->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("hotkeysPage")));
+        QCOMPARE(navigation->currentRow(), 5);
+        QVERIFY(tabs->currentWidget()->isAncestorOf(window.findChild<QPushButton *>(QStringLiteral("applyHotkeysButton"))));
+    }
+
     void parameterDraftEditingAndCopyRemainLocal() {
         aime::desktop::MainWindow window;
         auto *edits = window.parameterEditModel();
@@ -859,10 +891,12 @@ private slots:
         auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs"));
         QTest::keyClick(&window, Qt::Key_2, Qt::ControlModifier);
         QCOMPARE(tabs->currentIndex(), 1);
-        tabs->tabBar()->setFocus();
-        QTest::keyClick(tabs->tabBar(), Qt::Key_Right);
+        auto *navigation = window.findChild<QListWidget *>(QStringLiteral("pageNavigation")); QVERIFY(navigation);
+        navigation->setFocus();
+        QTest::keyClick(navigation, Qt::Key_Down);
         QCOMPARE(tabs->currentIndex(), 2);
-        QTest::keyClick(tabs->tabBar(), Qt::Key_Tab);
+        QCOMPARE(navigation->currentRow(), 2);
+        QTest::keyClick(navigation, Qt::Key_Tab);
         QVERIFY(QApplication::focusWidget());
         QVERIFY(QApplication::focusWidget()->isVisibleTo(&window));
         QVERIFY(window.close());
@@ -871,8 +905,9 @@ private slots:
     void hotkeyLayoutAndAccessibility() {
         aime::desktop::MainWindow window;
         window.resize(760, 460); window.show(); QVERIFY(QTest::qWaitForWindowExposed(&window));
-        auto *tabs = window.findChild<QTabWidget *>("pageTabs"); tabs->setCurrentIndex(4);
-        auto *page = qobject_cast<QScrollArea *>(tabs->widget(4)); QVERIFY(page);
+        auto *tabs = window.findChild<QTabWidget *>("pageTabs");
+        auto *page = window.findChild<QScrollArea *>("hotkeysPage"); QVERIFY(page);
+        tabs->setCurrentWidget(page);
         QCoreApplication::processEvents();
         for (const auto &option : aime::desktop::hotkeyOptions) {
             const auto name = QString::fromLatin1(option.field);

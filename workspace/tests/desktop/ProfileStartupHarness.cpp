@@ -114,7 +114,7 @@ int main(int argc, char **argv) {
                         hotkeys_submitted = true;
                         for (const auto *field : {"target", "game_sensitivity", "tracking_strength"}) preferences[field] = response.at(field);
                         const dt::HotkeyValues bindings = {QStringLiteral("Ctrl+F20"), QStringLiteral("F21"), QStringLiteral("Mouse4"), QStringLiteral("Alt+Numpad8")};
-                        window.findChild<QTabWidget *>("pageTabs")->setCurrentIndex(4);
+                        window.findChild<QTabWidget *>("pageTabs")->setCurrentWidget(window.findChild<QWidget *>("hotkeysPage"));
                         for (std::size_t index = 0; index < dt::hotkeyOptions.size(); ++index) {
                             auto *editor = window.findChild<dt::HotkeyEditor *>(QString::fromLatin1(dt::hotkeyOptions[index].field) + QStringLiteral("Editor"));
                             editor->selectAll(); QTest::keyClicks(editor, bindings[index]);
@@ -160,7 +160,7 @@ int main(int argc, char **argv) {
                 if (!disk || Json::parse(disk->settings.values_json) != preferences) { finish(25); return; }
                 hotkeys_confirmed = true; report["saved_hotkeys"] = preferences;
                 QTimer::singleShot(50, &app, [&] {
-                    auto *page = window.findChild<QScrollArea *>("hotkeysLogPage");
+                    auto *page = window.findChild<QScrollArea *>("hotkeysPage");
                     auto *apply = window.findChild<QPushButton *>("applyHotkeysButton");
                     if (!page || !apply) { finish(28); return; }
                     page->ensureWidgetVisible(apply);

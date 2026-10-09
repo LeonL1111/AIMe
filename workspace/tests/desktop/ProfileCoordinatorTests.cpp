@@ -208,7 +208,7 @@ private slots:
         auto *apply = window.findChild<QPushButton *>("applyHotkeysButton"); QVERIFY(apply);
         auto *pause = window.findChild<dt::HotkeyEditor *>("hotkey_pauseEditor"); QVERIFY(pause);
         auto *resume = window.findChild<dt::HotkeyEditor *>("hotkey_resumeEditor"); QVERIFY(resume);
-        window.findChild<QTabWidget *>("pageTabs")->setCurrentIndex(4);
+        window.findChild<QTabWidget *>("pageTabs")->setCurrentWidget(window.findChild<QWidget *>("hotkeysPage"));
         QTRY_VERIFY(operation->isLoaded() && pause->isEnabled() && operation->canApply());
         const auto before = dt::SettingsStore(context_, config).inspect().current->document_sha256;
         pause->setFocus(); pause->selectAll(); QTest::keyClicks(pause, "ctrl+f9");
@@ -231,7 +231,7 @@ private slots:
     }
     void hotkeyCaptureCancelAndCloseAreLocal() {
         dt::MainWindow window; dt::ControlClient client; window.show(); window.activateWindow(); window.bindRuntime(client, context_);
-        window.findChild<QTabWidget *>("pageTabs")->setCurrentIndex(4);
+        window.findChild<QTabWidget *>("pageTabs")->setCurrentWidget(window.findChild<QWidget *>("hotkeysPage"));
         auto *editor = window.findChild<dt::HotkeyEditor *>("hotkey_pauseEditor"); QVERIFY(editor);
         QTRY_VERIFY(editor->isEnabled()); QTRY_VERIFY(window.isActiveWindow());
         auto *record = window.findChild<QPushButton *>("hotkey_pauseRecordButton"); QVERIFY(record);
@@ -248,7 +248,7 @@ private slots:
     void hotkeyRejectPreservesDraftAndSavedFile() {
         aimer::TrackingConfig config; saved(config, config.snapshot()->values(), preferences_);
         dt::MainWindow window; dt::ControlClient client; window.show(); window.bindRuntime(client, context_);
-        window.findChild<QTabWidget *>("pageTabs")->setCurrentIndex(4);
+        window.findChild<QTabWidget *>("pageTabs")->setCurrentWidget(window.findChild<QWidget *>("hotkeysPage"));
         auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
         auto *editor = window.findChild<dt::HotkeyEditor *>("hotkey_pauseEditor"); QVERIFY(editor);
         QTRY_VERIFY(operation->canApply() && editor->isEnabled());
@@ -268,7 +268,7 @@ private slots:
     }
     void hotkeyApplyRechecksFreshnessAndParameterDraft() {
         dt::MainWindow window; dt::ControlClient client; window.show(); window.bindRuntime(client, context_);
-        window.findChild<QTabWidget *>("pageTabs")->setCurrentIndex(4);
+        window.findChild<QTabWidget *>("pageTabs")->setCurrentWidget(window.findChild<QWidget *>("hotkeysPage"));
         auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
         auto *editor = window.findChild<dt::HotkeyEditor *>("hotkey_pauseEditor"); QVERIFY(editor);
         QTRY_VERIFY(operation->canApply() && editor->isEnabled());
@@ -283,7 +283,7 @@ private slots:
     }
     void hotkeyCaptureExpiryCancelsConsistently() {
         dt::MainWindow window; dt::ControlClient client; window.show(); window.activateWindow(); window.bindRuntime(client, context_);
-        window.findChild<QTabWidget *>("pageTabs")->setCurrentIndex(4);
+        window.findChild<QTabWidget *>("pageTabs")->setCurrentWidget(window.findChild<QWidget *>("hotkeysPage"));
         auto *editor = window.findChild<dt::HotkeyEditor *>("hotkey_pauseEditor"); QVERIFY(editor);
         QTRY_VERIFY(editor->isEnabled()); QTRY_VERIFY(window.isActiveWindow());
         QVERIFY(editor->beginCapture());
@@ -510,7 +510,7 @@ private slots:
         window.bindRuntime(client, context_); window.show();
         auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
         QTRY_VERIFY(operation->isLoaded());
-        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentIndex(3);
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(window.findChild<QWidget *>("benchmarkPage"));
         auto *scenario = window.findChild<QLineEdit *>(QStringLiteral("benchmark_scenario"));
         QVERIFY(scenario); scenario->setFocus(); QTest::keyClicks(scenario, " local draft");
         auto *page = window.findChild<dt::BenchmarkPage *>(); QVERIFY(page->hasUnsavedDraft());

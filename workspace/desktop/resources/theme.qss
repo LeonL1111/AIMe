@@ -69,3 +69,6 @@ QMainWindow#mainWindow QTabBar::tab {
 QMainWindow#mainWindow QTabBar::tab:selected { color: #F2F4F7; border-bottom-color: #91B5FF; }
 QMainWindow#mainWindow QTabBar::tab:hover { background: #252B33; }
 QMainWindow#mainWindow QTabBar::tab:focus { border-color: #91B5FF; }
+QMainWindow#mainWindow QListWidget#pageNavigation { background: #181B1F; border: 1px solid #424854; padding: 6px; }
+QMainWindow#mainWindow QListWidget#pageNavigation::item { padding: 6px 12px; border: 2px solid transparent; border-radius: 6px; }
+QMainWindow#mainWindow QListWidget#pageNavigation::item:selected { background: #91B5FF; color: #101214; }

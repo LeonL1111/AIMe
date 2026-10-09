@@ -51,7 +51,7 @@ int main(int argc, char **argv) {
         auto client = std::make_unique<dt::ControlClient>();
         auto window = std::make_unique<dt::MainWindow>();
         window->resize(760, 460); window->show(); window->bindRuntime(*client, context, true, file, options);
-        window->findChild<QTabWidget *>("pageTabs")->setCurrentIndex(3);
+        window->findChild<QTabWidget *>("pageTabs")->setCurrentWidget(window->findChild<QWidget *>("benchmarkPage"));
         QTimer tick, deadline; tick.setInterval(50); deadline.setSingleShot(true);
         std::optional<dt::WindowsChildProcess> core = std::nullopt;
         std::optional<dt::WindowsChildProcess> worker = std::nullopt;
@@ -108,7 +108,7 @@ int main(int argc, char **argv) {
                     client = std::make_unique<dt::ControlClient>(); window = std::make_unique<dt::MainWindow>();
                     window->resize(760, 460); window->show();
                     window->bindRuntime(*client, context, true, QString::fromStdWString((context.state_root / "launch-context.json").wstring()), options);
-                    window->findChild<QTabWidget *>("pageTabs")->setCurrentIndex(3);
+                    window->findChild<QTabWidget *>("pageTabs")->setCurrentWidget(window->findChild<QWidget *>("benchmarkPage"));
                     watchReport(); report["gui_reopened"] = true; phase = 2;
                 } else if (phase == 2) {
                     if (coordinator->sessionJson().isEmpty()) return;
