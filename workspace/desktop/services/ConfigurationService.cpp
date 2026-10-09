@@ -106,8 +106,11 @@ void ConfigurationService::recordCommitted(const CommittedSettings &settings) co
     storage::directory(catalog, catalog.data_root);
     storage::SettingsOwner owner(catalog);
     auto document = readCatalog(catalog);
+    const auto sourceBytes = storage::read(context_, context_.data_root / "settings.json");
+    if (runtime::sha256Text(sourceBytes.toStdString()) != settings.document_sha256) fail("CONFIG_SETTINGS_CHANGED");
+    const auto sourceDocument = runtime::detail::objectFromJson(sourceBytes.toStdString());
     const Json entry = {{"settings_document_sha256", settings.document_sha256},
-        {"data_contract", Json::parse(dataContractsJson(SettingsStore::contracts(config_)))}};
+        {"data_contract", sourceDocument.at("data_contract")}};
     const bool same = document.at("releases").contains(context_.release_id)
         && document.at("releases").at(context_.release_id) == entry;
     if (same) return; // A compatible restart or rollback never rewrites the index.
@@ -140,7 +143,7 @@ ConfigurationLoad ConfigurationService::initialize() const {
         if (id.empty()) return {};
         if (id == context_.release_id) fail("CONFIG_INHERIT_CURRENT_MISSING");
         const auto &entry = catalog.at("releases").at(id);
-        if (entry.at("data_contract") != Json::parse(dataContractsJson(SettingsStore::contracts(config_))))
+        if (!SettingsStore::canReadContracts(entry.at("data_contract").dump(), config_))
             fail("CONFIG_INHERIT_INCOMPATIBLE");
         auto prior = context_;
         prior.data_root = runtime::checkedAbsolutePath(context_.data_root.parent_path() / runtime::pathFromUtf8(id));
@@ -156,6 +159,8 @@ ConfigurationLoad ConfigurationService::initialize() const {
             sourceBytes = storage::read(prior, history).toStdString();
             if (runtime::sha256Text(sourceBytes) != indexedHash) fail("CONFIG_INHERIT_SETTINGS_HASH");
         }
+        if (runtime::detail::objectFromJson(sourceBytes).at("data_contract") != entry.at("data_contract"))
+            fail("CONFIG_INHERIT_INCOMPATIBLE");
         source = SettingsStore(prior, config_).decode(sourceBytes);
         (void)ProfileService(prior, config_).load(source.profile);
         profileBytes = storage::read(prior, prior.data_root / runtime::pathFromUtf8(source.profile.relative_profile_path)).toStdString();
@@ -174,7 +179,7 @@ ImportedConfiguration ConfigurationService::readV1(const runtime::fs::path &sett
     if (settings.contains("schema") || settings.contains("data_contract")) fail("CONFIG_IMPORT_SCHEMA");
     auto values = Json::parse(SettingsStore::defaultValues());
     for (const auto *key : {"target", "game_sensitivity", "tracking_strength", "hotkey_pause", "hotkey_resume",
-            "hotkey_ct_head", "hotkey_t_head", "tracking_profile_name"})
+            "hotkey_ct_head", "hotkey_t_head", "hotkey_head_body_adaptive", "tracking_profile_name"})
         if (settings.contains(key)) values[key] = settings.at(key);
     if (!settings.contains("hotkey_pause") && settings.contains("hotkey_pause_toggle")) values["hotkey_pause"] = settings.at("hotkey_pause_toggle");
     if (settings.contains("benchmark_draft")) {

@@ -60,6 +60,7 @@ class SettingsStoreTests final : public QObject {
 private slots:
     void hashesAndImmutableBytes();
     void strictSettingsAndDefaultCompatibility();
+    void priorDefinitionKeepsBytesAndAddsUnboundAdaptiveKey();
     void committedHistoryAndOrphans();
     void corruptionAndExplicitRestore();
     void optimisticConflictAndOwnership();
@@ -129,6 +130,30 @@ void SettingsStoreTests::strictSettingsAndDefaultCompatibility() {
     QCOMPARE(store.decode(changed.dump()).values_json, changed["values"].dump());
     changed = json; changed["commit_sequence"] = (std::numeric_limits<std::uint64_t>::max)();
     QCOMPARE(store.decode(changed.dump()).commit_sequence, (std::numeric_limits<std::uint64_t>::max)());
+}
+void SettingsStoreTests::priorDefinitionKeepsBytesAndAddsUnboundAdaptiveKey() {
+    QTemporaryDir temporary(tempPattern()); QVERIFY(temporary.isValid());
+    const auto ctx = context(temporary.path()); aimer::TrackingConfig config; dt::SettingsStore store(ctx, config);
+    const auto saved = initial(ctx, config);
+    auto old = Json::parse(store.encode(saved.settings));
+    old["data_contract"]["settings_definition_sha256"] = "cc2f6e78197d8e0e0e1ebf9bb7de485f5c862eb3bcb52524fe2538947ce7c805";
+    old["values"].erase("hotkey_head_body_adaptive");
+    const auto bytes = QByteArray::fromStdString(old.dump(2) + "\n");
+    const auto file = ctx.data_root / "settings.json";
+    dt::storage::atomicWrite(ctx, file, bytes, "fixture");
+    const auto before = rt::sha256File(file); const auto loaded = store.inspect();
+    QVERIFY(loaded.current); QCOMPARE(loaded.current->document_sha256, before);
+    auto values = Json::parse(loaded.current->settings.values_json);
+    QCOMPARE(values.at("hotkey_head_body_adaptive").get<std::string>(), std::string("none"));
+    QCOMPARE(dt::storage::read(ctx, file), bytes);
+    auto malformed = old; malformed["values"]["hotkey_head_body_adaptive"] = "F12";
+    rejects([&] { (void)store.decode(malformed.dump()); }, "SETTINGS_CONTRACT");
+    malformed = old; malformed["data_contract"]["settings_definition_sha256"] = std::string(64, 'a');
+    rejects([&] { (void)store.decode(malformed.dump()); }, "SETTINGS_CONTRACT");
+    values["hotkey_head_body_adaptive"] = "F12";
+    const auto next = store.commit(loaded.current->settings.profile, values.dump(), before);
+    QCOMPARE(Json::parse(next.settings.values_json).at("hotkey_head_body_adaptive").get<std::string>(), std::string("F12"));
+    QCOMPARE(dt::storage::read(ctx, ctx.data_root / "history" / (before + ".settings.json")), bytes);
 }
 void SettingsStoreTests::committedHistoryAndOrphans() {
     QTemporaryDir temporary(tempPattern()); const auto ctx = context(temporary.path()); aimer::TrackingConfig config;

@@ -45,7 +45,8 @@ bool allowedCommand(const QString &command) {
         || command == QStringLiteral("set_game_sensitivity")
         || command == QStringLiteral("set_tracking_strength")
         || command == QStringLiteral("set_hotkey_pause") || command == QStringLiteral("set_hotkey_resume")
-        || command == QStringLiteral("set_hotkey_ct_head") || command == QStringLiteral("set_hotkey_t_head");
+        || command == QStringLiteral("set_hotkey_ct_head") || command == QStringLiteral("set_hotkey_t_head")
+        || command == QStringLiteral("set_hotkey_head_body_adaptive");
 }
 bool urgentCommand(const QString &command) {
     return command == QStringLiteral("pause") || command == QStringLiteral("shutdown");

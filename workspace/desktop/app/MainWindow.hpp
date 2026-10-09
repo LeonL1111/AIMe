@@ -10,6 +10,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "../models/ParameterEditModel.hpp"
 #include "../models/RuntimeStateModel.hpp"
 #include "../services/ErrorPresenter.hpp"
+#include "../services/HotkeyCodec.hpp"
 #include <array>
 #include <optional>
 #include <memory>
@@ -96,7 +97,7 @@ private:
     BenchmarkCoordinator *benchmark_ = nullptr;
     bool startup_pending_ = false;
     bool hotkey_apply_pending_ = false;
-    std::optional<std::array<QString, 4>> submitted_hotkeys_;
+    std::optional<HotkeyValues> submitted_hotkeys_ = std::nullopt;
     QString hotkey_message_;
     bool startup_attempted_ = false;
     bool automatic_start_attempted_ = false;

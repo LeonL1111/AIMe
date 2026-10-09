@@ -499,8 +499,8 @@ QWidget *createHotkeysPage(QWidget *parent) {
     auto *scroll = page(QStringLiteral("hotkeysPage"), QObject::tr("热键"), QObject::tr("先录制草稿，再应用并保存"), parent, content, layout);
     QVBoxLayout *hotkeys;
     auto *hotkeyBox = group(QObject::tr("热键"), content, hotkeys);
-    hotkeys->addWidget(description(QObject::tr("支持 Ctrl、Alt、Shift，F1–F24、Mouse3/4/5 和数字小键盘；none 表示未设置。录制生成草稿，Escape 或失焦取消；应用后确认 Core 并保存。"), hotkeyBox));
-    auto *draftState = description(QObject::tr("等待加载设置与 Core 当前热键。"), hotkeyBox);
+    hotkeyBox->setToolTip(QObject::tr("支持组合键、F1–F24、Mouse3/4/5和数字小键盘；Esc取消录制。"));
+    auto *draftState = description(QObject::tr("等待热键确认"), hotkeyBox);
     draftState->setObjectName(QStringLiteral("hotkeyDraftState"));
     hotkeys->addWidget(draftState);
     auto *form = new QFormLayout;

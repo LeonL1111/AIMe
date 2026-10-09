@@ -950,6 +950,7 @@ private slots:
         auto *page = window.findChild<QScrollArea *>("hotkeysPage"); QVERIFY(page);
         tabs->setCurrentWidget(page);
         QCoreApplication::processEvents();
+        QCOMPARE(window.findChild<QLabel *>(QStringLiteral("hotkeyDraftState"))->text(), QStringLiteral("等待热键确认"));
         for (const auto &option : aime::desktop::hotkeyOptions) {
             const auto name = QString::fromLatin1(option.field);
             auto *editor = window.findChild<aime::desktop::HotkeyEditor *>(name + QStringLiteral("Editor")); QVERIFY(editor);

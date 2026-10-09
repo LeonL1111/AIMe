@@ -113,7 +113,7 @@ int main(int argc, char **argv) {
                     if (parser.isSet("hotkeys") && !hotkeys_submitted) {
                         hotkeys_submitted = true;
                         for (const auto *field : {"target", "game_sensitivity", "tracking_strength"}) preferences[field] = response.at(field);
-                        const dt::HotkeyValues bindings = {QStringLiteral("Ctrl+F20"), QStringLiteral("F21"), QStringLiteral("Mouse4"), QStringLiteral("Alt+Numpad8")};
+                        const dt::HotkeyValues bindings = {QStringLiteral("Ctrl+F20"), QStringLiteral("F21"), QStringLiteral("Mouse4"), QStringLiteral("Alt+Numpad8"), QStringLiteral("F22")};
                         window.findChild<QTabWidget *>("pageTabs")->setCurrentWidget(window.findChild<QWidget *>("hotkeysPage"));
                         for (std::size_t index = 0; index < dt::hotkeyOptions.size(); ++index) {
                             auto *editor = window.findChild<dt::HotkeyEditor *>(QString::fromLatin1(dt::hotkeyOptions[index].field) + QStringLiteral("Editor"));

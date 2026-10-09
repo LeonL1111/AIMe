@@ -25,6 +25,8 @@ The service owns RuntimeContext and the optional fault observer and borrows a Tr
 
 Build, GUI, Core, worker and instance identities are absent from data compatibility. Compatible documents are reused byte for byte. Unknown/damaged own-slot contracts throw and keep startup paused.
 
+The known four-hotkey Settings definition is readable through SettingsStore's exact contract whitelist. Its missing adaptive binding becomes `none` in memory. Catalog entries retain the original raw document contract and SHA; inheritance verifies both against the source bytes before copying. Reading leaves the source slot unchanged, and an explicit save publishes the current definition in the destination slot.
+
 Compiled adapters declare the exact prior DataContracts, explicit affected JSON field operations and a side-effect-free validator for all old Settings fields and referenced Profile bytes/hashes/constraints. The transformed document is checked by current SettingsStore/ProfileService. This adapter supports Settings changes with compatible Profile and parameter contracts; a different Profile contract needs its own codec adapter. No migration is inferred for an unknown source.
 
 DataMigration holds the slot lock, preserves exact committed history, validates before the single QSaveFile replacement, and embeds the target contract. Failed replacement retains active Settings and its backup; retry is safe and later same-target calls validate without rewriting.

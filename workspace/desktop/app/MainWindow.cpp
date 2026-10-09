@@ -631,7 +631,7 @@ void MainWindow::changePreference(const char *key, const QVariant &value) {
     auto preferences = runtime::detail::objectFromJson(profiles_->preferences().toStdString());
     const auto status = state_->snapshot();
     if (!status) return;
-    for (const auto *field : {"target", "game_sensitivity", "tracking_strength", "hotkey_pause", "hotkey_resume", "hotkey_ct_head", "hotkey_t_head"}) {
+    for (const auto *field : {"target", "game_sensitivity", "tracking_strength", "hotkey_pause", "hotkey_resume", "hotkey_ct_head", "hotkey_t_head", "hotkey_head_body_adaptive"}) {
         if (!status->contains(field)) return;
         preferences[field] = status->at(field);
     }
@@ -836,12 +836,14 @@ void MainWindow::renderHotkeys() {
         && validation.isEmpty() && profiles_->canApply() && !numericDraft && parameter_edit_model_->dirtyCount() == 0);
     findChild<QPushButton *>(QStringLiteral("cancelHotkeysButton"))->setEnabled((dirty || capturing)
         && (!profiles_ || !profiles_->isBusy()));
-    const auto text = capturing ? tr("正在录制本地草稿，Escape 或失焦取消。")
+    const auto text = capturing ? tr("正在录制 · Esc 取消")
         : !validation.isEmpty() && dirty ? validation
-        : hotkey_apply_pending_ ? tr("%1；热键草稿保留至确认并保存。").arg(profiles_->stateText())
+        : hotkey_apply_pending_ ? profiles_->stateText()
         : !hotkey_message_.isEmpty() ? hotkey_message_
-        : dirty ? tr("热键草稿待应用；更新 Core 并确认后保存设置。")
-        : tr("编辑草稿后，使用“应用并保存热键”提交。");
+        : dirty ? tr("热键未保存")
+        : !allKnown ? tr("等待热键确认")
+        : !savedMatches ? tr("当前绑定尚未保存")
+        : tr("热键已确认并保存");
     auto *label = findChild<QLabel *>(QStringLiteral("hotkeyDraftState"));
     label->setText(text); label->setAccessibleDescription(text);
 }

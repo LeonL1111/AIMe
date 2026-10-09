@@ -18,11 +18,11 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 namespace aime::desktop {
 namespace {
 using runtime::detail::Json;
-constexpr std::array<const char *, 7> basicKeys = {"target", "game_sensitivity", "tracking_strength",
-    "hotkey_pause", "hotkey_ct_head", "hotkey_t_head", "hotkey_resume"};
-constexpr std::array<const char *, 4> clearKeys = {"hotkey_pause", "hotkey_ct_head", "hotkey_t_head", "hotkey_resume"};
+constexpr std::array<const char *, 8> basicKeys = {"target", "game_sensitivity", "tracking_strength",
+    "hotkey_pause", "hotkey_ct_head", "hotkey_t_head", "hotkey_resume", "hotkey_head_body_adaptive"};
+constexpr std::array<const char *, 5> clearKeys = {"hotkey_pause", "hotkey_ct_head", "hotkey_t_head", "hotkey_resume", "hotkey_head_body_adaptive"};
 constexpr int basicSteps = static_cast<int>(clearKeys.size() + basicKeys.size());
-const char *keyFor(int index) { return index < 4 ? clearKeys.at(index) : basicKeys.at(index - 4); }
+const char *keyFor(int index) { return index < static_cast<int>(clearKeys.size()) ? clearKeys.at(index) : basicKeys.at(index - clearKeys.size()); }
 QString commandFor(int index) { return QStringLiteral("set_") + QString::fromLatin1(keyFor(index)); }
 std::uint64_t revision(const Json &value) {
     const auto &r = value.at("revision");
@@ -356,7 +356,7 @@ void ProfileCoordinator::ack(const QString &command, const QByteArray &response,
             const auto value = Json::parse(response.toStdString());
             const auto desired = Json::parse(submitted_preferences_);
             const auto key = keyFor(basic_index_);
-            const auto expected = basic_index_ < 4 ? Json("none") : desired.at(key);
+            const auto expected = basic_index_ < static_cast<int>(clearKeys.size()) ? Json("none") : desired.at(key);
             // Core stores these numeric preferences as float. Compare their original float value.
             const bool equal = expected.is_number()
                 ? value.at(key).get<float>() == expected.get<float>() : value.at(key) == expected;
@@ -407,7 +407,7 @@ void ProfileCoordinator::parameters(const QByteArray &response) {
 }
 void ProfileCoordinator::sendBasic() {
     const auto desired = Json::parse(submitted_preferences_);
-    const auto value = basic_index_ < 4 ? Json("none") : desired.at(keyFor(basic_index_));
+    const auto value = basic_index_ < static_cast<int>(clearKeys.size()) ? Json("none") : desired.at(keyFor(basic_index_));
     const auto variant = value.is_string() ? QVariant(QString::fromStdString(value.get<std::string>())) : QVariant(value.get<double>());
     if (!client_ || !client_->sendCommand(commandFor(basic_index_), variant)) fail(QStringLiteral("PROFILE_BASIC_UNAVAILABLE"));
 }

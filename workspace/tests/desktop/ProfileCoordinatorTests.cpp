@@ -247,6 +247,44 @@ private slots:
         window.findChild<QPushButton *>("cancelHotkeysButton")->click();
         QVERIFY(!editor->property("draftDirty").toBool()); QCOMPARE(editor->text(), QStringLiteral("none"));
     }
+    void headBodyHotkeyCaptureApplyAndReload() {
+        aimer::TrackingConfig config; saved(config, config.snapshot()->values(), preferences_);
+        dt::MainWindow window; dt::ControlClient client; window.show(); window.activateWindow(); window.bindRuntime(client, context_);
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("hotkeysPage")));
+        auto *editor = window.findChild<dt::HotkeyEditor *>(QStringLiteral("hotkey_head_body_adaptiveEditor")); QVERIFY(editor);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        QTRY_VERIFY(editor->isEnabled()); QTRY_VERIFY(window.isActiveWindow());
+        window.findChild<QPushButton *>(QStringLiteral("hotkey_head_body_adaptiveRecordButton"))->click();
+        QVERIFY(editor->isCapturing()); QTest::keyClick(editor, Qt::Key_F11, Qt::ControlModifier);
+        QCOMPARE(editor->text(), QStringLiteral("Ctrl+F11"));
+        QCOMPARE(preferences_.at("hotkey_head_body_adaptive").get<std::string>(), std::string("none"));
+        auto *apply = window.findChild<QPushButton *>(QStringLiteral("applyHotkeysButton")); QTRY_VERIFY(apply->isEnabled()); apply->click();
+        QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+        QCOMPARE(preferences_.at("hotkey_head_body_adaptive").get<std::string>(), std::string("Ctrl+F11"));
+        const auto stored = dt::SettingsStore(context_, config).inspect().current; QVERIFY(stored);
+        QCOMPARE(Json::parse(stored->settings.values_json).at("hotkey_head_body_adaptive").get<std::string>(), std::string("Ctrl+F11"));
+        dt::MainWindow reopened; dt::ControlClient next; reopened.bindRuntime(next, context_);
+        QTRY_COMPARE(reopened.findChild<dt::HotkeyEditor *>(QStringLiteral("hotkey_head_body_adaptiveEditor"))->text(), QStringLiteral("Ctrl+F11"));
+        window.findChild<QPushButton *>(QStringLiteral("hotkey_head_body_adaptiveClearButton"))->click();
+        QTRY_VERIFY(apply->isEnabled()); apply->click(); QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+        QCOMPARE(preferences_.at("hotkey_head_body_adaptive").get<std::string>(), std::string("none"));
+    }
+    void basicPreferencePreservesCurrentAdaptiveHotkey() {
+        aimer::TrackingConfig config; saved(config, config.snapshot()->values(), preferences_);
+        dt::MainWindow window; dt::ControlClient client; window.show(); window.bindRuntime(client, context_);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        QTRY_VERIFY(operation->canApply());
+        QCOMPARE(Json::parse(operation->preferences().toStdString()).at("hotkey_head_body_adaptive").get<std::string>(), std::string("none"));
+        preferences_["hotkey_head_body_adaptive"] = "F12";
+        QVERIFY(client.refreshStatus());
+        QTRY_COMPARE(window.findChild<dt::HotkeyEditor *>(QStringLiteral("hotkey_head_body_adaptiveEditor"))->text(), QStringLiteral("F12"));
+        auto *editor = window.findChild<QLineEdit *>(QStringLiteral("gameSensitivityEditor")); QVERIFY(editor);
+        editor->setFocus(); editor->selectAll(); QTest::keyClicks(editor, "1.25"); QTest::keyClick(editor, Qt::Key_Return);
+        QTRY_VERIFY(preferences_.at("game_sensitivity") == 1.25 && operation->state() == dt::ProfileCoordinator::State::Idle);
+        QCOMPARE(preferences_.at("hotkey_head_body_adaptive").get<std::string>(), std::string("F12"));
+        const auto stored = dt::SettingsStore(context_, config).inspect().current; QVERIFY(stored);
+        QCOMPARE(Json::parse(stored->settings.values_json).at("hotkey_head_body_adaptive").get<std::string>(), std::string("F12"));
+    }
     void hotkeyRejectPreservesDraftAndSavedFile() {
         aimer::TrackingConfig config; saved(config, config.snapshot()->values(), preferences_);
         dt::MainWindow window; dt::ControlClient client; window.show(); window.bindRuntime(client, context_);
@@ -644,6 +682,7 @@ private slots:
         }
         QVERIFY(!worker.exitCode());
         client.setBenchmarkProtected(false);
+        bool terminalBarrierReleased = false;
         dt::BenchmarkCoordinator reopened; reopened.bind(client, context_, {});
         QTRY_VERIFY(reopened.protectedSession() && reopened.canStop());
         record["process_creation_filetime"] = "1";
@@ -702,9 +741,16 @@ private slots:
         dt::storage::atomicWrite(context_, recoveredRoot / "benchmark-session.json", frame(record), "fixture");
         refused.clear(); reopened.refresh(); QTRY_VERIFY(!refused.isEmpty()); QVERIFY(reopened.protectedSession());
         QCOMPARE(refused.last().at(2).toString(), QString::fromStdString(nextId));
+        auto barrierConnection = connect(&reopened, &dt::BenchmarkCoordinator::changed, &reopened, [&] {
+            if (!reopened.protectedSession() && !reopened.sessionJson().isEmpty()
+                    && Json::parse(reopened.sessionJson().toStdString()).at("session_id") == nextId)
+                terminalBarrierReleased = true;
+        });
+        const auto disconnectBarrier = qScopeGuard([&barrierConnection] { QObject::disconnect(barrierConnection); });
         auto terminal = unfinished; terminal["state"] = "failed";
         dt::storage::atomicWrite(context_, nextRoot / "benchmark-session.json", frame(terminal), "fixture");
-        reopened.refresh(); QTRY_VERIFY(!reopened.protectedSession());
+        reopened.refresh(); QTRY_VERIFY(terminalBarrierReleased);
+        QObject::disconnect(barrierConnection);
         reopened.refresh(); QTRY_VERIFY(reopened.protectedSession());
         QCOMPARE(Json::parse(reopened.sessionJson().toStdString()).at("session_id").get<std::string>(), recoveredId);
         QVERIFY(!reopened.canStop());

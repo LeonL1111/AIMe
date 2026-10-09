@@ -195,6 +195,23 @@ private slots:
         QCOMPARE(rt::sha256File(old.data_root / "settings.json"), priorHash);
         QCOMPARE(dt::ConfigurationService(old, config).initialize().current->settings.values_json, saved.settings.values_json);
     }
+    void priorHotkeyDefinitionInheritanceKeepsSourceIdentity() {
+        QTemporaryDir temp(pattern()); QVERIFY(temp.isValid()); aimer::TrackingConfig config;
+        const auto old = context(temp.path(), "release", "old-definition"); const auto saved = commit(old, config);
+        auto document = Json::parse(dt::SettingsStore(old, config).encode(saved.settings));
+        document["data_contract"]["settings_definition_sha256"] = "cc2f6e78197d8e0e0e1ebf9bb7de485f5c862eb3bcb52524fe2538947ce7c805";
+        document["values"].erase("hotkey_head_body_adaptive");
+        const auto file = old.data_root / "settings.json"; write(old, file, document.dump());
+        const auto sourceHash = rt::sha256File(file);
+        const auto loaded = dt::ConfigurationService(old, config).initialize(); QVERIFY(loaded.current);
+        QCOMPARE(loaded.current->document_sha256, sourceHash); QCOMPARE(rt::sha256File(file), sourceHash);
+        const auto next = context(temp.path(), "release", "new-definition");
+        const auto inherited = dt::ConfigurationService(next, config).initialize(); QVERIFY(inherited.current);
+        QCOMPARE(Json::parse(inherited.current->settings.values_json).at("hotkey_head_body_adaptive").get<std::string>(), std::string("none"));
+        QCOMPARE(rt::sha256File(file), sourceHash);
+        auto catalog = rt::detail::objectFromFile(old.data_root.parent_path().parent_path() / "catalog.json");
+        QCOMPARE(catalog.at("releases").at("old-definition").at("data_contract"), document.at("data_contract"));
+    }
     void inheritanceFailurePreservesSourceAndRetries() {
         QTemporaryDir temp(pattern()); aimer::TrackingConfig config; const auto old = context(temp.path(), "release", "source");
         const auto saved = commit(old, config); dt::ConfigurationService(old, config).recordCommitted(saved);

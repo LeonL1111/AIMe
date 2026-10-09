@@ -13,6 +13,7 @@
     "hotkey_resume": "none",
     "hotkey_ct_head": "none",
     "hotkey_t_head": "none",
+    "hotkey_head_body_adaptive": "none",
     "tracking_profile_name": "默认参数",
     "benchmark_draft": {
       "scenario": "实战观察",

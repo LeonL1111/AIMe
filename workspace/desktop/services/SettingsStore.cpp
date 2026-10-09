@@ -52,8 +52,9 @@ std::string validateHotkey(std::string_view value) {
 }
 Json preferences(std::string_view bytes) {
     auto value = runtime::detail::objectFromJson(bytes, "SETTINGS");
+    if (!value.contains("hotkey_head_body_adaptive")) value["hotkey_head_body_adaptive"] = "none";
     runtime::detail::keysExactly(value, {"target", "game_sensitivity", "tracking_strength", "hotkey_pause",
-        "hotkey_resume", "hotkey_ct_head", "hotkey_t_head", "tracking_profile_name", "benchmark_draft", "window"});
+        "hotkey_resume", "hotkey_ct_head", "hotkey_t_head", "hotkey_head_body_adaptive", "tracking_profile_name", "benchmark_draft", "window"});
     const auto target = text(value, "target");
     if (target != "ct" && target != "ct_head" && target != "t" && target != "t_head") fail("SETTINGS_TARGET");
     for (const auto *key : {"game_sensitivity", "tracking_strength"}) {
@@ -65,7 +66,7 @@ Json preferences(std::string_view bytes) {
     }
     (void)text(value, "tracking_profile_name", 256);
     std::set<std::string> triggers;
-    for (const auto *key : {"hotkey_pause", "hotkey_resume", "hotkey_ct_head", "hotkey_t_head"}) {
+    for (const auto *key : {"hotkey_pause", "hotkey_resume", "hotkey_ct_head", "hotkey_t_head", "hotkey_head_body_adaptive"}) {
         const auto trigger = validateHotkey(text(value, key, 64));
         if (!trigger.empty() && !triggers.insert(trigger).second) fail("SETTINGS_HOTKEY_CONFLICT");
     }
@@ -132,17 +133,27 @@ DataContracts SettingsStore::contracts(const aimer::TrackingConfig &config) {
 std::string SettingsStore::defaultValues() {
     return Json{{"target", "ct_head"}, {"game_sensitivity", 1.0}, {"tracking_strength", 1.0},
         {"hotkey_pause", "none"}, {"hotkey_resume", "none"}, {"hotkey_ct_head", "none"}, {"hotkey_t_head", "none"},
+        {"hotkey_head_body_adaptive", "none"},
         {"tracking_profile_name", "默认参数"}, {"benchmark_draft", {{"scenario", "实战观察"}, {"target", "CT Head"},
             {"duration_minutes", "30"}, {"map_name", ""}, {"weapon", ""}, {"distance_m", ""}, {"game_fps_cap", "100"},
             {"resolution", "2048x1536"}, {"msaa", "4x"}, {"fsr_profile", "关闭"}}},
         {"window", {{"width", 1120}, {"height", 860}}}}.dump();
 }
 std::string SettingsStore::validateValues(std::string_view values) { return preferences(values).dump(); }
+bool SettingsStore::canReadContracts(std::string_view contract, const aimer::TrackingConfig &config) {
+    auto expected = Json::parse(dataContractsJson(contracts(config)));
+    const auto supplied = runtime::detail::objectFromJson(contract, "SETTINGS");
+    if (supplied == expected) return true;
+    expected["settings_definition_sha256"] = "cc2f6e78197d8e0e0e1ebf9bb7de485f5c862eb3bcb52524fe2538947ce7c805";
+    return supplied == expected;
+}
 DesktopSettings SettingsStore::decode(std::string_view bytes) const {
     const auto document = runtime::detail::objectFromJson(bytes, "SETTINGS");
     runtime::detail::keysExactly(document, {"schema", "data_contract", "commit_sequence", "profile", "values"});
     if (text(document, "schema") != desktopSettingsSchema
-            || document.at("data_contract") != Json::parse(dataContractsJson(contracts(config_)))) fail("SETTINGS_CONTRACT");
+            || !canReadContracts(document.at("data_contract").dump(), config_)) fail("SETTINGS_CONTRACT");
+    if (document.at("data_contract").at("settings_definition_sha256") != AIME_SETTINGS_DEFINITION_SHA256
+            && document.at("values").contains("hotkey_head_body_adaptive")) fail("SETTINGS_CONTRACT");
     const auto &profile = document.at("profile");
     runtime::detail::keysExactly(profile, {"relative_profile_path", "document_sha256", "profile_sha256", "manifest_sha256"});
     ProfileReference reference = {text(profile, "relative_profile_path"), text(profile, "document_sha256"),
