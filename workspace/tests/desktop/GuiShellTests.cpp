@@ -719,6 +719,10 @@ private slots:
         QVERIFY(copyAction);
         copyAction->trigger();
         QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("250"));
+        auto *copyId = table->findChild<QAction *>(QStringLiteral("copyParameterIdAction"));
+        QVERIFY(copyId);
+        copyId->trigger();
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("gmc.max_features"));
 
         window.findChild<QPushButton *>(QStringLiteral("cancelDraftButton"))->click();
         QCOMPARE(edits->dirtyCount(), 0);

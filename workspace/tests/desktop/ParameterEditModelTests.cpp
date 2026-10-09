@@ -13,6 +13,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QFile>
 #include <QComboBox>
 #include <QLineEdit>
+#include <QRegularExpression>
 #include <QtTest>
 #include <cmath>
 #include <limits>
@@ -47,6 +48,7 @@ private slots:
         QCOMPARE(table.columnCount(), aime::desktop::ParameterTableModel::ColumnCount);
         std::set<QString> names;
         std::set<QString> modules;
+        const QRegularExpression chineseText(QStringLiteral("[\\x{4e00}-\\x{9fff}]"));
         for (int row = 0; row < table.rowCount(); ++row) {
             const auto index = table.index(row, aime::desktop::ParameterTableModel::NameColumn);
             const auto name = index.data(aime::desktop::ParameterTableModel::ParameterNameRole).toString();
@@ -56,7 +58,14 @@ private slots:
             QCOMPARE(name.toStdString(), expected.at("name").get<std::string>());
             QCOMPARE(index.data(aime::desktop::ParameterTableModel::ModuleRole).toString().toStdString(),
                 expected.at("module").get<std::string>());
-            QCOMPARE(index.data().toString().toStdString(), expected.at("label_zh").get<std::string>());
+            const auto chinese = index.data().toString();
+            QVERIFY(chinese.contains(chineseText));
+            QVERIFY(!chinese.contains(name));
+            const auto tooltip = index.data(Qt::ToolTipRole).toString();
+            QVERIFY(tooltip.contains(name));
+            QVERIFY(tooltip.contains(QStringLiteral("说明：")));
+            QVERIFY(tooltip.contains(QStringLiteral("默认值：")));
+            QVERIFY(index.data(aime::desktop::ParameterTableModel::SearchTextRole).toString().contains(chinese));
             const auto type = static_cast<aimer::TrackingParameterType>(index.data(aime::desktop::ParameterTableModel::TypeRole).toInt());
             QCOMPARE(std::string(aimer::toString(type)), expected.at("type").get<std::string>());
             const auto editable = table.flags(table.index(row, aime::desktop::ParameterTableModel::DraftColumn)).testFlag(Qt::ItemIsEditable);
@@ -73,6 +82,30 @@ private slots:
             QCOMPARE(config.modules()[i].id, manifest.at("module_definitions").at(i).at("id").get<std::string>());
             QCOMPARE(config.modules()[i].labelZh, manifest.at("module_definitions").at(i).at("label_zh").get<std::string>());
         }
+    }
+
+    void chineseSearchKeepsCanonicalValues() {
+        aimer::TrackingConfig config;
+        aime::desktop::ParameterEditModel edits(config);
+        const auto values = edits.draftValues();
+        const auto before = config.profileSha256(values);
+        aime::desktop::ParameterTableModel table(edits);
+        aime::desktop::ParameterFilterProxyModel proxy;
+        proxy.setSourceModel(&table);
+        proxy.setSearchText(QStringLiteral("身体瞄点偏移比例"));
+        QCOMPARE(proxy.rowCount(), 1);
+        QCOMPARE(proxy.index(0, 0).data(aime::desktop::ParameterTableModel::ParameterNameRole).toString(),
+            QStringLiteral("control.body_anchor_offset_ratio"));
+        proxy.setSearchText(QStringLiteral("CONTROL.BODY_ANCHOR_OFFSET_RATIO"));
+        QCOMPARE(proxy.rowCount(), 1);
+        QVERIFY(proxy.index(0, 0).data(Qt::ToolTipRole).toString().contains(QStringLiteral("28%")));
+        QVERIFY(proxy.index(0, 0).data(Qt::ToolTipRole).toString().contains(QStringLiteral("范围：-0.4～0.4")));
+        proxy.setSearchText(QStringLiteral("归一化新息平方"));
+        QCOMPARE(proxy.rowCount(), 3);
+        QCOMPARE(table.moduleLabel(QStringLiteral("observer")), QStringLiteral("状态观测器"));
+        QCOMPARE(edits.draftValues(), values);
+        QCOMPARE(config.profileSha256(edits.draftValues()), before);
+        QCOMPARE(edits.dirtyCount(), 0);
     }
 
     void typedDraftsAndDerivedValues() {

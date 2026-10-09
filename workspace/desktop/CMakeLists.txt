@@ -70,7 +70,7 @@ set(AIME_DESKTOP_UI_SOURCES
 function(aime_desktop_resources target)
     qt_add_resources(${target} "${target}_resources"
         PREFIX "/aime"
-        FILES resources/theme.qss)
+        FILES resources/theme.qss resources/tracking-parameters.zh-CN.json)
 endfunction()
 
 qt_add_executable(AIMeDesktop MANUAL_FINALIZATION WIN32 app/main.cpp ${AIME_DESKTOP_UI_SOURCES})
@@ -339,6 +339,7 @@ if(BUILD_TESTING)
     set_target_properties(ParameterEditModelTests PROPERTIES WIN32_EXECUTABLE FALSE
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
     aime_compile_options(ParameterEditModelTests)
+    aime_desktop_resources(ParameterEditModelTests)
     qt_finalize_executable(ParameterEditModelTests)
     add_test(NAME ParameterEditModelTests COMMAND ParameterEditModelTests -o -,txt)
     qt_add_executable(DataMigrationTests MANUAL_FINALIZATION

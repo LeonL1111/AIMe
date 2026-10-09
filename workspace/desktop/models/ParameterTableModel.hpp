@@ -8,6 +8,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 
 #include "ParameterEditModel.hpp"
 #include <QAbstractTableModel>
+#include <QJsonObject>
 #include <QSortFilterProxyModel>
 
 namespace aime::desktop {
@@ -43,12 +44,14 @@ public:
     bool setData(const QModelIndex &index, const QVariant &value,
                  int role = Qt::EditRole) override;
     [[nodiscard]] ParameterEditModel &editModel() const noexcept;
+    [[nodiscard]] QString moduleLabel(const QString &moduleId) const;
 signals:
     void editRejected(const QString &parameter, const QString &reason);
 
 private:
     [[nodiscard]] const TrackingParameterDefinition *definitionAt(int row) const;
-    [[nodiscard]] QString moduleLabel(const QString &moduleId) const;
+    [[nodiscard]] QString presentationText(const TrackingParameterDefinition &definition, const char *field) const;
+    [[nodiscard]] QString unitLabel(std::string_view unit) const;
     [[nodiscard]] QString formatValue(std::string_view name, const TrackingParameterValue *value) const;
     [[nodiscard]] QVariant valueVariant(const TrackingParameterValue &value) const;
     [[nodiscard]] QString rowSearchText(const TrackingParameterDefinition &definition) const;
@@ -57,6 +60,9 @@ private:
 
     ParameterEditModel &edit_model_;
     TrackingConfigValidationResult validation_;
+    QJsonObject parameter_labels_;
+    QJsonObject module_labels_;
+    QJsonObject unit_labels_;
 };
 
 class ParameterFilterProxyModel final : public QSortFilterProxyModel {

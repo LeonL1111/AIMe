@@ -218,7 +218,7 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     auto *filters = new QHBoxLayout;
     auto *search = new QLineEdit(content);
     search->setObjectName(QStringLiteral("parameterSearch"));
-    search->setPlaceholderText(QObject::tr("搜索名称、模块、单位或来源"));
+    search->setPlaceholderText(QObject::tr("搜索中文名称、说明或技术 ID"));
     search->setAccessibleName(QObject::tr("搜索跟踪参数"));
     search->setClearButtonEnabled(true);
     search->setMaxLength(256);
@@ -228,9 +228,6 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     moduleFilter->setObjectName(QStringLiteral("parameterModuleFilter"));
     moduleFilter->setAccessibleName(QObject::tr("按模块筛选参数"));
     moduleFilter->addItem(QObject::tr("全部模块"), QString{});
-    for (const auto &module : model->modules()) {
-        moduleFilter->addItem(QString::fromUtf8(module.labelZh), QString::fromStdString(module.id));
-    }
     filters->addWidget(moduleFilter, 1);
     layout->addLayout(filters);
 
@@ -238,7 +235,9 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     table->setObjectName(QStringLiteral("parameterTable"));
     table->setTabKeyNavigation(false);
     table->setAccessibleName(QObject::tr("跟踪参数表"));
-    table->setAccessibleDescription(QObject::tr("共129个参数。方向键浏览，F2编辑，Tab离开表格。只读和派生值可选择并复制，草稿列按参数类型编辑。"));
+    table->setAccessibleDescription(QObject::tr("共%1个参数。方向键浏览，F2编辑，Tab离开表格。右键菜单可复制技术 ID；只读和派生值可选择并复制，草稿列按参数类型编辑。")
+        .arg(model->definitions().size()));
+    table->setContextMenuPolicy(Qt::ActionsContextMenu);
     table->setSelectionBehavior(QAbstractItemView::SelectItems);
     table->setSelectionMode(QAbstractItemView::ExtendedSelection);
     table->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed |
@@ -249,6 +248,10 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     table->verticalHeader()->hide();
     table->setMinimumHeight(280);
     auto *sourceModel = new ParameterTableModel(*model, table);
+    for (const auto &module : model->modules()) {
+        const auto id = QString::fromStdString(module.id);
+        moduleFilter->addItem(sourceModel->moduleLabel(id), id);
+    }
     auto *proxy = new ParameterFilterProxyModel(table);
     proxy->setSourceModel(sourceModel);
     table->setModel(proxy);
@@ -379,6 +382,14 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     copy->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     copy->setStatusTip(copy->text());
     table->addAction(copy);
+    auto *copyId = new QAction(QObject::tr("复制参数技术 ID"), table);
+    copyId->setObjectName(QStringLiteral("copyParameterIdAction"));
+    table->addAction(copyId);
+    QObject::connect(copyId, &QAction::triggered, table, [table] {
+        const auto current = table->currentIndex();
+        if (current.isValid())
+            QApplication::clipboard()->setText(current.data(ParameterTableModel::ParameterNameRole).toString());
+    });
     QObject::connect(copy, &QAction::triggered, table, [table] {
         auto selected = table->selectionModel()->selectedIndexes();
         if (selected.isEmpty()) return;
