@@ -45,6 +45,37 @@ private slots:
         QVERIFY(model.acceptStatus(encoded(newer))); QCOMPARE(model.coreText(), QStringLiteral("Core 运行中"));
         QVERIFY(old->at("paused").get<bool>()); QCOMPARE(old->at("aim_anchor_revision").get<std::uint64_t>(), 9007199254740993ULL);
     }
+    void aimPointStatesRequireFreshCompleteFields() {
+        dt::RuntimeStateModel model; connectModel(model);
+        auto status = fixture_.at("status");
+        for (int body : {0, 2}) {
+            status["body_class_id"] = body; status["head_class_id"] = body + 1;
+            for (bool adaptive : {false, true}) {
+                status["head_body_adaptive_enabled"] = adaptive;
+                status["selected_class_id"] = body; status["active_aim_region"] = "body";
+                QVERIFY(model.acceptStatus(encoded(status)));
+                QCOMPARE(model.aimPointText(), adaptive ? QStringLiteral("身体优先") : QStringLiteral("精确身体"));
+                status["selected_class_id"] = body + 1; status["active_aim_region"] = "head";
+                QVERIFY(model.acceptStatus(encoded(status)));
+                QCOMPARE(model.aimPointText(), adaptive ? QStringLiteral("头部回退") : QStringLiteral("精确头部"));
+            }
+        }
+        status["selected_class_id"] = -1; status["active_aim_region"] = "none";
+        QVERIFY(model.acceptStatus(encoded(status))); QCOMPARE(model.aimPointText(), QStringLiteral("未锁定"));
+        status["selected_class_id"] = 2; status["active_aim_region"] = "head";
+        QVERIFY(model.acceptStatus(encoded(status))); QCOMPARE(model.aimPointText(), QStringLiteral("未知"));
+        status["selected_class_id"] = 3; status.erase("head_body_adaptive_enabled");
+        QVERIFY(model.acceptStatus(encoded(status))); QCOMPARE(model.aimPointText(), QStringLiteral("未知"));
+        status["head_body_adaptive_enabled"] = true; status["selected_class_id"] = std::uint64_t{9007199254740993ULL};
+        QVERIFY(model.acceptStatus(encoded(status))); QCOMPARE(model.aimPointText(), QStringLiteral("未知"));
+        status["selected_class_id"] = 3;
+        QVERIFY(model.acceptStatus(encoded(status))); QCOMPARE(model.aimPointText(), QStringLiteral("头部回退"));
+        model.setFreshnessBudget(1ms); QTest::qWait(5); model.refreshFreshness();
+        QCOMPARE(model.aimPointText(), QStringLiteral("未知"));
+        QVERIFY(model.acceptStatus(encoded(status)));
+        model.setConnection(dt::RuntimeStateModel::Connection::ConnectionLost);
+        QCOMPARE(model.aimPointText(), QStringLiteral("未知"));
+    }
     void missingAndUnknownValues() {
         dt::RuntimeStateModel model; connectModel(model);
         auto status = fixture_.at("status"); status.erase("infer_fps"); status.erase("capture_window_found");

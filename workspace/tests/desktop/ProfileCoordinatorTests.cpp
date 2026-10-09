@@ -22,6 +22,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QComboBox>
 #include <QCheckBox>
 #include <QLabel>
+#include <QSlider>
+#include <QSpinBox>
 #include <QTabWidget>
 #include <QPushButton>
 #include <QTcpServer>
@@ -807,6 +809,91 @@ private slots:
             QVERIFY(runtime_->snapshot()->values() == original); QVERIFY(*model.currentValues() == original);
             QCOMPARE(model.dirtyCount(), 0);
         }
+    }
+    void bodyHeightUserPathPreservesFineValuesAndCommitsOnlySelection() {
+        auto values = runtime_->snapshot()->values();
+        values["control.body_anchor_offset_ratio"] = 0.221234;
+        QVERIFY(runtime_->replaceAll(values, runtime_->snapshot()->revision()).ok());
+        dt::MainWindow window; dt::ControlClient client;
+        window.bindRuntime(client, context_); window.show();
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("otherFeaturesPage")));
+        auto *height = window.findChild<QSlider *>(QStringLiteral("bodyHeightSlider")); QVERIFY(height);
+        auto *percent = window.findChild<QSpinBox *>(QStringLiteral("bodyHeightPercent")); QVERIFY(percent);
+        auto *apply = window.findChild<QPushButton *>(QStringLiteral("applyBodyHeightButton")); QVERIFY(apply);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        QTRY_VERIFY2(percent->isEnabled(), qPrintable(operation->stateText() + QStringLiteral(" / ")
+            + window.findChild<QLabel *>(QStringLiteral("bodyHeightFeedback"))->text()
+            + QStringLiteral(" / canApply=%1 fresh=%2 connected=%3").arg(operation->canApply())
+                .arg(window.runtimeState()->isFresh()).arg(window.parameterEditModel()->runtimeConnected())));
+        QCOMPARE(percent->value(), 28);
+        QVERIFY(window.findChild<QLabel *>(QStringLiteral("bodyHeightCurrent"))->text().contains(QStringLiteral("27.8766")));
+        QVERIFY(!apply->isEnabled()); QVERIFY(client.refreshParameters()); QTest::qWait(100);
+        QVERIFY(runtime_->snapshot()->values() == values); QCOMPARE(commands_.count("apply_tracking_parameters"), 0);
+        for (int selected : {10, 90, 28, 29}) {
+            percent->setValue(selected); QCOMPARE(height->value(), selected); QVERIFY(apply->isEnabled());
+            apply->click(); QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+            values["control.body_anchor_offset_ratio"] = (50 - selected) / 100.0;
+            QVERIFY(runtime_->snapshot()->values() == values);
+            QVERIFY(*window.parameterEditModel()->currentValues() == values);
+            const auto saved = dt::SettingsStore(context_, *runtime_).inspect().current; QVERIFY(saved);
+            const auto savedProfile = dt::ProfileService(context_, *runtime_).load(saved->settings.profile);
+            QCOMPARE(std::get<double>(savedProfile.parameters.at("control.body_anchor_offset_ratio")), (50 - selected) / 100.0);
+            QVERIFY(!apply->isEnabled());
+        }
+        percent->setValue(30); QVERIFY(!window.close()); QVERIFY(window.isVisible());
+        QVERIFY(window.findChild<QLabel *>(QStringLiteral("bodyHeightFeedback"))->text().contains(QStringLiteral("关闭已取消")));
+        window.findChild<QPushButton *>(QStringLiteral("discardBodyHeightButton"))->click(); QCOMPARE(percent->value(), 29);
+        QVERIFY(window.parameterEditModel()->setDraftValue("motion.ocm_history_capacity", std::int64_t{12}));
+        QVERIFY(!percent->isEnabled()); QVERIFY(!apply->isEnabled());
+        window.parameterEditModel()->discardDraft(); QTRY_VERIFY(percent->isEnabled());
+        auto *text = percent->findChild<QLineEdit *>(); QVERIFY(text);
+        text->setFocus(); text->selectAll(); QTest::keyClick(text, Qt::Key_Backspace);
+        QVERIFY(!percent->hasAcceptableInput()); QVERIFY(!apply->isEnabled());
+        window.findChild<QPushButton *>(QStringLiteral("discardBodyHeightButton"))->click();
+        percent->setValue(31); client.disconnectCore(); client.operationFailed(QStringLiteral("CONTROL_DISCONNECTED"));
+        QVERIFY(!percent->isEnabled()); QCOMPARE(percent->value(), 31); QVERIFY(!apply->isEnabled());
+        window.findChild<QPushButton *>(QStringLiteral("connectCoreButton"))->click(); QTRY_VERIFY(percent->isEnabled());
+        QCOMPARE(percent->value(), 31); apply->click(); QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+        QCOMPARE(std::get<double>(runtime_->snapshot()->values().at("control.body_anchor_offset_ratio")), 0.19);
+        QVERIFY(window.close());
+    }
+    void bodyHeightSaveFailureRetryAndReopen() {
+        dt::MainWindow window; dt::ControlClient client;
+        window.bindRuntime(client, context_);
+        auto *percent = window.findChild<QSpinBox *>(QStringLiteral("bodyHeightPercent")); QVERIFY(percent);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        QTRY_VERIFY2(percent->isEnabled(), qPrintable(operation->stateText() + QStringLiteral(" / ")
+            + window.findChild<QLabel *>(QStringLiteral("bodyHeightFeedback"))->text()
+            + QStringLiteral(" / canApply=%1 fresh=%2 connected=%3").arg(operation->canApply())
+                .arg(window.runtimeState()->isFresh()).arg(window.parameterEditModel()->runtimeConnected())));
+        const auto blockedPointer = context_.data_root / "settings.json";
+        auto injected = std::make_shared<bool>(false);
+        connect(operation, &dt::ProfileCoordinator::changed, &window, [operation, blockedPointer, injected] {
+            if (!*injected && operation->state() == dt::ProfileCoordinator::State::Saving) {
+                *injected = true;
+                QVERIFY(rt::fs::create_directory(blockedPointer));
+            }
+        });
+        percent->setValue(35);
+        window.findChild<QPushButton *>(QStringLiteral("applyBodyHeightButton"))->click();
+        QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::AppliedUnsaved);
+        QVERIFY(*injected); QCOMPARE(percent->value(), 35);
+        QCOMPARE(std::get<double>(runtime_->snapshot()->values().at("control.body_anchor_offset_ratio")), 0.15);
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+        auto *retry = window.findChild<QPushButton *>(QStringLiteral("retryBodyHeightSaveButton")); QVERIFY(retry);
+        QVERIFY(retry->isEnabled()); QVERIFY(!retry->isHidden());
+        QVERIFY(window.findChild<QLabel *>(QStringLiteral("bodyHeightFeedback"))->text().contains(QStringLiteral("保存失败")));
+        QVERIFY(rt::fs::remove(blockedPointer)); retry->click();
+        QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+        const auto saved = dt::SettingsStore(context_, *runtime_).inspect().current; QVERIFY(saved);
+        const auto profile = dt::ProfileService(context_, *runtime_).load(saved->settings.profile);
+        QCOMPARE(std::get<double>(profile.parameters.at("control.body_anchor_offset_ratio")), 0.15);
+        dt::MainWindow reopened; dt::ControlClient second;
+        reopened.bindRuntime(second, context_);
+        auto *restored = reopened.findChild<QSpinBox *>(QStringLiteral("bodyHeightPercent"));
+        QTRY_VERIFY(restored->isEnabled()); QCOMPARE(restored->value(), 35);
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
     }
     void singleParameterRefusesEditsAndProtection() {
         aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);

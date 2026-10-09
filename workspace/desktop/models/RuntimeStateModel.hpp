@@ -32,6 +32,7 @@ public:
     bool isFresh() const;
     QString connectionText() const;
     QString coreText() const;
+    QString aimPointText() const;
     QString sourceText() const;
     QString instanceText() const;
     QStringList groupNames() const;

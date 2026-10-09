@@ -71,7 +71,11 @@ private:
     void finishCloseWait();
     void configureStartup();
     void changePreference(const char *key, const QVariant &value);
-    bool basicDraftActive() const;
+    bool basicDraftActive(bool includeBodyHeight = true) const;
+    void renderBodyHeight();
+    bool body_height_dirty_ = false;
+    std::optional<double> body_height_request_ = std::nullopt;
+    QString body_height_message_;
     void updateSummary();
     aimer::TrackingConfig parameter_config_;
     ParameterEditModel *parameter_edit_model_;

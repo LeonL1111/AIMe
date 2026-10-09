@@ -9,6 +9,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QLocale>
 #include <QThread>
 #include <cmath>
+#include <limits>
+#include <optional>
 #include <stdexcept>
 
 namespace aime::desktop {
@@ -139,6 +141,29 @@ QString RuntimeStateModel::sampledNumberValue(const char *key, const char *sampl
 QStringList RuntimeStateModel::groupNames() const {
     requireThread();
     return {tr("连接"), tr("运行环境"), tr("性能"), tr("跟踪"), tr("时延"), tr("采集"), tr("GPU 优化"), tr("错误")};
+}
+QString RuntimeStateModel::aimPointText() const {
+    requireThread();
+    const auto unknown = tr("未知");
+    if (!isFresh() || connection_ != Connection::Connected || !snapshot_) return unknown;
+    const auto &status = *snapshot_;
+    const auto integer = [&status](const char *key) -> std::optional<int> {
+        if (!status.contains(key) || !status.at(key).is_number_integer()) return std::nullopt;
+        const auto value = status.at(key).get<double>();
+        if (value < (std::numeric_limits<int>::min)() || value > (std::numeric_limits<int>::max)()) return std::nullopt;
+        return static_cast<int>(value);
+    };
+    const auto selected = integer("selected_class_id");
+    if (!selected || !status.contains("active_aim_region") || !status.at("active_aim_region").is_string()) return unknown;
+    const auto region = status.at("active_aim_region").get<std::string>();
+    if (*selected == -1 && region == "none") return tr("未锁定");
+    if (*selected < 0 || !status.contains("head_body_adaptive_enabled") || !status.at("head_body_adaptive_enabled").is_boolean()) return unknown;
+    const auto body = integer("body_class_id"), head = integer("head_class_id");
+    if (!body || !head || *body < 0 || *head < 0 || *body == *head) return unknown;
+    const bool adaptive = status.at("head_body_adaptive_enabled").get<bool>();
+    if (region == "body" && *selected == *body) return adaptive ? tr("身体优先") : tr("精确身体");
+    if (region == "head" && *selected == *head) return adaptive ? tr("头部回退") : tr("精确头部");
+    return unknown;
 }
 QString RuntimeStateModel::groupText(int index) const {
     requireThread();

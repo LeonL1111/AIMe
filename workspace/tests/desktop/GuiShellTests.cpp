@@ -27,6 +27,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QDirIterator>
 #include <QListView>
 #include <QListWidget>
+#include <QSlider>
+#include <QSpinBox>
 #include <QItemSelectionModel>
 #include <QAccessible>
 #include <QApplication>
@@ -737,6 +739,19 @@ private slots:
         tabs->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("hotkeysPage")));
         QCOMPARE(navigation->currentRow(), 5);
         QVERIFY(tabs->currentWidget()->isAncestorOf(window.findChild<QPushButton *>(QStringLiteral("applyHotkeysButton"))));
+    }
+    void bodyHeightDefaultAndOfflineControls() {
+        aime::desktop::MainWindow window;
+        auto *height = window.findChild<QSlider *>(QStringLiteral("bodyHeightSlider")); QVERIFY(height);
+        auto *percent = window.findChild<QSpinBox *>(QStringLiteral("bodyHeightPercent")); QVERIFY(percent);
+        QCOMPARE(height->minimum(), 10); QCOMPARE(height->maximum(), 90); QCOMPARE(height->value(), 28);
+        QCOMPARE(percent->minimum(), 10); QCOMPARE(percent->maximum(), 90); QCOMPARE(percent->value(), 28);
+        QCOMPARE(percent->singleStep(), 1); QVERIFY(!percent->isEnabled()); QVERIFY(!height->isEnabled());
+        QVERIFY(window.findChild<QLabel *>(QStringLiteral("currentAimPoint"))->text().contains(QStringLiteral("未知")));
+        auto *page = window.findChild<QWidget *>(QStringLiteral("otherFeaturesPage"));
+        QVERIFY(page->isAncestorOf(percent)); QVERIFY(!percent->accessibleName().isEmpty());
+        QVERIFY(QAccessible::queryAccessibleInterface(percent));
+        QVERIFY(!window.findChild<QPushButton *>(QStringLiteral("applyBodyHeightButton"))->isEnabled());
     }
 
     void parameterDraftEditingAndCopyRemainLocal() {

@@ -37,6 +37,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QListView>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSlider>
+#include <QSpinBox>
 #include <QTableView>
 #include <QVBoxLayout>
 
@@ -440,8 +442,37 @@ QWidget *createOtherFeaturesPage(QWidget *parent) {
     QVBoxLayout *layout;
     auto *scroll = page(QStringLiteral("otherFeaturesPage"), QObject::tr("其它功能"), QObject::tr("身体瞄点与独立跟踪控制"), parent, content, layout);
     QVBoxLayout *settings;
-    auto *box = group(QObject::tr("身体与头身设置"), content, settings);
-    settings->addWidget(description(QObject::tr("身体瞄点高度仅作用于身体框，默认自上而下28%；头身自适应为身体优先，同一目标身体框不可用时回退头框。"), box));
+    auto *box = group(QObject::tr("头身自适应"), content, settings);
+    auto *heightLabel = new QLabel(QObject::tr("身体瞄点高度（自上而下）"), box);
+    settings->addWidget(heightLabel);
+    auto *heightRow = new QHBoxLayout;
+    auto *height = new QSlider(Qt::Horizontal, box);
+    height->setObjectName(QStringLiteral("bodyHeightSlider"));
+    height->setRange(10, 90); height->setSingleStep(1); height->setPageStep(5); height->setValue(28);
+    height->setAccessibleName(heightLabel->text());
+    height->setAccessibleDescription(QObject::tr("10%至90%，默认28%；选择后点击应用并保存。仅作用于身体框。"));
+    height->setEnabled(false);
+    auto *percent = new QSpinBox(box);
+    percent->setObjectName(QStringLiteral("bodyHeightPercent"));
+    percent->setRange(10, 90); percent->setSingleStep(1); percent->setValue(28); percent->setSuffix(QStringLiteral("%"));
+    percent->setAccessibleName(heightLabel->text());
+    percent->setAccessibleDescription(height->accessibleDescription());
+    percent->setEnabled(false); heightLabel->setBuddy(percent);
+    heightRow->addWidget(height, 1); heightRow->addWidget(percent);
+    settings->addLayout(heightRow);
+    auto *current = description(QObject::tr("运行高度：未知"), box);
+    current->setObjectName(QStringLiteral("bodyHeightCurrent")); settings->addWidget(current);
+    auto *aim = description(QObject::tr("当前瞄点：未知"), box);
+    aim->setObjectName(QStringLiteral("currentAimPoint")); settings->addWidget(aim);
+    auto *feedback = description(QObject::tr("请先连接并确认当前运行配置。"), box);
+    feedback->setObjectName(QStringLiteral("bodyHeightFeedback")); settings->addWidget(feedback);
+    auto *buttons = new QHBoxLayout;
+    for (const auto &[name, text] : {std::pair{"applyBodyHeightButton", "应用并保存"},
+            std::pair{"discardBodyHeightButton", "恢复当前值"}, std::pair{"retryBodyHeightSaveButton", "重试保存"}}) {
+        auto *button = unavailableAction(QObject::tr(text), box);
+        button->setObjectName(QString::fromLatin1(name)); buttons->addWidget(button);
+    }
+    settings->addLayout(buttons);
     for (const auto &[name, text] : {std::pair{"bodyParameterButton", "身体瞄点高度参数"},
                                     std::pair{"headBodyParameterButton", "头身自适应参数"}}) {
         auto *button = new QPushButton(QObject::tr(text), box);

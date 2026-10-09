@@ -49,6 +49,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QResizeEvent>
 #include <QScreen>
 #include <QScrollArea>
+#include <QSlider>
+#include <QSpinBox>
 #include <QShortcut>
 #include <QShowEvent>
 #include <QStatusBar>
@@ -324,6 +326,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
         if (!text.isEmpty()) QApplication::clipboard()->setText(text.join(QLatin1Char('\n')));
     });
     applyTypography(*this);
+    renderBodyHeight();
 }
 MainWindow::~MainWindow() {
     if (log_writer_) (void)log_writer_->write(runtime::LogLevel::Info, "desktop.lifecycle", "GUI closing");
@@ -336,6 +339,37 @@ const ParameterEditModel *MainWindow::parameterEditModel() const noexcept { retu
 std::chrono::milliseconds MainWindow::parameterPollingInterval() const { return parameter_timer_->intervalAsDuration(); }
 std::chrono::milliseconds MainWindow::pollingInterval() const { return poll_timer_->intervalAsDuration(); }
 void MainWindow::connectActions() {
+    auto *height = findChild<QSlider *>(QStringLiteral("bodyHeightSlider"));
+    auto *percent = findChild<QSpinBox *>(QStringLiteral("bodyHeightPercent"));
+    const auto edited = [this, height, percent](int value) {
+        const QSignalBlocker sliderBlocker(height), spinBlocker(percent);
+        if (height->value() != value) height->setValue(value);
+        if (percent->value() != value) percent->setValue(value);
+        body_height_dirty_ = true; body_height_message_.clear(); renderControls();
+    };
+    connect(height, &QSlider::valueChanged, this, edited);
+    connect(percent, &QSpinBox::valueChanged, this, edited);
+    connect(percent->findChild<QLineEdit *>(), &QLineEdit::textEdited, this, [this] {
+        body_height_dirty_ = true; body_height_message_.clear(); renderControls();
+    });
+    connect(findChild<QPushButton *>(QStringLiteral("applyBodyHeightButton")), &QPushButton::clicked, this, [this, percent] {
+        if (!percent->hasAcceptableInput()) return;
+        percent->interpretText();
+        renderBodyHeight();
+        if (!findChild<QPushButton *>(QStringLiteral("applyBodyHeightButton"))->isEnabled()) return;
+        const double offset = (50 - percent->value()) / 100.0;
+        body_height_request_ = offset;
+        if (!profiles_->applySingleParameter("control.body_anchor_offset_ratio", offset)) {
+            body_height_request_.reset(); body_height_message_ = tr("请求未开始，选择值已保留，请核对当前状态。");
+        }
+        renderBodyHeight();
+    });
+    connect(findChild<QPushButton *>(QStringLiteral("discardBodyHeightButton")), &QPushButton::clicked, this, [this] {
+        body_height_dirty_ = false; body_height_message_.clear(); renderControls();
+    });
+    connect(findChild<QPushButton *>(QStringLiteral("retryBodyHeightSaveButton")), &QPushButton::clicked, this, [this] {
+        if (profiles_) profiles_->retrySave();
+    });
     for (const auto &[button, module, parameter] : {
             std::tuple{"bodyParameterButton", "control", "control.body_anchor_offset_ratio"},
             std::tuple{"headBodyParameterButton", "selection", "selection.body_first_head_fallback_enabled"}}) {
@@ -671,12 +705,12 @@ void MainWindow::finishCloseWait() {
         close_waiting_ = false; close();
     });
 }
-bool MainWindow::basicDraftActive() const {
+bool MainWindow::basicDraftActive(bool includeBodyHeight) const {
     for (const auto *name : {"gameSensitivityEditor", "trackingStrengthEditor"}) {
         const auto *editor = findChild<QLineEdit *>(QString::fromLatin1(name));
         if (editor->hasFocus() || editor->property("draftDirty").toBool() || !editor->hasAcceptableInput()) return true;
     }
-    return hotkeyDraftActive();
+    return hotkeyDraftActive() || (includeBodyHeight && body_height_dirty_);
 }
 bool MainWindow::hotkeyCaptureActive() const {
     for (const auto &option : hotkeyOptions)
@@ -921,6 +955,62 @@ void MainWindow::renderPreview() {
     updateLabel("previewState", text);
     updateLabel("previewCaptureState", tr("捕获状态：%1").arg(state_->groupText(5)));
 }
+void MainWindow::renderBodyHeight() {
+    auto *height = findChild<QSlider *>(QStringLiteral("bodyHeightSlider"));
+    auto *percent = findChild<QSpinBox *>(QStringLiteral("bodyHeightPercent"));
+    auto *current = findChild<QLabel *>(QStringLiteral("bodyHeightCurrent"));
+    auto *feedback = findChild<QLabel *>(QStringLiteral("bodyHeightFeedback"));
+    const auto *value = parameter_edit_model_->currentValue("control.body_anchor_offset_ratio");
+    const auto *offset = value ? std::get_if<double>(value) : nullptr;
+    const bool validCurrent = offset && std::isfinite(*offset) && *offset >= -0.4 && *offset <= 0.4;
+    if (body_height_request_ && profiles_ && !profiles_->isBusy()) {
+        const bool confirmed = validCurrent && parameter_edit_model_->runtimeConnected() && *offset == *body_height_request_;
+        if (confirmed) body_height_dirty_ = false;
+        body_height_message_ = confirmed ? tr("运行值已确认。") : tr("本次修改尚未确认，选择值已保留，请核对配置状态。");
+        body_height_request_.reset();
+    }
+    if (!body_height_dirty_) {
+        const QSignalBlocker sliderBlocker(height), spinBlocker(percent);
+        const auto rounded = validCurrent ? static_cast<int>(std::lround((0.5 - *offset) * 100.0)) : 28;
+        height->setValue(rounded); percent->setValue(rounded);
+    }
+    const bool fresh = state_->isFresh() && parameter_edit_model_->runtimeConnected();
+    setStatusText(current, validCurrent ? tr("%1：%2%")
+        .arg(fresh ? tr("运行高度") : tr("上次高度"), QString::number((0.5 - *offset) * 100.0, 'g', 6)) : tr("运行高度：未知"));
+    current->setToolTip(validCurrent ? tr("身体偏移比例：%1；精确值可在跟踪参数中查看。")
+        .arg(parameter_edit_model_->valueText("control.body_anchor_offset_ratio", *value)) : QString{});
+    current->setAccessibleDescription(current->toolTip());
+    setStatusText(findChild<QLabel *>(QStringLiteral("currentAimPoint")), tr("当前瞄点：%1").arg(state_->aimPointText()));
+    const bool available = profiles_ && profiles_->canApply() && fresh && validCurrent && !controller_->hasPending()
+        && !controller_->isBusy() && !parameter_edit_model_->dirtyCount() && !basicDraftActive(false)
+        && !startup_pending_ && !closing_ && !close_requested_ && !close_waiting_ && !body_height_request_;
+    height->setEnabled(available); percent->setEnabled(available);
+    findChild<QPushButton *>(QStringLiteral("applyBodyHeightButton"))->setEnabled(available && body_height_dirty_ && percent->hasAcceptableInput());
+    findChild<QPushButton *>(QStringLiteral("discardBodyHeightButton"))->setEnabled(body_height_dirty_ && !body_height_request_);
+    auto *retry = findChild<QPushButton *>(QStringLiteral("retryBodyHeightSaveButton"));
+    retry->setVisible(profiles_ && profiles_->canRetrySave());
+    retry->setEnabled(profiles_ && profiles_->canRetrySave() && !closing_ && !close_requested_);
+    auto text = !percent->hasAcceptableInput() ? tr("请输入10%～90%的整数")
+        : parameter_edit_model_->dirtyCount() || parameter_edit_model_->hasActiveEditor() ? tr("请先处理参数草稿")
+        : body_height_request_ ? tr("正在应用…")
+        : body_height_dirty_ ? fresh ? tr("未应用") : tr("连接中断，修改值已保留")
+        : QString{};
+    if (!body_height_message_.isEmpty()) text += QLatin1Char(' ') + body_height_message_;
+    if (profiles_ && profiles_->canRetrySave()) text = tr("已应用，保存失败");
+    else if (profiles_ && (profiles_->state() == ProfileCoordinator::State::Conflict
+            || profiles_->state() == ProfileCoordinator::State::RecoveryRequired)) text += QLatin1Char(' ') + profiles_->stateText();
+    setStatusText(feedback, text.trimmed());
+    feedback->setVisible(!text.trimmed().isEmpty());
+    statusProperties(feedback, body_height_dirty_ || body_height_request_ || (profiles_ && profiles_->canRetrySave()) ? QStringLiteral("warning") : QString{},
+        body_height_request_.has_value(), body_height_dirty_);
+    for (auto *widget : {static_cast<QWidget *>(height), static_cast<QWidget *>(percent),
+            static_cast<QWidget *>(findChild<QPushButton *>(QStringLiteral("applyBodyHeightButton")))}) {
+        const auto help = available ? tr("10%～90%，默认28%；仅调整身体框瞄点。")
+            : tr("需要连接并确认运行配置；请先处理参数草稿或测试保护。");
+        widget->setToolTip(help); widget->setAccessibleDescription(help);
+    }
+}
+
 void MainWindow::renderControls() {
     renderPreview();
     renderHotkeys();
@@ -979,7 +1069,7 @@ void MainWindow::renderControls() {
     statusProperties(operation, pendingOperation || protectedSession ? QStringLiteral("warning") : QString{}, pendingOperation);
     updateSummary();
     const auto status = state_->snapshot();
-    if (!ready || !status) return;
+    if (!ready || !status) { renderBodyHeight(); return; }
     auto *target = findChild<QComboBox *>(QStringLiteral("targetEditor"));
     if (!target->hasFocus() && !controller_->hasPending(QStringLiteral("set_target")) && status->contains("target") && status->at("target").is_string()) {
         const QSignalBlocker blocker(target);
@@ -994,8 +1084,15 @@ void MainWindow::renderControls() {
             editor->setText(QString::number(status->at(key).get<double>(), 'g', 17));
         }
     }
+    renderBodyHeight();
 }
 void MainWindow::closeEvent(QCloseEvent *event) {
+    if (body_height_dirty_ && !(profiles_ && profiles_->isBusy())) {
+        close_requested_ = false; background_requested_ = false; event->ignore();
+        body_height_message_ = tr("关闭已取消，请先应用或恢复身体瞄点高度的选择值。");
+        findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(findChild<QWidget *>(QStringLiteral("otherFeaturesPage")));
+        renderControls(); return;
+    }
     if (hotkeyCaptureActive()) {
         for (const auto &option : hotkeyOptions)
             findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"))->cancelCapture();
