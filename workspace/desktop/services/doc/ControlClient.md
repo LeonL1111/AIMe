@@ -2,6 +2,8 @@
 
 `isAttaching()` 从 `attach()` 开始到首个已验证状态返回期间为 true，包括身份已认证但状态尚未确认的阶段；断开、失败或状态确认后为 false。
 
+`parametersRequestedAt()` 返回当前已验证参数快照对应请求的单调时钟起始时刻；断开后为空时刻。后续请求开始不会改变既有快照的时刻，消费者可据此排除重要生命周期事件之前发出的在途读取。
+
 ## Benchmark capabilities and protection
 
 `refreshBenchmarkCapabilities()` requests the authenticated original get_benchmark_capabilities command. `benchmarkCapabilitiesReady(const QByteArray &)` returns its verified collection schema and fields separately; the ordinary command acknowledgement settles controller pending state, while the status snapshot remains unchanged. Worker negotiation validates the concrete field set.

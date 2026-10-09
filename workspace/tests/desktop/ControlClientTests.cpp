@@ -6,6 +6,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "ControlClient.hpp"
 #include "../../desktop/app/AppController.hpp"
+#include "BenchmarkCoordinator.hpp"
 #include "PreviewOptions.hpp"
 #include "CoreInstance.hpp"
 #include "JsonSupport.hpp"
@@ -13,6 +14,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QHostAddress>
 #include <QPointer>
 #include <QSignalSpy>
+#include <QScopeGuard>
 #include <QTcpServer>
 #include <QTest>
 #include <QUuid>
@@ -56,6 +58,7 @@ class ControlClientTests final : public QObject {
         context_.contracts_dir = root_ / "contracts"; context_.model_file = root_ / "model.bin";
         context_.components["core"] = {rt::sha256Text("controlled Core"), rt::sha256File(context_.core_exe), context_.core_exe};
         context_.components["desktop"] = {rt::sha256Text("controlled GUI"), "unused", context_.core_exe};
+        context_.components["benchmark"] = {rt::sha256Text("controlled worker"), "unused", context_.core_exe};
         for (const auto &file : {context_.model_file, context_.contracts_dir / "MODEL_CONTRACT.json",
                                 context_.contracts_dir / "TRACKING_PARAMETERS.json"}) {
             rt::requireWritablePath(context_, file); rt::fs::create_directories(file.parent_path());
@@ -111,7 +114,7 @@ class ControlClientTests final : public QObject {
                     result["manifest_sha256"] = rt::sha256Text("controlled manifest");
                     result["profile_sha256"] = rt::sha256Text("controlled profile");
                     result["parameters"] = Json::object();
-                    result["locked"] = false;
+                    result["locked"] = scenario_ == QStringLiteral("parameter-locked");
                     if (scenario_ == QStringLiteral("parameter-revision")) result["revision"] = 1.5;
                 } else if (command == "apply_tracking_parameters") {
                     result["ok"] = scenario_ != QStringLiteral("apply-reject");
@@ -154,6 +157,13 @@ class ControlClientTests final : public QObject {
             if (scenario_ == QStringLiteral("size")) response = QByteArray(dt::ControlClient::maximumResponseBytes + 1, 'x');
             if (scenario_ == QStringLiteral("truncated")) response.chop(1);
             if (scenario_ == QStringLiteral("framing")) response.append("{}\n");
+            if (scenario_ == QStringLiteral("parameter-delayed") && command == "get_tracking_parameters") {
+                QTimer::singleShot(500, socket, [socket, response] {
+                    if (socket->write(response) != response.size()) socket->abort();
+                    else socket->disconnectFromHost();
+                });
+                return;
+            }
             if (socket->write(response) < 0) throw std::runtime_error("CONTROL_FIXTURE_SOCKET_WRITE");
             socket->disconnectFromHost();
         } catch (const std::exception &) {
@@ -245,6 +255,115 @@ private slots:
         QTRY_VERIFY(client.canWrite());
         QVERIFY(!controller.ownsCore());
         QCOMPARE(failed.size(), 0);
+    }
+    void benchmarkTerminalBarrier_data() {
+        QTest::addColumn<QString>("state");
+        QTest::addColumn<bool>("exitBeforeDelivery");
+        for (const auto *state : {"complete", "interrupted", "failed", "recording"})
+            QTest::newRow(state) << QString::fromLatin1(state) << false;
+        QTest::newRow("exit-before-delivery") << QStringLiteral("complete") << true;
+    }
+    void benchmarkTerminalBarrier() {
+        QFETCH(QString, state);
+        QFETCH(bool, exitBeforeDelivery);
+        try {
+            context_.runtime_root = root_ / "runtime";
+            context_.benchmark_root = root_ / "benchmark";
+            const auto python = context_.runtime_root / "python/python.exe";
+            rt::fs::create_directories(python.parent_path());
+            QVERIFY(rt::fs::copy_file(rt::pathFromUtf8(AIME_PROCESS_TEST_CHILD), python));
+            dt::ChildProcessLaunch launch;
+            launch.context = context_; launch.executable = python; launch.working_directory = python.parent_path();
+            launch.arguments = {L"--sleep", L"10000"};
+            launch.environment[L"SystemRoot"] = qEnvironmentVariable("SystemRoot").toStdWString();
+            auto worker = dt::WindowsChildProcess::launch(launch);
+            const auto cleanupWorker = qScopeGuard([&] {
+                try {
+                    worker.terminateOwned(0);
+                    for (int i = 0; i < 200 && !worker.exitCode(); ++i) QTest::qWait(5);
+                    if (!worker.exitCode()) QTest::qFail("Controlled worker cleanup deadline", __FILE__, __LINE__);
+                } catch (const std::exception &error) { QTest::qFail(error.what(), __FILE__, __LINE__); }
+            });
+            dt::ControlClient client;
+            dt::AppController controller;
+            controller.bind(client, context_, QStringLiteral("unused-peer-context"));
+            QVERIFY(client.attach(context_)); QTRY_VERIFY(client.canWrite());
+            QVERIFY(client.refreshParameters()); QTRY_VERIFY(!client.parametersJson().isEmpty());
+            const auto sessionId = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+            const auto sessionRoot = root_ / "state/benchmarks" / sessionId;
+            const auto output = context_.benchmark_root / sessionId;
+            rt::fs::create_directories(sessionRoot);
+            rt::fs::create_directories(output);
+            Json fields = {{"session_id", sessionId}, {"owner", "control_panel"},
+                {"namespace_id", context_.namespace_id}, {"instance_id", context_.instance_id},
+                {"producer_id", context_.components.at("benchmark").component_id}};
+            auto authorization = fields; authorization["schema"] = "aime.v2.benchmark-authorization.v1";
+            rt::writeRuntimeJson(context_, sessionRoot / "benchmark-panel-authorization.json", authorization.dump());
+            auto descriptor = fields; descriptor["schema"] = "aime.v2.worker-context.v1";
+            descriptor["core_identity"] = Json::parse(client.identityJson().toStdString());
+            descriptor["output_dir"] = rt::pathToUtf8(output);
+            rt::writeRuntimeJson(context_, sessionRoot / "worker-context.json", descriptor.dump());
+            auto record = fields; record["schema"] = "aime.v2.benchmark-session.v1";
+            record["core_pid"] = descriptor["core_identity"]["core_pid"];
+            record["core_process_creation_filetime"] = descriptor["core_identity"]["process_creation_filetime"];
+            record["pid"] = worker.identity().pid;
+            record["process_creation_filetime"] = std::to_string(worker.identity().creation_filetime);
+            record["python_exe"] = rt::pathToUtf8(python); record["state"] = state.toStdString();
+            record["progress"] = 1.0; record["error"] = ""; record["run_dir"] = rt::pathToUtf8(output);
+            for (const auto *key : {"counts", "timing", "result"}) record[key] = Json::object();
+            const auto sessionFile = sessionRoot / "benchmark-session.json";
+            rt::writeRuntimeJson(context_, sessionFile, record.dump());
+            dt::BenchmarkCoordinator coordinator;
+            QSignalSpy errors(&coordinator, &dt::BenchmarkCoordinator::errorOccurred);
+            QSignalSpy reports(&coordinator, &dt::BenchmarkCoordinator::reportReady);
+            coordinator.bind(client, context_, QStringLiteral("unused-worker-context"));
+            if (exitBeforeDelivery) {
+                auto *pool = coordinator.findChild<QThreadPool *>();
+                QVERIFY(pool); QVERIFY(pool->waitForDone(3000));
+                scenario_ = QStringLiteral("parameter-locked"); worker.terminateOwned(0);
+                for (int i = 0; i < 200 && !worker.exitCode(); ++i) QThread::msleep(5);
+                QVERIFY(worker.exitCode());
+            }
+            QTRY_VERIFY(coordinator.protectedSession());
+            QVERIFY(!controller.stop()); QCOMPARE(reports.size(), 0);
+            if (!exitBeforeDelivery) QVERIFY(!worker.exitCode());
+            if (state == QStringLiteral("complete") && !exitBeforeDelivery) {
+                record["process_creation_filetime"] = std::to_string(worker.identity().creation_filetime + 1);
+                rt::writeRuntimeJson(context_, sessionFile, record.dump()); coordinator.refresh();
+                QTRY_COMPARE(errors.size(), 1);
+                QVERIFY(coordinator.protectedSession()); QVERIFY(!worker.exitCode());
+                record["process_creation_filetime"] = std::to_string(worker.identity().creation_filetime);
+                rt::writeRuntimeJson(context_, sessionFile, record.dump());
+                errors.clear(); coordinator.refresh(); QTRY_VERIFY(!coordinator.sessionJson().isEmpty());
+            }
+            if (state == QStringLiteral("recording")) {
+                QTRY_VERIFY(coordinator.canStop()); QVERIFY(coordinator.stop());
+                QTRY_VERIFY(rt::fs::exists(sessionRoot / "benchmark-command.json"));
+                auto *deadline = coordinator.findChild<QTimer *>(QStringLiteral("benchmarkStopDeadline"));
+                QVERIFY(deadline); QCOMPARE(deadline->interval(), 60000); deadline->start(10);
+                QTRY_COMPARE(errors.size(), 1);
+                QCOMPARE(errors.first().at(0).toString(), QStringLiteral("BENCH_STOP_TIMEOUT"));
+                QVERIFY(coordinator.protectedSession()); QVERIFY(!worker.exitCode());
+                record["state"] = "interrupted";
+                rt::writeRuntimeJson(context_, sessionFile, record.dump());
+                errors.clear(); coordinator.refresh(); QTRY_VERIFY(!coordinator.sessionJson().isEmpty());
+            }
+            if (!exitBeforeDelivery) {
+                const auto oldReads = commands_.count(QStringLiteral("get_tracking_parameters"));
+                scenario_ = QStringLiteral("parameter-delayed"); QVERIFY(client.refreshParameters());
+                QTRY_VERIFY(commands_.count(QStringLiteral("get_tracking_parameters")) > oldReads);
+                scenario_ = QStringLiteral("parameter-locked");
+                worker.terminateOwned(0); QTRY_VERIFY(worker.exitCode().has_value());
+                const auto reads = commands_.count(QStringLiteral("get_tracking_parameters"));
+                coordinator.refresh();
+                QTRY_VERIFY(commands_.count(QStringLiteral("get_tracking_parameters")) > reads);
+            }
+            QTRY_VERIFY(Json::parse(client.parametersJson().toStdString()).at("locked") == true);
+            QVERIFY(coordinator.protectedSession()); QCOMPARE(reports.size(), 0);
+            scenario_.clear(); QVERIFY(client.refreshParameters());
+            QTRY_VERIFY(!coordinator.protectedSession()); QTRY_COMPARE(reports.size(), 1);
+            QCOMPARE(errors.size(), 0); QVERIFY(!client.benchmarkProtected());
+        } catch (const std::exception &error) { QFAIL(error.what()); }
     }
     void benchmarkCapabilitiesAndMutationProtection() {
         dt::ControlClient client;

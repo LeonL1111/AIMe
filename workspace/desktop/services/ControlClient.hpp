@@ -42,6 +42,7 @@ public:
     QByteArray identityJson() const;
     QByteArray statusJson() const;
     QByteArray parametersJson() const;
+    std::chrono::steady_clock::time_point parametersRequestedAt() const;
 signals:
     void requestFailed(const QString &code, const QString &requestId, const QString &operationId);
     void identityReady(const QByteArray &identityJson);
@@ -88,5 +89,7 @@ private:
     bool benchmark_protected_ = false;
     std::chrono::milliseconds interaction_timeout_ = interactionTimeout;
     std::chrono::milliseconds handshake_timeout_ = handshakeTimeout;
+    std::chrono::steady_clock::time_point parameters_requested_at_ = {};
+    std::chrono::steady_clock::time_point parameters_snapshot_requested_at_ = {};
 };
 }

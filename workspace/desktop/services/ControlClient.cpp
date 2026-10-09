@@ -99,6 +99,9 @@ void ControlClient::setBenchmarkProtected(bool active) {
 QByteArray ControlClient::identityJson() const { requireThread(); return identity_; }
 QByteArray ControlClient::statusJson() const { requireThread(); return status_; }
 QByteArray ControlClient::parametersJson() const { requireThread(); return parameters_; }
+std::chrono::steady_clock::time_point ControlClient::parametersRequestedAt() const {
+    requireThread(); return parameters_snapshot_requested_at_;
+}
 void ControlClient::closeSocket() {
     deadline_->stop();
     const auto socket = socket_;
@@ -114,6 +117,8 @@ void ControlClient::disconnectCore() {
     closeSocket(); peer_->detach();
     if (!auth_.empty()) SecureZeroMemory(auth_.data(), auth_.size());
     auth_.clear(); request_id_.clear(); identity_.clear(); status_.clear(); parameters_.clear(); port_ = 0;
+    parameters_requested_at_ = {};
+    parameters_snapshot_requested_at_ = {};
     command_.clear(); command_value_.clear(); reconciling_ = false;
     cancelQueued(QStringLiteral("CONTROL_DISCONNECTED"));
 }
@@ -283,6 +288,7 @@ void ControlClient::startRequest(Request request) {
     });
     deadline_->start(request == Request::Identity || request == Request::Parameters
         || command_ == QStringLiteral("apply_tracking_parameters") ? handshake_timeout_ : interaction_timeout_);
+    if (request == Request::Parameters) parameters_requested_at_ = std::chrono::steady_clock::now();
     socket->connectToHost(QHostAddress::LocalHost, port_);
 }
 void ControlClient::readResponse(QTcpSocket *socket) {
@@ -358,6 +364,7 @@ void ControlClient::completeResponse(const QByteArray &frame) {
                 return;
             }
             parameters_ = bytes(reply);
+            parameters_snapshot_requested_at_ = parameters_requested_at_;
             reconciling_ = false;
             QPointer<ControlClient> guard(this);
             const auto snapshot = parameters_;

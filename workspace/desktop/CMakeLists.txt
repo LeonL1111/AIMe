@@ -260,13 +260,15 @@ if(BUILD_TESTING)
     set_tests_properties(BenchmarkWorkflowIntegrationChecks PROPERTIES TIMEOUT 540 LABELS integration)
     qt_add_executable(ControlClientTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/ControlClientTests.cpp"
-        app/AppController.cpp app/AppController.hpp services/ErrorPresenter.cpp
+        app/AppController.cpp app/AppController.hpp ${AIME_SETTINGS_SOURCES}
+        services/BenchmarkCoordinator.cpp services/BenchmarkCoordinator.hpp
         services/ControlClient.cpp services/ControlClient.hpp
         services/WindowsChildProcess.cpp services/CoreSupervisor.cpp services/CoreSupervisor.hpp)
-    target_link_libraries(ControlClientTests PRIVATE Qt6::Core Qt6::Network Qt6::Test aime_runtime aime_config)
+    target_link_libraries(ControlClientTests PRIVATE Qt6::Core Qt6::Network Qt6::Test aime_runtime aime_config MINIZIP::minizip)
     target_include_directories(ControlClientTests PRIVATE services "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     target_compile_definitions(ControlClientTests PRIVATE
         "AIME_CONTROL_FIXTURE_ROOT=\"${CMAKE_BINARY_DIR}/control-fixtures\""
+        "AIME_PROCESS_TEST_CHILD=\"${CMAKE_BINARY_DIR}/tests/ProcessTestChild.exe\""
         "AIME_CONTROL_VECTORS_FILE=\"${PROJECT_SOURCE_DIR}/tests/fixtures/v2/basic-control-vectors.json\"")
     set_target_properties(ControlClientTests PROPERTIES WIN32_EXECUTABLE FALSE
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
@@ -288,6 +290,7 @@ if(BUILD_TESTING)
         "AIME_PROCESS_FIXTURE_ROOT=\"${CMAKE_BINARY_DIR}/process-fixtures\"")
     set_target_properties(ProcessSupervisionTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
     add_dependencies(ProcessSupervisionTests ProcessTestChild)
+    add_dependencies(ControlClientTests ProcessTestChild)
     aime_compile_options(ProcessSupervisionTests)
     qt_finalize_executable(ProcessSupervisionTests)
     add_test(NAME ProcessSupervisionTests COMMAND ProcessSupervisionTests)

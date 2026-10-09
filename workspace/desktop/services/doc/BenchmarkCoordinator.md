@@ -1,5 +1,9 @@
 # BenchmarkCoordinator
 
+会话终态、worker 真实退出、退出后发起的参数读取确认 `locked=false` 三个条件共同解除保护并允许发出报告。恢复 terminal 会话时同样核对 worker PID、创建时间与映像路径；仍存活的 worker 保持保护。已退出但没有可信 terminal 记录的会话保留保护并显示错误，不能用旧参数快照宣布租约释放。
+
+授权 stop 使用独立 60000 ms 收尾期限：覆盖当前 worker 的 30000 ms 参数租约与有界结果收尾。超时结束 pending 状态并保留保护和进程归属，允许重新核对；不强制终止 worker。Core 停止仍使用独立 4000 ms 期限。
+
 `aime::desktop::BenchmarkCoordinator` 将原 Benchmark 配置、四族合同协商、私有 Python worker、Core 保护与恢复连接到 Qt Widgets。统计与结果写入由冻结的原 producer 执行，报告由 BenchmarkResultReader 读取。
 
 ## 依赖与生命周期
