@@ -21,6 +21,7 @@ class QResizeEvent;
 class QCloseEvent;
 class QShowEvent;
 class QTimer;
+class QMessageBox;
 class QFileSystemWatcher;
 class QVariant;
 namespace aime::desktop {
@@ -70,6 +71,7 @@ private:
     void changePreview(const QString &command, bool enabled);
     void renderProfile();
     void finishCloseWait();
+    void promptUnsavedClose();
     void configureStartup();
     void changePreference(const char *key, const QVariant &value);
     bool basicDraftActive(bool includeBodyHeight = true) const;
@@ -103,6 +105,9 @@ private:
     bool automatic_start_attempted_ = false;
     bool close_waiting_ = false;
     bool close_save_failed_ = false;
+    bool close_save_pending_ = false;
+    bool close_save_discarded_ = false;
+    QPointer<QMessageBox> close_dialog_;
     bool close_requested_ = false;
     bool background_requested_ = false;
     std::optional<runtime::RuntimeContext> context_ = std::nullopt;

@@ -22,6 +22,9 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QComboBox>
 #include <QCheckBox>
 #include <QLabel>
+#include <QMessageBox>
+#include <QTimer>
+#include <QScreen>
 #include <QSlider>
 #include <QSpinBox>
 #include <QTabWidget>
@@ -81,7 +84,10 @@ class ProfileCoordinatorTests final : public QObject {
             commands_.append(QString::fromStdString(command));
             Json result;
             if (command == "get_identity") result = {{"ok", true}, {"identity", Json::parse(core_->identityJson())}};
-            else if (command == "get_tracking_parameters") result = parameterResult();
+            else if (command == "get_tracking_parameters") {
+                if (scenario_ == "close-save-timeout") return;
+                result = parameterResult();
+            }
             else if (command == "apply_tracking_parameters") {
                 if (scenario_ == "external-before-cas") {
                     auto external = runtime_->snapshot()->values(); external["motion.ocm_history_capacity"] = std::int64_t{12};
@@ -559,11 +565,14 @@ private slots:
     }
     void benchmarkCloseSaveFailureRequiresExplicitRetry_data() {
         QTest::addColumn<bool>("background");
-        QTest::newRow("ordinary-close") << false;
-        QTest::newRow("background-close") << true;
+        QTest::addColumn<bool>("discard");
+        QTest::newRow("ordinary-close") << false << false;
+        QTest::newRow("background-close") << true << false;
+        QTest::newRow("discard-unsaved") << false << true;
     }
     void benchmarkCloseSaveFailureRequiresExplicitRetry() {
         QFETCH(bool, background);
+        QFETCH(bool, discard);
         aimer::TrackingConfig config; saved(config, config.defaultValues(), preferences_);
         dt::ControlClient client; dt::MainWindow window;
         window.bindRuntime(client, context_); window.show();
@@ -586,15 +595,31 @@ private slots:
         const auto settled = changed.size(); QTest::qWait(350);
         QCOMPARE(changed.size(), settled); QVERIFY(window.isVisible()); QVERIFY(page->hasUnsavedDraft());
         QVERIFY(window.findChild<QLabel *>(QStringLiteral("operationState"))->text().contains(QStringLiteral("关闭已取消")));
-        auto *saveButton = window.findChild<QPushButton *>(QStringLiteral("saveBenchmarkDraftButton"));
-        QVERIFY(saveButton->isEnabled()); saveButton->click();
+        QVERIFY(!window.close());
+        auto *dialog = window.findChild<QMessageBox *>(QStringLiteral("unsavedCloseDialog")); QVERIFY(dialog);
+        if (discard) {
+            dialog->findChild<QPushButton *>(QStringLiteral("discardBeforeCloseButton"))->click();
+            QTRY_VERIFY(!window.isVisible());
+            QCOMPARE(rt::sha256File(context_.data_root / "settings.json"), competing.document_sha256);
+            QVERIFY(commands_.count("apply_tracking_parameters") == 0); QVERIFY(!commands_.contains("shutdown"));
+            return;
+        }
+        QPointer<QMessageBox> pendingDialog = dialog;
+        auto *saveButton = dialog->findChild<QPushButton *>(QStringLiteral("saveBeforeCloseButton")); QVERIFY(saveButton->isEnabled());
+        saveButton->click(); QTRY_VERIFY(pendingDialog.isNull());
         QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::DraftUnsaved);
         QVERIFY(changed.size() > settled);
+        QVERIFY(window.isVisible()); QCOMPARE(rt::sha256File(context_.data_root / "settings.json"), competing.document_sha256);
+        QVERIFY(!window.close());
+        window.findChild<QPushButton *>(QStringLiteral("cancelCloseButton"))->click();
+        QTRY_VERIFY(!window.findChild<QMessageBox *>(QStringLiteral("unsavedCloseDialog")));
+        QVERIFY(window.isVisible());
         (void)dt::SettingsStore(context_, config).restore(current->document_sha256, competing.document_sha256);
-        saveButton->click(); QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+        QVERIFY(!window.close());
+        window.findChild<QPushButton *>(QStringLiteral("saveBeforeCloseButton"))->click();
+        QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
         QTRY_VERIFY(!page->hasUnsavedDraft());
-        QVERIFY(window.close());
-        QVERIFY(!window.isVisible());
+        QTRY_VERIFY(!window.isVisible());
     }
     void benchmarkConfigurationVectors() {
         auto draft = preferences_.at("benchmark_draft");
@@ -962,6 +987,84 @@ private slots:
         QCOMPARE(percent->value(), 31); apply->click(); QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
         QCOMPARE(std::get<double>(runtime_->snapshot()->values().at("control.body_anchor_offset_ratio")), 0.19);
         QVERIFY(window.close());
+    }
+    void unsavedCloseChoices_data() {
+        QTest::addColumn<QString>("choice");
+        for (const auto *name : {"cancel", "discard", "save", "save-fails", "save-unavailable", "revision-conflict", "disconnected", "timeout"})
+            QTest::newRow(name) << QString::fromLatin1(name);
+    }
+    void unsavedCloseChoices() {
+        QFETCH(QString, choice);
+        dt::MainWindow window; dt::ControlClient client; window.show(); window.bindRuntime(client, context_);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        auto *percent = window.findChild<QSpinBox *>(QStringLiteral("bodyHeightPercent")); QVERIFY(percent);
+        QTRY_VERIFY(percent->isEnabled());
+        const auto blocked = context_.data_root / "settings.json";
+        auto injected = std::make_shared<bool>(false);
+        connect(operation, &dt::ProfileCoordinator::changed, &window, [operation, blocked, injected] {
+            if (!*injected && operation->state() == dt::ProfileCoordinator::State::Saving) {
+                *injected = true; QVERIFY(rt::fs::create_directory(blocked));
+            }
+        });
+        percent->setValue(35); window.findChild<QPushButton *>(QStringLiteral("applyBodyHeightButton"))->click();
+        QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::AppliedUnsaved);
+        QVERIFY(!window.close());
+        auto *dialog = window.findChild<QMessageBox *>(QStringLiteral("unsavedCloseDialog")); QVERIFY(dialog);
+        QTRY_VERIFY(dialog->isVisible());
+        QVERIFY(dialog->screen()->availableGeometry().contains(dialog->frameGeometry()));
+        QVERIFY(dialog->grab().save(QCoreApplication::applicationDirPath()
+            + QStringLiteral("/L2b1-unsaved-close-%1-dpr%2.png").arg(choice).arg(dialog->devicePixelRatioF())));
+        auto *save = dialog->findChild<QPushButton *>(QStringLiteral("saveBeforeCloseButton")); QVERIFY(save);
+        QCOMPARE(dialog->defaultButton()->objectName(), QStringLiteral("cancelCloseButton"));
+        QVERIFY(save->isEnabled());
+        if (choice == QStringLiteral("cancel")) {
+            QTest::keyClick(dialog, Qt::Key_Escape);
+            QTRY_VERIFY(!window.findChild<QMessageBox *>(QStringLiteral("unsavedCloseDialog")));
+            QVERIFY(window.isVisible()); QCOMPARE(operation->state(), dt::ProfileCoordinator::State::AppliedUnsaved);
+        } else if (choice == QStringLiteral("discard")) {
+            dialog->findChild<QPushButton *>(QStringLiteral("discardBeforeCloseButton"))->click();
+            QTRY_VERIFY(!window.isVisible()); QVERIFY(rt::fs::is_directory(blocked));
+        } else {
+            if (choice == QStringLiteral("save")) QVERIFY(rt::fs::remove(blocked));
+            if (choice == QStringLiteral("save-unavailable")) {
+                client.disconnectCore(); client.operationFailed(QStringLiteral("CONTROL_DISCONNECTED"));
+                QVERIFY(!operation->canRetrySave());
+            }
+            if (choice == QStringLiteral("revision-conflict")) {
+                auto values = runtime_->snapshot()->values(); values["motion.ocm_history_capacity"] = std::int64_t{12};
+                QVERIFY(runtime_->replaceAll(values, runtime_->snapshot()->revision()).ok());
+            }
+            if (choice == QStringLiteral("timeout")) scenario_ = "close-save-timeout";
+            connect(operation, &dt::ProfileCoordinator::changed, &window, [operation, taskClient = &client, choice] {
+                if (operation->state() != dt::ProfileCoordinator::State::Confirming) return;
+                if (choice == QStringLiteral("disconnected")) QTimer::singleShot(0, taskClient, [taskClient] {
+                    taskClient->disconnectCore(); taskClient->operationFailed(QStringLiteral("CONTROL_DISCONNECTED"));
+                });
+                if (choice == QStringLiteral("timeout")) QTimer::singleShot(0, operation, [operation] {
+                    operation->findChild<QTimer *>()->start(1);
+                });
+            });
+            QPointer<QMessageBox> originalDialog = dialog;
+            save->click();
+            QTRY_VERIFY(originalDialog.isNull());
+            if (choice == QStringLiteral("save")) {
+                QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle); QTRY_VERIFY(!window.isVisible());
+                const auto stored = dt::SettingsStore(context_, *runtime_).inspect().current; QVERIFY(stored);
+                QCOMPARE(std::get<double>(dt::ProfileService(context_, *runtime_).load(stored->settings.profile).parameters.at("control.body_anchor_offset_ratio")), 0.15);
+            } else {
+                const auto expected = choice == QStringLiteral("save-fails") || choice == QStringLiteral("save-unavailable")
+                    ? dt::ProfileCoordinator::State::AppliedUnsaved : dt::ProfileCoordinator::State::Conflict;
+                QTRY_COMPARE(operation->state(), expected);
+                QVERIFY(window.isVisible()); QVERIFY(rt::fs::is_directory(blocked));
+                QTRY_VERIFY(window.findChild<QLabel *>(QStringLiteral("operationState"))->text().contains(QStringLiteral("关闭已取消")));
+                QVERIFY(!window.close());
+                QTRY_VERIFY(window.findChild<QMessageBox *>(QStringLiteral("unsavedCloseDialog")));
+                window.findChild<QPushButton *>(QStringLiteral("cancelCloseButton"))->click();
+            }
+        }
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+        QVERIFY(!commands_.contains("shutdown"));
+        QCOMPARE(std::get<double>(runtime_->snapshot()->values().at("control.body_anchor_offset_ratio")), 0.15);
     }
     void bodyHeightSaveFailureRetryAndReopen() {
         dt::MainWindow window; dt::ControlClient client;

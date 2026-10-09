@@ -38,6 +38,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QFrame>
 #include <QFileSystemWatcher>
 #include <QFileDialog>
+#include <QMessageBox>
 #include "../services/PreviewOptions.hpp"
 #include <QCheckBox>
 #include <QGridLayout>
@@ -264,7 +265,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     connect(diagnostics_, &DiagnosticService::failed, this, [this](const QString &code) { presentError(code, QStringLiteral("diagnostic-export")); });
     connect(controller_, &AppController::errorOccurred, this, [this](const QString &code, const QString &stage) {
         if (closing_) {
-            closing_ = false; close_requested_ = false; close_waiting_ = false;
+            closing_ = false; close_requested_ = false; close_waiting_ = false; close_save_discarded_ = false;
             background_requested_ = false; renderControls();
         }
         presentError(code, stage);
@@ -705,6 +706,13 @@ void MainWindow::renderProfile() {
 }
 void MainWindow::finishCloseWait() {
     if (!close_waiting_ || (profiles_ && profiles_->isBusy()) || (benchmark_ && benchmark_->preparing())) return;
+    if (close_save_pending_) {
+        close_save_pending_ = false;
+        if (!profiles_ || profiles_->state() != ProfileCoordinator::State::Idle) {
+            close_waiting_ = false; close_requested_ = false; background_requested_ = false;
+            close_save_failed_ = true; renderControls(); return;
+        }
+    }
     if (profiles_ && profiles_->state() == ProfileCoordinator::State::DraftUnsaved) {
         close_waiting_ = false; close_requested_ = false; background_requested_ = false; close_save_failed_ = true; renderControls();
         return;
@@ -1092,7 +1100,7 @@ void MainWindow::renderControls() {
     auto operationSummary = protectedSession ? tr("性能测试保护中：请等待收尾，或明确选择后台继续")
         : !ready ? tr("运行状态尚未确认，请查看运行页状态") : tr("运行状态已确认，可在运行页操作");
     if (!text.isEmpty()) operationSummary += tr(" · 最近结果：%1").arg(text);
-    if (close_save_failed_) operationSummary += tr(" · 关闭已取消：Benchmark 草稿保存失败，草稿已保留，请检查错误并重新保存。");
+    if (close_save_failed_) operationSummary += tr(" · 关闭已取消：配置尚未保存");
     setStatusText(operation, pendingOperation ? text : operationSummary);
     statusProperties(operation, pendingOperation || protectedSession ? QStringLiteral("warning") : QString{}, pendingOperation);
     updateSummary();
@@ -1115,6 +1123,9 @@ void MainWindow::renderControls() {
     renderBodyHeight();
 }
 void MainWindow::closeEvent(QCloseEvent *event) {
+    if (close_dialog_) {
+        event->ignore(); close_dialog_->raise(); close_dialog_->activateWindow(); return;
+    }
     if (body_height_dirty_ && !(profiles_ && profiles_->isBusy())) {
         close_requested_ = false; background_requested_ = false; event->ignore();
         body_height_message_ = tr("关闭已取消，请先应用或恢复身体瞄点高度的选择值。");
@@ -1127,9 +1138,16 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         background_requested_ = false;
         event->ignore(); return;
     }
+    if (profiles_ && !profiles_->isBusy() && !close_save_discarded_
+            && (profiles_->state() == ProfileCoordinator::State::AppliedUnsaved
+                || profiles_->state() == ProfileCoordinator::State::DraftUnsaved
+                || (close_save_failed_ && (profiles_->state() == ProfileCoordinator::State::Conflict
+                    || profiles_->state() == ProfileCoordinator::State::RecoveryRequired)))) {
+        event->ignore(); promptUnsavedClose(); return;
+    }
     close_requested_ = true;
     auto *benchmarkPage = findChild<BenchmarkPage *>();
-    if (benchmarkPage->hasUnsavedDraft() && profiles_ && !profiles_->isBusy()) {
+    if (benchmarkPage->hasUnsavedDraft() && profiles_ && !profiles_->isBusy() && !close_save_discarded_) {
         if (!benchmarkPage->saveDraft()) {
             close_requested_ = false; background_requested_ = false; event->ignore(); return;
         }
@@ -1147,13 +1165,13 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     }
     if (background_requested_) {
         if (controller_->detachCoreForBackground()) { event->accept(); return; }
-        background_requested_ = false; close_requested_ = false;
+        background_requested_ = false; close_requested_ = false; close_save_discarded_ = false;
         event->ignore(); renderControls();
         findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("后台继续未确认，窗口保持打开，请核对当前实例与请求状态"));
         return;
     }
     if (benchmark_ && benchmark_->protectedSession()) {
-        close_requested_ = false; event->ignore(); renderControls();
+        close_requested_ = false; close_save_discarded_ = false; event->ignore(); renderControls();
         findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("测试仍受保护：请结束测试并等待收尾，或明确选择后台继续"));
         return;
     }
@@ -1162,7 +1180,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         if (!closing_) {
             closing_ = true;
             if (!controller_->stop()) {
-                closing_ = false; close_requested_ = false;
+                closing_ = false; close_requested_ = false; close_save_discarded_ = false;
                 renderControls();
                 findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("停止请求未开始，窗口保持打开，请核对运行保护或连接状态"));
             } else renderControls();
@@ -1172,6 +1190,48 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     if (client_ && client_->isAttaching()) (void)controller_->stop();
     if (client_) client_->disconnectCore();
     event->accept();
+}
+
+void MainWindow::promptUnsavedClose() {
+    const auto pendingState = profiles_->state();
+    auto *dialog = new QMessageBox(QMessageBox::Warning, tr("退出程序"),
+        pendingState == ProfileCoordinator::State::AppliedUnsaved
+            ? tr("当前运行已应用，配置尚未保存。") : tr("配置草稿尚未保存。"), QMessageBox::NoButton, this);
+    dialog->setObjectName(QStringLiteral("unsavedCloseDialog"));
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    auto *save = dialog->addButton(tr("保存并退出"), QMessageBox::AcceptRole);
+    auto *discard = dialog->addButton(tr("放弃保存并退出"), QMessageBox::DestructiveRole);
+    auto *cancel = dialog->addButton(tr("取消"), QMessageBox::RejectRole);
+    save->setObjectName(QStringLiteral("saveBeforeCloseButton"));
+    discard->setObjectName(QStringLiteral("discardBeforeCloseButton"));
+    cancel->setObjectName(QStringLiteral("cancelCloseButton"));
+    dialog->setDefaultButton(cancel); dialog->setEscapeButton(cancel);
+    auto *page = findChild<BenchmarkPage *>();
+    save->setEnabled(pendingState == ProfileCoordinator::State::AppliedUnsaved
+        ? profiles_->canRetrySave() : pendingState == ProfileCoordinator::State::DraftUnsaved && page->hasUnsavedDraft());
+    close_requested_ = false; close_dialog_ = dialog;
+    connect(dialog, &QDialog::finished, this, [this, dialog, save, discard, pendingState] {
+        close_dialog_.clear();
+        if (!profiles_ || profiles_->isBusy() || profiles_->state() != pendingState) {
+            background_requested_ = false; renderControls(); return;
+        }
+        if (dialog->clickedButton() == discard) {
+            close_save_discarded_ = true; close(); return;
+        }
+        if (dialog->clickedButton() != save) {
+            background_requested_ = false; renderControls(); return;
+        }
+        close_requested_ = true; close_waiting_ = true; close_save_pending_ = true;
+        const bool submitted = pendingState == ProfileCoordinator::State::AppliedUnsaved
+            ? profiles_->retrySave() : pendingState == ProfileCoordinator::State::DraftUnsaved
+                && findChild<BenchmarkPage *>()->saveDraft();
+        if (!submitted) {
+            close_requested_ = false; close_waiting_ = false; close_save_pending_ = false; background_requested_ = false;
+            close_save_failed_ = true;
+        }
+        renderControls(); finishCloseWait();
+    });
+    renderControls(); dialog->open();
 }
 
 void MainWindow::updatePollingBudget() {

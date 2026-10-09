@@ -39,6 +39,8 @@ QObject parenting owns widgets/models/timers/watcher/controller/coordinator. Cli
 
 普通 X/Alt+F4 在所有运行模式下默认停止本窗口受管 Core，并等待 `stopped` 的真实进程终态。只有明确点击“后台继续并关闭窗口”才调用 `detachCoreForBackground`；该入口要求已确认的受管实例且没有未确认控制请求或配置草稿。Benchmark 仍受保护时普通关闭保持窗口并说明收尾要求。停止未开始或失败时保留窗口并恢复可操作状态；正在外部附接时取消连接，外部进程保持。
 
+已应用但未保存或草稿保存失败时，关闭显示“保存并退出”“放弃保存并退出”“取消”，默认取消，Esc同样取消。保存复用原确认与原子提交，只有协调器确认成功并进入Idle才继续原退出流程；写入失败、版本冲突、断线或确认超时均保留窗口。明确放弃不修改运行值或旧文件，也不跳过Core归属与Benchmark保护。保存条件失效时禁用保存，重复关闭复用当前对话框。
+
 ## Thread Safety
 
 The window, client and model belong to the GUI thread. Network operations are asynchronous. Refresh changes labels only, retaining draft text/selection/focus, saved state and parameter-table content.
