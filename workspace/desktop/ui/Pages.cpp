@@ -51,7 +51,8 @@ QLabel *description(const QString &text, QWidget *parent) {
     return label;
 }
 
-QScrollArea *page(const QString &name, QWidget *parent, QWidget *&content, QVBoxLayout *&layout) {
+QScrollArea *page(const QString &name, const QString &title, const QString &subtitle,
+                  QWidget *parent, QWidget *&content, QVBoxLayout *&layout) {
     auto *scroll = new QScrollArea(parent);
     scroll->setObjectName(name);
     scroll->setFrameShape(QFrame::NoFrame);
@@ -59,7 +60,16 @@ QScrollArea *page(const QString &name, QWidget *parent, QWidget *&content, QVBox
     content = new QWidget(scroll);
     layout = new QVBoxLayout(content);
     layout->setContentsMargins(16, 16, 16, 16);
-    layout->setSpacing(24);
+    layout->setSpacing(16);
+    auto *heading = description(title, content);
+    heading->setObjectName(name + QStringLiteral("Title"));
+    heading->setProperty("role", "pageTitle");
+    auto font = heading->font(); font.setPointSizeF(font.pointSizeF() * 1.65); font.setWeight(QFont::DemiBold);
+    heading->setFont(font);
+    layout->addWidget(heading);
+    auto *caption = description(subtitle, content);
+    caption->setObjectName(name + QStringLiteral("Subtitle"));
+    layout->addWidget(caption);
     scroll->setWidget(content);
     return scroll;
 }
@@ -97,12 +107,13 @@ QPushButton *unavailableAction(const QString &text, QWidget *parent) {
 QWidget *createRunPage(QWidget *parent) {
     QWidget *content;
     QVBoxLayout *layout;
-    auto *scroll = page(QStringLiteral("runPage"), parent, content, layout);
+    auto *scroll = page(QStringLiteral("runPage"), QObject::tr("运行"), QObject::tr("目标与运行控制"), parent, content, layout);
     auto *runtimeSummary = description(QObject::tr("Core 未连接。运行状态与当前设置尚未确认，运行操作暂不可用。"), content);
     runtimeSummary->setObjectName(QStringLiteral("runStateSummary"));
     layout->addWidget(runtimeSummary);
     QVBoxLayout *controls;
     auto *controlBox = group(QObject::tr("运行控制"), content, controls);
+    controlBox->setObjectName(QStringLiteral("runControls"));
     auto *controlRow = new QHBoxLayout;
     const auto addControl = [controlRow, controlBox](const QString &name, const QString &objectName) {
         auto *button = unavailableAction(name, controlBox);
@@ -173,7 +184,7 @@ QWidget *createRunPage(QWidget *parent) {
 QWidget *createPreviewPage(QWidget *parent) {
     QWidget *content;
     QVBoxLayout *layout;
-    auto *scroll = page(QStringLiteral("previewPage"), parent, content, layout);
+    auto *scroll = page(QStringLiteral("previewPage"), QObject::tr("实时预览"), QObject::tr("在独立原生窗口中查看检测与跟踪"), parent, content, layout);
     QVBoxLayout *options;
     auto *box = group(QObject::tr("原生实时预览"), content, options);
     options->addWidget(description(QObject::tr("预览由 Core 的独立窗口显示。开关和选项以 Core 确认的状态为准；关闭原生窗口会同步关闭预览。"), box));
@@ -208,7 +219,7 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     if (!model) throw std::invalid_argument("parameter edit model is required");
     QWidget *content;
     QVBoxLayout *layout;
-    auto *scroll = page(QStringLiteral("trackingPage"), parent, content, layout);
+    auto *scroll = page(QStringLiteral("trackingPage"), QObject::tr("跟踪参数"), QObject::tr("核对当前运行值，编辑并应用参数草稿"), parent, content, layout);
     auto *runtimeStatus = description(
         QObject::tr("当前运行值尚未从 Core 参数快照读取；草稿仅保存在本窗口会话中。"), content);
     runtimeStatus->setObjectName(QStringLiteral("parameterRuntimeStatus"));
@@ -418,7 +429,7 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
 QWidget *createBenchmarkPage(QWidget *parent) {
     QWidget *content;
     QVBoxLayout *layout;
-    auto *scroll = page(QStringLiteral("benchmarkPage"), parent, content, layout);
+    auto *scroll = page(QStringLiteral("benchmarkPage"), QObject::tr("性能测试"), QObject::tr("配置测试、管理会话并查看报告"), parent, content, layout);
     layout->addWidget(new BenchmarkPage(content));
     layout->addStretch();
     return scroll;
@@ -427,7 +438,7 @@ QWidget *createBenchmarkPage(QWidget *parent) {
 QWidget *createOtherFeaturesPage(QWidget *parent) {
     QWidget *content;
     QVBoxLayout *layout;
-    auto *scroll = page(QStringLiteral("otherFeaturesPage"), parent, content, layout);
+    auto *scroll = page(QStringLiteral("otherFeaturesPage"), QObject::tr("其它功能"), QObject::tr("身体瞄点与独立跟踪控制"), parent, content, layout);
     QVBoxLayout *settings;
     auto *box = group(QObject::tr("身体与头身设置"), content, settings);
     settings->addWidget(description(QObject::tr("身体瞄点高度仅作用于身体框，默认自上而下28%；头身自适应为身体优先，同一目标身体框不可用时回退头框。"), box));
@@ -449,7 +460,7 @@ QWidget *createOtherFeaturesPage(QWidget *parent) {
 QWidget *createHotkeysPage(QWidget *parent) {
     QWidget *content;
     QVBoxLayout *layout;
-    auto *scroll = page(QStringLiteral("hotkeysPage"), parent, content, layout);
+    auto *scroll = page(QStringLiteral("hotkeysPage"), QObject::tr("热键"), QObject::tr("先录制草稿，再应用并保存"), parent, content, layout);
     QVBoxLayout *hotkeys;
     auto *hotkeyBox = group(QObject::tr("热键"), content, hotkeys);
     hotkeys->addWidget(description(QObject::tr("支持 Ctrl、Alt、Shift，F1–F24、Mouse3/4/5 和数字小键盘；none 表示未设置。录制生成草稿，Escape 或失焦取消；应用后确认 Core 并保存。"), hotkeyBox));
@@ -513,7 +524,7 @@ QWidget *createHotkeysPage(QWidget *parent) {
 QWidget *createDiagnosticsPage(QWidget *parent) {
     QWidget *content;
     QVBoxLayout *layout;
-    auto *scroll = page(QStringLiteral("diagnosticsPage"), parent, content, layout);
+    auto *scroll = page(QStringLiteral("diagnosticsPage"), QObject::tr("诊断"), QObject::tr("筛选运行消息，查看详情并导出诊断"), parent, content, layout);
     QVBoxLayout *logs;
     auto *logBox = group(QObject::tr("诊断日志"), content, logs);
     auto *logState = description(QObject::tr("等待有效日志目录"), logBox);

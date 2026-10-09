@@ -96,6 +96,7 @@ private:
     bool startup_attempted_ = false;
     bool automatic_start_attempted_ = false;
     bool close_waiting_ = false;
+    bool close_save_failed_ = false;
     bool close_requested_ = false;
     bool background_requested_ = false;
     std::optional<runtime::RuntimeContext> context_ = std::nullopt;

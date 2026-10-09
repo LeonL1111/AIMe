@@ -36,6 +36,7 @@ public:
     bool isBusy() const noexcept;
     bool canStart() const noexcept;
     bool hasPending(const QString &command) const;
+    bool hasPending() const;
     bool restoreDefaults();
     void requireStartupConfiguration(bool required);
     void setConfigurationReady(bool ready);

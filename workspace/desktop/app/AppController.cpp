@@ -117,6 +117,7 @@ const runtime::RuntimeContext &AppController::context() const {
     return *context_;
 }
 QString AppController::operationText() const { return operation_text_; }
+bool AppController::hasPending() const { return !pending_.empty(); }
 void AppController::failure(const QString &code, const QString &explicitStage) {
     const bool cancelStartup = starting_ && ownsCore();
     const auto stage = !explicitStage.isEmpty() ? explicitStage

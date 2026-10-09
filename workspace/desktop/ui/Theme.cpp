@@ -124,6 +124,7 @@ void applyTypography(QWidget &root) {
     }
     for (auto *label : root.findChildren<QLabel *>()) {
         if (label->objectName() == QStringLiteral("metricValue")) label->setFont(scaled(20.0 / 12.0, QFont::DemiBold));
+        else if (label->property("role").toString() == QStringLiteral("pageTitle")) label->setFont(scaled(1.65, QFont::DemiBold));
         else if (label->objectName() == QStringLiteral("windowTitleLabel")) label->setFont(scaled(1.25, QFont::DemiBold));
         else label->setFont(label->property("role").toString() == QStringLiteral("secondary")
             && label->property("severity").toString() != QStringLiteral("error") ? scaled(10.5 / 12.0) : body);

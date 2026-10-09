@@ -191,6 +191,8 @@ private slots:
         QVERIFY2(tabs->height() > 40, qPrintable(QString::number(tabs->height())));
         for (const auto *name : {"connectCoreButton", "startCoreButton", "stopCoreButton", "pauseCoreButton", "resumeCoreButton"}) {
             auto *button = window.findChild<QPushButton *>(QString::fromLatin1(name)); QVERIFY(button);
+            window.findChild<QScrollArea *>(QStringLiteral("runPage"))->ensureWidgetVisible(button);
+            QCoreApplication::processEvents();
             const auto rect = QRect(button->mapTo(&window, QPoint{}), button->size());
             QVERIFY2(window.rect().contains(rect), name);
             QVERIFY(button->height() >= button->fontMetrics().height() + 8);
@@ -198,9 +200,12 @@ private slots:
             auto *accessible = QAccessible::queryAccessibleInterface(button); QVERIFY(accessible);
             QVERIFY(!accessible->text(QAccessible::Name).isEmpty());
         }
-        for (int page = 0; page < 5; ++page) {
+        for (int page = 0; page < tabs->count(); ++page) {
             tabs->setCurrentIndex(page); QCoreApplication::processEvents();
             auto *scroll = qobject_cast<QScrollArea *>(tabs->widget(page)); QVERIFY(scroll);
+            auto *heading = scroll->findChild<QLabel *>(scroll->objectName() + QStringLiteral("Title")); QVERIFY(heading);
+            QCOMPARE(heading->text(), tabs->tabText(page));
+            QVERIFY(heading->font().pointSizeF() > scroll->font().pointSizeF());
             QVERIFY2(scroll->viewport()->height() >= scroll->fontMetrics().height() * 2,
                 qPrintable(QStringLiteral("page%1 viewport%2 line%3").arg(page).arg(scroll->viewport()->height()).arg(scroll->fontMetrics().height())));
             QList<QWidget *> visited;
@@ -445,6 +450,24 @@ private slots:
         QVERIFY(window.findChild<QLabel *>(QStringLiteral("statusDataSource"))->text().contains(QStringLiteral("已过期")));
         QCOMPARE(draft->text(), QStringLiteral("本地未保存草稿"));
     }
+    void commonStatusKeepsPageSpaceAndClearsPreviousOperation() {
+        aime::desktop::MainWindow window; window.resize(760, 460); window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs")); QVERIFY(tabs);
+        auto *run = window.findChild<QScrollArea *>(QStringLiteral("runPage")); QVERIFY(run);
+        auto *start = window.findChild<QPushButton *>(QStringLiteral("startCoreButton")); QVERIFY(run->isAncestorOf(start));
+        auto *summary = window.findChild<QScrollArea *>(QStringLiteral("summaryArea")); QVERIFY(summary);
+        QVERIFY(!summary->isAncestorOf(window.findChild<QWidget *>(QStringLiteral("summaryCards"))));
+        tabs->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("trackingPage")));
+        QVERIFY(!start->isVisibleTo(&window));
+        QVERIFY(summary->height() < window.height() / 3);
+        QVERIFY(tabs->height() > window.height() / 2);
+        auto *operation = window.findChild<QLabel *>(QStringLiteral("operationState"));
+        operation->setText(QStringLiteral("无法暂停：尚未确认的旧操作"));
+        window.runtimeState()->setConnection(aime::desktop::RuntimeStateModel::Connection::ConnectionLost, QStringLiteral("CONTROL_TIMEOUT"));
+        QVERIFY(!operation->text().contains(QStringLiteral("无法暂停")));
+        QVERIFY(operation->text().contains(QStringLiteral("尚未确认")));
+    }
     void pollingBudgetsAndRenderingFeedback() {
         using Json = aime::runtime::detail::Json;
         const auto fixture = aime::runtime::detail::objectFromFile(aime::runtime::pathFromUtf8(AIME_STATE_FIXTURE_FILE));
@@ -634,7 +657,7 @@ private slots:
             QVERIFY(tabs->currentWidget());
         }
         QCOMPARE(window.findChild<QLabel *>(QStringLiteral("connectionState"))->text(),
-                 QStringLiteral("未连接 · Disconnected"));
+                 QStringLiteral("未连接"));
         QCOMPARE(window.findChild<QLabel *>(QStringLiteral("coreState"))->text(), QStringLiteral("Core 状态未知"));
         QCOMPARE(window.findChild<QLabel *>(QStringLiteral("saveState"))->text(), QStringLiteral("尚未加载设置"));
         const auto buttons = window.findChildren<QPushButton *>();
@@ -945,7 +968,7 @@ private slots:
         const auto limit = window.screen()->availableGeometry().size() - extra;
         window.resize(QSize(1120, 860).boundedTo(limit));
         QCoreApplication::processEvents();
-        QCOMPARE(cards->property("columns").toInt(), window.width() < 950 ? 2 : 4);
+        QCOMPARE(cards->property("columns").toInt(), window.findChild<QScrollArea *>(QStringLiteral("runPage"))->viewport()->width() < 960 ? 2 : 4);
         window.resize(QSize(850, 760).boundedTo(limit));
         QCoreApplication::processEvents();
         QCOMPARE(cards->property("columns").toInt(), 2);

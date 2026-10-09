@@ -327,6 +327,25 @@ private slots:
         QVERIFY(client.refreshStatus()); QTRY_VERIFY(open->isEnabled()); QVERIFY(!close->isEnabled());
         open->click(); QTRY_VERIFY(close->isEnabled()); close->click(); QTRY_VERIFY(open->isEnabled());
     }
+    void operationSummaryRetainsPendingAndRecentErrors() {
+        dt::MainWindow window; dt::ControlClient client;
+        window.bindRuntime(client, context_, false, {}, {}, false);
+        QVERIFY(client.attach(context_)); QTRY_VERIFY(window.runtimeState()->isFresh());
+        auto *operation = window.findChild<QLabel *>(QStringLiteral("operationState")); QVERIFY(operation);
+        client.commandPending(QStringLiteral("pause"));
+        QVERIFY(operation->text().contains(QStringLiteral("Pending")));
+        QVERIFY(!operation->text().contains(QStringLiteral("最近结果")));
+        QVERIFY(operation->property("pending").toBool());
+        client.commandAck(QStringLiteral("pause"), QByteArray("{}"), true);
+        QVERIFY(operation->text().contains(QStringLiteral("最近结果")));
+        QVERIFY(!operation->property("pending").toBool());
+        client.operationFailed(QStringLiteral("CORE_PROCESS_EXITED:7"));
+        window.runtimeState()->setConnection(dt::RuntimeStateModel::Connection::ConnectionLost, QStringLiteral("CONTROL_TIMEOUT"));
+        QVERIFY(operation->text().contains(QStringLiteral("尚未确认")));
+        QVERIFY(operation->text().contains(QStringLiteral("CORE_PROCESS_EXITED")));
+        QVERIFY(operation->text().contains(QStringLiteral("ExitStatus:7")));
+        QVERIFY(operation->text().contains(QStringLiteral("最近结果")));
+    }
     void previewDraftAndRejectedAck() {
         dt::MainWindow window; dt::ControlClient client;
         window.bindRuntime(client, context_, false, {}, {}, false);
@@ -609,6 +628,12 @@ private slots:
         {
             dt::BenchmarkCoordinator coordinator; coordinator.bind(client, context_, {});
             QTRY_VERIFY(coordinator.protectedSession() && coordinator.canStop());
+            dt::MainWindow window;
+            window.bindRuntime(client, context_, false, {}, {}, false);
+            QTRY_VERIFY(window.findChild<dt::BenchmarkCoordinator *>()->protectedSession());
+            auto *operation = window.findChild<QLabel *>(QStringLiteral("operationState")); QVERIFY(operation);
+            QVERIFY(operation->text().contains(QStringLiteral("性能测试保护中")));
+            QVERIFY(!window.findChild<QPushButton *>(QStringLiteral("stopCoreButton"))->isEnabled());
             QVERIFY(!client.sendCommand("shutdown")); QVERIFY(coordinator.stop());
             QTRY_VERIFY(rt::fs::exists(root / "benchmark-command.json"));
             const auto command = rt::detail::objectFromFile(root / "benchmark-command.json");

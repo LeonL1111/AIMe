@@ -110,7 +110,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     layout->setSpacing(16);
     auto *summaryScroll = new QScrollArea(root);
     summaryScroll->setObjectName(QStringLiteral("summaryArea"));
-    summaryScroll->setAccessibleName(tr("连接、保存与概要状态"));
+    summaryScroll->setAccessibleName(tr("连接、运行与配置状态"));
     summaryScroll->setFrameShape(QFrame::NoFrame); summaryScroll->setWidgetResizable(true);
     summaryScroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
     auto *summaryContent = new QWidget(summaryScroll);
@@ -125,19 +125,18 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     titleFont.setPointSizeF(titleFont.pointSizeF() * 1.25);
     titleFont.setWeight(QFont::DemiBold);
     title->setFont(titleFont);
-    header->addWidget(title, 0, 0, 1, 3);
-    auto *connection = textLabel(tr("未连接 · Disconnected"), root);
+    header->addWidget(title, 0, 0);
+    auto *connection = textLabel(tr("未连接"), root);
     connection->setObjectName(QStringLiteral("connectionState"));
     connection->setAccessibleName(tr("实例连接状态：未连接"));
     auto *core = textLabel(tr("Core 状态未知"), root, "secondary");
     core->setObjectName(QStringLiteral("coreState"));
     auto *saved = textLabel(tr("尚未加载设置"), root, "secondary");
     saved->setObjectName(QStringLiteral("saveState"));
-    header->addWidget(connection, 1, 0);
-    header->addWidget(core, 1, 1);
-    header->addWidget(saved, 1, 2);
-    for (int column = 0; column < 3; ++column)
-        header->setColumnStretch(column, 1);
+    header->addWidget(connection, 0, 1);
+    header->addWidget(core, 0, 2);
+    header->addWidget(saved, 0, 3);
+    header->setColumnStretch(1, 1);
     summaryLayout->addLayout(header);
     layout->addWidget(summaryScroll);
     auto *connecting = new QProgressBar(root);
@@ -161,7 +160,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
         actions->addWidget(button);
     }
     actions->addStretch();
-    layout->addLayout(actions);
     auto *operation = textLabel(tr("等待连接 Core；启动保持暂停"), root, "secondary");
     operation->setObjectName(QStringLiteral("operationState"));
     summaryLayout->addWidget(operation);
@@ -175,10 +173,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
         statusCard(tr("延迟"), QStringLiteral("—"), tr("尚无延迟测量"), cards_),
         statusCard(QStringLiteral("GPU / Runtime"), tr("未知"), tr("尚未获取运行环境"), cards_),
         statusCard(tr("捕获 / 跟踪"), tr("未知"), tr("暂无捕获与跟踪状态"), cards_)};
-    summaryLayout->addWidget(cards_);
     compactSummary_ = textLabel(tr("性能 —  ·  延迟 —  ·  GPU / Runtime 未知  ·  捕获 / 跟踪 未知"), root, "secondary");
     compactSummary_->setObjectName(QStringLiteral("compactSummary"));
-    summaryLayout->addWidget(compactSummary_);
     auto *tabs = new QTabWidget(root);
     tabs->setObjectName(QStringLiteral("pageTabs"));
     tabs->setAccessibleName(tr("控制面板页面"));
@@ -191,6 +187,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     tabs->addTab(createBenchmarkPage(tabs), tr("性能测试"));
     tabs->addTab(createHotkeysPage(tabs), tr("热键"));
     tabs->addTab(createDiagnosticsPage(tabs), tr("诊断"));
+    auto *runControls = findChild<QWidget *>(QStringLiteral("runControls"));
+    qobject_cast<QVBoxLayout *>(runControls->layout())->insertLayout(0, actions);
+    auto *runPage = qobject_cast<QScrollArea *>(tabs->widget(0));
+    auto *runLayout = qobject_cast<QVBoxLayout *>(runPage->widget()->layout());
+    runLayout->insertWidget(runLayout->count() - 1, cards_);
+    runLayout->insertWidget(runLayout->count() - 1, compactSummary_);
     tabs->tabBar()->hide();
     tabs->tabBar()->setFocusPolicy(Qt::NoFocus);
     tabs->setFocusProxy(nullptr);
@@ -238,7 +240,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     auto *diagnostics = new QPushButton(tr("诊断"), this);
     diagnostics->setObjectName(QStringLiteral("exportDiagnosticsButton"));
     diagnostics->setAccessibleName(tr("导出最小诊断"));
-    diagnostics->setAccessibleDescription(tr("导出版本、依赖哈希和已记录错误；日志须在热键与日志页主动选择。"));
+    diagnostics->setAccessibleDescription(tr("导出版本、依赖哈希和已记录错误；日志须在诊断页主动选择。"));
     diagnostics->setProperty("requiresCore", false);
     diagnostics->setEnabled(false);
     statusBar()->addPermanentWidget(diagnostics);
@@ -645,6 +647,7 @@ void MainWindow::renderProfile() {
     const auto text = profiles_->stateText();
     setStatusText(label, text);
     const auto state = profiles_->state();
+    if (state == ProfileCoordinator::State::Idle) close_save_failed_ = false;
     const bool unsaved = state == ProfileCoordinator::State::AppliedUnsaved || state == ProfileCoordinator::State::DraftUnsaved;
     const bool error = state == ProfileCoordinator::State::Conflict || state == ProfileCoordinator::State::RecoveryRequired;
     statusProperties(label, error ? QStringLiteral("error") : unsaved || profiles_->isBusy() || parameter_edit_model_->dirtyCount() != 0
@@ -660,8 +663,7 @@ void MainWindow::renderProfile() {
 void MainWindow::finishCloseWait() {
     if (!close_waiting_ || (profiles_ && profiles_->isBusy()) || (benchmark_ && benchmark_->preparing())) return;
     if (profiles_ && profiles_->state() == ProfileCoordinator::State::DraftUnsaved) {
-        close_waiting_ = false; close_requested_ = false; background_requested_ = false; renderControls();
-        findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("关闭已取消：Benchmark 草稿保存失败，草稿已保留，请检查错误并重新保存。"));
+        close_waiting_ = false; close_requested_ = false; background_requested_ = false; close_save_failed_ = true; renderControls();
         return;
     }
     QTimer::singleShot(0, this, [this] {
@@ -968,9 +970,14 @@ void MainWindow::renderControls() {
     enable("trackingStrengthEditor", editable && !controller_->hasPending(QStringLiteral("set_tracking_strength")));
     auto *operation = findChild<QLabel *>(QStringLiteral("operationState"));
     const auto text = controller_->operationText();
-    if (!text.isEmpty()) setStatusText(operation, text);
-    statusProperties(operation, controller_->isBusy() || settingsPending ? QStringLiteral("warning") : QString{},
-        controller_->isBusy() || settingsPending);
+    const bool pendingOperation = controller_->isBusy() || controller_->hasPending();
+    auto operationSummary = protectedSession ? tr("性能测试保护中：请等待收尾，或明确选择后台继续")
+        : !ready ? tr("运行状态尚未确认，请查看运行页状态") : tr("运行状态已确认，可在运行页操作");
+    if (!text.isEmpty()) operationSummary += tr(" · 最近结果：%1").arg(text);
+    if (close_save_failed_) operationSummary += tr(" · 关闭已取消：Benchmark 草稿保存失败，草稿已保留，请检查错误并重新保存。");
+    setStatusText(operation, pendingOperation ? text : operationSummary);
+    statusProperties(operation, pendingOperation || protectedSession ? QStringLiteral("warning") : QString{}, pendingOperation);
+    updateSummary();
     const auto status = state_->snapshot();
     if (!ready || !status) return;
     auto *target = findChild<QComboBox *>(QStringLiteral("targetEditor"));
@@ -1064,7 +1071,10 @@ void MainWindow::updatePollingBudget() {
 void MainWindow::changeEvent(QEvent *event) {
     QMainWindow::changeEvent(event);
     if (event->type() == QEvent::WindowStateChange) updatePollingBudget();
-    if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange) applyTypography(*this);
+    if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange) {
+        applyTypography(*this);
+        updateSummary();
+    }
 }
 void MainWindow::refreshTheme() {
     try {
@@ -1215,7 +1225,8 @@ void MainWindow::showEvent(QShowEvent *event) {
 void MainWindow::updateSummary() {
     if (!cards_ || !compactSummary_ || !dataLocation_)
         return;
-    const int columns = width() < 950 ? 2 : 4;
+    auto *runPage = findChild<QScrollArea *>(QStringLiteral("runPage"));
+    const int columns = runPage->viewport()->width() < 960 ? 2 : 4;
     if (columns != columns_) {
         for (auto *card : statusCards_)
             cardLayout_->removeWidget(card);
@@ -1227,13 +1238,18 @@ void MainWindow::updateSummary() {
         cards_->setProperty("columns", columns);
     }
     const bool compact = height() < 600;
-    findChild<QLabel *>(QStringLiteral("windowTitleLabel"))->setVisible(!compact);
-    findChild<QScrollArea *>(QStringLiteral("summaryArea"))->setMaximumHeight(compact ? 48 : (std::max)(180, height() / 2));
+    auto *summary = findChild<QScrollArea *>(QStringLiteral("summaryArea"));
+    const auto wanted = (std::max)(fontMetrics().height() * 3, summary->widget()->sizeHint().height());
+    summary->setMaximumHeight((std::min)(wanted, (std::max)(fontMetrics().height() * 3, height() / 3)));
     auto *layout = centralWidget()->layout();
-    layout->setContentsMargins(20, compact ? 8 : 16, 20, compact ? 8 : 16);
-    layout->setSpacing(compact ? 8 : 16);
+    layout->setContentsMargins(12, compact ? 8 : 12, 12, compact ? 8 : 12);
+    layout->setSpacing(compact ? 8 : 12);
     cards_->setVisible(!compact);
     compactSummary_->setVisible(compact);
+    auto *navigation = findChild<QListWidget *>(QStringLiteral("pageNavigation"));
+    navigation->setFixedWidth((std::max)(160, navigation->fontMetrics().horizontalAdvance(tr("实时预览")) + 48));
+    for (int row = 0; row < navigation->count(); ++row)
+        navigation->item(row)->setSizeHint(QSize(0, (std::max)(44, navigation->fontMetrics().height() + 20)));
     dataLocation_->setVisible(width() >= 950);
 }
 }

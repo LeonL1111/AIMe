@@ -6,7 +6,7 @@
 
 ## Class Overview
 
-`aime::desktop::MainWindow` presents seven AIMe Qt Widgets pages through a fixed sidebar: run, preview, tracking parameters, other functions, benchmark, hotkeys and diagnostics. Existing page object names are stable identifiers; service polling and test navigation use those identifiers. Sidebar selection and the retained page container stay synchronized. Connection/Core/saved state, four cards and the original eight status groups keep their existing sources.
+`aime::desktop::MainWindow` presents seven AIMe Qt Widgets pages through a fixed sidebar: run, preview, tracking parameters, other functions, benchmark, hotkeys and diagnostics. Existing page object names are stable identifiers; service polling and test navigation use those identifiers. Sidebar selection and the retained page container stay synchronized. A compact common header retains independent connection/Core/saved state. Runtime controls, four cards and the eight detailed status groups belong to the run page and keep their existing sources.
 
 ## Project Structure and Dependencies
 
@@ -29,7 +29,7 @@ MainWindow composes existing Pages, RuntimeStateModel, ControlClient, Qt Widgets
 
 ## Protected Event Handlers
 
-Resize reflows two/four cards or a compact summary. A scrollable summary retains the independent connection, saved state and error details while main controls stay available. Compact layouts reduce outer spacing and retain a readable page viewport. Initial show bounds the native frame to the available work area. Font/style changes update proportional typography. Windows settings notifications and Qt contrast signals schedule a window-owned theme refresh; failures have an explicit UI error.
+Resize reflows run-page cards or a compact run summary. The common header scrolls longer error details and leaves the page viewport available. All pages share a title and caption; font/style changes update typography and sidebar row metrics. Initial show bounds the native frame to the available work area. Windows settings notifications and Qt contrast signals schedule a window-owned theme refresh; failures have an explicit UI error. Unconfirmed or protected execution replaces previous operation text; confirmed controller results are explicitly shown as the latest operation.
 
 ## Ownership and Lifecycle
 
