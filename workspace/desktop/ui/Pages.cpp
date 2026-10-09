@@ -443,6 +443,11 @@ QWidget *createOtherFeaturesPage(QWidget *parent) {
     auto *scroll = page(QStringLiteral("otherFeaturesPage"), QObject::tr("其它功能"), QObject::tr("身体瞄点与独立跟踪控制"), parent, content, layout);
     QVBoxLayout *settings;
     auto *box = group(QObject::tr("头身自适应"), content, settings);
+    auto *adaptive = new QCheckBox(QObject::tr("头身自适应"), box);
+    adaptive->setObjectName(QStringLiteral("headBodyAdaptiveCheck"));
+    adaptive->setAccessibleName(adaptive->text());
+    adaptive->setTristate(true); adaptive->setCheckState(Qt::PartiallyChecked); adaptive->setEnabled(false);
+    settings->addWidget(adaptive);
     auto *heightLabel = new QLabel(QObject::tr("身体瞄点高度（自上而下）"), box);
     settings->addWidget(heightLabel);
     auto *heightRow = new QHBoxLayout;

@@ -75,6 +75,7 @@ private:
     void renderBodyHeight();
     bool body_height_dirty_ = false;
     std::optional<double> body_height_request_ = std::nullopt;
+    std::optional<bool> head_body_request_ = std::nullopt;
     QString body_height_message_;
     void updateSummary();
     aimer::TrackingConfig parameter_config_;

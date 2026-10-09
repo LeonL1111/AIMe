@@ -810,6 +810,66 @@ private slots:
             QCOMPARE(model.dirtyCount(), 0);
         }
     }
+    void headBodyToggleSharesConfirmedParameterAndProtectsDrafts() {
+        dt::MainWindow window; dt::ControlClient client; window.bindRuntime(client, context_); window.show();
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("otherFeaturesPage")));
+        auto *check = window.findChild<QCheckBox *>(QStringLiteral("headBodyAdaptiveCheck")); QVERIFY(check);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        QTRY_VERIFY(check->isEnabled()); QVERIFY(!check->isChecked());
+        auto expected = runtime_->snapshot()->values();
+        for (bool enabled : {true, false, true}) {
+            check->click(); QVERIFY(!check->isEnabled());
+            QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+            QTRY_COMPARE(check->isChecked(), enabled); QTRY_VERIFY(check->isEnabled());
+            expected["selection.body_first_head_fallback_enabled"] = enabled;
+            QVERIFY(runtime_->snapshot()->values() == expected);
+            QVERIFY(*window.parameterEditModel()->currentValues() == expected);
+            const auto saved = dt::SettingsStore(context_, *runtime_).inspect().current; QVERIFY(saved);
+            const auto profile = dt::ProfileService(context_, *runtime_).load(saved->settings.profile);
+            QCOMPARE(std::get<bool>(profile.parameters.at("selection.body_first_head_fallback_enabled")), enabled);
+        }
+        auto *model = window.parameterEditModel();
+        QVERIFY(model->setDraftValue("selection.body_first_head_fallback_enabled", false));
+        QVERIFY(!check->isEnabled()); QVERIFY(check->isChecked());
+        QVERIFY(operation->applyDraft()); QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+        QTRY_VERIFY(check->isEnabled()); QVERIFY(!check->isChecked());
+        const auto before = commands_.count("apply_tracking_parameters");
+        auto *height = window.findChild<QSpinBox *>(QStringLiteral("bodyHeightPercent")); height->setValue(30);
+        QVERIFY(!check->isEnabled()); check->click(); QCOMPARE(commands_.count("apply_tracking_parameters"), before);
+        window.findChild<QPushButton *>(QStringLiteral("discardBodyHeightButton"))->click(); QTRY_VERIFY(check->isEnabled());
+        QVERIFY(model->beginEditing("motion.ocm_history_capacity")); QVERIFY(!check->isEnabled());
+        model->endEditing("motion.ocm_history_capacity"); QTRY_VERIFY(check->isEnabled());
+        locked_ = true; QVERIFY(client.refreshParameters()); QTRY_VERIFY(!check->isEnabled());
+        locked_ = false; QVERIFY(client.refreshParameters()); QTRY_VERIFY(check->isEnabled());
+        client.disconnectCore(); client.operationFailed(QStringLiteral("CONTROL_DISCONNECTED"));
+        QVERIFY(!check->isEnabled()); QCOMPARE(check->checkState(), Qt::PartiallyChecked);
+        window.findChild<QPushButton *>(QStringLiteral("connectCoreButton"))->click(); QTRY_VERIFY(check->isEnabled());
+        QVERIFY(!check->isChecked()); QVERIFY(window.close());
+    }
+    void headBodyToggleSaveFailureRetryAndReload() {
+        dt::MainWindow window; dt::ControlClient client; window.bindRuntime(client, context_);
+        auto *check = window.findChild<QCheckBox *>(QStringLiteral("headBodyAdaptiveCheck")); QVERIFY(check);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        QTRY_VERIFY(check->isEnabled());
+        const auto blockedPointer = context_.data_root / "settings.json";
+        auto injected = std::make_shared<bool>(false);
+        connect(operation, &dt::ProfileCoordinator::changed, &window, [operation, blockedPointer, injected] {
+            if (!*injected && operation->state() == dt::ProfileCoordinator::State::Saving) {
+                *injected = true; QVERIFY(rt::fs::create_directory(blockedPointer));
+            }
+        });
+        check->click(); QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::AppliedUnsaved);
+        QVERIFY(check->isChecked()); QVERIFY(!check->isEnabled());
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+        auto *retry = window.findChild<QPushButton *>(QStringLiteral("retryBodyHeightSaveButton")); QVERIFY(retry->isEnabled());
+        QVERIFY(rt::fs::remove(blockedPointer)); retry->click();
+        QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+        dt::MainWindow reopened; dt::ControlClient next; reopened.bindRuntime(next, context_);
+        auto *restored = reopened.findChild<QCheckBox *>(QStringLiteral("headBodyAdaptiveCheck"));
+        QTRY_VERIFY(restored->isEnabled()); QVERIFY(restored->isChecked());
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+    }
     void bodyHeightUserPathPreservesFineValuesAndCommitsOnlySelection() {
         auto values = runtime_->snapshot()->values();
         values["control.body_anchor_offset_ratio"] = 0.221234;

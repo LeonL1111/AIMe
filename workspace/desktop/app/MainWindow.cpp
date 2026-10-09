@@ -339,6 +339,15 @@ const ParameterEditModel *MainWindow::parameterEditModel() const noexcept { retu
 std::chrono::milliseconds MainWindow::parameterPollingInterval() const { return parameter_timer_->intervalAsDuration(); }
 std::chrono::milliseconds MainWindow::pollingInterval() const { return poll_timer_->intervalAsDuration(); }
 void MainWindow::connectActions() {
+    auto *adaptive = findChild<QCheckBox *>(QStringLiteral("headBodyAdaptiveCheck"));
+    connect(adaptive, &QCheckBox::clicked, this, [this, adaptive](bool enabled) {
+        if (!adaptive->isEnabled() || !profiles_) { renderBodyHeight(); return; }
+        head_body_request_ = enabled; body_height_message_.clear();
+        if (!profiles_->applySingleParameter("selection.body_first_head_fallback_enabled", enabled)) {
+            head_body_request_.reset(); body_height_message_ = tr("修改未提交，请核对配置状态。");
+        }
+        renderBodyHeight();
+    });
     auto *height = findChild<QSlider *>(QStringLiteral("bodyHeightSlider"));
     auto *percent = findChild<QSpinBox *>(QStringLiteral("bodyHeightPercent"));
     const auto edited = [this, height, percent](int value) {
@@ -956,6 +965,7 @@ void MainWindow::renderPreview() {
     updateLabel("previewCaptureState", tr("捕获状态：%1").arg(state_->groupText(5)));
 }
 void MainWindow::renderBodyHeight() {
+    auto *adaptive = findChild<QCheckBox *>(QStringLiteral("headBodyAdaptiveCheck"));
     auto *height = findChild<QSlider *>(QStringLiteral("bodyHeightSlider"));
     auto *percent = findChild<QSpinBox *>(QStringLiteral("bodyHeightPercent"));
     auto *current = findChild<QLabel *>(QStringLiteral("bodyHeightCurrent"));
@@ -975,6 +985,18 @@ void MainWindow::renderBodyHeight() {
         height->setValue(rounded); percent->setValue(rounded);
     }
     const bool fresh = state_->isFresh() && parameter_edit_model_->runtimeConnected();
+    const auto *adaptiveValue = parameter_edit_model_->currentValue("selection.body_first_head_fallback_enabled");
+    const auto *enabled = adaptiveValue ? std::get_if<bool>(adaptiveValue) : nullptr;
+    if (head_body_request_ && profiles_ && !profiles_->isBusy()) {
+        const bool confirmed = fresh && enabled && *enabled == *head_body_request_;
+        body_height_message_ = confirmed ? tr("运行值已确认。") : tr("修改尚未确认，请核对配置状态。");
+        head_body_request_.reset();
+    }
+    {
+        const QSignalBlocker blocker(adaptive);
+        adaptive->setTristate(!fresh || !enabled);
+        adaptive->setCheckState(fresh && enabled ? *enabled ? Qt::Checked : Qt::Unchecked : Qt::PartiallyChecked);
+    }
     setStatusText(current, validCurrent ? tr("%1：%2%")
         .arg(fresh ? tr("运行高度") : tr("上次高度"), QString::number((0.5 - *offset) * 100.0, 'g', 6)) : tr("运行高度：未知"));
     current->setToolTip(validCurrent ? tr("身体偏移比例：%1；精确值可在跟踪参数中查看。")
@@ -983,7 +1005,11 @@ void MainWindow::renderBodyHeight() {
     setStatusText(findChild<QLabel *>(QStringLiteral("currentAimPoint")), tr("当前瞄点：%1").arg(state_->aimPointText()));
     const bool available = profiles_ && profiles_->canApply() && fresh && validCurrent && !controller_->hasPending()
         && !controller_->isBusy() && !parameter_edit_model_->dirtyCount() && !basicDraftActive(false)
-        && !startup_pending_ && !closing_ && !close_requested_ && !close_waiting_ && !body_height_request_;
+        && !startup_pending_ && !closing_ && !close_requested_ && !close_waiting_ && !body_height_request_ && !head_body_request_;
+    adaptive->setEnabled(available && enabled && !body_height_dirty_);
+    const auto adaptiveHelp = adaptive->isEnabled() ? tr("身体优先，同一目标身体框不可用时回退头框。")
+        : body_height_dirty_ ? tr("请先应用或恢复身体高度") : tr("需要确认运行配置，且没有草稿或测试保护。");
+    adaptive->setToolTip(adaptiveHelp); adaptive->setAccessibleDescription(adaptiveHelp);
     height->setEnabled(available); percent->setEnabled(available);
     findChild<QPushButton *>(QStringLiteral("applyBodyHeightButton"))->setEnabled(available && body_height_dirty_ && percent->hasAcceptableInput());
     findChild<QPushButton *>(QStringLiteral("discardBodyHeightButton"))->setEnabled(body_height_dirty_ && !body_height_request_);
@@ -992,7 +1018,7 @@ void MainWindow::renderBodyHeight() {
     retry->setEnabled(profiles_ && profiles_->canRetrySave() && !closing_ && !close_requested_);
     auto text = !percent->hasAcceptableInput() ? tr("请输入10%～90%的整数")
         : parameter_edit_model_->dirtyCount() || parameter_edit_model_->hasActiveEditor() ? tr("请先处理参数草稿")
-        : body_height_request_ ? tr("正在应用…")
+        : body_height_request_ || head_body_request_ ? tr("正在应用…")
         : body_height_dirty_ ? fresh ? tr("未应用") : tr("连接中断，修改值已保留")
         : QString{};
     if (!body_height_message_.isEmpty()) text += QLatin1Char(' ') + body_height_message_;
@@ -1001,8 +1027,8 @@ void MainWindow::renderBodyHeight() {
             || profiles_->state() == ProfileCoordinator::State::RecoveryRequired)) text += QLatin1Char(' ') + profiles_->stateText();
     setStatusText(feedback, text.trimmed());
     feedback->setVisible(!text.trimmed().isEmpty());
-    statusProperties(feedback, body_height_dirty_ || body_height_request_ || (profiles_ && profiles_->canRetrySave()) ? QStringLiteral("warning") : QString{},
-        body_height_request_.has_value(), body_height_dirty_);
+    statusProperties(feedback, body_height_dirty_ || body_height_request_ || head_body_request_ || (profiles_ && profiles_->canRetrySave()) ? QStringLiteral("warning") : QString{},
+        body_height_request_.has_value() || head_body_request_.has_value(), body_height_dirty_);
     for (auto *widget : {static_cast<QWidget *>(height), static_cast<QWidget *>(percent),
             static_cast<QWidget *>(findChild<QPushButton *>(QStringLiteral("applyBodyHeightButton")))}) {
         const auto help = available ? tr("10%～90%，默认28%；仅调整身体框瞄点。")

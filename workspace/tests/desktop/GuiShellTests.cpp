@@ -742,6 +742,8 @@ private slots:
     }
     void bodyHeightDefaultAndOfflineControls() {
         aime::desktop::MainWindow window;
+        auto *adaptive = window.findChild<QCheckBox *>(QStringLiteral("headBodyAdaptiveCheck")); QVERIFY(adaptive);
+        QVERIFY(!adaptive->isEnabled()); QCOMPARE(adaptive->checkState(), Qt::PartiallyChecked);
         auto *height = window.findChild<QSlider *>(QStringLiteral("bodyHeightSlider")); QVERIFY(height);
         auto *percent = window.findChild<QSpinBox *>(QStringLiteral("bodyHeightPercent")); QVERIFY(percent);
         QCOMPARE(height->minimum(), 10); QCOMPARE(height->maximum(), 90); QCOMPARE(height->value(), 28);
@@ -750,6 +752,7 @@ private slots:
         QVERIFY(window.findChild<QLabel *>(QStringLiteral("currentAimPoint"))->text().contains(QStringLiteral("未知")));
         auto *page = window.findChild<QWidget *>(QStringLiteral("otherFeaturesPage"));
         QVERIFY(page->isAncestorOf(percent)); QVERIFY(!percent->accessibleName().isEmpty());
+        QCOMPARE(adaptive->parentWidget(), percent->parentWidget());
         QVERIFY(QAccessible::queryAccessibleInterface(percent));
         QVERIFY(!window.findChild<QPushButton *>(QStringLiteral("applyBodyHeightButton"))->isEnabled());
     }

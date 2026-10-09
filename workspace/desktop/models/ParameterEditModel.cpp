@@ -218,16 +218,16 @@ bool ParameterEditModel::beginEditing(const std::string_view name) {
     requireThread();
     const auto *definition = findDefinition(name);
     if (!definition || definition->readOnly) return false;
-    editing_names_.insert(definition->name);
+    if (editing_names_.insert(definition->name).second) emit changed();
     return true;
 }
 
 void ParameterEditModel::endEditing(const std::string_view name) {
     requireThread();
-    editing_names_.erase(std::string(name));
+    const bool removed = editing_names_.erase(std::string(name)) != 0;
     if (editing_names_.empty() && dirtyCount() == 0 && current_values_) {
         discardDraft();
-    }
+    } else if (removed) emit changed();
 }
 
 QString ParameterEditModel::errorText(const TrackingConfigValidationResult &result) const {
