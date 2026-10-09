@@ -5031,11 +5031,29 @@ void testHotkeyParsingAndRuntimeUpdates() {
     require(!validateHotkeyBindings(
                  {"Q", "none", "none", "none"}).valid,
             "ordinary keyboard keys must require a modifier");
+    const auto adaptiveBinding = validateHotkeyBindings({"none", "none", "none", "none", "ctrl+f10"});
+    require(adaptiveBinding.valid && adaptiveBinding.normalized.headBodyAdaptive == "Ctrl+F10",
+            "head/body adaptive binding must use the common canonical grammar");
+    require(!validateHotkeyBindings({"F10", "none", "none", "none", "Ctrl+F10"}).valid,
+            "head/body adaptive binding must participate in main-key conflicts");
 
     RuntimeState state(
         {"ct", "ct_head", "t", "t_head"}, "ct_head", 1.0f, 1.0f,
         "gpu", 0, "test", {"none", "none", "none", "none"});
     state.setAimAnchorStatus(7, 3);
+    auto expected = state.trackingConfig().snapshot()->values();
+    for (bool enabled : {true, false, true, false}) {
+        require(state.toggleHeadBodyAdaptive(), "head/body hotkey must toggle through guarded parameter mutation");
+        expected["selection.body_first_head_fallback_enabled"] = enabled;
+        require(state.trackingConfig().snapshot()->values() == expected,
+                "head/body hotkey must preserve every other parameter");
+    }
+    const std::string adaptiveSession = "12345678-1234-1234-1234-123456789abc";
+    require(state.lockTrackingParameters(adaptiveSession, GetCurrentProcessId(), 30000).ok,
+            "controlled head/body lock must start");
+    require(!state.toggleHeadBodyAdaptive() && state.trackingConfig().snapshot()->values() == expected,
+            "head/body hotkey must preserve parameters during configuration protection");
+    require(state.unlockTrackingParameters(adaptiveSession).ok, "controlled head/body lock must release");
     require(state.getAimAnchorRevision() == 7 &&
                 state.getAimRegionSwitchCount() == 3,
             "runtime aim-anchor status must round-trip atomically per field");
@@ -5114,6 +5132,13 @@ void testHotkeyParsingAndRuntimeUpdates() {
             "pause and resume must have independent runtime bindings");
     require(state.getHotkeyBindings().resume == "Ctrl+Mouse5",
             "resume binding must be stored independently from pause");
+    const auto adaptiveResponse = ControlServerTestAccess::request(captureServer,
+        "{\"command\":\"set_hotkey_head_body_adaptive\",\"value\":\"F10\"}");
+    require(adaptiveResponse.find("\"ok\":true") != std::string::npos &&
+                adaptiveResponse.find("\"hotkey_head_body_adaptive\":\"F10\"") != std::string::npos,
+            "Core must accept and confirm the head/body adaptive binding");
+    require(state.getHotkeyBindings().headBodyAdaptive == "F10",
+            "head/body adaptive binding must persist in runtime state");
 
     require(!state.getDebugPreviewSettings().enabled &&
                 state.getDebugPreviewSettings().showDetections &&

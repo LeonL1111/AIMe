@@ -506,6 +506,7 @@ public:
                                         const std::string &binding,
                                         std::string *error = nullptr);
     [[nodiscard]] HotkeyBindings getHotkeyBindings() const;
+    [[nodiscard]] bool toggleHeadBodyAdaptive();
     [[nodiscard]] std::uint64_t getHotkeyGeneration() const;
 
     void requestShutdown();

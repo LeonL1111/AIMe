@@ -19,6 +19,7 @@ enum class HotkeyAction : std::uint8_t {
     Resume = 1,
     SelectCtHead = 2,
     SelectTHead = 3,
+    ToggleHeadBodyAdaptive = 4,
 };
 
 struct HotkeyBindings {
@@ -26,6 +27,7 @@ struct HotkeyBindings {
     std::string resume{"none"};
     std::string ctHead{"none"};
     std::string tHead{"none"};
+    std::string headBodyAdaptive{"none"};
 };
 
 struct HotkeyChord {
@@ -42,7 +44,7 @@ struct HotkeyValidationResult {
     bool valid{false};
     std::string error;
     HotkeyBindings normalized;
-    std::array<HotkeyChord, 4> chords{};
+    std::array<HotkeyChord, 5> chords{};
 };
 
 [[nodiscard]] HotkeyValidationResult validateHotkeyBindings(
