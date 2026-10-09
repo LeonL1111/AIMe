@@ -598,13 +598,16 @@ private slots:
         const auto run = context_.benchmark_root / id / "fixture-run";
         dt::storage::directory(context_, run); record["run_dir"] = rt::pathToUtf8(run);
         dt::storage::atomicWrite(context_, root / "benchmark-session.json", frame(record), "fixture");
-        reopened.refresh(); QTRY_VERIFY(!reopened.protectedSession()); QVERIFY(!reopened.canStop());
+        reopened.refresh(); QTRY_VERIFY(!reopened.sessionJson().isEmpty());
+        QTRY_COMPARE(Json::parse(reopened.sessionJson().toStdString()).at("state").get<std::string>(), std::string("complete"));
+        QVERIFY(reopened.protectedSession()); QVERIFY(!reopened.canStop());
         QCOMPARE(reopened.outputPath(), dt::storage::name(rt::checkedAbsolutePath(run)));
         QSignalSpy changed(&reopened, &dt::BenchmarkCoordinator::changed);
         reopened.refresh(); QTRY_VERIFY(!changed.isEmpty()); QCOMPARE(reopened.outputPath(), dt::storage::name(rt::checkedAbsolutePath(run)));
         QCOMPARE(ready.size(), 0);
         worker.terminateOwned(0); QTRY_VERIFY(worker.exitCode());
         reopened.refresh(); QTRY_COMPARE(ready.size(), 1);
+        QVERIFY(!reopened.protectedSession());
         worker = dt::WindowsChildProcess::launch(child);
         const auto nextId = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
         const auto nextRoot = context_.data_root / "state/benchmarks" / nextId;
@@ -620,10 +623,11 @@ private slots:
         QVERIFY(!client.sendCommand("shutdown"));
         worker.terminateOwned(0); QTRY_VERIFY(worker.exitCode());
         QVERIFY(!dt::WindowsChildProcess::observePeer(worker.identity()));
-        // An exited worker may leave an active record or no record; both must allow discovery.
-        reopened.refresh(); QTRY_VERIFY(!reopened.protectedSession());
+        // An exited worker without a terminal record still owns the protection barrier.
+        const auto unfinished = record;
+        refused.clear(); reopened.refresh(); QTRY_VERIFY(!refused.isEmpty()); QVERIFY(reopened.protectedSession());
         QVERIFY(QFile::remove(dt::storage::name(nextRoot / "benchmark-session.json")));
-        reopened.refresh(); QTRY_VERIFY(reopened.sessionJson().isEmpty());
+        refused.clear(); reopened.refresh(); QTRY_VERIFY(!refused.isEmpty()); QVERIFY(reopened.protectedSession());
         worker = dt::WindowsChildProcess::launch(child);
         const auto recoveredId = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
         const auto recoveredRoot = context_.data_root / "state/benchmarks" / recoveredId;
@@ -633,6 +637,11 @@ private slots:
         record["process_creation_filetime"] = std::to_string(worker.identity().creation_filetime);
         dt::storage::atomicWrite(context_, recoveredRoot / "worker-context.json", frame(launch), "fixture");
         dt::storage::atomicWrite(context_, recoveredRoot / "benchmark-session.json", frame(record), "fixture");
+        refused.clear(); reopened.refresh(); QTRY_VERIFY(!refused.isEmpty()); QVERIFY(reopened.protectedSession());
+        QCOMPARE(refused.last().at(2).toString(), QString::fromStdString(nextId));
+        auto terminal = unfinished; terminal["state"] = "failed";
+        dt::storage::atomicWrite(context_, nextRoot / "benchmark-session.json", frame(terminal), "fixture");
+        reopened.refresh(); QTRY_VERIFY(!reopened.protectedSession());
         reopened.refresh(); QTRY_VERIFY(reopened.protectedSession());
         QCOMPARE(Json::parse(reopened.sessionJson().toStdString()).at("session_id").get<std::string>(), recoveredId);
         QVERIFY(!reopened.canStop());

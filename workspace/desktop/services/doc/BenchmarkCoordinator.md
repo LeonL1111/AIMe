@@ -58,7 +58,7 @@ QObject 父对象拥有协调器、计时器和单线程 QThreadPool。ControlCl
 
 ControlClient 通过认证 loopback JSON/LF 请求 get_benchmark_capabilities；能力响应独立于 status。冻结源描述符、28 个文件、定义束与四族 reader/writer 支持均在启动进程前核对。dev 只冻结小型 producer 文件到当前实例 temp_root，发行使用包内 payload。私有 Python 以 -I -B -X utf8 启动，stdout/stderr 直接落独立文件。
 
-UUID worker-context 绑定 namespace、实际 Core 实例/进程身份、producer 和输出根。恢复检查会话 schema、Core 与 worker PID/创建时间/映像路径、来源和输出路径；外部会话只能观察。停止文件另外绑定同一身份与新命令 UUID/时间。停止、完成、失败及已确认进程退出后允许发现后续会话。扫描最多 4096 目录、每文件 1 MiB、累计 16 MiB，超过边界显示稳定错误。
+UUID worker-context 绑定 namespace、实际 Core 实例/进程身份、producer 和输出根。恢复检查会话 schema、Core 与 worker PID/创建时间/映像路径、来源和输出路径；外部会话只能观察。停止文件另外绑定同一身份与新命令 UUID/时间。当前会话解除保护后才允许发现后续会话；worker 已退出但终态未知、活动记录遗留或记录缺失时保持当前归属及保护。扫描最多 4096 目录、每文件 1 MiB、累计 16 MiB，超过边界显示稳定错误。
 
 ## 使用示例
 

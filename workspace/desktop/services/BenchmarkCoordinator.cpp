@@ -487,8 +487,8 @@ void BenchmarkCoordinator::readSession(bool requestStop) {
     emit changed();
     const auto context = *context_;
     const bool workerExited = process_ && process_->exitCode().has_value();
-    const bool discover = workerExited || (!session_.isEmpty() && !active(document(session_)) && !process_);
-    const auto exitedSession = workerExited ? id_ : QString{};
+    const bool discover = !protected_ && (workerExited || (!session_.isEmpty() && !active(document(session_)) && !process_));
+    const auto exitedSession = workerExited && discover ? id_ : QString{};
     const auto selected = discover ? QString{} : id_; const auto identity = identity_;
     const auto previous = id_;
     const auto generation = generation_;
