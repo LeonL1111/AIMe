@@ -147,7 +147,7 @@ class ProfileCoordinatorTests final : public QObject {
         for (const auto &option : dt::previewOptions) preview_[option.field] = false;
         context_ = {};
         context_.mode = "dev"; context_.artifact_origin = "dev"; context_.application_id = "AIMe2";
-        context_.app_version = "v2.0"; context_.runtime_id = "r2"; context_.workspace_id = "controlled-workspace";
+        context_.app_version = "v2.1"; context_.runtime_id = "r2"; context_.workspace_id = "controlled-workspace";
         context_.dev_channel = "profile-tests"; context_.instance_id = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
         context_.namespace_id = "dev:controlled-workspace:profile-tests";
         context_.build_id = rt::sha256Text("profile tests"); context_.settings_schema = std::string(dt::desktopSettingsSchema);

@@ -1257,10 +1257,10 @@ def local_rollback(package: Path, previous: Path, previous_zip: Path, evidence: 
     if (old['release_id'] != 'v2.0-bc14fa1eb92ecc20f' or old['distribution_status'] != 'unsigned-internal-candidate'
             or old['release_id'] == current['release_id'] or old['build_id'] == current['build_id']):
         raise ValueError('LOCAL_ROLLBACK_REFERENCE_IDENTITY')
-    manifest = aime.internal_archive_members(previous_zip, distribution_status=old['distribution_status'])
+    manifest = aime.internal_archive_members(previous_zip, distribution_status=old['distribution_status'], app_version=old['app_version'])
     expected = {key: value['sha256'] for key, value in manifest['files'].items()}
     with zipfile.ZipFile(previous_zip) as archive:
-        expected['SHA256SUMS.json'] = hashlib.sha256(archive.read('AIMe-v2.0-win-x64/SHA256SUMS.json')).hexdigest()
+        expected['SHA256SUMS.json'] = hashlib.sha256(archive.read(aime.package_name(old['app_version']) + '/SHA256SUMS.json')).hexdigest()
     if aime.inventory(previous, include_bytecode=True) != expected:
         raise ValueError('LOCAL_ROLLBACK_OLD_PAYLOAD_DRIFT')
     work = evidence / '无关 工作目录'

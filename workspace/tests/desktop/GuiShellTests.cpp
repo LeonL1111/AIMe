@@ -279,7 +279,7 @@ private slots:
         aime::runtime::RuntimeContext context;
         context.data_root = aime::runtime::fs::path(dir.path().toStdWString()) / "data";
         context.package_root = aime::runtime::fs::path(dir.path().toStdWString()) / "payload";
-        context.mode = "test"; context.app_version = "v2.0"; context.runtime_id = "r2";
+        context.mode = "test"; context.app_version = "v2.1"; context.runtime_id = "r2";
         context.instance_id = "10000000-0000-4000-8000-000000000001";
         aime::desktop::MainWindow window;
         aime::desktop::ControlClient client(&window);
@@ -309,7 +309,7 @@ private slots:
         QCoreApplication::processEvents();
         QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + QStringLiteral("/A27-diagnostics.png")));
         if (qEnvironmentVariableIsSet("AIME_UI_CAPTURE_MS")) {
-            window.setWindowTitle(QStringLiteral("AIMe v2.0 A27 UI 验证"));
+            window.setWindowTitle(QStringLiteral("AIMe v2.1 A27 UI 验证"));
             QTest::qWait((std::min)(30000, (std::max)(0, qEnvironmentVariableIntValue("AIME_UI_CAPTURE_MS"))));
         }
     }
@@ -796,7 +796,7 @@ private slots:
         QVERIFY(page->viewport()->rect().contains(QRect(importButton->mapTo(page->viewport(), QPoint{}), importButton->size())));
         QVERIFY(save(QStringLiteral("A19-import-actions")));
         if (qEnvironmentVariableIsSet("AIME_UI_CAPTURE_MS")) {
-            window.setWindowTitle(QStringLiteral("AIMe v2.0 A19 UI 验证"));
+            window.setWindowTitle(QStringLiteral("AIMe v2.1 A19 UI 验证"));
             QTest::qWait((std::min)(30000, (std::max)(0, qEnvironmentVariableIntValue("AIME_UI_CAPTURE_MS"))));
         }
         table->setCurrentIndex(grid); table->setFocus();
@@ -836,7 +836,7 @@ private slots:
         QVERIFY(window.grab().save(artifacts + QStringLiteral("/A21-preview-actions-%1.png").arg(window.screen()->devicePixelRatio())));
         page->verticalScrollBar()->setValue(0); QCoreApplication::processEvents();
         if (qEnvironmentVariableIsSet("AIME_UI_CAPTURE_MS")) {
-            window.setWindowTitle(QStringLiteral("AIMe v2.0 A21 UI 验证"));
+            window.setWindowTitle(QStringLiteral("AIMe v2.1 A21 UI 验证"));
             QTest::qWait((std::min)(30000, (std::max)(0, qEnvironmentVariableIntValue("AIME_UI_CAPTURE_MS"))));
         }
     }
@@ -892,7 +892,7 @@ private slots:
         page->ensureWidgetVisible(window.findChild<QPushButton *>("applyHotkeysButton")); QTest::qWait(50);
         QVERIFY(window.grab().save(artifacts + QStringLiteral("/A22-hotkeys-actions-%1.png").arg(window.screen()->devicePixelRatio())));
         if (qEnvironmentVariableIsSet("AIME_UI_CAPTURE_MS")) {
-            window.setWindowTitle(QStringLiteral("AIMe v2.0 A22 UI 验证"));
+            window.setWindowTitle(QStringLiteral("AIMe v2.1 A22 UI 验证"));
             QTest::qWait((std::min)(30000, (std::max)(0, qEnvironmentVariableIntValue("AIME_UI_CAPTURE_MS"))));
         }
     }

@@ -99,7 +99,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     setObjectName(QStringLiteral("mainWindow"));
     connect(QGuiApplication::styleHints()->accessibility(), &QAccessibilityHints::contrastPreferenceChanged,
         this, [this] { refreshTheme(); }, Qt::QueuedConnection);
-    setWindowTitle(QStringLiteral("AIMe v2.0"));
+    setWindowTitle(QStringLiteral("AIMe v2.1"));
     auto *root = new QWidget(this);
     root->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     auto *layout = new QVBoxLayout(root);
@@ -117,7 +117,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     summaryLayout->setContentsMargins(0, 0, 0, 0); summaryLayout->setSpacing(8);
     summaryScroll->setWidget(summaryContent);
     auto *header = new QGridLayout;
-    auto *title = textLabel(QStringLiteral("AIMe v2.0"), root);
+    auto *title = textLabel(QStringLiteral("AIMe v2.1"), root);
     title->setObjectName(QStringLiteral("windowTitleLabel"));
     auto titleFont = title->font();
     titleFont.setPointSizeF(titleFont.pointSizeF() * 1.25);

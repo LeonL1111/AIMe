@@ -43,7 +43,7 @@ class ControlClientTests final : public QObject {
     void createCore(bool candidate = false) {
         context_.mode = candidate ? "test" : "dev";
         context_.artifact_origin = candidate ? "candidate" : "dev";
-        context_.application_id = "AIMe2"; context_.app_version = "v2.0"; context_.runtime_id = "r2";
+        context_.application_id = "AIMe2"; context_.app_version = "v2.1"; context_.runtime_id = "r2";
         context_.workspace_id = "controlled-workspace"; context_.dev_channel = candidate ? "" : "control-tests";
         context_.test_run_id = candidate ? "controlled-test" : "";
         context_.release_id = candidate ? "controlled-candidate" : "";

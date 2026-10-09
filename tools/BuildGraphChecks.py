@@ -117,7 +117,8 @@ def verify(candidate):
                     assert 'workspace/' + match[1] in inputs['files'], f'Unrecorded inference input: {match[1]}'
             assert record['component_id'] == hashlib.sha256(raw.encode()).hexdigest()
             assert record['artifact_sha256'] == sha(exe)
-            assert (record['app_version'], record['runtime'], record['component']) == ('v2.0', 'r2', component)
+            owner = read(ROOT / 'AIMe.json')
+            assert (record['app_version'], record['runtime'], record['component']) == (owner['version'], owner['runtime'], component)
             assert all(sha(ROOT / p) == digest for p, digest in inputs['files'].items())
             with exe.open('rb') as handle:
                 handle.seek(0x3c)

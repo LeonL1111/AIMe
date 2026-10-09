@@ -24,7 +24,7 @@
       "const": "AIMe2"
     },
     "app_version": {
-      "const": "v2.0"
+      "const": "v2.1"
     },
     "runtime_id": {
       "const": "r2"

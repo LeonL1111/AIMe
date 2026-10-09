@@ -21,7 +21,7 @@ rt::RuntimeContext context(const QString &root) {
     rt::RuntimeContext value;
     value.data_root = rt::fs::path(root.toStdWString()) / L"数据 空格";
     value.package_root = rt::fs::path(root.toStdWString()) / "payload";
-    value.app_version = "v2.0"; value.runtime_id = "r2"; value.mode = "test";
+    value.app_version = "v2.1"; value.runtime_id = "r2"; value.mode = "test";
     value.namespace_id = "test.unit"; value.instance_id = "10000000-0000-4000-8000-000000000001";
     value.build_id = "unit-build";
     value.components["desktop"] = {"desktop.component", std::string(64, 'a'), rt::fs::path(L"C:/Users/Private Name/payload/AIMe.exe")};

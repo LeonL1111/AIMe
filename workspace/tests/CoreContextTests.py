@@ -74,7 +74,7 @@ def main():
     crt = Path('D:/VSBuildTools/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT')
     for dll in crt.glob('*.dll'):
         shutil.copyfile(dll, core.parent / dll.name)
-    manifest = {'schema': 'aime.v2.dev-manifest.v1', 'application_id': 'AIMe2', 'app_version': 'v2.0',
+    manifest = {'schema': 'aime.v2.dev-manifest.v1', 'application_id': 'AIMe2', 'app_version': 'v2.1',
                 'runtime_id': 'r2', 'workspace_id': owner['workspace_id'], 'release_id': None,
                 'build_id': build_id, 'build_snapshot': snapshot,
                 'components': {'desktop': None, 'benchmark': None,
@@ -98,7 +98,7 @@ def main():
                  'logs_root': data / 'logs', 'benchmark_root': data / 'benchmarks', 'cache_root': data / 'cache',
                  'temp_root': data / 'temp' / instance, 'credentials_file': state / 'credentials.json'}
         value = {'schema': 'aime.v2.runtime-context.v1', 'mode': mode, 'artifact_origin': origin,
-                 'application_id': 'AIMe2', 'app_version': 'v2.0', 'runtime_id': 'r2',
+                 'application_id': 'AIMe2', 'app_version': 'v2.1', 'runtime_id': 'r2',
                  'workspace_id': owner['workspace_id'], 'dev_channel': channel if origin == 'dev' else None, 'test_run_id': test_run,
                  'release_id': release, 'build_id': build_id, 'build_snapshot': snapshot,
                  'namespace_id': ('dev:' + owner['workspace_id'] + ':' + channel) if mode == 'dev' else ('test:' + owner['workspace_id'] + ':' + test_run),
@@ -304,7 +304,7 @@ def main():
     benchmark_id = hashlib.sha256(encode(benchmark_snapshot)).hexdigest()
     snapshot['components'].update(desktop=desktop_record['component_id'], benchmark=benchmark_id)
     build_id = hashlib.sha256(encode(snapshot)).hexdigest()
-    release = 'v2.0-b' + build_id[:16]
+    release = 'v2.1-b' + build_id[:16]
     manifest.update(layout_schema='aime.v2.package.v1', release_id=release, build_id=build_id, build_snapshot=snapshot)
     manifest.pop('schema')
     manifest['components'].update(desktop={'component_id': desktop_record['component_id'], 'artifact_sha256': sha(package / 'AIMe.exe'), 'path': 'AIMe.exe'},

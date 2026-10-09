@@ -54,7 +54,7 @@ class SignaturePolicyTests(unittest.TestCase):
         candidate_id = 'fixture'
         build = root / 'build'
         inputs = build / 'release-inputs' / candidate_id
-        package = build / 'staging' / candidate_id / 'AIMe-v2.0-win-x64'
+        package = build / 'staging' / candidate_id / 'AIMe-v2.1-win-x64'
         policy = PeReleaseChecks.signing_policy()
         identity = aime.read(ROOT / 'docs/signing/development-identity.json')
         files = {}
@@ -74,7 +74,7 @@ class SignaturePolicyTests(unittest.TestCase):
         aime.write(package / 'licenses/provenance.json', {'supplier_files': {
             'core/vendor.dll': {'sha256': aime.sha(package / 'core/vendor.dll'), 'original_signature_status': 'NotSigned'}}})
         metadata = {'candidate_id': candidate_id, 'distribution_status': 'unsigned-internal-candidate',
-                    'build_id': 'b' * 64, 'release_id': 'v2.0-b' + 'b' * 16,
+                    'build_id': 'b' * 64, 'release_id': 'v2.1-b' + 'b' * 16,
                     'components': {role: {'component_id': role + '-input-id', 'path': name,
                                          'artifact_sha256': aime.sha(package / name)}
                                    for name, role in [('AIMe.exe', 'desktop'), ('core/AIMeCore.exe', 'core')]}}

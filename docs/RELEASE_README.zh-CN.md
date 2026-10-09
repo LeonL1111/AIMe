@@ -1,4 +1,4 @@
-# AIMe v2.0 本地发行包
+# AIMe v2.1 本地发行包
 
 发行身份、固定载荷阶段及实际组件摘要见 release.json，全载荷校验清单见 SHA256SUMS.json。包外封存记录提供清单自身和最终 ZIP 的 SHA256；包外本地验收索引记录实际验证范围及 local-complete 状态。仅有候选或 ZIP 不表示本地验收已完成。
 

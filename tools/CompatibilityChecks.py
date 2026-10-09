@@ -186,7 +186,7 @@ def main():
     state = aime.read(ROOT / 'build/verification' / args.candidate_id / 'candidate-state.json')
     package = Path(state['package'])
     require(state['candidate_id'] == args.candidate_id and
-            package.resolve() == (ROOT / 'build/staging' / args.candidate_id / 'AIMe-v2.0-win-x64').resolve(),
+            package.resolve() == (ROOT / 'build/staging' / args.candidate_id / aime.package_name()).resolve(),
             'A34_CANDIDATE_PACKAGE')
     output = ROOT / 'build/verification/A34'
     run_root = output / ('run-' + datetime.now().strftime('%Y%m%d-%H%M') + '-' + uuid.uuid4().hex[:8])

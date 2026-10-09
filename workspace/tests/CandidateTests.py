@@ -109,7 +109,7 @@ class CandidateTests(unittest.TestCase):
         worker = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(worker)
         root = ROOT / 'build/candidate-path-fixture'
-        context = {'artifact_origin': 'candidate', 'package_root': str(root), 'app_version': 'v2.0', 'runtime_id': 'r2',
+        context = {'artifact_origin': 'candidate', 'package_root': str(root), 'app_version': 'v2.1', 'runtime_id': 'r2',
                    'paths': {name: str(root / relative) for name, relative in {
                        'core_exe': 'core/AIMeCore.exe', 'runtime_root': 'runtime/benchmark', 'model_file': 'models/fixed.onnx',
                        'state_root': 'test-data/state', 'benchmark_root': 'test-data/benchmarks', 'cache_root': 'test-data/cache'}.items()}}

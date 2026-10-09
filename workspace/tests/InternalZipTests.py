@@ -21,14 +21,15 @@ SIGNED_PACKAGE = None
 
 
 class InternalZipTests(unittest.TestCase):
-    def archive(self, root, *, record=None, members=None, distribution_status='unsigned-internal-candidate'):
+    def archive(self, root, *, record=None, members=None, distribution_status='unsigned-internal-candidate', app_version='v2.1'):
         content = b'public synthetic unsigned candidate fixture'
         hashes = {'schema': 'aime.v2.hash-manifest.v1', 'distribution_status': distribution_status,
                   'files': {'AIMe.exe': record or {'size': len(content), 'sha256': hashlib.sha256(content).hexdigest()}}}
         file = root / ('fixture-' + str(len(list(root.glob('*.zip')))) + '.zip')
         with zipfile.ZipFile(file, 'x', zipfile.ZIP_DEFLATED, allowZip64=True) as bundle:
-            bundle.writestr('AIMe-v2.0-win-x64/AIMe.exe', content)
-            bundle.writestr('AIMe-v2.0-win-x64/SHA256SUMS.json', json.dumps(hashes))
+            prefix = aime.package_name(app_version) + '/'
+            bundle.writestr(prefix + 'AIMe.exe', content)
+            bundle.writestr(prefix + 'SHA256SUMS.json', json.dumps(hashes))
             for name, value in members or []:
                 if isinstance(name, str):
                     item = zipfile.ZipInfo(name)
@@ -36,6 +37,17 @@ class InternalZipTests(unittest.TestCase):
                     name = item
                 bundle.writestr(name, value)
         return file
+
+    def test_explicit_previous_version_roundtrip(self):
+        with tempfile.TemporaryDirectory(prefix='v21-previous-zip-', dir=ROOT / 'build') as folder:
+            root = Path(folder); archive = self.archive(root, app_version='v2.0')
+            with self.assertRaisesRegex(ValueError, 'INTERNAL_ZIP_MEMBER_PATH'):
+                aime.internal_archive_members(archive)
+            manifest = aime.internal_archive_members(archive, app_version='v2.0')
+            extracted = aime.extract_internal_archive(archive, root / 'previous', app_version='v2.0')
+            self.assertEqual(extracted.name, 'AIMe-v2.0-win-x64')
+            self.assertEqual(aime.inventory(extracted), {name: value['sha256'] for name, value in manifest['files'].items()} |
+                             {'SHA256SUMS.json': aime.sha(extracted / 'SHA256SUMS.json')})
 
     def test_roundtrip_new_unicode_directory(self):
         with tempfile.TemporaryDirectory(prefix='a30-zip-', dir=ROOT / 'build') as folder:
@@ -61,16 +73,16 @@ class InternalZipTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='a30-path-', dir=ROOT / 'build') as folder:
             root = Path(folder)
             cases = [('outside/file', 'INTERNAL_ZIP_MEMBER_PATH'),
-                     ('AIMe-v2.0-win-x64/../escape', 'CTX_PATH_COMPONENT'),
-                     ('AIMe-v2.0-win-x64/core\\escape', 'INTERNAL_ZIP_MEMBER_PATH'),
-                     ('AIMe-v2.0-win-x64/aime.EXE', 'INTERNAL_ZIP_DUPLICATE'),
-                     ('AIMe-v2.0-win-x64/extra', 'INTERNAL_ZIP_HASH_MANIFEST')]
+                     ('AIMe-v2.1-win-x64/../escape', 'CTX_PATH_COMPONENT'),
+                     ('AIMe-v2.1-win-x64/core\\escape', 'INTERNAL_ZIP_MEMBER_PATH'),
+                     ('AIMe-v2.1-win-x64/aime.EXE', 'INTERNAL_ZIP_DUPLICATE'),
+                     ('AIMe-v2.1-win-x64/extra', 'INTERNAL_ZIP_HASH_MANIFEST')]
             for name, error in cases:
                 with self.subTest(name=name):
                     archive = self.archive(root, members=[(name, b'fixture')])
                     with self.assertRaisesRegex(ValueError, error):
                         aime.internal_archive_members(archive)
-            link = zipfile.ZipInfo('AIMe-v2.0-win-x64/link')
+            link = zipfile.ZipInfo('AIMe-v2.1-win-x64/link')
             link.create_system = 3; link.external_attr = 0o120777 << 16
             archive = self.archive(root, members=[(link, b'AIMe.exe')])
             with self.assertRaisesRegex(ValueError, 'INTERNAL_ZIP_LINK'):
@@ -112,7 +124,7 @@ class SignedZipTests(unittest.TestCase):
             self.assertEqual(sealed['zip']['sha256'], aime.sha(archive))
             with zipfile.ZipFile(archive) as bundle:
                 self.assertEqual(bundle.namelist(), sorted(bundle.namelist()))
-                data = bundle.read('AIMe-v2.0-win-x64/SHA256SUMS.json')
+                data = bundle.read('AIMe-v2.1-win-x64/SHA256SUMS.json')
             self.assertEqual(sealed['payload_manifest']['sha256'], hashlib.sha256(data).hexdigest())
             self.assertEqual(sealed['payload_manifest']['size'], len(data))
             extracted = aime.extract_internal_archive(archive, root / '验收 新解压', distribution_status='signed-development-candidate')
@@ -205,7 +217,7 @@ class SignedZipTests(unittest.TestCase):
                 aime.internal_archive_members(archive)
             aime.internal_archive_members(archive, distribution_status='signed-development-candidate')
             for size, flags, message in ((1024**3 + 1, 0, 'SIZE_LIMIT'), (1, 1, 'MEMBER_PATH')):
-                item = zipfile.ZipInfo('AIMe-v2.0-win-x64/AIMe.exe'); item.file_size = size; item.flag_bits = flags
+                item = zipfile.ZipInfo('AIMe-v2.1-win-x64/AIMe.exe'); item.file_size = size; item.flag_bits = flags
                 with patch.object(zipfile.ZipFile, 'infolist', return_value=[item]):
                     with self.assertRaisesRegex(ValueError, message):
                         aime.internal_archive_members(archive, distribution_status='signed-development-candidate')

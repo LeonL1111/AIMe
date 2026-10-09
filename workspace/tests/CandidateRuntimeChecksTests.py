@@ -108,7 +108,7 @@ class CandidateRuntimeChecksTests(unittest.TestCase):
             archive = base / 'fixture.zip'
             with zipfile.ZipFile(archive, 'x') as bundle:
                 for file in package.iterdir():
-                    bundle.write(file, 'AIMe-v2.0-win-x64/' + file.name)
+                    bundle.write(file, aime.package_name() + '/' + file.name)
             seal_file = base / 'SEALED_CANDIDATE.json'
             seal = {'schema': 'aime.v2.sealed-candidate.v1', 'status': 'sealed-zip-candidate', **identity,
                     'source_commit': '0'*40, 'archive': str(archive),

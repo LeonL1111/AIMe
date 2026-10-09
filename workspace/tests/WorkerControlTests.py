@@ -107,7 +107,7 @@ class WorkerControlTests(unittest.TestCase):
                     'runtime_lock_sha256': '4' * 64, 'model_sha256': '5' * 64}
         data = self.root / 'data'
         state = data / 'state/instances' / self.instance_id
-        self.context = {'mode': 'dev', 'artifact_origin': 'dev', 'application_id': 'AIMe2', 'app_version': 'v2.0',
+        self.context = {'mode': 'dev', 'artifact_origin': 'dev', 'application_id': 'AIMe2', 'app_version': 'v2.1',
                         'runtime_id': 'r2', 'workspace_id': str(uuid.uuid4()), 'dev_channel': 'a25',
                         'release_id': None, 'test_run_id': None, 'instance_id': self.instance_id,
                         'namespace_id': 'dev:test:a25', 'settings_schema': 'aime.v2.desktop-settings.v1',
