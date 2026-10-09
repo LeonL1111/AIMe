@@ -75,7 +75,7 @@ void ProfileCoordinator::bind(ControlClient &client, const runtime::RuntimeConte
 }
 ProfileCoordinator::State ProfileCoordinator::state() const { return state_; }
 bool ProfileCoordinator::isBusy() const {
-    return file_running_ || state_ == State::Loading || state_ == State::Preparing
+    return file_running_ || state_ == State::Loading || state_ == State::Refreshing || state_ == State::Preparing
         || state_ == State::Applying || state_ == State::Confirming || state_ == State::Basics || state_ == State::Saving;
 }
 bool ProfileCoordinator::isLoaded() const { return loaded_; }
@@ -112,6 +112,7 @@ QString ProfileCoordinator::stateText() const {
         return result;
     }
     case State::Preparing: return tr("正在校验并准备 Profile");
+    case State::Refreshing: return tr("正在读取完整配置，准备单项调整");
     case State::Applying: return tr("Pending · 等待 Core 参数确认");
     case State::Confirming: return tr("正在重读并核对 Core 配置");
     case State::Basics: return tr("Pending · 等待基础设置确认");
@@ -126,7 +127,7 @@ QString ProfileCoordinator::stateText() const {
 void ProfileCoordinator::transition(State state) { state_ = state; emit changed(); }
 void ProfileCoordinator::fail(const QString &code, State state) {
     QPointer<ProfileCoordinator> guard(this);
-    error_ = code; deadline_->stop(); saving_confirmed_ = false;
+    error_ = code; deadline_->stop(); saving_confirmed_ = false; quick_change_.reset();
     const bool startup = startup_; startup_ = false;
     transition(state);
     if (guard && startup) emit startupFinished(false);
@@ -273,12 +274,27 @@ bool ProfileCoordinator::begin(const aimer::TrackingConfig::Values &values, cons
 }
 bool ProfileCoordinator::applyDraft() {
     requireThread();
-    if (!canApply()) return false;
+    return canApply() && applyValues(model_.draftValues());
+}
+bool ProfileCoordinator::applySingleParameter(std::string_view name, aimer::TrackingParameterValue value) {
+    requireThread();
+    if (!canApply() || model_.dirtyCount() || model_.isReadOnly(name) || !model_.currentValue(name)) return false;
+    auto values = *model_.currentValues(); values[std::string(name)] = value;
+    if (!config_.validate(values).ok()) return false;
+    quick_change_ = std::make_pair(std::string(name), std::move(value));
+    instance_ = model_.currentInstanceId(); quick_refresh_started_ = std::chrono::steady_clock::now();
+    QPointer<ProfileCoordinator> guard(this);
+    deadline_->start(30000); transition(State::Refreshing);
+    if (!guard) return false;
+    if (!client_ || !client_->refreshParameters()) { fail(QStringLiteral("PROFILE_QUICK_DISCONNECTED")); return false; }
+    return true;
+}
+bool ProfileCoordinator::applyValues(const aimer::TrackingConfig::Values &values) {
     try {
         auto preferences = Json::parse(preferences_);
         const auto status = Json::parse(client_->statusJson().toStdString());
         for (const auto *key : basicKeys) preferences[key] = status.at(key);
-        return begin(model_.draftValues(), preferences.dump(), false);
+        return begin(values, preferences.dump(), false);
     } catch (const std::exception &) { fail(QStringLiteral("PROFILE_STATUS_INCOMPLETE")); return false; }
 }
 bool ProfileCoordinator::applyPreferences(const QByteArray &values) {
@@ -351,6 +367,29 @@ void ProfileCoordinator::ack(const QString &command, const QByteArray &response,
     }
 }
 void ProfileCoordinator::parameters(const QByteArray &response) {
+    if (state_ == State::Refreshing) {
+        // A reply requested before the click cannot authorize a quick configuration change.
+        if (!client_ || client_->parametersRequestedAt() <= quick_refresh_started_) return;
+        if (!quick_change_ || model_.currentInstanceId() != instance_ || !model_.currentValues()
+                || !model_.runtimeConnected() || model_.runtimeLocked() || model_.dirtyCount()
+                || model_.hasActiveEditor() || !model_.validateDraft().ok()) {
+            fail(QStringLiteral("PROFILE_QUICK_EDIT_CONFLICT")); return;
+        }
+        try {
+            const auto snapshot = Json::parse(response.toStdString());
+            if (snapshot.at("instance_id") != instance_.toStdString() || snapshot.at("locked") != false
+                    || revision(snapshot) != model_.currentRevision()
+                    || snapshot.at("manifest_sha256") != config_.snapshot()->manifestSha256()
+                    || snapshot.at("profile_sha256") != config_.profileSha256(*model_.currentValues())
+                    || aimer::ProfileCodec::decodeParameters(snapshot.at("parameters").dump(), config_) != *model_.currentValues()) {
+                fail(QStringLiteral("PROFILE_QUICK_SNAPSHOT_CHANGED")); return;
+            }
+        } catch (const std::exception &) { fail(QStringLiteral("PROFILE_QUICK_SNAPSHOT_INVALID")); return; }
+        auto values = *model_.currentValues(); values[quick_change_->first] = quick_change_->second;
+        quick_change_.reset(); state_ = State::Idle;
+        if (!canApply() || !applyValues(values)) fail(QStringLiteral("PROFILE_QUICK_UNAVAILABLE"));
+        return;
+    }
     if (state_ != State::Confirming) { emit changed(); return; }
     try {
         const auto value = Json::parse(response.toStdString());

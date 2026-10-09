@@ -32,7 +32,9 @@ File jobs capture immutable values, context and references. They construct their
 
 ## States and signals
 
-`State` is registered with `Q_ENUM`: `Loading`, `Idle`, `Preparing`, `Applying`, `Confirming`, `Basics`, `Saving`, `AppliedUnsaved`, `DraftUnsaved`, `Conflict`, `RecoveryRequired`.
+`State` is registered with `Q_ENUM`: `Loading`, `Idle`, `Refreshing`, `Preparing`, `Applying`, `Confirming`, `Basics`, `Saving`, `AppliedUnsaved`, `DraftUnsaved`, `Conflict`, `RecoveryRequired`.
+
+`applySingleParameter(name, value)` refuses an existing parameter draft, active editor, invalid/read-only field, lock, protected Benchmark or concurrent transaction. It first requests a complete authenticated snapshot after the click, rechecks identity and editing state, changes only the specified typed value, then uses the same immutable Profile/CAS/confirmation/Settings transaction as `applyDraft()`. Replies requested before the click cannot start the transaction. `Refreshing` is busy; repeated clicks are refused. Settings failure remains `AppliedUnsaved`, preserving the confirmed runtime value for a save-only retry.
 
 Benchmark draft publication validates Settings and uses the loaded document SHA as an optimistic concurrency check. It leaves Core parameters/basic settings unchanged and sends no Core command. Failure becomes DraftUnsaved and blocks apply/resume; the page retains edits for explicit save retry. A close-time failure cancels the close request and keeps the window available.
 

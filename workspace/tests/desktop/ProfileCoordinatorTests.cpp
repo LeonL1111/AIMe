@@ -124,7 +124,17 @@ class ProfileCoordinatorTests final : public QObject {
                 if (scenario_ == "basic-reject" && command == "set_game_sensitivity") result["ok"] = false;
                 if (scenario_ == "basic-mismatch" && command == "set_tracking_strength") result["tracking_strength"] = 1.5;
             }
-            auto bytes = frame(Json::parse(core_->response(route.request_id, result.dump()))) + '\n';
+            if (scenario_ == "quick-bad-hash" && command == "get_tracking_parameters")
+                result["profile_sha256"] = std::string(64, 'A');
+            auto document = Json::parse(core_->response(route.request_id, result.dump()));
+            if (scenario_ == "quick-identity-change" && command == "get_tracking_parameters")
+                document["instance_id"] = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+            auto bytes = frame(document) + '\n';
+            if (scenario_ == "delayed-parameters" && command == "get_tracking_parameters") {
+                scenario_.clear();
+                QTimer::singleShot(150, socket, [socket, bytes] { socket->write(bytes); socket->disconnectFromHost(); });
+                return;
+            }
             socket->write(bytes); socket->disconnectFromHost();
         } catch (const std::exception &) { socket->abort(); }
     }
@@ -160,7 +170,9 @@ class ProfileCoordinatorTests final : public QObject {
     }
     void attach(dt::ControlClient &client, dt::ParameterEditModel &model) {
         connect(&client, &dt::ControlClient::parametersReady, &model, [this, &model](const QByteArray &bytes) {
-            QVERIFY(model.acceptRuntimeResponse(bytes, QString::fromStdString(context_.instance_id)));
+            const auto accepted = model.acceptRuntimeResponse(bytes, QString::fromStdString(context_.instance_id));
+            if (scenario_ == "quick-bad-hash") QVERIFY(!accepted);
+            else QVERIFY(accepted);
         });
         QVERIFY(client.attach(context_));
         QTRY_VERIFY(client.isConnected());
@@ -429,16 +441,24 @@ private slots:
         QVERIFY(operation.stateText().contains(QStringLiteral("STORE_READ")));
         QVERIFY(operation.stateText().contains(QStringLiteral("默认模板")));
     }
+    void saveFailureRetriesWithoutCasOrRollback_data() {
+        QTest::addColumn<bool>("quick");
+        QTest::newRow("parameter draft") << false;
+        QTest::newRow("single parameter") << true;
+    }
     void saveFailureRetriesWithoutCasOrRollback() {
+        QFETCH(bool, quick);
         aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
         auto failSave = std::make_shared<std::atomic_bool>(true);
         dt::ProfileCoordinator operation(model, config, nullptr, [failSave](std::string_view phase, QSaveFile *) {
             if (*failSave && phase == "settings_opened") throw std::runtime_error("STORE_INJECTED_WRITE");
         });
         operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
-        QVERIFY(model.setDraftValue("motion.ocm_history_capacity", std::int64_t{10})); QVERIFY(operation.applyDraft());
+        if (quick) QVERIFY(operation.applySingleParameter("selection.body_first_head_fallback_enabled", true));
+        else { QVERIFY(model.setDraftValue("motion.ocm_history_capacity", std::int64_t{10})); QVERIFY(operation.applyDraft()); }
         QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::AppliedUnsaved);
         QVERIFY(operation.canRetrySave()); QVERIFY(operation.stateText().contains("AppliedUnsaved"));
+        if (quick) QVERIFY(std::get<bool>(*model.currentValue("selection.body_first_head_fallback_enabled")));
         QVERIFY(!dt::SettingsStore(context_, config).inspect().current);
         *failSave = false; QVERIFY(operation.retrySave()); QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
         QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
@@ -717,6 +737,98 @@ private slots:
         QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
         QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
         QVERIFY(dt::SettingsStore(context_, config).inspect().current);
+    }
+    void singleParameterTransaction_data() {
+        QTest::addColumn<QString>("scenario"); QTest::addColumn<bool>("success");
+        QTest::newRow("confirmed") << QString{} << true;
+        QTest::newRow("lost ack") << QStringLiteral("lost-ack") << true;
+        QTest::newRow("CAS revision changed") << QStringLiteral("external-before-cas") << false;
+        QTest::newRow("after ack") << QStringLiteral("external-after-cas") << false;
+        QTest::newRow("uncertain revision changed") << QStringLiteral("lost-ack-external") << false;
+        QTest::newRow("hash mismatch") << QStringLiteral("bad-ack") << false;
+    }
+    void singleParameterTransaction() {
+        QFETCH(QString, scenario); QFETCH(bool, success); scenario_ = scenario;
+        auto original = runtime_->snapshot()->values(); original["motion.ocm_history_capacity"] = std::int64_t{10};
+        QVERIFY(runtime_->replaceAll(original, runtime_->snapshot()->revision()).ok());
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client;
+        client.setTimeouts(std::chrono::milliseconds(100), std::chrono::milliseconds(150)); attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        QVERIFY(operation.applySingleParameter("selection.body_first_head_fallback_enabled", true));
+        QCOMPARE(operation.state(), dt::ProfileCoordinator::State::Refreshing);
+        QVERIFY(!operation.applySingleParameter("selection.body_first_head_fallback_enabled", false));
+        QTRY_COMPARE(operation.state(), success ? dt::ProfileCoordinator::State::Idle : dt::ProfileCoordinator::State::Conflict);
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+        const auto committed = dt::SettingsStore(context_, config).inspect().current;
+        QCOMPARE(committed.has_value(), success);
+        if (success) {
+            original["selection.body_first_head_fallback_enabled"] = true;
+            QVERIFY(runtime_->snapshot()->values() == original); QVERIFY(*model.currentValues() == original);
+            QCOMPARE(model.dirtyCount(), 0);
+        }
+    }
+    void singleParameterRefusesEditsAndProtection() {
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        QVERIFY(!operation.applySingleParameter("unknown", true));
+        QVERIFY(!operation.applySingleParameter("selection.body_first_head_fallback_enabled", std::int64_t{1}));
+        QVERIFY(model.setDraftValue("motion.ocm_history_capacity", std::int64_t{12}));
+        QVERIFY(!operation.applySingleParameter("selection.body_first_head_fallback_enabled", true));
+        model.discardDraft(); QVERIFY(model.beginEditing("motion.ocm_history_capacity"));
+        QVERIFY(!operation.applySingleParameter("selection.body_first_head_fallback_enabled", true));
+        model.endEditing("motion.ocm_history_capacity"); client.setBenchmarkProtected(true);
+        QVERIFY(!operation.applySingleParameter("selection.body_first_head_fallback_enabled", true));
+        client.setBenchmarkProtected(false); locked_ = true; QVERIFY(client.refreshParameters()); QTRY_VERIFY(model.runtimeLocked());
+        QVERIFY(!operation.applySingleParameter("selection.body_first_head_fallback_enabled", true));
+        locked_ = false; QVERIFY(client.refreshParameters()); QTRY_VERIFY(!model.runtimeLocked());
+        QVERIFY(operation.applySingleParameter("selection.body_first_head_fallback_enabled", true));
+        QVERIFY(model.setDraftValue("motion.ocm_history_capacity", std::int64_t{14}));
+        QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Conflict);
+        QCOMPARE(std::get<std::int64_t>(*model.draftValue("motion.ocm_history_capacity")), std::int64_t{14});
+        QVERIFY(!commands_.contains("apply_tracking_parameters"));
+    }
+    void singleParameterWaitsForFreshSnapshot() {
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        const auto before = commands_.count("get_tracking_parameters"); scenario_ = "delayed-parameters";
+        QVERIFY(client.refreshParameters()); QTRY_COMPARE(commands_.count("get_tracking_parameters"), before + 1);
+        auto external = runtime_->snapshot()->values(); external["motion.ocm_history_capacity"] = std::int64_t{12};
+        QVERIFY(runtime_->replaceAll(external, runtime_->snapshot()->revision()).ok());
+        bool oldObserved = false;
+        connect(&client, &dt::ControlClient::parametersReady, &operation, [&] {
+            if (oldObserved) return;
+            oldObserved = true; QCOMPARE(operation.state(), dt::ProfileCoordinator::State::Refreshing);
+            QCOMPARE(commands_.count("apply_tracking_parameters"), 0);
+        });
+        QVERIFY(operation.applySingleParameter("selection.body_first_head_fallback_enabled", true));
+        QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle); QVERIFY(oldObserved);
+        external["selection.body_first_head_fallback_enabled"] = true;
+        QVERIFY(runtime_->snapshot()->values() == external); QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+    }
+    void singleParameterRejectsInvalidSnapshot_data() {
+        QTest::addColumn<QString>("scenario");
+        QTest::newRow("identity") << QStringLiteral("quick-identity-change");
+        QTest::newRow("profile hash") << QStringLiteral("quick-bad-hash");
+    }
+    void singleParameterRejectsInvalidSnapshot() {
+        QFETCH(QString, scenario);
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        scenario_ = scenario;
+        QVERIFY(operation.applySingleParameter("selection.body_first_head_fallback_enabled", true));
+        QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Conflict);
+        QVERIFY(!commands_.contains("apply_tracking_parameters")); QVERIFY(!dt::SettingsStore(context_, config).inspect().current);
+    }
+    void singleParameterHandlesClientDeletion() {
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config);
+        auto client = std::make_unique<dt::ControlClient>(); attach(*client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(*client, context_); QTRY_VERIFY(operation.isLoaded());
+        connect(&operation, &dt::ProfileCoordinator::changed, &operation, [&] {
+            if (operation.state() == dt::ProfileCoordinator::State::Refreshing) client.reset();
+        });
+        QVERIFY(!operation.applySingleParameter("selection.body_first_head_fallback_enabled", true));
+        QCOMPARE(operation.state(), dt::ProfileCoordinator::State::Conflict);
+        QVERIFY(!commands_.contains("apply_tracking_parameters"));
     }
     void timeoutWithQueuedPauseStillReconciles() {
         scenario_ = "lost-ack";

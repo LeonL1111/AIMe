@@ -11,19 +11,22 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QThreadPool>
 #include <QPointer>
 #include <QTimer>
+#include <chrono>
+#include <utility>
 
 namespace aime::desktop {
 class ProfileCoordinator final : public QObject {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(ProfileCoordinator)
 public:
-    enum class State { Loading, Idle, Preparing, Applying, Confirming, Basics, Saving, AppliedUnsaved, DraftUnsaved, Conflict, RecoveryRequired };
+    enum class State { Loading, Idle, Refreshing, Preparing, Applying, Confirming, Basics, Saving, AppliedUnsaved, DraftUnsaved, Conflict, RecoveryRequired };
     Q_ENUM(State)
     explicit ProfileCoordinator(ParameterEditModel &model, const aimer::TrackingConfig &config,
         QObject *parent = nullptr, storage::WriteObserver observer = {});
     ~ProfileCoordinator() override;
     void bind(ControlClient &client, const runtime::RuntimeContext &context);
     bool applyDraft();
+    bool applySingleParameter(std::string_view name, aimer::TrackingParameterValue value);
     bool applyPreferences(const QByteArray &values);
     bool saveBenchmarkDraft(const QByteArray &draft);
     bool restoreSaved();
@@ -60,6 +63,7 @@ private:
     void requireThread() const;
     bool begin(const aimer::TrackingConfig::Values &values, const std::string &preferences, bool basics,
         const std::string &profileDocument = {});
+    bool applyValues(const aimer::TrackingConfig::Values &values);
     void files(FileJob job);
     void fileFinished(const FileResult &result);
     void ack(const QString &command, const QByteArray &response, bool accepted);
@@ -93,6 +97,8 @@ private:
     runtime::fs::path import_file_;
     std::string imported_document_;
     QString instance_;
+    std::optional<std::pair<std::string, aimer::TrackingParameterValue>> quick_change_ = std::nullopt;
+    std::chrono::steady_clock::time_point quick_refresh_started_ = {};
     std::uint64_t base_revision_ = 0;
     std::uint64_t expected_revision_ = 0;
     std::optional<CommittedSettings> saved_ = std::nullopt;
