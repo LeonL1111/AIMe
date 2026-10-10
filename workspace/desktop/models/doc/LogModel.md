@@ -21,7 +21,8 @@ These Qt list/proxy models present validated recent logs. They are QObject-owned
 | `LogFilterModel(QObject *parent = nullptr)` | QSortFilterProxyModel that preserves source identity. |
 | `void setMinimumLevel(int)` | 0 debug, 1 info, 2 warning, 3 error. Invalid values throw. |
 | `void setModuleFilter(const QString &)` | Case-insensitive substring filter, maximum 128 characters; empty accepts all modules. |
+| `void setProducerFilter(const QString &)` | Exact source identity filter, maximum 128 characters; empty accepts all producers. Combines with level and module filters. |
 
-Filtering uses source roles and Qt 6.11's begin/endFilterChange notification. MainWindow's QListView selects proxy indices and copies their sanitized display text, sorted in visible row order. Follow scrolling, pause and clipboard actions remain local GUI operations; the models do not write producer files or control Core.
+Filtering uses source roles and Qt 6.11's begin/endFilterChange notification. The diagnostic view starts at info and above; its source choices map GUI/Core/Worker to desktop/core/benchmark identities. Choosing debug explicitly includes debug records. MainWindow's QListView selects proxy indices and copies their sanitized display text, sorted in visible row order. Follow scrolling, pause and clipboard actions remain local GUI operations; source filtering does not start file reads, write producer files or control Core.
 
 Dependencies: Qt Core item-model APIs, QString/QList and LogService's validated batches. Colors inherit the existing Widgets palette, including high-contrast mode.

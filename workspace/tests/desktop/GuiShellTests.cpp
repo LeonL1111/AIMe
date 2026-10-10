@@ -363,8 +363,10 @@ private slots:
         aime::desktop::ControlClient client(&window);
         window.bindRuntime(client, context, false, {}, {}, false);
         auto *model = window.findChild<aime::desktop::LogModel *>(); QVERIFY(model);
-        model->appendBatch({{{}, QStringLiteral("error"), QStringLiteral("selected"), QStringLiteral("desktop"), {}, QStringLiteral("selected message password=private-secret")},
+        model->appendBatch({{{}, QStringLiteral("error"), QStringLiteral("selected"), QStringLiteral("core"), {}, QStringLiteral("selected message password=private-secret")},
             {{}, QStringLiteral("error"), QStringLiteral("unselected"), QStringLiteral("desktop"), {}, QStringLiteral("unselected private text")}});
+        auto *producer = window.findChild<QComboBox *>(QStringLiteral("logProducerFilter")); QVERIFY(producer);
+        producer->setCurrentIndex(producer->findData(QStringLiteral("core")));
         auto *view = window.findChild<QListView *>(QStringLiteral("logView"));
         view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::Select);
         window.findChild<aime::desktop::AppController *>()->errorOccurred(QStringLiteral("STORE_WRITE:4"), QStringLiteral("settings-save"));
@@ -377,6 +379,7 @@ private slots:
         const auto bytes = aime::desktop::storage::read(context, aime::runtime::fs::path(file.toStdWString()));
         const auto result = aime::runtime::detail::Json::parse(bytes.toStdString());
         QCOMPARE(result.at("selected_logs").size(), std::size_t{1}); QCOMPARE(result.at("errors").size(), std::size_t{1});
+        QCOMPARE(result.at("selected_logs").at(0).at("producer").get<std::string>(), std::string("core"));
         QVERIFY(!bytes.contains("private-secret")); QVERIFY(!bytes.contains("unselected private text"));
         QVERIFY(bytes.contains("selected message"));
         QVERIFY(!files.hasNext());
@@ -484,6 +487,37 @@ private slots:
         QVERIFY(copy->isVisibleTo(&window)); QVERIFY(view->height() >= 120);
         QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
             + QStringLiteral("/GuiLogPage-%1.png").arg(window.screen()->devicePixelRatio())));
+    }
+    void logDefaultLevelAndProducerFilter() {
+        aime::desktop::MainWindow window; window.resize(760, 460); window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("diagnosticsPage")));
+        auto *model = window.findChild<aime::desktop::LogModel *>(); QVERIFY(model);
+        model->appendBatch({{"time", "debug", "shared", "desktop", "one", "debug GUI"},
+            {"time", "info", "shared", "desktop", "one", "info GUI"},
+            {"time", "info", "shared", "core", "two", "info Core"},
+            {"time", "warning", "shared", "benchmark", "three", "warning worker"}});
+        auto *view = window.findChild<QListView *>(QStringLiteral("logView")); QVERIFY(view);
+        auto *level = window.findChild<QComboBox *>(QStringLiteral("logLevelFilter")); QVERIFY(level);
+        auto *producer = window.findChild<QComboBox *>(QStringLiteral("logProducerFilter")); QVERIFY(producer);
+        QCOMPARE(level->currentIndex(), 1); QCOMPARE(view->model()->rowCount(), 3);
+        level->setCurrentIndex(0); QCOMPARE(view->model()->rowCount(), 4);
+        producer->setCurrentIndex(producer->findData(QStringLiteral("core"))); QCOMPARE(view->model()->rowCount(), 1);
+        view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        auto *copy = window.findChild<QPushButton *>(QStringLiteral("copyLogButton")); QVERIFY(copy->isEnabled());
+        copy->click(); QVERIFY(QApplication::clipboard()->text().contains(QStringLiteral("info Core")));
+        QVERIFY(!QApplication::clipboard()->text().contains(QStringLiteral("info GUI")));
+        producer->setCurrentIndex(producer->findData(QStringLiteral("desktop")));
+        QCOMPARE(view->model()->rowCount(), 2); QVERIFY(!copy->isEnabled());
+        auto *page = window.findChild<QScrollArea *>(QStringLiteral("diagnosticsPage")); QVERIFY(page);
+        page->ensureWidgetVisible(producer); QCoreApplication::processEvents();
+        QVERIFY(page->viewport()->rect().contains(QRect(producer->mapTo(page->viewport(), QPoint{}), producer->size())));
+        producer->setFocus(); QTest::keyClick(producer, Qt::Key_End);
+        QCOMPARE(producer->currentData().toString(), QStringLiteral("benchmark")); QCOMPARE(view->model()->rowCount(), 1);
+        level->setCurrentIndex(3); QCOMPARE(view->model()->rowCount(), 0);
+        level->setCurrentIndex(1); QCOMPARE(view->model()->rowCount(), 1);
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
+            + QStringLiteral("/U8a-filters-dpr%1.png").arg(window.devicePixelRatioF())));
     }
     void runtimeRenderingAndDraftPreservation() {
         using Json = aime::runtime::detail::Json;

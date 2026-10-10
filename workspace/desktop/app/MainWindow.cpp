@@ -309,8 +309,14 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     connect(logs_, &LogService::changed, this, &MainWindow::renderLogs);
     connect(logs_, &LogService::errorOccurred, this,
         [this](const QString &code) { presentError(code, QStringLiteral("log-read")); });
-    connect(findChild<QComboBox *>(QStringLiteral("logLevelFilter")), &QComboBox::currentIndexChanged,
+    auto *level = findChild<QComboBox *>(QStringLiteral("logLevelFilter"));
+    log_filter_->setMinimumLevel(level->currentIndex());
+    connect(level, &QComboBox::currentIndexChanged,
         log_filter_, &LogFilterModel::setMinimumLevel);
+    auto *producer = findChild<QComboBox *>(QStringLiteral("logProducerFilter"));
+    connect(producer, &QComboBox::currentIndexChanged, this, [this, producer] {
+        log_filter_->setProducerFilter(producer->currentData().toString());
+    });
     connect(findChild<QLineEdit *>(QStringLiteral("logModuleFilter")), &QLineEdit::textChanged,
         log_filter_, &LogFilterModel::setModuleFilter);
     connect(findChild<QCheckBox *>(QStringLiteral("logPause")), &QCheckBox::toggled, logs_, &LogService::setPaused);

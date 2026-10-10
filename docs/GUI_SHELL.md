@@ -83,7 +83,7 @@ ctest --preset test-release -R '^AIMeDesktopTests$' --output-on-failure
 
 兼容 dev Build 复用稳定数据域中的原 Settings 字节；已声明的契约迁移使用 DataMigration 和严格源/目标校验，未知契约保持暂停。正式发行的 catalog 只索引已提交配置，新 release 槽校验后复制 Settings/Profile；旧槽独立用于回退，Cache 与活动实例/会话不继承。继承失败进入恢复状态，不自动应用默认值或继续；无Core时可明确“启动”受管暂停实例，再在跟踪参数页选择“明确采用默认配置”，仅暂停且已认证、无编辑或测试保护时可选。选择后确认并保存完整跟踪及基础默认设置，Core仍暂停；准备、确认及写盘失败重试均校验暂停条件，原继承原因保留。损坏的当前槽不可通过该动作覆盖。索引写失败提示与 Settings 保存状态独立。
 
-“热键与日志”页读取 Core 与 GUI 各自落盘的日志，每 200 ms 有界更新，显示最近 1000 条。最低级别和模块名称过滤只影响当前视图；“跟随最新”控制滚动，“暂停显示”暂停读取，各进程继续写盘；“复制所选”只复制筛选结果中的所选脱敏文本。轮转或长时间暂停后可能跳过历史，页面显示轮转、读取错误、界面淘汰及生产者丢弃/IO 错误计数。连接状态未知时，Core 日志健康状态也明确显示未知。
+“诊断”页读取 Core 与 GUI 各自落盘的日志，每 200 ms 有界更新，显示最近 1000 条。默认显示信息及以上，调试日志需明确选择；全部/GUI/Core/Worker来源、最低级别和模块名称过滤共同作用于当前视图，不启动新的文件读取。“跟随最新”控制滚动，“暂停显示”暂停读取，各进程继续写盘；“复制所选”与主动导出只使用筛选结果中所选记录。轮转或长时间暂停后可能跳过历史，页面显示轮转、读取错误、界面淘汰及生产者丢弃/IO 错误计数。连接状态未知时，Core 日志健康状态也明确显示未知。
 
 生产者默认 8192 项异步队列、10 MiB×5 文件（含活动文件），关键错误同步写入并保留健康摘要。GUI 与 Core 的 stdout 管道不存在持续排空依赖。Core 首次认证后开始读取其独立日志，开发模式采用该 Core 实际 Build 身份。API 见 [RuntimeLog](../workspace/common/doc/RuntimeLog.md)、[LogService](../workspace/desktop/services/doc/LogService.md) 和 [LogModel](../workspace/desktop/models/doc/LogModel.md)。
 

@@ -66,6 +66,26 @@ private slots:
         QCOMPARE(proxy.mapToSource(index).data(dt::LogModel::MessageRole).toString(), QStringLiteral("new"));
         QVERIFY(!model.data({}).isValid()); QCOMPARE(model.rowCount(model.index(0)), 0);
     }
+    void producerFiltersCombineWithLevelAndModule() {
+        dt::LogModel model; dt::LogFilterModel proxy; proxy.setSourceModel(&model);
+        QAbstractItemModelTester tester(&proxy, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        model.appendBatch({{"time", "debug", "shared", "desktop", "one", "debug GUI"},
+            {"time", "info", "shared", "desktop", "one", "info GUI"},
+            {"time", "info", "shared", "core", "two", "info Core"},
+            {"time", "warning", "shared", "benchmark", "three", "warning worker"}});
+        proxy.setMinimumLevel(1); QCOMPARE(proxy.rowCount(), 3);
+        proxy.setProducerFilter(QStringLiteral("core")); QCOMPARE(proxy.rowCount(), 1);
+        QCOMPARE(proxy.mapToSource(proxy.index(0, 0)).data(dt::LogModel::MessageRole).toString(), QStringLiteral("info Core"));
+        proxy.setModuleFilter(QStringLiteral("SHARED")); QCOMPARE(proxy.rowCount(), 1);
+        proxy.setMinimumLevel(2); QCOMPARE(proxy.rowCount(), 0);
+        proxy.setProducerFilter(QStringLiteral("benchmark")); QCOMPARE(proxy.rowCount(), 1);
+        proxy.setProducerFilter(QStringLiteral("unknown")); QCOMPARE(proxy.rowCount(), 0);
+        proxy.setProducerFilter({}); proxy.setMinimumLevel(0); QCOMPARE(proxy.rowCount(), 4);
+        proxy.setProducerFilter(QStringLiteral("desktop")); QCOMPARE(proxy.rowCount(), 2);
+        QVERIFY_EXCEPTION_THROWN(proxy.setProducerFilter(QString(129, QLatin1Char('x'))), std::invalid_argument);
+        QCOMPARE(proxy.rowCount(), 2);
+        proxy.setModuleFilter(QStringLiteral("missing")); QCOMPARE(proxy.rowCount(), 0);
+    }
     void incrementalEncodingPrivacyAndPause() {
         QTemporaryDir directory(QString::fromUtf8(AIME_LOG_GUI_FIXTURES) + QStringLiteral("/incremental-XXXXXX")); QVERIFY(directory.isValid());
         const auto value = context(directory); const auto core = value.logs_root / ("core-" + value.instance_id + ".log");

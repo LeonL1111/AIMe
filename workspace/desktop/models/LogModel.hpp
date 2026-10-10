@@ -38,11 +38,13 @@ public:
     explicit LogFilterModel(QObject *parent = nullptr);
     void setMinimumLevel(int level);
     void setModuleFilter(const QString &module);
+    void setProducerFilter(const QString &producer);
 protected:
     bool filterAcceptsRow(int row, const QModelIndex &parent) const override;
 private:
     int minimum_ = 0;
     QString module_;
+    QString producer_;
 };
 }
 Q_DECLARE_METATYPE(aime::desktop::LogEntry)
