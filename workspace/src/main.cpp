@@ -1118,7 +1118,8 @@ void controlWorker(std::stop_token stopToken,
         auto nextTick = std::chrono::steady_clock::now() + tickPeriod;
         auto previousTick = std::chrono::steady_clock::now();
         std::uint64_t activeGeneration = runtimeState.getResetToken();
-        auto activeControlConfig = runtimeState.trackingConfig().snapshot();
+        std::uint64_t activeConfigRevision =
+            runtimeState.trackingConfig().snapshot()->revision();
         bool preserveSuccessfulCommands = false;
         std::uint64_t cachedSequence = 0;
         std::uint64_t consumedAimAnchorRevision = 0;
@@ -1200,15 +1201,14 @@ void controlWorker(std::stop_token stopToken,
             const aimer::TrackingConfigSnapshotPtr tickConfig =
                 runtimeState.trackingConfig().snapshot();
             aimer::TrackingConfigScope tickConfigScope(tickConfig);
-            if (tickConfig->revision() != activeControlConfig->revision()) {
-                preserveSuccessfulCommands = shouldPreservePendingCommandsForAxisChange(
-                    *activeControlConfig, *tickConfig);
+            if (tickConfig->revision() != activeConfigRevision) {
+                preserveSuccessfulCommands = true;
                 if (aimer::trackingResetScopeIncludes(
                         tickConfig->pendingResetScopes(),
                         aimer::TrackingResetScope::Controller)) {
                     resetControlState("config_reset");
                 }
-                activeControlConfig = tickConfig;
+                activeConfigRevision = tickConfig->revision();
             }
             const bool fireDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
             const bool firePressedEdge = fireDown && !previousFireDown;

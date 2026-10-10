@@ -496,10 +496,6 @@ private:
     bool m_initialized{false};
 };
 
-[[nodiscard]] bool shouldPreservePendingCommandsForAxisChange(
-    const aimer::TrackingConfigSnapshot &previous,
-    const aimer::TrackingConfigSnapshot &current);
-
 class PendingCommandPredictor {
 public:
     struct PredictionResult {
@@ -530,9 +526,11 @@ public:
 
 private:
     struct MouseCommand {
-        std::chrono::steady_clock::time_point dispatchTimestamp{};
+        std::chrono::steady_clock::time_point effectiveTimestamp{};
+        std::chrono::steady_clock::time_point expiresAt{};
         int dx{0};
         int dy{0};
+        aimer::TrackingConfigSnapshotPtr config;
     };
 
     void prune(std::chrono::steady_clock::time_point referenceTimestamp);

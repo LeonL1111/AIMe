@@ -28,12 +28,14 @@ dispatch boundary. Its callback must not re-enter parameter mutation. Successful
 and the pending-command predictor record the same final dispatched coordinates; rejected
 or failed calls do not enter successful-output prediction.
 
-Axis-only profile changes retain previously successful command history while resetting
-the existing shared tracking/control state. The predictor continues projecting those
-physical events until its original time window expires; it does not replay them.
-The comparison uses the complete previous and current snapshots, so a coalesced non-axis
-change cannot be mistaken for an axis-only change. Other configuration, pause and reset
-generation paths retain their original cleanup behavior.
+Profile changes retain previously successful command history while resetting the existing
+shared tracking/control state, including joint axis, calibration and prediction changes.
+Each successful command captures its immutable dispatch configuration, estimated effect
+time and history expiry. Prediction uses that command's calibration and timing rather than
+reinterpreting it using the new profile. The bounded queue removes observed or expired
+commands individually, including when changing delays makes their effect order differ.
+Retaining history does not replay output. Explicit pause and reset-generation paths retain
+their original cleanup behavior.
 
 Both axes enabled with ratios of 1.0 preserve the original controller's frozen 500-tick
 offline trajectory. The supported 0.5–1.5 ratio range is tested using synthetic closed loops,

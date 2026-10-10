@@ -1121,20 +1121,6 @@ float GlobalMotionCompensatedObserver::velocityConfidence() const {
     return std::min(m_velocityConfidenceX, m_velocityConfidenceY);
 }
 
-bool shouldPreservePendingCommandsForAxisChange(
-    const aimer::TrackingConfigSnapshot &previous,
-    const aimer::TrackingConfigSnapshot &current) {
-    if (previous.manifestSha256() != current.manifestSha256() ||
-        previous.values().size() != current.values().size()) return false;
-    for (const auto &[name, value] : previous.values()) {
-        if (name == "control.x_enabled" || name == "control.y_enabled" ||
-            name == "control.x_tracking_ratio" || name == "control.y_tracking_ratio") continue;
-        const auto found = current.values().find(name);
-        if (found == current.values().end() || found->second != value) return false;
-    }
-    return true;
-}
-
 void PendingCommandPredictor::reset() {
     m_commands.clear();
 }
@@ -1145,7 +1131,14 @@ void PendingCommandPredictor::recordSuccessfulCommand(
     const int dy) {
     if (dx == 0 && dy == 0) return;
     prune(dispatchTimestamp);
-    m_commands.push_back({dispatchTimestamp, dx, dy});
+    const auto seconds = [](const double value) {
+        return std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::duration<double>(value));
+    };
+    m_commands.push_back({
+        dispatchTimestamp + seconds(configSeconds("prediction.actuation_delay")),
+        dispatchTimestamp + seconds(configSeconds("prediction.command_history")),
+        dx, dy, aimer::activeTrackingConfigSnapshot()});
     while (m_commands.size() > configCapacity("prediction.command_history_capacity")) {
         m_commands.pop_front();
     }
@@ -1180,24 +1173,19 @@ PendingCommandPredictor::PredictionResult PendingCommandPredictor::predict(
     }
     result.error = estimatedError + lead;
 
-    const auto actuationDelay =
-        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-            std::chrono::duration<double>(
-                configSeconds("prediction.actuation_delay")));
-    while (!m_commands.empty() &&
-           m_commands.front().dispatchTimestamp + actuationDelay <= frameTimestamp) {
-        m_commands.pop_front();
-    }
+    prune(frameTimestamp);
+    std::erase_if(m_commands, [frameTimestamp](const MouseCommand &command) {
+        return command.effectiveTimestamp <= frameTimestamp;
+    });
 
     const auto predictionTimestamp = frameTimestamp +
         std::chrono::duration_cast<std::chrono::steady_clock::duration>(
             std::chrono::duration<double, std::milli>(leadMs));
     for (const MouseCommand &command : m_commands) {
-        const auto effectiveTimestamp = command.dispatchTimestamp + actuationDelay;
-        if (effectiveTimestamp <= frameTimestamp ||
-            effectiveTimestamp > predictionTimestamp) {
+        if (command.effectiveTimestamp > predictionTimestamp) {
             continue;
         }
+        const aimer::TrackingConfigScope commandConfig(command.config);
         const LocalMouseJacobian jacobian = resolveLocalMouseJacobian(
             result.error, settings, gameSensitivity,
             sourceWidth, sourceHeight, mappingMode);
@@ -1209,20 +1197,14 @@ PendingCommandPredictor::PredictionResult PendingCommandPredictor::predict(
         result.pendingCommandEffectPx += effect;
     }
     result.leadMs = leadMs;
-    prune(frameTimestamp);
     return result;
 }
 
 void PendingCommandPredictor::prune(
     const std::chrono::steady_clock::time_point referenceTimestamp) {
-    const auto cutoff = referenceTimestamp -
-        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-            std::chrono::duration<double>(
-                configSeconds("prediction.command_history")));
-    while (!m_commands.empty() &&
-           m_commands.front().dispatchTimestamp < cutoff) {
-        m_commands.pop_front();
-    }
+    std::erase_if(m_commands, [referenceTimestamp](const MouseCommand &command) {
+        return command.expiresAt < referenceTimestamp;
+    });
 }
 
 void ContinuousAimController::reset() {

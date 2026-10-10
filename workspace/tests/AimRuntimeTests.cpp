@@ -2219,16 +2219,15 @@ void testTrackingConfigFrameRevisionResetTrackAndPauseBoundaries() {
                 controllerUpdate.snapshot->pendingResetScopes(),
                 aimer::TrackingResetScope::Controller)) {
             controller.reset();
-            predictor.reset();
         }
         const auto afterReset = predictor.predict(
             {20.0f, 0.0f}, {}, 0.0f, 0.0f, 16.0,
             t0 + std::chrono::milliseconds(5), settings, 1.0f,
             2560.0f, 1600.0f, AimMappingMode::AdaptiveResolution);
         require(controller.desiredRate() == cv::Point2f{} &&
-                    afterReset.pendingCommandEffectPx == cv::Point2f{} &&
+                    afterReset.pendingCommandEffectPx.x > 0.0f &&
                     std::abs(controller.rateLimit() - 5900.0f) < 1.0e-6f,
-                "controller-scope reset must cancel plans and predictor history under the new revision");
+                "profile controller reset must cancel plans while retaining successful physical events");
     }
 
     const std::set<aimer::TrackingResetScope> allScope{
@@ -4408,43 +4407,119 @@ void testTrackingDispatchUsesCurrentCommittedAxes() {
             "both disabled axes must reject output after their commit completes");
 }
 
-void testAxisConfigResetPreservesOnlyActualPendingCommands() {
+void testProfileChangePreservesDispatchedCalibrationAndTiming() {
     RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
     const auto before = state.trackingConfig().snapshot();
-    auto values = before->values();
-    values["control.x_enabled"] = false;
-    values["control.y_enabled"] = false;
-    auto changed = state.applyTrackingParameters(values, before->revision());
-    require(changed.result.ok() &&
-                shouldPreservePendingCommandsForAxisChange(*before, *changed.result.snapshot),
-            "axis-only reset must retain successfully dispatched physical history");
     const auto commandTime = std::chrono::steady_clock::now();
     const auto settings = GameSettings::getSettings("cs2");
     PendingCommandPredictor predictor;
-    predictor.recordSuccessfulCommand(commandTime + std::chrono::milliseconds(1), 10, -6);
+    PendingCommandPredictor::PredictionResult original;
+    {
+        const aimer::TrackingConfigScope scope(before);
+        predictor.recordSuccessfulCommand(commandTime + std::chrono::milliseconds(1), 10, -6);
+        original = predictor.predict(
+            {40.0f, -20.0f}, {}, 0.0f, 0.0f, 16.0, commandTime,
+            settings, 1.0f, 2560.0f, 1600.0f, AimMappingMode::AdaptiveResolution);
+    }
+    auto values = before->values();
+    values["control.x_enabled"] = false;
+    values["control.y_enabled"] = false;
+    values["control.body_anchor_offset_ratio"] = 0.20;
+    values["control.cs2_jacobian_calibration_x"] = 2.0;
+    values["control.cs2_jacobian_calibration_y"] = 0.5;
+    values["prediction.actuation_delay"] = 100.0;
+    values["prediction.command_history"] = 0.0;
+    const auto changed = state.applyTrackingParameters(values, before->revision());
+    require(changed.result.ok(), "joint axis/calibration/prediction profile must validate");
     aimer::TrackingConfigScope scope(changed.result.snapshot);
     const auto pending = predictor.predict(
         {40.0f, -20.0f}, {}, 0.0f, 0.0f, 16.0, commandTime,
         settings, 1.0f, 2560.0f, 1600.0f, AimMappingMode::AdaptiveResolution);
     require(pending.pendingCommandEffectPx.x > 0.0f &&
-                pending.pendingCommandEffectPx.y < 0.0f,
-            "disabled axes must still account for previously successful signed physical events");
+                pending.pendingCommandEffectPx.y < 0.0f &&
+                pending.pendingCommandEffectPx == original.pendingCommandEffectPx &&
+                pending.error == original.error,
+            "joint profile changes must not discard or reinterpret previously successful physical events");
+    require(aimer::activeTrackingConfigSnapshot() == changed.result.snapshot,
+            "per-command prediction must restore the current tick configuration");
+    const auto stillPending = predictor.predict(
+        {40.0f, -20.0f}, {}, 0.0f, 0.0f, 16.0, commandTime,
+        settings, 1.0f, 2560.0f, 1600.0f, AimMappingMode::AdaptiveResolution);
+    require(stillPending.pendingCommandEffectPx == pending.pendingCommandEffectPx,
+            "prediction must not consume a successful event before its observed effect time");
+    const auto observed = predictor.predict(
+        {40.0f, -20.0f}, {}, 0.0f, 0.0f, 16.0,
+        commandTime + std::chrono::milliseconds(7), settings, 1.0f,
+        2560.0f, 1600.0f, AimMappingMode::AdaptiveResolution);
+    require(observed.pendingCommandEffectPx == cv::Point2f{},
+            "a frame observing the original effect time must retire the successful event");
     const auto expired = predictor.predict(
         {40.0f, -20.0f}, {}, 0.0f, 0.0f, 16.0,
         commandTime + std::chrono::seconds(2), settings, 1.0f,
         2560.0f, 1600.0f, AimMappingMode::AdaptiveResolution);
     require(expired.pendingCommandEffectPx == cv::Point2f{},
             "preserved physical history must expire through the original time window");
-    values["control.body_anchor_offset_ratio"] = 0.20;
-    changed = state.applyTrackingParameters(values, changed.result.snapshot->revision());
-    require(changed.result.ok() &&
-                !shouldPreservePendingCommandsForAxisChange(*before, *changed.result.snapshot),
-            "non-axis profile changes must retain their original cleanup behavior");
-    values["control.x_enabled"] = true;
-    changed = state.applyTrackingParameters(values, changed.result.snapshot->revision());
-    require(changed.result.ok() &&
-                !shouldPreservePendingCommandsForAxisChange(*before, *changed.result.snapshot),
-            "latest axis edits must not hide a coalesced non-axis change");
+}
+
+void testPendingCommandsPruneIndependentTimingAcrossProfiles() {
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    auto current = state.trackingConfig().snapshot();
+    const auto applyTiming = [&](const double delay, const double history) {
+        auto values = current->values();
+        values["prediction.actuation_delay"] = delay;
+        values["prediction.command_history"] = history;
+        values["prediction.maximum_horizon"] = 100.0;
+        const auto changed = state.applyTrackingParameters(values, current->revision());
+        require(changed.result.ok(), "bounded independent prediction timing must validate");
+        current = changed.result.snapshot;
+    };
+    const auto commandTime = std::chrono::steady_clock::now();
+    const auto settings = GameSettings::getSettings("cs2");
+    PendingCommandPredictor predictor;
+    const auto predict = [&](const int frameMs, const double horizonMs) {
+        const aimer::TrackingConfigScope scope(current);
+        return predictor.predict({40.0f, -20.0f}, {}, 0.0f, 0.0f, horizonMs,
+            commandTime + std::chrono::milliseconds(frameMs), settings, 1.0f,
+            2560.0f, 1600.0f, AimMappingMode::AdaptiveResolution);
+    };
+    applyTiming(30.0, 50.0);
+    {
+        const aimer::TrackingConfigScope scope(current);
+        predictor.recordSuccessfulCommand(commandTime, 10, -6);
+    }
+    applyTiming(0.0, 50.0);
+    {
+        const aimer::TrackingConfigScope scope(current);
+        predictor.recordSuccessfulCommand(commandTime + std::chrono::milliseconds(1), -8, 5);
+    }
+    applyTiming(10.0, 2.0);
+    {
+        const aimer::TrackingConfigScope scope(current);
+        predictor.recordSuccessfulCommand(commandTime + std::chrono::milliseconds(2), -3, 2);
+    }
+    require(predict(5, 16.0).pendingCommandEffectPx == cv::Point2f{},
+            "observed and expired later entries must retire behind an unobserved earlier entry");
+    const auto unexpired = predict(29, 16.0);
+    require(unexpired.pendingCommandEffectPx.x > 0.0f &&
+                unexpired.pendingCommandEffectPx.y < 0.0f,
+            "later timing revisions must preserve the earlier unexpired successful event");
+    require(predict(30, 16.0).pendingCommandEffectPx == cv::Point2f{},
+            "the remaining event must retire at its own observed effect time");
+
+    predictor.reset();
+    applyTiming(100.0, 5.0);
+    {
+        const aimer::TrackingConfigScope scope(current);
+        predictor.recordSuccessfulCommand(commandTime, 10, -6);
+    }
+    applyTiming(0.0, 500.0);
+    require(predict(5, 100.0).pendingCommandEffectPx.x > 0.0f,
+            "an unobserved command must remain at its original history boundary");
+    require(predict(6, 100.0).pendingCommandEffectPx == cv::Point2f{},
+            "extending a later profile history must not extend the old command expiry");
+    predictor.reset();
+    require(predict(0, 100.0).pendingCommandEffectPx == cv::Point2f{},
+            "explicit reset must remove all successful command history");
 }
 
 void testAxisRatiosRetainOfflineStabilityAndSharedLimits() {
@@ -5570,7 +5645,8 @@ int main() {
         RUN_TEST(testDefaultControllerTrajectoryGolden);
         RUN_TEST(testAxisDemandRatiosAndIndependentDisable);
         RUN_TEST(testTrackingDispatchUsesCurrentCommittedAxes);
-        RUN_TEST(testAxisConfigResetPreservesOnlyActualPendingCommands);
+        RUN_TEST(testProfileChangePreservesDispatchedCalibrationAndTiming);
+        RUN_TEST(testPendingCommandsPruneIndependentTimingAcrossProfiles);
         RUN_TEST(testAxisRatiosRetainOfflineStabilityAndSharedLimits);
         RUN_TEST(testDirectionChangeUsesAxisLocalAccelerationBoundedBraking);
         RUN_TEST(testTrackingTraceIsBoundedAndDrainable);
