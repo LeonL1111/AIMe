@@ -2,6 +2,13 @@
 
 `aime::desktop::ConfigurationService` handles compatible configuration reuse, explicit v1 import, and committed configuration inheritance between release slots. It uses Qt Core, existing strict JSON/Profile codecs, Windows owner locks and A17 atomic publication. It has no QObject, Core command or Python dependency.
 
+Explicit v1 reading accepts current or the pinned legacy 129-value Profile through
+`decodeCompatible`. The old Settings reference must match the original canonical
+hash before returning unchanged Profile bytes. Reading does not substitute a
+converted identity, rewrite source Settings/Profile, apply to Core or publish
+current Settings. Conversion belongs to the explicitly authorized application
+transaction.
+
 ## Types and ownership
 
 | Type | Fields | Meaning |

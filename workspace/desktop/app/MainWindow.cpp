@@ -574,6 +574,13 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
         profiles_ = new ProfileCoordinator(*parameter_edit_model_, parameter_config_, this);
         profiles_->bind(client, context);
         connect(profiles_, &ProfileCoordinator::changed, this, &MainWindow::renderProfile);
+        connect(profiles_, &ProfileCoordinator::profileConverted, this, [this](const QString &identity) {
+            if (log_writer_ && !log_writer_->write(runtime::LogLevel::Info,
+                    "profile.conversion", identity.toStdString())) {
+                log_error_ = QStringLiteral("LOG_PROFILE_CONVERSION_WRITE_FAILED");
+                renderLogs();
+            }
+        });
         connect(profiles_, &ProfileCoordinator::errorOccurred, this,
             [this](const QString &code, const QString &stage) { presentError(code, stage); });
         connect(profiles_, &ProfileCoordinator::loaded, this, [this](bool valid) {

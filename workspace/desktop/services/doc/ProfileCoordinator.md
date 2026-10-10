@@ -19,7 +19,7 @@ File jobs capture immutable values, context and references. They construct their
 | `applyPreferences(values)` | Validates complete Settings preferences; confirms the current Profile and basic settings before saving |
 | `saveBenchmarkDraft(draft)` | Saves only the original ten-field Benchmark draft, offline or online; retains the committed Profile reference, preparing native defaults on first use; retries from DraftUnsaved |
 | `restoreSaved()` | Explicitly applies loaded committed configuration, or native defaults on first use, with the current revision |
-| `importV1(settingsFile)` | Reads an explicitly selected old configuration in the file worker, then confirms CAS/basic settings and saves only to the current slot |
+| `importV1(settingsFile)` | Validates the selected old configuration and original Profile hash in the file worker, explicitly converts a pinned legacy Profile, then confirms current CAS/basic settings and saves only to the current slot |
 | `canImport()` | Requires applicable Core and settled parameter drafts; the window additionally gates basic editors |
 | `retrySave()` | Reconfirms the previously applied instance/revision/values/preferences and retries only Settings publication |
 | `configureStartup(context)` | Configures a newly owned, already paused instance in the same data domain; refuses active or invalid parameter editing |
@@ -32,6 +32,15 @@ File jobs capture immutable values, context and references. They construct their
 | `preferences()` | Returns the loaded or successfully committed complete preferences as UTF-8 JSON |
 
 ## States and signals
+
+`profileConverted(identity)` records a validated legacy-to-current conversion
+after the existing import guards accept its application transaction. The bounded
+identity contains original and target raw, canonical and manifest hashes, not
+source paths or credentials. MainWindow writes it to the existing RuntimeLog
+module `profile.conversion`; it proves validation/conversion, not successful Core
+application or Settings publication. Current imports preserve their exact bytes
+and emit no conversion event. Save failure retains confirmed current values and
+the existing `AppliedUnsaved` retry behavior.
 
 `State` is registered with `Q_ENUM`: `Loading`, `Idle`, `Refreshing`, `Preparing`, `Applying`, `Confirming`, `Basics`, `Saving`, `AppliedUnsaved`, `DraftUnsaved`, `Conflict`, `RecoveryRequired`.
 

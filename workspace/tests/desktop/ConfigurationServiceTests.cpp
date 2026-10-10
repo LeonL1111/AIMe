@@ -93,6 +93,31 @@ private slots:
         QCOMPARE(rt::sha256File(old / "AIMeTrackingProfile.json"), rt::sha256Text(parsed.profile_document));
         QVERIFY(!dt::SettingsStore(ctx, config).inspect().current);
     }
+    void explicitLegacyManifestReadPreservesSourceIdentity() {
+        QTemporaryDir temp(pattern()); QVERIFY(temp.isValid()); aimer::TrackingConfig config;
+        const auto ctx = context(temp.path()); const auto old = ctx.data_root / "old";
+        QFile fixture(QString::fromUtf8(AIME_LEGACY_PROFILE));
+        if (!fixture.open(QIODevice::ReadOnly)) QFAIL("Legacy fixture read failed");
+        const auto bytes = fixture.readAll().toStdString();
+        QCOMPARE(fixture.error(), QFileDevice::NoError);
+        const auto profile = aimer::ProfileCodec::decodeCompatible(bytes, config);
+        write(ctx, old / "profile.json", bytes);
+        auto settings = legacy(config, "profile.json");
+        settings["tracking_profile_sha256"] = profile.profileSha256;
+        write(ctx, old / "settings.json", settings.dump());
+        const auto settingsHash = rt::sha256File(old / "settings.json");
+        const auto parsed = dt::ConfigurationService(ctx, config).readV1(old / "settings.json");
+        QCOMPARE(parsed.profile_document, bytes);
+        QCOMPARE(aimer::ProfileCodec::decodeCompatible(parsed.profile_document, config).parameters.size(), std::size_t{129});
+        QCOMPARE(rt::sha256File(old / "settings.json"), settingsHash);
+        QCOMPARE(rt::sha256File(old / "profile.json"), rt::sha256Text(bytes));
+        QVERIFY(!dt::SettingsStore(ctx, config).inspect().current);
+        settings["tracking_profile_sha256"] = config.snapshot()->profileSha256();
+        write(ctx, old / "settings.json", settings.dump());
+        rejects([&] { (void)dt::ConfigurationService(ctx, config).readV1(old / "settings.json"); },
+                "CONFIG_IMPORT_PROFILE_HASH");
+        QVERIFY(!dt::SettingsStore(ctx, config).inspect().current);
+    }
     void relocatedV1UsesOnlyNamedAdjacentProfile() {
         QTemporaryDir temp(pattern()); aimer::TrackingConfig config; const auto ctx = context(temp.path());
         auto source = ctx.data_root / "moved/settings.json";

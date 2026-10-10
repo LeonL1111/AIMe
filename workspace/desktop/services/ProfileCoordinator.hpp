@@ -48,6 +48,7 @@ signals:
     void changed();
     void loaded(bool valid);
     void startupFinished(bool confirmed);
+    void profileConverted(const QString &identity);
 private:
     enum class FileJob { Load, Prepare, Save, Import, BenchmarkDraft };
     struct FileResult {

@@ -195,6 +195,8 @@ if(BUILD_TESTING)
         "${PROJECT_SOURCE_DIR}/tests/desktop/ConfigurationServiceTests.cpp" ${AIME_SETTINGS_SOURCES})
     target_link_libraries(ConfigurationServiceTests PRIVATE Qt6::Core Qt6::Test aime_runtime aime_config MINIZIP::minizip)
     target_include_directories(ConfigurationServiceTests PRIVATE services "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
+    target_compile_definitions(ConfigurationServiceTests PRIVATE
+        "AIME_LEGACY_PROFILE=\"${AIME_PROJECT_ROOT}/docs/baseline/fixtures/default_profile.json\"")
     set_target_properties(ConfigurationServiceTests PROPERTIES WIN32_EXECUTABLE FALSE
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
     aime_compile_options(ConfigurationServiceTests)
@@ -207,6 +209,7 @@ if(BUILD_TESTING)
     target_include_directories(ProfileCoordinatorTests PRIVATE services models "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     target_compile_definitions(ProfileCoordinatorTests PRIVATE
         "AIME_BENCHMARK_RUNTIME=\"${AIME_PROJECT_ROOT}/shared/runtime/r2\""
+        "AIME_LEGACY_PROFILE=\"${AIME_PROJECT_ROOT}/docs/baseline/fixtures/default_profile.json\""
         "AIME_BENCHMARK_SAMPLES=\"${PROJECT_SOURCE_DIR}/benchmark/contracts/samples/1.0.0/definition.json\"")
     set_target_properties(ProfileCoordinatorTests PROPERTIES WIN32_EXECUTABLE FALSE
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")

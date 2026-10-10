@@ -185,9 +185,22 @@ void ProfileCoordinator::files(FileJob job) {
                 catch (const std::runtime_error &error) { result.notice = QString::fromLatin1(error.what()); }
             } else if (job == FileJob::Import) {
                 const auto imported = configuration.readV1(importFile);
-                result.profile_document = imported.profile_document;
+                const auto source = aimer::ProfileCodec::decodeCompatible(imported.profile_document, config);
+                const auto target = aimer::ProfileCodec::convertForApplication(
+                    imported.profile_document, config,
+                    QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs).toStdString());
+                const bool converted = source.manifestSha256 != target.manifestSha256;
+                result.profile_document = converted
+                    ? aimer::ProfileCodec::encode(target, config) : imported.profile_document;
+                if (converted) {
+                    result.notice = QString::fromStdString(
+                        "validated source_raw=" + runtime::sha256Text(imported.profile_document) +
+                        " source_manifest=" + source.manifestSha256 + " source_profile=" + source.profileSha256 +
+                        " target_raw=" + runtime::sha256Text(result.profile_document) +
+                        " target_manifest=" + target.manifestSha256 + " target_profile=" + target.profileSha256);
+                }
                 result.preferences = imported.values_json;
-                result.values = aimer::ProfileCodec::decode(imported.profile_document, config).parameters;
+                result.values = target.parameters;
             } else {
                 if (!reference) throw std::runtime_error("PROFILE_NOT_PREPARED");
                 result.settings = store.commit(*reference, preferences, expected);
@@ -219,6 +232,7 @@ void ProfileCoordinator::fileFinished(const FileResult &result) {
                 || model_.runtimeLocked()) { fail(QStringLiteral("PROFILE_IMPORT_EDIT_CONFLICT")); return; }
         state_ = State::Idle;
         if (!begin(result.values, result.preferences, true, result.profile_document)) fail(QStringLiteral("PROFILE_IMPORT_UNAVAILABLE"));
+        else if (!result.notice.isEmpty()) emit profileConverted(result.notice);
         return;
     }
     if (file_job_ == FileJob::Load) {

@@ -456,28 +456,105 @@ private slots:
         QCOMPARE(dt::ProfileService(context_, config).load(disk.current->settings.profile).parameters, *model.currentValues());
         QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
     }
+    void v1ImportIsConfirmedBeforeSavingAndKeepsSource_data() {
+        QTest::addColumn<QString>("sourceKind");
+        QTest::addColumn<bool>("saveFails");
+        QTest::addColumn<bool>("badSourceHash");
+        QTest::newRow("current") << QStringLiteral("current") << false << false;
+        QTest::newRow("legacy-default") << QStringLiteral("legacy") << false << false;
+        QTest::newRow("legacy-head-body") << QStringLiteral("head-body") << false << false;
+        QTest::newRow("legacy-save-failure") << QStringLiteral("head-body") << true << false;
+        QTest::newRow("legacy-source-hash-failure") << QStringLiteral("legacy") << false << true;
+    }
     void v1ImportIsConfirmedBeforeSavingAndKeepsSource() {
+        QFETCH(QString, sourceKind); QFETCH(bool, saveFails); QFETCH(bool, badSourceHash);
         aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
         auto profile = aimer::ProfileCodec::defaults(config, "2026-10-03T00:00:00Z");
         profile.parameters["motion.ocm_history_capacity"] = std::int64_t{11}; profile.profileSha256 = config.profileSha256(profile.parameters);
-        const auto bytes = aimer::ProfileCodec::encode(profile, config);
+        auto bytes = aimer::ProfileCodec::encode(profile, config);
+        if (sourceKind != QStringLiteral("current")) {
+            QFile fixture(QString::fromUtf8(AIME_LEGACY_PROFILE));
+            if (!fixture.open(QIODevice::ReadOnly)) QFAIL("Legacy fixture read failed");
+            bytes = fixture.readAll().toStdString();
+            QCOMPARE(fixture.error(), QFileDevice::NoError);
+            if (sourceKind == QStringLiteral("head-body")) {
+                auto document = Json::parse(bytes);
+                document["parameters"]["selection.body_first_head_fallback_enabled"] = true;
+                document["parameters"]["control.body_anchor_offset_ratio"] = 0.2;
+                document["profile_sha256"] = "72D3C137CD0D04F60CF238255FFC3336F5622730AA0963F86FBA9FE03A16DA7C";
+                bytes = document.dump();
+            }
+            profile = aimer::ProfileCodec::decodeCompatible(bytes, config);
+        }
+        const auto target = aimer::ProfileCodec::convertForApplication(bytes, config, "2026-10-10T09:00:00Z");
         const auto old = context_.data_root / "v1"; dt::storage::directory(context_, old);
         dt::storage::atomicWrite(context_, old / "profile.json", QByteArray::fromStdString(bytes), "fixture");
         const auto legacy = Json{{"target", "t_head"}, {"game_sensitivity", 1.23456789},
-            {"hotkey_pause", "F8"}, {"tracking_profile_path", "profile.json"}, {"tracking_profile_sha256", profile.profileSha256}}.dump();
+            {"hotkey_pause", "F8"}, {"tracking_profile_path", "profile.json"},
+            {"tracking_profile_sha256", badSourceHash ? std::string(64, '0') : profile.profileSha256}}.dump();
         dt::storage::atomicWrite(context_, old / "settings.json", QByteArray::fromStdString(legacy), "fixture");
         const auto oldHash = rt::sha256File(old / "settings.json");
-        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        const auto observer = [saveFails](std::string_view phase, QSaveFile *file) {
+            if (saveFails && phase == "settings_partial") file->cancelWriting();
+        };
+        dt::ProfileCoordinator operation(model, config, nullptr, observer);
+        QSignalSpy conversions(&operation, &dt::ProfileCoordinator::profileConverted);
+        operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
         QVERIFY(operation.canImport()); QVERIFY(operation.importV1(old / "settings.json"));
         QCOMPARE(std::get<std::int64_t>(*model.currentValue("motion.ocm_history_capacity")), std::int64_t{8});
         QVERIFY(!dt::SettingsStore(context_, config).inspect().current);
-        QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
-        const auto saved = dt::SettingsStore(context_, config).inspect().current; QVERIFY(saved);
-        QCOMPARE(saved->settings.profile.document_sha256, rt::sha256Text(bytes));
-        QCOMPARE(std::get<std::int64_t>(*model.currentValue("motion.ocm_history_capacity")), std::int64_t{11});
+        if (badSourceHash) {
+            QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Conflict);
+            QCOMPARE(commands_.count("apply_tracking_parameters"), 0);
+            QCOMPARE(conversions.size(), 0);
+            QVERIFY(!dt::SettingsStore(context_, config).inspect().current);
+            QCOMPARE(rt::sha256File(old / "settings.json"), oldHash);
+            QCOMPARE(rt::sha256File(old / "profile.json"), rt::sha256Text(bytes));
+            return;
+        }
+        QTRY_COMPARE(operation.state(), saveFails ? dt::ProfileCoordinator::State::AppliedUnsaved
+                                                  : dt::ProfileCoordinator::State::Idle);
+        const auto saved = dt::SettingsStore(context_, config).inspect().current;
+        if (saveFails) {
+            QVERIFY(!saved); QVERIFY(operation.canRetrySave()); QVERIFY(!operation.canResume());
+        } else {
+            QVERIFY(saved);
+            QCOMPARE(saved->settings.profile.manifest_sha256, config.snapshot()->manifestSha256());
+            QCOMPARE(saved->settings.profile.profile_sha256, target.profileSha256);
+            if (sourceKind == QStringLiteral("current"))
+                QCOMPARE(saved->settings.profile.document_sha256, rt::sha256Text(bytes));
+            else QVERIFY(saved->settings.profile.document_sha256 != rt::sha256Text(bytes));
+            QCOMPARE(dt::ProfileService(context_, config).load(saved->settings.profile).parameters, target.parameters);
+        }
+        QCOMPARE(*model.currentValues(), target.parameters);
+        QCOMPARE(runtime_->snapshot()->values().size(), std::size_t{133});
+        QCOMPARE(runtime_->snapshot()->values(), target.parameters);
+        QCOMPARE(conversions.size(), sourceKind == QStringLiteral("current") ? 0 : 1);
+        if (!conversions.isEmpty()) {
+            const auto identity = conversions.at(0).at(0).toString();
+            QVERIFY(identity.contains(QString::fromStdString(rt::sha256Text(bytes))));
+            QVERIFY(identity.contains(QString::fromStdString(profile.manifestSha256)));
+            QVERIFY(identity.contains(QString::fromStdString(profile.profileSha256)));
+            QVERIFY(identity.contains(QString::fromStdString(target.profileSha256)));
+            if (saved) QVERIFY(identity.contains(QString::fromStdString(saved->settings.profile.document_sha256)));
+        }
         QCOMPARE(model.dirtyCount(), 0); QCOMPARE(preferences_.at("target").get<std::string>(), std::string("t_head"));
         QCOMPARE(rt::sha256File(old / "settings.json"), oldHash); QCOMPARE(rt::sha256File(old / "profile.json"), rt::sha256Text(bytes));
         QCOMPARE(commands_.count("apply_tracking_parameters"), 1); QVERIFY(paused_);
+    }
+    void v1ImportRefusesProtectedRuntimeBeforeReading() {
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        QSignalSpy conversions(&operation, &dt::ProfileCoordinator::profileConverted);
+        const auto notRead = context_.data_root / "legacy-settings.json";
+        client.setBenchmarkProtected(true);
+        QVERIFY(!operation.canImport()); QVERIFY(!operation.importV1(notRead));
+        client.setBenchmarkProtected(false);
+        locked_ = true; QVERIFY(client.refreshParameters()); QTRY_VERIFY(model.runtimeLocked());
+        QVERIFY(!operation.canImport()); QVERIFY(!operation.importV1(notRead));
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 0);
+        QCOMPARE(conversions.size(), 0);
+        QVERIFY(!dt::SettingsStore(context_, config).inspect().current);
     }
     void v1ImportRejectsDraftsAndBadInputWithoutCas() {
         aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);

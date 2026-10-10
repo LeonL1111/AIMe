@@ -226,7 +226,7 @@ ImportedConfiguration ConfigurationService::readV1(const runtime::fs::path &sett
     }
     const auto bytes = readSelected(file);
     aimer::TrackingProfile profile;
-    try { profile = aimer::ProfileCodec::decode(bytes, config_); }
+    try { profile = aimer::ProfileCodec::decodeCompatible(bytes, config_); }
     catch (const std::invalid_argument &error) { throw std::runtime_error(error.what()); }
     if (profile.profileSha256 != expected) fail("CONFIG_IMPORT_PROFILE_HASH");
     return {bytes, std::move(validated)};
