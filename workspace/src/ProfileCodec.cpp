@@ -22,6 +22,13 @@ namespace aimer {
 namespace {
 using Json = nlohmann::json;
 using OrderedJson = nlohmann::ordered_json;
+constexpr std::array<std::string_view, 4> axisParameters = {
+    "control.x_enabled", "control.y_enabled",
+    "control.x_tracking_ratio", "control.y_tracking_ratio"
+};
+[[nodiscard]] bool isAxisParameter(const std::string_view name) {
+    return std::find(axisParameters.begin(), axisParameters.end(), name) != axisParameters.end();
+}
 [[noreturn]] void fail(std::string_view code) {
     std::string normalized(code);
     std::transform(normalized.begin(), normalized.end(), normalized.begin(), [](unsigned char c) {
@@ -117,14 +124,17 @@ void exactFields(const Json &object, const std::set<std::string> &expected, std:
 [[nodiscard]] OrderedJson toJson(const TrackingParameterValue &value) {
     return std::visit([](const auto &item)->OrderedJson{return item;},value);
 }
-TrackingConfig::Values valuesFromJson(const Json &parameters, const TrackingConfig &config) {
+TrackingConfig::Values valuesFromJson(const Json &parameters, const TrackingConfig &config,
+                                    const bool legacy = false) {
     if (!parameters.is_object()) fail("PARAMETERS_NOT_OBJECT");
     std::set<std::string> expected;
-    for (const auto &definition:config.definitions()) expected.insert(definition.name);
+    for (const auto &definition:config.definitions())
+        if (!legacy || !isAxisParameter(definition.name)) expected.insert(definition.name);
     for (const auto &[name,value]:parameters.items()) { static_cast<void>(value); if(!expected.contains(name)) fail("UNKNOWN_PARAMETER"); }
     for (const auto &name:expected) if(!parameters.contains(name)) fail("MISSING_PARAMETER");
     TrackingConfig::Values values; values.reserve(expected.size());
     for (const auto &definition:config.definitions()) {
+        if (legacy && isAxisParameter(definition.name)) continue;
         const auto &value=parameters.at(definition.name);
         if (definition.type==TrackingParameterType::Boolean) {
             if (!value.is_boolean()) fail("TYPE_MISMATCH");
@@ -143,30 +153,69 @@ TrackingConfig::Values valuesFromJson(const Json &parameters, const TrackingConf
             values.emplace(definition.name,number);
         }
     }
-    const auto validation=config.validate(values);
+    auto validationValues = values;
+    if (legacy) {
+        const auto defaults = config.defaultValues();
+        for (const auto name : axisParameters)
+            validationValues.emplace(name, defaults.at(std::string(name)));
+    }
+    const auto validation=config.validate(validationValues);
     if(!validation.ok()) fail(errorCode(validation.errors.front().code));
     return values;
 }
-}
-TrackingConfig::Values ProfileCodec::decodeParameters(std::string_view text, const TrackingConfig &config) {
-    return valuesFromJson(parseStrict(text), config);
-}
-TrackingProfile ProfileCodec::decode(std::string_view text, const TrackingConfig &config, std::string_view sourceName) {
+[[nodiscard]] TrackingProfile decodeProfile(std::string_view text, const TrackingConfig &config,
+                                           std::string_view sourceName, const bool compatible) {
     const auto document=parseStrict(text);
     exactFields(document,{"schema","version","manifest_sha256","profile_sha256","created_at","parameters"},"PROFILE_FIELDS");
     if (!document.at("schema").is_string() || document.at("schema").get_ref<const std::string &>()!=trackingProfileSchema) fail("SCHEMA_MISMATCH");
     if (!document.at("version").is_string() || document.at("version").get_ref<const std::string &>()!=trackingProfileVersion) fail("VERSION_MISMATCH");
     const auto suppliedManifest=upperHash(document.at("manifest_sha256"),"manifest_sha256");
     const auto expectedManifest=config.snapshot()->manifestSha256();
-    if (suppliedManifest!=expectedManifest) fail("MANIFEST_HASH_MISMATCH");
+    const bool legacy = suppliedManifest == legacyTrackingManifestSha256;
+    if (suppliedManifest!=expectedManifest && !(compatible && legacy)) fail("MANIFEST_HASH_MISMATCH");
     if (!document.at("created_at").is_string()) fail("INVALID_CREATED_AT");
     const auto created=document.at("created_at").get<std::string>(); validateTimestamp(created);
-    auto values=valuesFromJson(document.at("parameters"),config);
-    const auto calculated=config.profileSha256(values);
+    auto values=valuesFromJson(document.at("parameters"),config, legacy);
+    std::string calculated;
+    if (legacy) {
+        std::string canonical;
+        for (const auto &definition : config.definitions()) {
+            if (isAxisParameter(definition.name)) continue;
+            canonical += definition.name + "=" +
+                config.parameterText(definition.name, values.at(definition.name)) + "\n";
+        }
+        calculated = TrackingConfig::canonicalProfileSha256(canonical);
+    } else calculated = config.profileSha256(values);
     const auto supplied=upperHash(document.at("profile_sha256"),"profile_sha256");
     if(supplied!=calculated) fail("PROFILE_HASH_MISMATCH");
     return {std::string(trackingProfileSchema),std::string(trackingProfileVersion),suppliedManifest,
         supplied,created,trimSource(sourceName),std::move(values)};
+}
+}
+TrackingConfig::Values ProfileCodec::decodeParameters(std::string_view text, const TrackingConfig &config) {
+    return valuesFromJson(parseStrict(text), config);
+}
+TrackingProfile ProfileCodec::decode(std::string_view text, const TrackingConfig &config, std::string_view sourceName) {
+    return decodeProfile(text, config, sourceName, false);
+}
+TrackingProfile ProfileCodec::decodeCompatible(std::string_view text, const TrackingConfig &config,
+                                             std::string_view sourceName) {
+    return decodeProfile(text, config, sourceName, true);
+}
+TrackingProfile ProfileCodec::convertForApplication(std::string_view text, const TrackingConfig &config,
+                                                  std::string_view createdAt, std::string_view sourceName) {
+    auto profile = decodeCompatible(text, config, sourceName);
+    if (profile.manifestSha256 == config.snapshot()->manifestSha256()) return profile;
+    validateTimestamp(createdAt);
+    const auto defaults = config.defaultValues();
+    for (const auto name : axisParameters)
+        profile.parameters.emplace(name, defaults.at(std::string(name)));
+    const auto validation = config.validate(profile.parameters);
+    if (!validation.ok()) fail(errorCode(validation.errors.front().code));
+    profile.manifestSha256 = config.snapshot()->manifestSha256();
+    profile.profileSha256 = config.profileSha256(profile.parameters);
+    profile.createdAt = createdAt;
+    return profile;
 }
 std::string ProfileCodec::encode(const TrackingProfile &profile, const TrackingConfig &config) {
     if(profile.schema!=trackingProfileSchema) fail("SCHEMA_MISMATCH");

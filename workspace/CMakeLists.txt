@@ -199,6 +199,9 @@ if(BUILD_TESTING)
     target_compile_definitions(ProfileCodecTests PRIVATE
         "AIME_PROFILE_DEFAULT_FIXTURE=\"${PROJECT_SOURCE_DIR}/defaults/profile.template.json\""
         "AIME_PROFILE_LEGACY_FIXTURE=\"${AIME_PROJECT_ROOT}/docs/baseline/fixtures/default_profile.json\""
+        "AIME_PROFILE_LEGACY_VECTORS=\"${AIME_PROJECT_ROOT}/docs/baseline/fixtures/profile_vectors.json\""
+        "AIME_PROFILE_LEGACY_MANIFEST=\"${AIME_PROJECT_ROOT}/docs/baseline/fixtures/TRACKING_PARAMETERS.json\""
+        "AIME_PROFILE_CURRENT_MANIFEST=\"${PROJECT_SOURCE_DIR}/TRACKING_PARAMETERS.json\""
         "AIME_PROFILE_CANONICAL_FIXTURE=\"${AIME_PROJECT_ROOT}/docs/baseline/fixtures/default_profile.canonical.txt\""
         "AIME_PROFILE_VECTORS_FIXTURE=\"${PROJECT_SOURCE_DIR}/tests/fixtures/v2.1/profile_vectors.json\"")
     set_target_properties(ProfileCodecTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")

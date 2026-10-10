@@ -176,6 +176,7 @@ public:
                                            const TrackingParameterValue &value) const;
     [[nodiscard]] TrackingConfigValidationResult validate(const Values &values) const;
     [[nodiscard]] std::string canonicalProfile(const Values &values) const;
+    [[nodiscard]] static std::string canonicalProfileSha256(std::string_view canonical);
     [[nodiscard]] std::string profileSha256(const Values &values) const;
 
     [[nodiscard]] TrackingConfigApplyResult replaceAll(

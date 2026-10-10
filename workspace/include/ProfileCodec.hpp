@@ -11,6 +11,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 namespace aimer {
 inline constexpr std::string_view trackingProfileSchema = "aimer.v1.23.tracking-profile.v1";
 inline constexpr std::string_view trackingProfileVersion = "v1.23";
+inline constexpr std::string_view legacyTrackingManifestSha256 =
+    "5F9DFC1FDAE53F8DA073ED9B4B7656CA457BE9BCDA08DD12BDE97BEC802794CC";
 inline constexpr std::size_t maximumTrackingProfileBytes = 1024 * 1024;
 struct TrackingProfile {
     std::string schema;
@@ -27,6 +29,11 @@ public:
                                                                const TrackingConfig &config);
     [[nodiscard]] static TrackingProfile decode(std::string_view document,
         const TrackingConfig &config, std::string_view sourceName = "AIMeTrackingProfile");
+    [[nodiscard]] static TrackingProfile decodeCompatible(std::string_view document,
+        const TrackingConfig &config, std::string_view sourceName = "AIMeTrackingProfile");
+    [[nodiscard]] static TrackingProfile convertForApplication(std::string_view document,
+        const TrackingConfig &config, std::string_view createdAt,
+        std::string_view sourceName = "AIMeTrackingProfile");
     [[nodiscard]] static std::string encode(const TrackingProfile &profile,
         const TrackingConfig &config);
     [[nodiscard]] static TrackingProfile defaults(const TrackingConfig &config,
