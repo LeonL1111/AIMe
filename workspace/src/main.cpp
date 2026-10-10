@@ -1118,8 +1118,8 @@ void controlWorker(std::stop_token stopToken,
         auto nextTick = std::chrono::steady_clock::now() + tickPeriod;
         auto previousTick = std::chrono::steady_clock::now();
         std::uint64_t activeGeneration = runtimeState.getResetToken();
-        std::uint64_t activeConfigRevision =
-            runtimeState.trackingConfig().snapshot()->revision();
+        auto activeControlConfig = runtimeState.trackingConfig().snapshot();
+        bool preserveSuccessfulCommands = false;
         std::uint64_t cachedSequence = 0;
         std::uint64_t consumedAimAnchorRevision = 0;
         int cachedTrackId = 0;
@@ -1164,9 +1164,13 @@ void controlWorker(std::stop_token stopToken,
             traceEpisodeTarget.clear();
         };
 
+        const auto resetPendingCommands = [&] {
+            if (!preserveSuccessfulCommands) pendingCommandPredictor.reset();
+        };
         const auto resetControlState = [&](const std::string &traceEndReason) {
             endTraceEpisode(traceEndReason);
-            pendingCommandPredictor.reset();
+            if (traceEndReason != "config_reset") preserveSuccessfulCommands = false;
+            resetPendingCommands();
             controller.reset();
             fireGainScheduler.reset();
             cachedSequence = 0;
@@ -1196,13 +1200,15 @@ void controlWorker(std::stop_token stopToken,
             const aimer::TrackingConfigSnapshotPtr tickConfig =
                 runtimeState.trackingConfig().snapshot();
             aimer::TrackingConfigScope tickConfigScope(tickConfig);
-            if (tickConfig->revision() != activeConfigRevision) {
+            if (tickConfig->revision() != activeControlConfig->revision()) {
+                preserveSuccessfulCommands = shouldPreservePendingCommandsForAxisChange(
+                    *activeControlConfig, *tickConfig);
                 if (aimer::trackingResetScopeIncludes(
                         tickConfig->pendingResetScopes(),
                         aimer::TrackingResetScope::Controller)) {
                     resetControlState("config_reset");
                 }
-                activeConfigRevision = tickConfig->revision();
+                activeControlConfig = tickConfig;
             }
             const bool fireDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
             const bool firePressedEdge = fireDown && !previousFireDown;
@@ -1272,6 +1278,12 @@ void controlWorker(std::stop_token stopToken,
             const auto resolveTickTuning = [&]() {
                 if (tickTuningResolved) return tickTuning;
                 tickTuningResolved = true;
+                tickTuning.xEnabled = tickConfig->boolean("control.x_enabled");
+                tickTuning.yEnabled = tickConfig->boolean("control.y_enabled");
+                tickTuning.xTrackingRatio =
+                    static_cast<float>(tickConfig->floating("control.x_tracking_ratio"));
+                tickTuning.yTrackingRatio =
+                    static_cast<float>(tickConfig->floating("control.y_tracking_ratio"));
                 const ControllerGainDecision gainDecision =
                     resolveControllerGainDecision(
                         snapshotCurrent,
@@ -1372,7 +1384,7 @@ void controlWorker(std::stop_token stopToken,
                 cachedSignFlip = false;
 
                 if (!snapshot.hasTarget) {
-                    pendingCommandPredictor.reset();
+                    resetPendingCommands();
                     controller.cancel();
                     cachedTrackId = 0;
                     previousPixelSignX.reset();
@@ -1381,7 +1393,7 @@ void controlWorker(std::stop_token stopToken,
                     const bool trackChanged = shouldResetControlForTrack(
                         cachedTrackId, snapshot.trackId);
                     if (trackChanged || aimAnchorChanged) {
-                        pendingCommandPredictor.reset();
+                        resetPendingCommands();
                         controller.reset();
                         previousPixelSignX.reset();
                         previousPixelSignY.reset();
@@ -1538,7 +1550,7 @@ void controlWorker(std::stop_token stopToken,
                     } else {
                         if (cachedDecision.state == AssistState::Stale ||
                             snapshot.lockState == LockState::Lost) {
-                            pendingCommandPredictor.reset();
+                            resetPendingCommands();
                         }
                         controller.cancel();
                         previousPixelSignX.reset();
@@ -1987,7 +1999,7 @@ void controlWorker(std::stop_token stopToken,
                     if (!currentAgeDecision.allowMouse) {
                         controller.cancel();
                         if (currentAgeDecision.state == AssistState::Stale) {
-                            pendingCommandPredictor.reset();
+                            resetPendingCommands();
                             cachedObserverMeasurementAccepted = false;
                         }
                         cachedDecision = currentAgeDecision;
@@ -2031,24 +2043,33 @@ void controlWorker(std::stop_token stopToken,
             std::optional<std::chrono::steady_clock::time_point>
                 successfulDispatchTimestamp;
             if (movement.dx != 0 || movement.dy != 0) {
-                const auto dispatchBegin = std::chrono::steady_clock::now();
-                const bool moved = mouseController.MoveRelative(
-                    movement.dx, movement.dy);
-                const auto dispatchEnd = std::chrono::steady_clock::now();
-                const auto dispatchTimestamp = dispatchBegin +
-                    (dispatchEnd - dispatchBegin) / 2;
+                int dispatchedX = 0;
+                int dispatchedY = 0;
+                const bool moved = runtimeState.dispatchTrackingMovement(
+                    tickConfig->revision(), currentGeneration, movement.dx, movement.dy,
+                    [&](const int dx, const int dy) {
+                        const auto dispatchBegin = std::chrono::steady_clock::now();
+                        const bool driverMoved = mouseController.MoveRelative(dx, dy);
+                        const auto dispatchEnd = std::chrono::steady_clock::now();
+                        if (!driverMoved) return false;
+                        dispatchedX = dx;
+                        dispatchedY = dy;
+                        successfulDispatchTimestamp = dispatchBegin +
+                            (dispatchEnd - dispatchBegin) / 2;
+                        return true;
+                    });
                 if (moved) {
-                    emittedMouseX = movement.dx;
-                    emittedMouseY = movement.dy;
-                    successfulDispatchTimestamp = dispatchTimestamp;
+                    emittedMouseX = dispatchedX;
+                    emittedMouseY = dispatchedY;
                     pendingCommandPredictor.recordSuccessfulCommand(
-                        dispatchTimestamp, movement.dx, movement.dy);
+                        *successfulDispatchTimestamp, dispatchedX, dispatchedY);
                 } else {
                     controller.cancel();
                     if (acquisitionForCurrentTick.has_value() &&
                         acquisitionForCurrentTick->noOutputReason.empty()) {
                         acquisitionForCurrentTick->noOutputReason =
-                            "move_relative_failed";
+                            runtimeState.trackingConfig().snapshot()->revision() != tickConfig->revision()
+                                ? "config_revision_changed" : "move_relative_failed";
                     }
                 }
             }

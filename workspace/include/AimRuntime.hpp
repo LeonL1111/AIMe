@@ -496,6 +496,10 @@ private:
     bool m_initialized{false};
 };
 
+[[nodiscard]] bool shouldPreservePendingCommandsForAxisChange(
+    const aimer::TrackingConfigSnapshot &previous,
+    const aimer::TrackingConfigSnapshot &current);
+
 class PendingCommandPredictor {
 public:
     struct PredictionResult {
@@ -542,6 +546,10 @@ public:
         float fireGainBlend{0.0f};
         float gmcVelocityWeight{1.0f};
         bool reacquireGainEnabled{false};
+        bool xEnabled{true};
+        bool yEnabled{true};
+        float xTrackingRatio{1.0f};
+        float yTrackingRatio{1.0f};
     };
 
     void reset();
@@ -643,6 +651,8 @@ private:
     float m_rateLimit{6000.0f};
     float m_accelerationLimit{450000.0f};
     bool m_reacquireGainEnabled{false};
+    bool m_xEnabled{true};
+    bool m_yEnabled{true};
     AxisBrakeState m_brakeX;
     AxisBrakeState m_brakeY;
 };

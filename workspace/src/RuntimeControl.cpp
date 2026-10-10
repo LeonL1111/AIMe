@@ -566,6 +566,18 @@ TrackingParametersMutationResult RuntimeState::applyTrackingParameters(
     return result;
 }
 
+bool RuntimeState::dispatchTrackingMovement(
+    const std::uint64_t revision, const std::uint64_t resetToken,
+    int dx, int dy, const std::function<bool(int, int)> &dispatch) const {
+    std::scoped_lock lock(m_trackingParametersMutex);
+    const auto current = m_trackingConfig.snapshot();
+    if (!dispatch || current->revision() != revision ||
+        getResetToken() != resetToken || isPaused()) return false;
+    if (!current->boolean("control.x_enabled")) dx = 0;
+    if (!current->boolean("control.y_enabled")) dy = 0;
+    return (dx != 0 || dy != 0) && dispatch(dx, dy);
+}
+
 TrackingParametersMutationResult RuntimeState::resetTrackingParameters(
     const std::uint64_t baseRevision) {
     TrackingParametersMutationResult result;

@@ -1121,6 +1121,20 @@ float GlobalMotionCompensatedObserver::velocityConfidence() const {
     return std::min(m_velocityConfidenceX, m_velocityConfidenceY);
 }
 
+bool shouldPreservePendingCommandsForAxisChange(
+    const aimer::TrackingConfigSnapshot &previous,
+    const aimer::TrackingConfigSnapshot &current) {
+    if (previous.manifestSha256() != current.manifestSha256() ||
+        previous.values().size() != current.values().size()) return false;
+    for (const auto &[name, value] : previous.values()) {
+        if (name == "control.x_enabled" || name == "control.y_enabled" ||
+            name == "control.x_tracking_ratio" || name == "control.y_tracking_ratio") continue;
+        const auto found = current.values().find(name);
+        if (found == current.values().end() || found->second != value) return false;
+    }
+    return true;
+}
+
 void PendingCommandPredictor::reset() {
     m_commands.clear();
 }
@@ -1230,6 +1244,8 @@ void ContinuousAimController::reset() {
     m_rateLimit = configFloat("control.normal_rate_limit");
     m_accelerationLimit = configFloat("control.normal_acceleration_limit");
     m_reacquireGainEnabled = false;
+    m_xEnabled = true;
+    m_yEnabled = true;
     m_brakeX = {};
     m_brakeY = {};
 }
@@ -1314,8 +1330,14 @@ ContinuousAimController::BeginResult ContinuousAimController::begin(
     BeginResult result;
     if (sequenceId == m_sequenceId) return result;
     m_sequenceId = sequenceId;
-    m_positionError = positionErrorCounts;
-    m_unweightedTargetRate = trustedExternalRateCountsPerSecond;
+    const auto ratio = [](const float value) {
+        return std::isfinite(value) ? std::clamp(value, 0.5f, 1.5f) : 1.0f;
+    };
+    m_positionError = {positionErrorCounts.x * ratio(tuning.xTrackingRatio),
+                       positionErrorCounts.y * ratio(tuning.yTrackingRatio)};
+    m_unweightedTargetRate = {
+        trustedExternalRateCountsPerSecond.x * ratio(tuning.xTrackingRatio),
+        trustedExternalRateCountsPerSecond.y * ratio(tuning.yTrackingRatio)};
     m_pixelErrorMagnitude = pixelErrorMagnitude;
     m_trackingStrength = trackingStrength;
     m_outputScale = resolveOutputScale(pixelErrorMagnitude);
@@ -1346,14 +1368,30 @@ ContinuousAimController::BeginResult ContinuousAimController::begin(
             axisResult.responseMs = 0.0f;
         }
     };
-    beginAxis(directionChangeX, m_currentRate.x, compositeDemand.x,
+    beginAxis(directionChangeX && m_xEnabled, m_currentRate.x, compositeDemand.x,
               m_brakeX, result.x);
-    beginAxis(directionChangeY, m_currentRate.y, compositeDemand.y,
+    beginAxis(directionChangeY && m_yEnabled, m_currentRate.y, compositeDemand.y,
               m_brakeY, result.y);
     return result;
 }
 
 void ContinuousAimController::updateTuning(const Tuning tuning) {
+    m_xEnabled = tuning.xEnabled;
+    m_yEnabled = tuning.yEnabled;
+    if (!m_xEnabled) {
+        m_positionError.x = 0.0f;
+        m_unweightedTargetRate.x = 0.0f;
+        m_currentRate.x = 0.0f;
+        m_residualX = 0.0f;
+        m_brakeX = {};
+    }
+    if (!m_yEnabled) {
+        m_positionError.y = 0.0f;
+        m_unweightedTargetRate.y = 0.0f;
+        m_currentRate.y = 0.0f;
+        m_residualY = 0.0f;
+        m_brakeY = {};
+    }
     m_fireGainBlend = std::isfinite(tuning.fireGainBlend)
         ? std::clamp(tuning.fireGainBlend, 0.0f, 1.0f)
         : 0.0f;
@@ -1392,6 +1430,8 @@ void ContinuousAimController::cancel() {
     m_rateLimit = configFloat("control.normal_rate_limit");
     m_accelerationLimit = configFloat("control.normal_acceleration_limit");
     m_reacquireGainEnabled = false;
+    m_xEnabled = true;
+    m_yEnabled = true;
     m_brakeX = {};
     m_brakeY = {};
 }
@@ -1480,8 +1520,8 @@ ContinuousAimController::StepResult ContinuousAimController::step(
         result.directionBrakeTickY, result.directionWrongWayTickY,
         result.directionResidualClearedY, result.directionResponseMsY);
 
-    result.dx = integrateAxis(m_currentRate.x, dt, m_residualX);
-    result.dy = integrateAxis(m_currentRate.y, dt, m_residualY);
+    result.dx = m_xEnabled ? integrateAxis(m_currentRate.x, dt, m_residualX) : 0;
+    result.dy = m_yEnabled ? integrateAxis(m_currentRate.y, dt, m_residualY) : 0;
     result.currentRateX = m_currentRate.x;
     result.currentRateY = m_currentRate.y;
     result.rateLimited = rateLimited;
