@@ -14,6 +14,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <array>
 #include <optional>
 #include <memory>
+#include <string>
+#include <utility>
 namespace aime::runtime { class RuntimeLog; }
 class QGridLayout;
 class QLabel;
@@ -86,6 +88,9 @@ private:
     std::optional<double> body_height_request_ = std::nullopt;
     std::optional<bool> head_body_request_ = std::nullopt;
     QString body_height_message_;
+    void renderAxisControls();
+    std::optional<std::pair<std::string, bool>> axis_request_ = std::nullopt;
+    QString axis_message_;
     void updateSummary();
     aimer::TrackingConfig parameter_config_;
     ParameterEditModel *parameter_edit_model_;

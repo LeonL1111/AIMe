@@ -27,6 +27,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QMessageBox>
 #include <QTimer>
 #include <QScreen>
+#include <QScrollArea>
 #include <QSlider>
 #include <QSpinBox>
 #include <QTabWidget>
@@ -1461,6 +1462,93 @@ private slots:
             QVERIFY(runtime_->snapshot()->values() == original); QVERIFY(*model.currentValues() == original);
             QCOMPARE(model.dirtyCount(), 0);
         }
+    }
+    void axisSwitchesConfirmAllCombinationsAndShareAdvancedDraft() {
+        dt::MainWindow window; dt::ControlClient client; window.bindRuntime(client, context_); window.show();
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("otherFeaturesPage")));
+        auto *x = window.findChild<QCheckBox *>(QStringLiteral("axisXEnabled")); QVERIFY(x);
+        auto *y = window.findChild<QCheckBox *>(QStringLiteral("axisYEnabled")); QVERIFY(y);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        QTRY_VERIFY(x->isEnabled() && y->isEnabled()); QVERIFY(x->isChecked() && y->isChecked());
+        auto expected = runtime_->snapshot()->values();
+        for (const auto *axis : {"X", "Y", "X", "Y"}) {
+            auto *check = axis[0] == 'X' ? x : y;
+            const auto name = axis[0] == 'X' ? "control.x_enabled" : "control.y_enabled";
+            const bool old = check->isChecked();
+            const auto count = commands_.count("apply_tracking_parameters");
+            auto *page = window.findChild<QScrollArea *>(QStringLiteral("otherFeaturesPage"));
+            page->ensureWidgetVisible(check); QCoreApplication::processEvents();
+            check->setFocus(); QTest::keyClick(check, Qt::Key_Space);
+            QVERIFY(!x->isEnabled() && !y->isEnabled()); QCOMPARE(check->isChecked(), old);
+            check->click(); QCOMPARE(commands_.count("apply_tracking_parameters"), count);
+            QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+            QTRY_VERIFY(x->isEnabled() && y->isEnabled());
+            QCOMPARE(commands_.count("apply_tracking_parameters"), count + 1);
+            expected[name] = !old;
+            QCOMPARE(runtime_->snapshot()->values(), expected);
+            QCOMPARE(*window.parameterEditModel()->currentValues(), expected);
+            QCOMPARE(check->isChecked(), !old);
+            const auto savedState = dt::SettingsStore(context_, *runtime_).inspect().current; QVERIFY(savedState);
+            QCOMPARE(dt::ProfileService(context_, *runtime_).load(savedState->settings.profile).parameters, expected);
+            QVERIFY(QTest::qWaitForWindowExposed(&window));
+            const auto expectedDpr = qEnvironmentVariable("AIME_EXPECT_DPR");
+            if (!expectedDpr.isEmpty()) QCOMPARE(window.devicePixelRatioF(), expectedDpr.toDouble());
+            QVERIFY(window.grab().save(QCoreApplication::applicationDirPath()
+                + QStringLiteral("/U7a-axis-%1-%2-dpr%3.png").arg(x->isChecked()).arg(y->isChecked()).arg(window.devicePixelRatioF())));
+        }
+        auto *model = window.parameterEditModel();
+        QVERIFY(model->setDraftValue("control.x_enabled", false));
+        QVERIFY(x->isChecked()); QVERIFY(!x->isEnabled() && !y->isEnabled());
+        QVERIFY(operation->applyDraft()); QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+        QTRY_VERIFY(x->isEnabled() && y->isEnabled()); QVERIFY(!x->isChecked() && y->isChecked());
+    }
+    void axisSwitchesProtectCandidatesEditorsLocksAndDisconnect() {
+        dt::MainWindow window; dt::ControlClient client; window.bindRuntime(client, context_);
+        auto *x = window.findChild<QCheckBox *>(QStringLiteral("axisXEnabled")); QVERIFY(x);
+        auto *y = window.findChild<QCheckBox *>(QStringLiteral("axisYEnabled")); QVERIFY(y);
+        QTRY_VERIFY(x->isEnabled() && y->isEnabled());
+        const auto count = commands_.count("apply_tracking_parameters");
+        auto *model = window.parameterEditModel();
+        QVERIFY(model->beginEditing("control.x_tracking_ratio")); QVERIFY(!x->isEnabled() && !y->isEnabled());
+        x->click(); QCOMPARE(commands_.count("apply_tracking_parameters"), count);
+        model->endEditing("control.x_tracking_ratio"); QTRY_VERIFY(x->isEnabled() && y->isEnabled());
+        window.findChild<QSpinBox *>(QStringLiteral("bodyHeightPercent"))->setValue(30);
+        QVERIFY(!x->isEnabled() && !y->isEnabled());
+        window.findChild<QPushButton *>(QStringLiteral("discardBodyHeightButton"))->click();
+        QTRY_VERIFY(x->isEnabled() && y->isEnabled());
+        client.setBenchmarkProtected(true); QTRY_VERIFY(!x->isEnabled() && !y->isEnabled());
+        client.setBenchmarkProtected(false); QTRY_VERIFY(x->isEnabled() && y->isEnabled());
+        locked_ = true; QVERIFY(client.refreshParameters()); QTRY_VERIFY(!x->isEnabled() && !y->isEnabled());
+        locked_ = false; QVERIFY(client.refreshParameters()); QTRY_VERIFY(x->isEnabled() && y->isEnabled());
+        client.disconnectCore(); client.operationFailed(QStringLiteral("CONTROL_DISCONNECTED"));
+        QVERIFY(!x->isEnabled() && !y->isEnabled());
+        QCOMPARE(x->checkState(), Qt::PartiallyChecked); QCOMPARE(y->checkState(), Qt::PartiallyChecked);
+        QCOMPARE(commands_.count("apply_tracking_parameters"), count);
+    }
+    void axisSwitchSaveFailureRetryAndReload() {
+        dt::MainWindow window; dt::ControlClient client; window.bindRuntime(client, context_);
+        auto *x = window.findChild<QCheckBox *>(QStringLiteral("axisXEnabled")); QVERIFY(x);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        QTRY_VERIFY(x->isEnabled());
+        const auto blockedPointer = context_.data_root / "settings.json";
+        auto injected = std::make_shared<bool>(false);
+        connect(operation, &dt::ProfileCoordinator::changed, &window, [operation, blockedPointer, injected] {
+            if (!*injected && operation->state() == dt::ProfileCoordinator::State::Saving) {
+                *injected = true; QVERIFY(rt::fs::create_directory(blockedPointer));
+            }
+        });
+        x->click(); QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::AppliedUnsaved);
+        QVERIFY(!x->isChecked()); QVERIFY(!x->isEnabled());
+        QVERIFY(window.findChild<QLabel *>(QStringLiteral("axisControlFeedback"))->text().contains(QStringLiteral("保存失败")));
+        auto *retry = window.findChild<QPushButton *>(QStringLiteral("retryAxisSaveButton")); QVERIFY(retry->isEnabled());
+        QVERIFY(rt::fs::remove(blockedPointer)); retry->click();
+        QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+        dt::MainWindow reopened; dt::ControlClient next; reopened.bindRuntime(next, context_);
+        auto *restored = reopened.findChild<QCheckBox *>(QStringLiteral("axisXEnabled"));
+        QTRY_VERIFY(restored->isEnabled()); QVERIFY(!restored->isChecked());
+        QVERIFY(reopened.findChild<QCheckBox *>(QStringLiteral("axisYEnabled"))->isChecked());
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
     }
     void headBodyToggleSharesConfirmedParameterAndProtectsDrafts() {
         dt::MainWindow window; dt::ControlClient client; window.bindRuntime(client, context_); window.show();

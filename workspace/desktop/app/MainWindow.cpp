@@ -331,6 +331,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     });
     applyTypography(*this);
     renderBodyHeight();
+    renderAxisControls();
 }
 MainWindow::~MainWindow() {
     if (log_writer_) (void)log_writer_->write(runtime::LogLevel::Info, "desktop.lifecycle", "GUI closing");
@@ -343,6 +344,21 @@ const ParameterEditModel *MainWindow::parameterEditModel() const noexcept { retu
 std::chrono::milliseconds MainWindow::parameterPollingInterval() const { return parameter_timer_->intervalAsDuration(); }
 std::chrono::milliseconds MainWindow::pollingInterval() const { return poll_timer_->intervalAsDuration(); }
 void MainWindow::connectActions() {
+    for (const auto *axis : {"X", "Y"}) {
+        auto *check = findChild<QCheckBox *>(QStringLiteral("axis") + QString::fromLatin1(axis) + QStringLiteral("Enabled"));
+        const auto name = "control." + QString::fromLatin1(axis).toLower().toStdString() + "_enabled";
+        connect(check, &QCheckBox::clicked, this, [this, check, name](bool enabled) {
+            if (!check->isEnabled() || !profiles_) { renderAxisControls(); return; }
+            axis_request_ = std::make_pair(name, enabled); axis_message_.clear();
+            if (!profiles_->applySingleParameter(name, enabled)) {
+                axis_request_.reset(); axis_message_ = tr("修改未提交，请核对配置状态。");
+            }
+            renderAxisControls();
+        });
+    }
+    connect(findChild<QPushButton *>(QStringLiteral("retryAxisSaveButton")), &QPushButton::clicked, this, [this] {
+        if (profiles_) profiles_->retrySave();
+    });
     auto *adaptive = findChild<QCheckBox *>(QStringLiteral("headBodyAdaptiveCheck"));
     connect(adaptive, &QCheckBox::clicked, this, [this, adaptive](bool enabled) {
         if (!adaptive->isEnabled() || !profiles_) { renderBodyHeight(); return; }
@@ -1080,6 +1096,50 @@ void MainWindow::renderPreview() {
     updateLabel("previewState", text);
     updateLabel("previewCaptureState", tr("捕获状态：%1").arg(state_->groupText(5)));
 }
+void MainWindow::renderAxisControls() {
+    const bool fresh = state_->isFresh() && parameter_edit_model_->runtimeConnected();
+    if (axis_request_ && profiles_ && !profiles_->isBusy()) {
+        const auto *value = parameter_edit_model_->currentValue(axis_request_->first);
+        const auto *enabled = value ? std::get_if<bool>(value) : nullptr;
+        axis_message_ = fresh && enabled && *enabled == axis_request_->second
+            ? tr("本轴运行值已确认。") : tr("修改尚未确认，请核对配置状态。");
+        axis_request_.reset();
+    }
+    const bool available = profiles_ && profiles_->canApply() && fresh && !controller_->hasPending()
+        && !controller_->isBusy() && !parameter_edit_model_->hasDraft() && !basicDraftActive()
+        && !startup_pending_ && !closing_ && !close_requested_ && !close_waiting_ && !axis_request_;
+    for (const auto *axis : {"X", "Y"}) {
+        const auto prefix = QStringLiteral("axis") + QString::fromLatin1(axis);
+        const auto parameter = "control." + QString::fromLatin1(axis).toLower().toStdString();
+        auto *check = findChild<QCheckBox *>(prefix + QStringLiteral("Enabled"));
+        const auto *value = parameter_edit_model_->currentValue(parameter + "_enabled");
+        const auto *enabled = value ? std::get_if<bool>(value) : nullptr;
+        const QSignalBlocker blocker(check);
+        check->setTristate(!fresh || !enabled);
+        check->setCheckState(fresh && enabled ? *enabled ? Qt::Checked : Qt::Unchecked : Qt::PartiallyChecked);
+        check->setEnabled(available && enabled);
+        const auto help = check->isEnabled() ? tr("仅改变本轴辅助输出，等待确认后保存；另一轴保持原值。")
+            : tr("需要确认运行配置，且没有草稿、活动编辑或测试保护。");
+        check->setToolTip(help); check->setAccessibleDescription(help);
+        const auto *ratioValue = parameter_edit_model_->currentValue(parameter + "_tracking_ratio");
+        auto *ratio = findChild<QLabel *>(prefix + QStringLiteral("RatioCurrent"));
+        setStatusText(ratio, ratioValue ? tr("%1跟踪需求比例：%2")
+            .arg(fresh ? tr("运行") : tr("上次"), parameter_edit_model_->valueText(parameter + "_tracking_ratio", *ratioValue))
+            : tr("运行跟踪需求比例：未知"));
+    }
+    auto *retry = findChild<QPushButton *>(QStringLiteral("retryAxisSaveButton"));
+    const bool retrySave = profiles_ && profiles_->canRetrySave();
+    retry->setVisible(retrySave); retry->setEnabled(retrySave && !closing_ && !close_requested_);
+    auto text = retrySave ? tr("已应用，保存失败；当前运行值已确认，可重试保存")
+        : axis_request_ ? tr("正在应用本轴开关，等待完整确认与保存")
+        : !available ? tr("请先确认运行配置并处理草稿或测试保护")
+        : axis_message_;
+    if (profiles_ && (profiles_->state() == ProfileCoordinator::State::Conflict
+            || profiles_->state() == ProfileCoordinator::State::RecoveryRequired)) text += QLatin1Char(' ') + profiles_->stateText();
+    auto *feedback = findChild<QLabel *>(QStringLiteral("axisControlFeedback"));
+    setStatusText(feedback, text); feedback->setVisible(!text.isEmpty());
+    statusProperties(feedback, retrySave || axis_request_ ? QStringLiteral("warning") : QString{}, axis_request_.has_value());
+}
 void MainWindow::renderBodyHeight() {
     auto *adaptive = findChild<QCheckBox *>(QStringLiteral("headBodyAdaptiveCheck"));
     auto *height = findChild<QSlider *>(QStringLiteral("bodyHeightSlider"));
@@ -1219,6 +1279,7 @@ void MainWindow::renderControls() {
     setStatusText(operation, pendingOperation ? text : operationSummary);
     statusProperties(operation, pendingOperation || protectedSession ? QStringLiteral("warning") : QString{}, pendingOperation);
     updateSummary();
+    renderAxisControls();
     const auto status = state_->snapshot();
     if (!ready || !status) { renderBodyHeight(); return; }
     auto *target = findChild<QComboBox *>(QStringLiteral("targetEditor"));

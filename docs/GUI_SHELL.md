@@ -20,6 +20,8 @@ ProfileCoordinatorTests 分别覆盖 tracking trace 和 Benchmark 参数保护�
 
 配置操作使用既有Qt按钮、文件对话框和状态/错误呈现；窄布局将跟踪文件操作排列为纵向，保留键盘和滚动可达性。
 
+其它功能 → 水平 / 垂直辅助提供各轴独立开关，默认均开启。点击或按 Space 后复用单项配置事务，先刷新完整参数，再进行版本校验、Core确认和保存；等待期间显示最近确认值，不把点击值当作运行结果。另一轴、需求比例及其它参数保持完整快照原值，比例当前回显并可在跟踪参数中编辑。草稿、活动编辑、测试保护或失效连接会禁用快捷开关，断连显示未知三态；已应用但保存失败时保留确认运行值，并提供共用重试保存。双轴关闭不停止检测，两轴仍共用原带宽、阻尼、校准与二维安全保护。
+
 `--control-smoke` 等待身份、状态与完整参数快照，并把参数对象/精确revision/canonical SHA纳入只读报告；报告不包含认证凭据。实际集成检查使用原Python Profile oracle复核同一参数快照，不发送参数修改或resume。
 
 `workspace/desktop/app` 提供入口和 MainWindow，`ui/Pages` 组织七个页面，`ui/Theme` 使用 Fusion、QPalette 和嵌入的 QSS。源码和测试由 `desktop/CMakeLists.txt` 接入 workspace 的同一构建图。

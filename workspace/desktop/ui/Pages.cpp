@@ -515,6 +515,27 @@ QWidget *createOtherFeaturesPage(QWidget *parent) {
         settings->addWidget(button);
     }
     layout->addWidget(box);
+    QVBoxLayout *axes;
+    auto *axisBox = group(QObject::tr("水平 / 垂直辅助"), content, axes);
+    axes->addWidget(description(QObject::tr("两轴共用原带宽、阻尼及二维安全保护。关闭辅助轴不停止目标检测。"), axisBox));
+    for (const auto &[axis, label] : {std::pair{"X", "水平辅助"}, std::pair{"Y", "垂直辅助"}}) {
+        const auto prefix = QStringLiteral("axis") + QString::fromLatin1(axis);
+        auto *enabled = new QCheckBox(QObject::tr(label), axisBox);
+        enabled->setObjectName(prefix + QStringLiteral("Enabled"));
+        enabled->setAccessibleName(enabled->text());
+        enabled->setAccessibleDescription(QObject::tr("开关只改变本轴辅助输出；等待 Core 确认并保存，另一轴保持原值。"));
+        enabled->setProperty("requiresCore", true);
+        enabled->setTristate(true); enabled->setCheckState(Qt::PartiallyChecked); enabled->setEnabled(false);
+        axes->addWidget(enabled, 0, Qt::AlignLeft);
+        auto *currentRatio = description(QObject::tr("运行跟踪需求比例：未知"), axisBox);
+        currentRatio->setObjectName(prefix + QStringLiteral("RatioCurrent"));
+        axes->addWidget(currentRatio);
+    }
+    auto *axisFeedback = description(QObject::tr("请先连接并确认当前运行配置。"), axisBox);
+    axisFeedback->setObjectName(QStringLiteral("axisControlFeedback")); axes->addWidget(axisFeedback);
+    auto *axisRetry = unavailableAction(QObject::tr("重试保存"), axisBox);
+    axisRetry->setObjectName(QStringLiteral("retryAxisSaveButton")); axisRetry->hide(); axes->addWidget(axisRetry);
+    layout->addWidget(axisBox);
     layout->addStretch();
     return scroll;
 }

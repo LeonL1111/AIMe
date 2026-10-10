@@ -252,6 +252,14 @@ private slots:
                     QVERIFY(!button->accessibleName().isEmpty()); QVERIFY(!button->accessibleDescription().isEmpty());
                 }
             }
+            if (scroll->objectName() == QStringLiteral("otherFeaturesPage")) {
+                for (const auto *name : {"axisXEnabled", "axisYEnabled"}) {
+                    auto *check = scroll->findChild<QCheckBox *>(QString::fromLatin1(name)); QVERIFY(check);
+                    scroll->ensureWidgetVisible(check); QCoreApplication::processEvents();
+                    QVERIFY(scroll->viewport()->rect().contains(QRect(check->mapTo(scroll->viewport(), QPoint{}), check->size())));
+                    QVERIFY(!check->accessibleName().isEmpty()); QVERIFY(!check->accessibleDescription().isEmpty());
+                }
+            }
             QVERIFY(heading->font().pointSizeF() > scroll->font().pointSizeF());
             QVERIFY2(scroll->viewport()->height() >= scroll->fontMetrics().height() * 2,
                 qPrintable(QStringLiteral("page%1 viewport%2 line%3").arg(page).arg(scroll->viewport()->height()).arg(scroll->fontMetrics().height())));
