@@ -355,6 +355,7 @@ void BenchmarkCoordinator::setContext(const runtime::RuntimeContext &context) {
     context_ = context; identity_.clear(); session_.clear(); id_.clear(); process_.reset();
     session_root_.clear(); output_.clear(); terminal_reported_ = false;
     lease_released_ = false; terminal_observed_at_ = {}; stop_deadline_->stop();
+    emit workerLogReady({});
 }
 bool BenchmarkCoordinator::protectedSession() const noexcept { return protected_; }
 bool BenchmarkCoordinator::preparing() const noexcept { return preparing_; }
@@ -602,7 +603,11 @@ void BenchmarkCoordinator::finished(FileResult result, bool launching) {
             id_ = result.id; session_root_ = result.sessionRoot; output_ = result.output;
             session_.clear(); versions_ = result.versions; preparing_ = false; stop_pending_ = false; terminal_reported_ = false;
             lease_released_ = false; terminal_observed_at_ = {};
-            state_ = tr("worker 已启动，等待权威会话记录"); deadline_->start(30000); emit changed(); refresh();
+            state_ = tr("worker 已启动，等待权威会话记录"); deadline_->start(30000);
+            QPointer<BenchmarkCoordinator> guard(this);
+            emit workerLogReady(id_);
+            if (guard) emit changed();
+            if (guard) refresh();
         } catch (const std::exception &error) { preparing_ = false; fail(stableError(error)); }
         return;
     }
@@ -615,6 +620,7 @@ void BenchmarkCoordinator::finished(FileResult result, bool launching) {
         const auto record = document(result.session);
         const bool running = active(record);
         const bool phaseChanged = session_.isEmpty() || document(session_).at("state") != record.at("state");
+        const bool logChanged = session_.isEmpty() || id_ != result.id;
         if (id_ != result.id) {
             process_.reset(); terminal_reported_ = false;
             lease_released_ = false; terminal_observed_at_ = {};
@@ -632,6 +638,8 @@ void BenchmarkCoordinator::finished(FileResult result, bool launching) {
                     || observed.executable != expected.executable || (running && process_->exitCode())) reject("BENCH_SESSION_PROCESS");
         }
         const bool workerAlive = process_ && !process_->exitCode();
+        if (logChanged) emit workerLogReady(id_);
+        if (!guard) return;
         if (!running && !workerAlive && terminal_observed_at_ == std::chrono::steady_clock::time_point{})
             terminal_observed_at_ = std::chrono::steady_clock::now();
         deadline_->stop(); protect(running || workerAlive || !lease_released_);

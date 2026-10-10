@@ -316,6 +316,7 @@ private slots:
             dt::BenchmarkCoordinator coordinator;
             QSignalSpy errors(&coordinator, &dt::BenchmarkCoordinator::errorOccurred);
             QSignalSpy reports(&coordinator, &dt::BenchmarkCoordinator::reportReady);
+            QSignalSpy workerLogs(&coordinator, &dt::BenchmarkCoordinator::workerLogReady);
             coordinator.bind(client, context_, QStringLiteral("unused-worker-context"));
             if (exitBeforeDelivery) {
                 auto *pool = coordinator.findChild<QThreadPool *>();
@@ -325,6 +326,8 @@ private slots:
                 QVERIFY(worker.exitCode());
             }
             QTRY_VERIFY(coordinator.protectedSession());
+            QTRY_COMPARE(workerLogs.size(), 1);
+            QCOMPARE(workerLogs.at(0).at(0).toString(), QString::fromStdString(sessionId));
             QVERIFY(!controller.stop()); QCOMPARE(reports.size(), 0);
             if (!exitBeforeDelivery) QVERIFY(!worker.exitCode());
             if (state == QStringLiteral("complete") && !exitBeforeDelivery) {

@@ -12,6 +12,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QAbstractItemModelTester>
 #include <QDir>
 #include <QFile>
+#include <QPointer>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -178,6 +179,93 @@ private slots:
         auto frozen = desktop; frozen.artifact_origin = "release";
         dt::LogService release; release.bind(frozen, frozen.logs_root / "desktop-test.log");
         QVERIFY_EXCEPTION_THROWN(release.setCoreContext(core), std::runtime_error);
+    }
+    void workerSessionReadPrivacyPauseAndRotation() {
+        QTemporaryDir directory(QString::fromUtf8(AIME_LOG_GUI_FIXTURES) + QStringLiteral("/worker-XXXXXX")); QVERIFY(directory.isValid());
+        const auto value = context(directory);
+        const auto id = QStringLiteral("e4e00000-0000-4000-8000-000000000001");
+        const auto file = value.data_root / "state/benchmarks" / id.toStdString() / "process.log";
+        rt::fs::create_directories(file.parent_path());
+        const QByteArray prefix("2026-10-11 03:00:00,123 INFO ");
+        append(file, prefix + "worker 中文 fixture-gui-secret-token password=private\n");
+        dt::LogService service; dt::LogModel model;
+        connect(&service, &dt::LogService::batchReady, &model, &dt::LogModel::appendBatch);
+        service.bind(value, value.logs_root / "desktop-test.log");
+        QTest::qWait(350); QCOMPARE(model.rowCount(), 0);
+        service.setWorkerSession(value, id);
+        QTRY_COMPARE_WITH_TIMEOUT(model.rowCount(), 1, 3000);
+        const auto index = model.index(0);
+        QCOMPARE(index.data(dt::LogModel::ProducerRole).toString(), QStringLiteral("benchmark"));
+        QCOMPARE(index.data(dt::LogModel::InstanceRole).toString(), QString::fromStdString(value.instance_id));
+        QCOMPARE(index.data(dt::LogModel::ModuleRole).toString(), QStringLiteral("benchmark.process"));
+        const auto message = index.data(dt::LogModel::MessageRole).toString();
+        QVERIFY(message.contains(QStringLiteral("中文"))); QVERIFY(!message.contains(QStringLiteral("fixture-gui-secret-token")));
+        QVERIFY(!message.contains(QStringLiteral("private")));
+        service.setWorkerSession(value, id); QTest::qWait(250); QCOMPARE(model.rowCount(), 1);
+        service.setPaused(true); append(file, prefix + "pause backlog\n");
+        QTest::qWait(350); QCOMPARE(model.rowCount(), 1);
+        service.setPaused(false); QTRY_COMPARE_WITH_TIMEOUT(model.rowCount(), 2, 3000);
+        QVERIFY(QFile::rename(QString::fromStdWString(file.native()), QString::fromStdWString((file.parent_path() / "process.log.1").native())));
+        append(file, "2026-10-11 03:00:01,123 ERROR worker failure\n");
+        QTRY_COMPARE_WITH_TIMEOUT(model.rowCount(), 3, 3000);
+        QCOMPARE(service.rotationCount(), 1u); QCOMPARE(service.errorCount(), 0u);
+        service.awaitCoreIdentity(); append(file, prefix + "previous instance\n");
+        QTest::qWait(350); QCOMPARE(model.rowCount(), 3);
+    }
+    void workerSessionBoundaryMalformedAndReplacement() {
+        QTemporaryDir directory(QString::fromUtf8(AIME_LOG_GUI_FIXTURES) + QStringLiteral("/worker-boundary-XXXXXX")); QVERIFY(directory.isValid());
+        const auto value = context(directory);
+        const auto first = QStringLiteral("e4e00000-0000-4000-8000-000000000001");
+        const auto second = QStringLiteral("e4e00000-0000-4000-8000-000000000002");
+        const auto path = [&](const QString &id) { return value.data_root / "state/benchmarks" / id.toStdString() / "process.log"; };
+        for (const auto &id : {first, second}) rt::fs::create_directories(path(id).parent_path());
+        append(path(first), "2026-10-11 03:00:00,123 INFO first\n");
+        append(path(second), "bad record\n2026-99-11 03:00:00,123 INFO bad time\n2026-10-11 03:00:00,123 FATAL bad level\n"
+            "2026-10-11 03:00:00,123 INFO invalid \xff\n2026-10-11 03:00:00,123 CRITICAL second\n");
+        dt::LogService service; dt::LogModel model;
+        connect(&service, &dt::LogService::batchReady, &model, &dt::LogModel::appendBatch);
+        service.bind(value, value.logs_root / "desktop-test.log");
+        for (const auto &id : {QStringLiteral("../outside"), QStringLiteral("{") + first + QStringLiteral("}")})
+            QVERIFY_EXCEPTION_THROWN(service.setWorkerSession(value, id), std::runtime_error);
+        for (int field = 0; field < 5; ++field) {
+            auto outside = value;
+            if (field == 0) outside.namespace_id = "other";
+            if (field == 1) outside.data_root = value.data_root.parent_path();
+            if (field == 2) outside.logs_root = value.data_root;
+            if (field == 3) outside.release_id = "other";
+            if (field == 4) outside.build_id = rt::sha256Text("other");
+            QVERIFY_EXCEPTION_THROWN(service.setWorkerSession(outside, first), std::runtime_error);
+        }
+        service.setPaused(true); service.setWorkerSession(value, first); service.setWorkerSession(value, second);
+        service.setPaused(false); QTRY_COMPARE_WITH_TIMEOUT(model.rowCount(), 1, 3000);
+        QCOMPARE(model.index(0).data(dt::LogModel::MessageRole).toString(), QStringLiteral("second"));
+        QCOMPARE(model.index(0).data(dt::LogModel::LevelRole).toString(), QStringLiteral("error"));
+        QCOMPARE(service.errorCount(), 4u);
+        service.setWorkerSession(value, {});
+        append(path(second), "2026-10-11 03:00:00,123 INFO disabled\n");
+        QTest::qWait(350); QCOMPARE(model.rowCount(), 1);
+        const auto linked = QStringLiteral("e4e00000-0000-4000-8000-000000000003");
+        rt::fs::create_directories(path(linked).parent_path());
+        service.setWorkerSession(value, linked);
+        QVERIFY(CreateHardLinkW(rt::detail::windowsApiPath(path(linked)).c_str(),
+            rt::detail::windowsApiPath(path(second)).c_str(), nullptr));
+        QTRY_VERIFY_WITH_TIMEOUT(service.errorCount() > 4u, 3000);
+        QCOMPARE(model.rowCount(), 1);
+        QVERIFY_EXCEPTION_THROWN(service.setWorkerSession(value, linked), std::runtime_error);
+    }
+    void bindingChangedReceiverCanDestroyService() {
+        QTemporaryDir directory(QString::fromUtf8(AIME_LOG_GUI_FIXTURES) + QStringLiteral("/destroy-XXXXXX")); QVERIFY(directory.isValid());
+        const auto value = context(directory);
+        for (int binding = 0; binding < 3; ++binding) {
+            auto *service = new dt::LogService;
+            QPointer<dt::LogService> guard(service);
+            if (binding != 0) service->bind(value, value.logs_root / "desktop-test.log");
+            connect(service, &dt::LogService::changed, service, [service] { delete service; });
+            if (binding == 0) service->bind(value, value.logs_root / "desktop-test.log");
+            if (binding == 1) service->setCoreContext(value);
+            if (binding == 2) service->setWorkerSession(value, QStringLiteral("e4e00000-0000-4000-8000-000000000001"));
+            QVERIFY(guard.isNull());
+        }
     }
 };
 QTEST_MAIN(LogServiceTests)

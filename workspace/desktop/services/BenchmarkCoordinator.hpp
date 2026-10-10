@@ -48,6 +48,7 @@ signals:
     void changed();
     void protectionChanged(bool active);
     void reportReady(const QString &directory);
+    void workerLogReady(const QString &sessionId);
 private:
     struct FileResult {
         std::optional<ChildProcessLaunch> launch = std::nullopt;

@@ -8,6 +8,8 @@
 
 ## 依赖与生命周期
 
+`workerLogReady(const QString &sessionId)` 向诊断读取器提供已成功启动或经会话与进程身份校验的会话；切换 RuntimeContext 时发送空 ID，暂停旧 Worker 日志读取。日志读取不授予停止 Worker 的权限。
+
 QObject 父对象拥有协调器、计时器和单线程 QThreadPool。ControlClient 以 QPointer 借用；RuntimeContext 和 LoadOptions 按值保存。WindowsChildProcess 保留 PID、创建 FILETIME 和映像路径对应的进程句柄。销毁等待正在执行的文件任务并关闭句柄；活动 worker 与 Core 的生命周期由会话管理。
 
 所有公开方法与信号在 GUI 线程使用。文件任务只捕获值，冻结、Hash、路径与会话读写在单线程池执行，结果通过 Qt::QueuedConnection 返回。context generation 阻止旧读取覆盖新实例。

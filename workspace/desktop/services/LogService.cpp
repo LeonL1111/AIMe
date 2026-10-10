@@ -13,6 +13,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QDateTime>
 #include <QMetaObject>
 #include <QThread>
+#include <QStringDecoder>
+#include <QUuid>
 #include <algorithm>
 #include <array>
 #include <stdexcept>
@@ -35,9 +37,10 @@ bool slug(const std::string &text) {
         return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_';
     });
 }
-void scope(const runtime::RuntimeContext &context, const runtime::fs::path &path) {
+void scope(const runtime::RuntimeContext &context, const runtime::fs::path &path, bool worker = false) {
     if (context.logs_root.empty() || !runtime::isWithin(context.logs_root, context.data_root)
-            || !runtime::isWithin(path, context.logs_root)) throw std::runtime_error("LOG_READ_BOUNDARY");
+            || !runtime::isWithin(path, worker ? context.data_root / "state/benchmarks" : context.logs_root))
+        throw std::runtime_error("LOG_READ_BOUNDARY");
     runtime::requireUnprotectedPath(path, context.protected_roots);
     runtime::checkedAbsolutePath(path);
 }
@@ -84,6 +87,28 @@ LogEntry decode(const QByteArray &line, const runtime::RuntimeContext &context,
         message,
         record.at("truncated").get<bool>(), record.at("encoding_replaced").get<bool>()};
 }
+LogEntry decodeWorker(const QByteArray &line, const runtime::RuntimeContext &context,
+        const std::vector<std::string> &secrets) {
+    QStringDecoder decoder(QStringDecoder::Utf8, QStringDecoder::Flag::Stateless);
+    const QString text = decoder(line);
+    if (decoder.hasError() || text.size() < 25 || text.at(23) != QLatin1Char(' '))
+        throw std::runtime_error("LOG_READ_WORKER_RECORD");
+    const auto separator = text.indexOf(QLatin1Char(' '), 24);
+    const auto time = text.first(23);
+    const auto format = QStringLiteral("yyyy-MM-dd HH:mm:ss,zzz");
+    const auto parsed = QDateTime::fromString(time, format);
+    if (separator < 25 || !parsed.isValid() || parsed.toString(format) != time)
+        throw std::runtime_error("LOG_READ_WORKER_RECORD");
+    const auto rawLevel = text.sliced(24, separator - 24);
+    const auto level = rawLevel == QStringLiteral("CRITICAL") ? QStringLiteral("error") : rawLevel.toLower();
+    if (level != QStringLiteral("debug") && level != QStringLiteral("info")
+            && level != QStringLiteral("warning") && level != QStringLiteral("error"))
+        throw std::runtime_error("LOG_READ_WORKER_LEVEL");
+    const auto message = QString::fromStdString(runtime::redactLogText(text.sliced(separator + 1).toStdString(), secrets));
+    if (message.size() > 65536) throw std::runtime_error("LOG_READ_REDACTED_SIZE");
+    return {time, level, QStringLiteral("benchmark.process"), QStringLiteral("benchmark"),
+        QString::fromStdString(context.instance_id), message};
+}
 void addCredentials(const runtime::RuntimeContext &context, std::vector<std::string> &secrets) {
     if (context.credentials_file.empty() || !runtime::fs::exists(context.credentials_file)) return;
     if (!runtime::isWithin(context.credentials_file, context.state_root)
@@ -109,7 +134,7 @@ struct LogService::State {
         QByteArray partial;
         bool opened = false, discarding = false, enabled = true;
     };
-    std::array<Cursor, 2> cursors;
+    std::array<Cursor, 3> cursors;
 };
 struct LogService::Result {
     State state;
@@ -134,10 +159,12 @@ void LogService::bind(const runtime::RuntimeContext &context, const runtime::fs:
     state->cursors[1].context = context; state->cursors[1].path = context.logs_root / ("core-" + context.instance_id + ".log");
     state->cursors[1].producer = "core";
     state->cursors[1].enabled = false;
+    state->cursors[2].enabled = false;
     scope(context, state->cursors[1].path);
     state_ = std::move(state); ++generation_; error_.clear();
     if (!paused_) timer_->start();
-    emit changed(); poll();
+    QPointer<LogService> guard(this);
+    emit changed(); if (guard) poll();
 }
 void LogService::setCoreContext(const runtime::RuntimeContext &context) {
     requireThread();
@@ -151,11 +178,35 @@ void LogService::setCoreContext(const runtime::RuntimeContext &context) {
     if (state_->cursors[1].enabled && state_->cursors[1].context.instance_id == context.instance_id
             && state_->cursors[1].context.build_id == context.build_id) return;
     State::Cursor cursor; cursor.context = context; cursor.path = path; cursor.producer = "core";
-    state_->cursors[1] = std::move(cursor); ++generation_; emit changed(); poll();
+    state_->cursors[1] = std::move(cursor); ++generation_;
+    QPointer<LogService> guard(this);
+    emit changed(); if (guard) poll();
 }
 void LogService::awaitCoreIdentity() {
     requireThread(); if (!state_) return;
-    state_->cursors[1].enabled = false; ++generation_; emit changed();
+    state_->cursors[1].enabled = false; state_->cursors[2].enabled = false; ++generation_; emit changed();
+}
+void LogService::setWorkerSession(const runtime::RuntimeContext &context, const QString &sessionId) {
+    requireThread();
+    if (!state_) return;
+    if (sessionId.isEmpty()) {
+        if (!state_->cursors[2].enabled) return;
+        state_->cursors[2].enabled = false; ++generation_; emit changed(); return;
+    }
+    const auto &owner = state_->cursors[0].context;
+    const QUuid id(sessionId);
+    if (id.isNull() || id.toString(QUuid::WithoutBraces) != sessionId || !slug(context.instance_id)
+            || context.namespace_id != owner.namespace_id || context.data_root != owner.data_root
+            || context.logs_root != owner.logs_root || context.release_id != owner.release_id || context.build_id != owner.build_id)
+        throw std::runtime_error("LOG_READ_WORKER_BOUNDARY");
+    const auto path = context.data_root / "state/benchmarks" / sessionId.toStdString() / "process.log";
+    scope(context, path, true);
+    const auto &previous = state_->cursors[2];
+    if (previous.enabled && previous.path == path && previous.context.instance_id == context.instance_id) return;
+    State::Cursor cursor; cursor.context = context; cursor.path = path; cursor.producer = "benchmark";
+    state_->cursors[2] = std::move(cursor); ++generation_;
+    QPointer<LogService> guard(this);
+    emit changed(); if (guard) poll();
 }
 void LogService::setPaused(bool paused) {
     requireThread(); if (paused_ == paused) return;
@@ -206,7 +257,7 @@ LogService::Result LogService::read(State state) {
         auto &cursor = result.state.cursors[source];
         if (!cursor.enabled) continue;
         try {
-            scope(cursor.context, cursor.path);
+            scope(cursor.context, cursor.path, cursor.producer == "benchmark");
             Handle input(CreateFileW(runtime::detail::windowsApiPath(cursor.path).c_str(), GENERIC_READ,
                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
                 FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
@@ -231,7 +282,9 @@ LogService::Result LogService::read(State state) {
                 const auto ch = bytes.at(index);
                 if (ch == '\n') {
                     if (!cursor.discarding && !cursor.partial.isEmpty()) {
-                        try { result.entries.append(decode(cursor.partial, cursor.context, cursor.producer, secrets)); }
+                        try { result.entries.append(cursor.producer == "benchmark"
+                            ? decodeWorker(cursor.partial, cursor.context, secrets)
+                            : decode(cursor.partial, cursor.context, cursor.producer, secrets)); }
                         catch (const std::exception &) { ++result.errors; result.error = QStringLiteral("LOG_READ_RECORD"); }
                     }
                     cursor.partial.clear(); cursor.discarding = false;

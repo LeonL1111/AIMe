@@ -21,6 +21,7 @@ public:
     ~LogService() override;
     void bind(const runtime::RuntimeContext &context, const runtime::fs::path &desktopFile);
     void setCoreContext(const runtime::RuntimeContext &context);
+    void setWorkerSession(const runtime::RuntimeContext &context, const QString &sessionId);
     void awaitCoreIdentity();
     void setPaused(bool paused);
     [[nodiscard]] bool isPaused() const;

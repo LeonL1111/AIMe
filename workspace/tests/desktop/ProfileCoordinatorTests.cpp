@@ -21,6 +21,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QHostAddress>
 #include <QSignalSpy>
 #include <QLineEdit>
+#include <QListView>
 #include <QComboBox>
 #include <QCheckBox>
 #include <QLabel>
@@ -1325,14 +1326,19 @@ private slots:
         context_.benchmark_root = context_.data_root / "benchmarks";
         context_.logs_root = context_.data_root / "logs";
         context_.components["benchmark"] = {rt::sha256Text("fixture producer"), "unused", context_.core_exe};
-        dt::ChildProcessLaunch child; child.context = context_; child.executable = context_.runtime_root / "python/python.exe";
-        child.working_directory = context_.runtime_root; child.arguments = {L"-I", L"-B", L"-c", L"import time;time.sleep(10)"};
-        child.environment = {{L"SystemRoot", QString::fromLocal8Bit(qgetenv("SystemRoot")).toStdWString()}};
-        auto worker = dt::WindowsChildProcess::launch(child);
-        const auto cleanupWorker = qScopeGuard([&worker] { worker.terminateOwned(0); });
         const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
         const auto root = context_.data_root / "state/benchmarks" / id;
         dt::storage::directory(context_, root);
+        dt::ChildProcessLaunch child; child.context = context_; child.executable = context_.runtime_root / "python/python.exe";
+        const auto script = std::string("import logging,time;from logging.handlers import RotatingFileHandler;h=RotatingFileHandler(")
+            + Json(rt::pathToUtf8(root / "process.log")).dump()
+            + ",maxBytes=10485760,backupCount=4,encoding='utf-8');h.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'));"
+              "l=logging.Logger('worker-fixture');l.addHandler(h);l.info('worker visible password=fixture-private');time.sleep(10)";
+        child.working_directory = context_.runtime_root;
+        child.arguments = {L"-I", L"-B", L"-c", QString::fromStdString(script).toStdWString()};
+        child.environment = {{L"SystemRoot", QString::fromLocal8Bit(qgetenv("SystemRoot")).toStdWString()}};
+        auto worker = dt::WindowsChildProcess::launch(child);
+        const auto cleanupWorker = qScopeGuard([&worker] { worker.terminateOwned(0); });
         const auto identity = Json::parse(core_->identityJson());
         Json launch{{"schema", "aime.v2.worker-context.v1"}, {"session_id", id}, {"owner", "control_panel"},
             {"namespace_id", context_.namespace_id}, {"instance_id", context_.instance_id},
@@ -1356,6 +1362,22 @@ private slots:
             dt::MainWindow window;
             window.bindRuntime(client, context_, false, {}, {}, false);
             QTRY_VERIFY(window.findChild<dt::BenchmarkCoordinator *>()->protectedSession());
+            window.runtimeState()->acceptIdentity(client.identityJson());
+            QVERIFY(client.refreshStatus()); QTRY_VERIFY(window.runtimeState()->isFresh());
+            auto *producer = window.findChild<QComboBox *>(QStringLiteral("logProducerFilter")); QVERIFY(producer);
+            producer->setCurrentIndex(producer->findData(QStringLiteral("benchmark")));
+            auto *logs = window.findChild<QListView *>(QStringLiteral("logView")); QVERIFY(logs);
+            QTRY_COMPARE(logs->model()->rowCount(), 1);
+            const auto visible = logs->model()->index(0, 0).data().toString();
+            QVERIFY(visible.contains(QStringLiteral("worker visible")));
+            QVERIFY(!visible.contains(QStringLiteral("fixture-private")));
+            window.resize(1120, 860); window.show();
+            window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(
+                window.findChild<QWidget *>(QStringLiteral("diagnosticsPage")));
+            auto *scroll = window.findChild<QScrollArea *>(QStringLiteral("diagnosticsPage")); QVERIFY(scroll);
+            scroll->ensureWidgetVisible(logs); QCoreApplication::processEvents();
+            QVERIFY(window.grab().save(QCoreApplication::applicationDirPath()
+                + QStringLiteral("/U8b-worker-dpr%1.png").arg(window.devicePixelRatioF())));
             auto *operation = window.findChild<QLabel *>(QStringLiteral("operationState")); QVERIFY(operation);
             QVERIFY(operation->text().contains(QStringLiteral("性能测试保护中")));
             QVERIFY(!window.findChild<QPushButton *>(QStringLiteral("stopCoreButton"))->isEnabled());

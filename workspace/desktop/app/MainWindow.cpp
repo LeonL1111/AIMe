@@ -527,9 +527,11 @@ void MainWindow::connectActions() {
     connect(controller_, &AppController::ownedReady, this, [this] { startup_pending_ = true; configureStartup(); });
     connect(controller_, &AppController::changed, this, &MainWindow::renderControls);
     connect(controller_, &AppController::instanceChanged, this, [this] {
+        QPointer<MainWindow> guard(this);
         startup_attempted_ = false;
         context_ = controller_->context(); attaching_ = false;
         if (benchmark_) benchmark_->setContext(*context_);
+        if (!guard) return;
         if (log_writer_) {
             (void)log_writer_->refreshSecrets(*context_);
             logs_->awaitCoreIdentity();
@@ -753,6 +755,13 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
         [this](const QString &code, const QString &stage, const QString &operation) {
             cancelBenchmarkClose(); presentError(code, stage, {}, operation);
         });
+    connect(benchmark_, &BenchmarkCoordinator::workerLogReady, this, [this](const QString &sessionId) {
+        if (!context_ || !log_writer_) return;
+        QPointer<MainWindow> guard(this);
+        try { logs_->setWorkerSession(*context_, sessionId); }
+        catch (const std::exception &) { if (guard) log_error_ = QStringLiteral("LOG_WORKER_IDENTITY_INVALID"); }
+        if (guard) renderLogs();
+    });
     benchmark_->bind(client, context, contextFile, options);
     findChild<BenchmarkPage *>()->bind(*benchmark_, profiles_, client, [this] {
         return profiles_ && profiles_->canResume() && state_->isFresh() && !basicDraftActive()
