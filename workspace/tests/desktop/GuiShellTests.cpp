@@ -186,7 +186,11 @@ private slots:
         const auto expected = qEnvironmentVariable("AIME_EXPECT_DPR");
         if (!expected.isEmpty()) QCOMPARE(dpr, expected.toDouble());
         const QSize workArea(static_cast<int>(physicalWorkArea.width() / dpr), static_cast<int>((physicalWorkArea.height() - 48) / dpr));
-        const auto clientLimit = workArea - (window.frameGeometry().size() - window.size());
+        const auto available = window.screen()->availableGeometry().size();
+        const auto clientLimit = workArea.boundedTo(available) -
+            (window.frameGeometry().size() - window.size());
+        qInfo() << "UI matrix requested work area" << workArea
+                << "actual work area" << available << "client limit" << clientLimit;
         window.resize(QSize(1120, 860).boundedTo(clientLimit)); QCoreApplication::processEvents();
         QCOMPARE(window.size(), QSize(1120, 860).boundedTo(clientLimit));
         auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs")); QVERIFY(tabs);
