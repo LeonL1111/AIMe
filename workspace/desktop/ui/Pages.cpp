@@ -189,20 +189,10 @@ QWidget *createPreviewPage(QWidget *parent) {
     auto *scroll = page(QStringLiteral("previewPage"), QObject::tr("实时预览"), QObject::tr("在独立原生窗口中查看检测与跟踪"), parent, content, layout);
     QVBoxLayout *options;
     auto *box = group(QObject::tr("原生实时预览"), content, options);
-    options->addWidget(description(QObject::tr("预览由 Core 的独立窗口显示。开关和选项以 Core 确认的状态为准；关闭原生窗口会同步关闭预览。"), box));
     auto *state = description(QObject::tr("Core 未连接，预览状态未知。"), box);
-    state->setObjectName(QStringLiteral("previewState")); options->addWidget(state);
-    auto *capture = description(QObject::tr("捕获状态未知。"), box);
-    capture->setObjectName(QStringLiteral("previewCaptureState")); options->addWidget(capture);
-    for (const auto &option : previewOptions) {
-        auto *check = new QCheckBox(QObject::tr(option.label), box);
-        check->setObjectName(QString::fromLatin1(option.field));
-        check->setTristate(true); check->setCheckState(Qt::PartiallyChecked);
-        check->setAccessibleName(check->text());
-        check->setAccessibleDescription(QObject::tr("Core 未连接，状态未知。"));
-        check->setProperty("requiresCore", true); check->setEnabled(false); check->setMinimumHeight(32);
-        options->addWidget(check);
-    }
+    state->setObjectName(QStringLiteral("previewState"));
+    state->setToolTip(QObject::tr("预览在 Core 的独立窗口显示。开关和选项以 Core 确认为准；直接关闭原生窗口后可重新打开。"));
+    options->addWidget(state);
     auto *buttons = new QHBoxLayout;
     for (const auto &[name, text] : {std::pair{"openPreviewButton", "打开预览窗口"}, std::pair{"closePreviewButton", "关闭预览窗口"}}) {
         auto *button = new QPushButton(QObject::tr(text), box);
@@ -213,6 +203,35 @@ QWidget *createPreviewPage(QWidget *parent) {
     }
     options->addLayout(buttons);
     layout->addWidget(box);
+    QVBoxLayout *display;
+    auto *displayBox = group(QObject::tr("显示选项"), content, display);
+    for (const auto &option : previewOptions) {
+        const bool enabled = std::string_view(option.field) == "preview_enabled";
+        auto *check = new QCheckBox(QObject::tr(option.label), enabled ? box : displayBox);
+        check->setObjectName(QString::fromLatin1(option.field));
+        check->setTristate(true); check->setCheckState(Qt::PartiallyChecked);
+        check->setAccessibleName(check->text());
+        check->setAccessibleDescription(QObject::tr("Core 未连接，状态未知。"));
+        check->setProperty("requiresCore", true); check->setEnabled(false); check->setMinimumHeight(32);
+        (enabled ? options : display)->addWidget(check);
+    }
+    layout->addWidget(displayBox);
+    auto *showDetails = new QPushButton(QObject::tr("捕获与帧详情"), content);
+    showDetails->setObjectName(QStringLiteral("previewDetailsButton"));
+    showDetails->setCheckable(true); showDetails->setMinimumHeight(36);
+    showDetails->setAccessibleName(showDetails->text());
+    showDetails->setAccessibleDescription(QObject::tr("展开或收起捕获状态、预览帧计数和数据来源；不修改 Core。"));
+    layout->addWidget(showDetails, 0, Qt::AlignLeft);
+    auto *details = new QWidget(content);
+    details->setObjectName(QStringLiteral("previewDetails"));
+    auto *detailLayout = new QVBoxLayout(details);
+    detailLayout->setContentsMargins(0, 0, 0, 0); detailLayout->setSpacing(8);
+    auto *capture = description(QObject::tr("捕获状态未知。"), details);
+    capture->setObjectName(QStringLiteral("previewCaptureState")); detailLayout->addWidget(capture);
+    auto *counters = description(QObject::tr("帧计数未知。"), details);
+    counters->setObjectName(QStringLiteral("previewCounters")); detailLayout->addWidget(counters);
+    details->hide(); layout->addWidget(details);
+    QObject::connect(showDetails, &QPushButton::toggled, details, &QWidget::setVisible);
     layout->addStretch();
     return scroll;
 }

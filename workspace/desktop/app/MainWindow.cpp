@@ -1119,16 +1119,22 @@ void MainWindow::renderPreview() {
             return QString::number(value.get<double>(), 'f', 1);
         return QStringLiteral("未知");
     };
-    auto text = tr("原生窗口：%1 · 帧率 %2 FPS\n发布 %3 · 覆盖 %4 · 克隆 %5\n%6")
-        .arg(lifecycle, metric("preview_fps", true), metric("preview_publish_count"), metric("preview_overwrite_count"),
-             metric("preview_clone_count"), state_->sourceText());
+    auto text = tr("原生窗口：%1 · 帧率 %2 FPS").arg(lifecycle, metric("preview_fps", true));
     if (fresh && status->contains("preview_error") && status->at("preview_error").is_string()
             && !status->at("preview_error").get_ref<const std::string &>().empty())
         text += tr("\n错误：%1").arg(QString::fromStdString(status->at("preview_error").get<std::string>()));
-    if (!fresh) text += tr("\n预览控制不可用：等待已验证连接和新鲜状态。");
+    if (fresh && status->contains("capture_config_valid") && status->at("capture_config_valid").is_boolean()
+            && !status->at("capture_config_valid").get<bool>()) {
+        text += tr("\n捕获配置无效：请核对目标窗口和捕获输出。");
+        if (status->contains("capture_fallback_reason") && status->at("capture_fallback_reason").is_string())
+            text += tr(" 回退原因：%1").arg(QString::fromStdString(status->at("capture_fallback_reason").get<std::string>()).left(512));
+    }
+    if (!fresh) text += tr("\n预览控制不可用：%1；等待已验证连接和新鲜状态。").arg(state_->sourceText());
     else if (!ready) text += tr("\n预览控制不可用：等待运行操作或关闭流程结束。");
     updateLabel("previewState", text);
     updateLabel("previewCaptureState", tr("捕获状态：%1").arg(state_->groupText(5)));
+    updateLabel("previewCounters", tr("发布 %1 · 覆盖 %2 · 克隆 %3\n%4")
+        .arg(metric("preview_publish_count"), metric("preview_overwrite_count"), metric("preview_clone_count"), state_->sourceText()));
 }
 void MainWindow::renderAxisControls() {
     const bool fresh = state_->isFresh() && parameter_edit_model_->runtimeConnected();

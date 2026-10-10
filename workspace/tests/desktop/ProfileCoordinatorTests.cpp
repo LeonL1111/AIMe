@@ -799,6 +799,9 @@ private slots:
         QVERIFY(client.refreshStatus()); QTRY_COMPARE(check->checkState(), Qt::PartiallyChecked); QVERIFY(!check->isEnabled());
         auto *label = window.findChild<QLabel *>("previewState"); QVERIFY(label);
         QVERIFY(label->text().contains("WINDOW_CREATE_FAILED")); QVERIFY(label->text().contains(QStringLiteral("帧率 未知")));
+        auto *counters = window.findChild<QLabel *>("previewCounters"); QVERIFY(counters);
+        QVERIFY(counters->text().contains(QStringLiteral("发布 未知")));
+        QVERIFY(!label->text().contains(QStringLiteral("发布")));
         preview_["preview_show_raw_aim"] = 1; QVERIFY(client.refreshStatus()); QTest::qWait(50);
         QCOMPARE(check->checkState(), Qt::PartiallyChecked); QVERIFY(!check->isEnabled());
         auto *known = window.findChild<QCheckBox *>("preview_enabled"); QVERIFY(known->isEnabled());
@@ -806,6 +809,28 @@ private slots:
         QCOMPARE(known->checkState(), Qt::PartiallyChecked); QVERIFY(!known->isEnabled());
         QVERIFY(label->text().contains(QStringLiteral("已过期")));
         client.disconnectCore(); QVERIFY(!window.findChild<QPushButton *>("openPreviewButton")->isEnabled());
+    }
+    void previewCaptureFallbackIsVisibleAndClears() {
+        dt::MainWindow window; dt::ControlClient client;
+        window.bindRuntime(client, context_, false, {}, {}, false);
+        preview_["preview_state"] = "rendering"; preview_["preview_error"] = "";
+        preview_["capture_config_valid"] = false; preview_["capture_fallback_reason"] = "cs2_window_not_found_or_invalid";
+        QVERIFY(client.attach(context_)); QTRY_VERIFY(window.runtimeState()->isFresh());
+        auto *label = window.findChild<QLabel *>(QStringLiteral("previewState")); QVERIFY(label);
+        auto *details = window.findChild<QWidget *>(QStringLiteral("previewDetails")); QVERIFY(details && details->isHidden());
+        QVERIFY(label->text().contains(QStringLiteral("捕获配置无效")));
+        QVERIFY(label->text().contains(QStringLiteral("核对目标窗口")));
+        QVERIFY(label->text().contains(QStringLiteral("cs2_window_not_found_or_invalid")));
+        preview_["capture_config_valid"] = true; QVERIFY(client.refreshStatus());
+        QTRY_VERIFY(!label->text().contains(QStringLiteral("捕获配置无效")));
+        preview_["capture_config_valid"] = "invalid"; QVERIFY(client.refreshStatus()); QTest::qWait(50);
+        QVERIFY(!label->text().contains(QStringLiteral("捕获配置无效")));
+        preview_["capture_config_valid"] = false; QVERIFY(client.refreshStatus());
+        QTRY_VERIFY(label->text().contains(QStringLiteral("捕获配置无效")));
+        QTest::qWait(3100); window.runtimeState()->refreshFreshness();
+        QVERIFY(label->text().contains(QStringLiteral("已过期")));
+        QVERIFY(!label->text().contains(QStringLiteral("捕获配置无效")));
+        QVERIFY(!commands_.contains(QStringLiteral("set_preview_enabled")));
     }
     void applyWaitsForConfirmationAndCommits() {
         aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client;

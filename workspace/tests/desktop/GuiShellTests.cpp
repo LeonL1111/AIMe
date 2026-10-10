@@ -735,7 +735,8 @@ private slots:
         QVERIFY(buttons.size() >= 20);
         for (const auto *button : buttons) {
             if (button->objectName() == QStringLiteral("bodyParameterButton")
-                    || button->objectName() == QStringLiteral("headBodyParameterButton")) {
+                    || button->objectName() == QStringLiteral("headBodyParameterButton")
+                    || button->objectName() == QStringLiteral("previewDetailsButton")) {
                 QVERIFY(button->isEnabled()); QVERIFY(!button->property("requiresCore").toBool());
                 QVERIFY(!button->accessibleName().isEmpty()); QVERIFY(!button->accessibleDescription().isEmpty());
                 continue;
@@ -964,6 +965,17 @@ private slots:
         auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs"));
         tabs->setCurrentIndex(1);
         auto *page = qobject_cast<QScrollArea *>(tabs->widget(1)); QVERIFY(page);
+        QCoreApplication::processEvents();
+        for (const auto *name : {"openPreviewButton", "closePreviewButton"}) {
+            auto *button = window.findChild<QPushButton *>(QString::fromLatin1(name)); QVERIFY(button);
+            QVERIFY(page->viewport()->rect().contains(QRect(button->mapTo(page->viewport(), QPoint{}), button->size())));
+        }
+        auto *details = window.findChild<QWidget *>(QStringLiteral("previewDetails")); QVERIFY(details && details->isHidden());
+        auto *showDetails = window.findChild<QPushButton *>(QStringLiteral("previewDetailsButton")); QVERIFY(showDetails);
+        QVERIFY(showDetails->isEnabled()); QVERIFY(!showDetails->accessibleDescription().isEmpty());
+        page->ensureWidgetVisible(showDetails); QCoreApplication::processEvents(); showDetails->setFocus();
+        QTest::keyClick(showDetails, Qt::Key_Space); QVERIFY(!details->isHidden());
+        QTest::keyClick(showDetails, Qt::Key_Space); QVERIFY(details->isHidden());
         for (const auto &option : aime::desktop::previewOptions) {
             auto *check = window.findChild<QCheckBox *>(QString::fromLatin1(option.field)); QVERIFY(check);
             QCOMPARE(check->checkState(), Qt::PartiallyChecked); QVERIFY(!check->isEnabled());
