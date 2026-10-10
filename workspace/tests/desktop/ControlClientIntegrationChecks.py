@@ -91,7 +91,7 @@ def main():
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             if not live():
-                raise RuntimeError('Owned Core exited before readiness')
+                raise RuntimeError(f'Owned Core exited before readiness: exit_code={child.returncode}')
             identity = aime.read(state) if state.is_file() else {}
             if identity.get('stage') == 'ready':
                 break
