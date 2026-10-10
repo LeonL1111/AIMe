@@ -5,6 +5,7 @@ Complete license text located at repository root LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "ProfileService.hpp"
+#include "SettingsStore.hpp"
 #include <stdexcept>
 #include <utility>
 #include <QFile>
@@ -81,5 +82,51 @@ ImportedProfileDocument ProfileService::readImport(const runtime::fs::path &path
     try { profile = aimer::ProfileCodec::decodeCompatible(bytes, config_, runtime::pathToUtf8(selected.stem())); }
     catch (const std::invalid_argument &error) { throw std::runtime_error(error.what()); }
     return {std::move(bytes), std::move(profile)};
+}
+ProfileReference ProfileService::exportSaved(const runtime::fs::path &destination) const {
+    const auto selected = runtime::checkedAbsolutePath(destination);
+    auto output = context_;
+    output.data_root = selected.parent_path();
+    for (const auto &root : {context_.package_root, context_.data_root, context_.state_root,
+            context_.logs_root, context_.benchmark_root, context_.cache_root, context_.temp_root,
+            context_.runtime_root, context_.model_file.parent_path(), context_.contracts_dir})
+        if (!root.empty()) output.protected_roots.push_back(root);
+    runtime::requireWritablePath(output, selected);
+    ProfileReference reference;
+    QByteArray bytes;
+    {
+        const storage::SettingsOwner owner(context_);
+        const auto settingsFile = context_.data_root / "settings.json";
+        runtime::requireWritablePath(context_, settingsFile);
+        if (!QFile::exists(storage::name(settingsFile))) throw std::runtime_error("PROFILE_EXPORT_NO_SAVED");
+        try {
+            reference = SettingsStore(context_, config_).decode(storage::read(context_, settingsFile).toStdString()).profile;
+            (void)load(reference);
+            bytes = storage::read(context_, context_.data_root /
+                runtime::pathFromUtf8(reference.relative_profile_path));
+            if (runtime::sha256Text(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size()))) !=
+                    reference.document_sha256)
+                throw std::runtime_error("STORE_PROFILE_RAW_HASH");
+        } catch (const std::runtime_error &) {
+            throw std::runtime_error("PROFILE_EXPORT_SAVED_INVALID");
+        }
+    }
+    runtime::fs::path pending;
+    const auto observe = [&](const std::string_view phase, QSaveFile *file) {
+        if (phase == "profile_export_opened")
+            pending = runtime::fs::path(file->fileName().toStdWString());
+        if (observer_) observer_(phase, file);
+    };
+    try {
+        storage::immutableWrite(output, selected, bytes, "profile_export", observe);
+    } catch (...) {
+        if (!pending.empty() && QFile::exists(storage::name(pending))) {
+            runtime::requireWritablePath(output, pending);
+            if (!QFile::remove(storage::name(pending)))
+                throw std::runtime_error("PROFILE_EXPORT_PENDING_CLEANUP");
+        }
+        throw;
+    }
+    return reference;
 }
 }

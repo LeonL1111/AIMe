@@ -10,6 +10,7 @@
 | `ProfileReference prepare(std::string_view document) const` | Validates the original UTF-8 document, preserves its exact bytes, publishes an immutable file and reads it back. Returns the reference for a later Settings commit. |
 | `TrackingProfile load(const ProfileReference &reference) const` | Validates the restricted relative path, raw document SHA, native codec, canonical parameter SHA and manifest SHA. |
 | `ImportedProfileDocument readImport(path, cancelled = {}) const` | Reads bounded JSON or a fully verified native analysis ZIP, preserves original Profile bytes and current or pinned legacy identity for read-only preview. |
+| `ProfileReference exportSaved(path) const` | Validates and snapshots the Profile referenced by the successfully committed current Settings, then atomically publishes its original bytes to the selected external file. Returns the saved identity. |
 | `static void validateReference(const ProfileReference &reference)` | Requires `profiles/<lowercase raw SHA>.json` and exact hash representations before filesystem access. |
 
 ## ProfileReference
@@ -35,6 +36,21 @@ convert, apply to Core, or commit Settings.
 The service uses `QSaveFile` with direct write fallback disabled to write a unique adjacent pending file. A Windows rename without replacement publishes the final immutable name. Existing final files are compared byte for byte and never overwritten. A competing publisher must have identical bytes. Failed or interrupted pending files are outside recovery discovery.
 
 Instances are plain C++ objects with no QObject affinity. Independent callers may prepare the same Profile concurrently; final publication is protected by the no-replacement rename. Callers must keep borrowed definitions alive and avoid mutating them concurrently. File and codec validation failures use `std::runtime_error` with the original error code. Preparing a Profile alone neither commits Settings nor applies parameters to Core.
+
+`exportSaved` does not export orphan preparations, drafts or current Core values.
+It requires a valid current Settings commit and checks the referenced raw,
+canonical and manifest hashes under `SettingsOwner`; the lock is released after
+the original bytes are captured. A later save does not change that snapshot.
+The destination must be outside the package, active data/state/log/Benchmark/
+cache/temp roots, Runtime, models, contracts and configured protected roots.
+Path validation rejects reparse points and hard links. An existing identical
+destination is accepted; different bytes and competing different publishers
+are rejected without replacement. Normal write failures remove this operation's
+pending file; process termination can leave an adjacent pending file that is
+never treated as a published Profile. No Settings, Core or saved Profile bytes
+are changed. Missing and invalid saved commits report
+`PROFILE_EXPORT_NO_SAVED` and `PROFILE_EXPORT_SAVED_INVALID`; ownership and
+storage failures retain their original error codes.
 
 ## Example
 

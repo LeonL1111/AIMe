@@ -65,6 +65,10 @@ private slots:
     void corruptionAndExplicitRestore();
     void optimisticConflictAndOwnership();
     void permissionAndWriteFailures();
+    void exportSavedIdentityAndBoundaries();
+    void exportSavedFailuresAndCompetingPublishers();
+    void exportTermination_data();
+    void exportTermination();
     void firstCommitTermination_data();
     void firstCommitTermination();
     void malformedProfileRecovery();
@@ -233,6 +237,127 @@ void SettingsStoreTests::permissionAndWriteFailures() {
     QCOMPARE(store.inspect().current->document_sha256, first.document_sha256);
     QVERIFY(store.commit(first.settings.profile, dt::SettingsStore::defaultValues(), first.document_sha256).settings.commit_sequence == 2);
 }
+void SettingsStoreTests::exportSavedIdentityAndBoundaries() {
+    QTemporaryDir temporary(tempPattern()); QVERIFY(temporary.isValid());
+    auto ctx = context(temporary.path()); aimer::TrackingConfig config;
+    const auto root = rt::fs::path(temporary.path().toStdWString());
+    const auto destination = root / L"已保存 参数.json";
+    dt::ProfileService profiles(ctx, config);
+    rejects([&] { (void)profiles.exportSaved(destination); }, "PROFILE_EXPORT_NO_SAVED");
+    QVERIFY(!QFile::exists(dt::storage::name(destination)));
+    const auto first = initial(ctx, config);
+    const auto orphan = profiles.prepare(secondBytes());
+    QVERIFY(orphan != first.settings.profile);
+    QCOMPARE(profiles.exportSaved(destination), first.settings.profile);
+    QFile exported(dt::storage::name(destination));
+    if (!exported.open(QIODevice::ReadOnly)) QFAIL("Exported Profile open failed");
+    QCOMPARE(exported.readAll(), QByteArray::fromStdString(templateBytes()));
+    exported.close();
+    const auto imported = profiles.readImport(destination);
+    QCOMPARE(imported.profile.profileSha256, first.settings.profile.profile_sha256);
+    QCOMPARE(imported.profile.manifestSha256, first.settings.profile.manifest_sha256);
+    QCOMPARE(rt::sha256Text(imported.document), first.settings.profile.document_sha256);
+    QCOMPARE(profiles.exportSaved(destination), first.settings.profile);
+    ctx.state_root = root / "state"; ctx.logs_root = root / "logs";
+    ctx.benchmark_root = root / "benchmark"; ctx.cache_root = root / "cache";
+    ctx.temp_root = root / "temp"; ctx.runtime_root = root / "runtime";
+    ctx.model_file = root / "models" / "model.onnx"; ctx.contracts_dir = root / "contracts";
+    ctx.protected_roots.push_back(root / "frozen");
+    for (const auto &protectedRoot : {ctx.package_root, ctx.data_root, ctx.state_root,
+            ctx.logs_root, ctx.benchmark_root, ctx.cache_root, ctx.temp_root, ctx.runtime_root,
+            ctx.model_file.parent_path(), ctx.contracts_dir, ctx.protected_roots.back()})
+        rejects([&] { (void)dt::ProfileService(ctx, config).exportSaved(protectedRoot / "export.json"); },
+            "CTX_PROTECTED_ROOT");
+    QCOMPARE(dt::SettingsStore(ctx, config).inspect().current->document_sha256, first.document_sha256);
+    const auto source = ctx.data_root / rt::pathFromUtf8(first.settings.profile.relative_profile_path);
+    dt::storage::atomicWrite(ctx, source, QByteArrayLiteral("corrupt"), "fixture");
+    rejects([&] { (void)profiles.exportSaved(root / "invalid.json"); }, "PROFILE_EXPORT_SAVED_INVALID");
+    QVERIFY(!QFile::exists(dt::storage::name(root / "invalid.json")));
+}
+void SettingsStoreTests::exportSavedFailuresAndCompetingPublishers() {
+    QTemporaryDir temporary(tempPattern()); QVERIFY(temporary.isValid());
+    const auto ctx = context(temporary.path()); aimer::TrackingConfig config;
+    const auto first = initial(ctx, config);
+    const auto root = rt::fs::path(temporary.path().toStdWString());
+    const auto destination = root / "export.json";
+    auto output = ctx; output.data_root = root;
+    const auto check = [&] {
+        QCOMPARE(dt::SettingsStore(ctx, config).inspect().current->document_sha256, first.document_sha256);
+        QVERIFY(QDir(temporary.path()).entryList({".pending-*"}, QDir::Files | QDir::Hidden).isEmpty());
+    };
+    { dt::storage::SettingsOwner owner(ctx);
+        rejects([&] { (void)dt::ProfileService(ctx, config).exportSaved(destination); }, "STORE_SETTINGS_BUSY");
+    }
+    for (const auto *phase : {"opened", "partial", "written", "committed"}) {
+        const auto stage = std::string("profile_export_") + phase;
+        dt::ProfileService failure(ctx, config, [stage](std::string_view actual, QSaveFile *) {
+            if (actual == stage) throw std::runtime_error("INJECTED_EXPORT_FAILURE");
+        });
+        rejects([&] { (void)failure.exportSaved(destination); }, "INJECTED_EXPORT_FAILURE");
+        QVERIFY(!QFile::exists(dt::storage::name(destination)));
+        check();
+    }
+    dt::ProfileService same(ctx, config, [&](std::string_view stage, QSaveFile *) {
+        if (stage == "profile_export_committed")
+            QCOMPARE(dt::ProfileService(ctx, config).exportSaved(destination), first.settings.profile);
+    });
+    QCOMPARE(same.exportSaved(destination), first.settings.profile);
+    check();
+    const auto competing = root / "competing.json";
+    dt::ProfileService different(ctx, config, [&](std::string_view stage, QSaveFile *) {
+        if (stage == "profile_export_committed")
+            dt::storage::atomicWrite(output, competing, QByteArrayLiteral("other bytes"), "fixture");
+    });
+    rejects([&] { (void)different.exportSaved(competing); }, "STORE_IMMUTABLE_CHANGED");
+    QCOMPARE(dt::storage::read(output, competing), QByteArrayLiteral("other bytes"));
+    rejects([&] { (void)dt::ProfileService(ctx, config).exportSaved(competing); }, "STORE_IMMUTABLE_CHANGED");
+    const auto linked = root / "linked.json";
+    QVERIFY(CreateHardLinkW(rt::detail::windowsApiPath(linked).c_str(),
+        rt::detail::windowsApiPath(competing).c_str(), nullptr));
+    rejects([&] { (void)dt::ProfileService(ctx, config).exportSaved(linked); }, "CTX_HARDLINK");
+    QVERIFY(QFile::remove(dt::storage::name(linked)));
+    dt::ProfileService cancelled(ctx, config, [](std::string_view stage, QSaveFile *file) {
+        if (stage == "profile_export_partial") file->cancelWriting();
+    });
+    rejects([&] { (void)cancelled.exportSaved(root / "cancelled.json"); }, "STORE_WRITE");
+    QVERIFY(!QFile::exists(dt::storage::name(root / "cancelled.json")));
+    const auto source = ctx.data_root / rt::pathFromUtf8(first.settings.profile.relative_profile_path);
+    QCOMPARE(dt::storage::read(ctx, source), QByteArray::fromStdString(templateBytes()));
+    check();
+    const auto snapshot = root / "snapshot.json";
+    dt::SettingsStore store(ctx, config);
+    const auto second = dt::ProfileService(ctx, config).prepare(secondBytes());
+    dt::ProfileService laterSave(ctx, config, [&](std::string_view stage, QSaveFile *) {
+        if (stage == "profile_export_opened")
+            (void)store.commit(second, dt::SettingsStore::defaultValues(), first.document_sha256);
+    });
+    QCOMPARE(laterSave.exportSaved(snapshot), first.settings.profile);
+    QCOMPARE(dt::ProfileService(ctx, config).readImport(snapshot).document, templateBytes());
+    QCOMPARE(store.inspect().current->settings.profile, second);
+}
+void SettingsStoreTests::exportTermination_data() {
+    QTest::addColumn<QString>("stage");
+    for (const auto *phase : {"opened", "partial", "written", "committed", "published"}) {
+        const auto stage = QStringLiteral("profile_export_") + QString::fromLatin1(phase);
+        QTest::newRow(stage.toUtf8().constData()) << stage;
+    }
+}
+void SettingsStoreTests::exportTermination() {
+    QFETCH(QString, stage);
+    QTemporaryDir temporary(tempPattern()); QVERIFY(temporary.isValid());
+    const auto ctx = context(temporary.path()); aimer::TrackingConfig config;
+    const auto first = initial(ctx, config);
+    QProcess child;
+    child.start(QCoreApplication::applicationFilePath(), {"--crash-writer", temporary.path(), stage,
+        QString::fromStdString(first.document_sha256)});
+    QVERIFY(child.waitForStarted(5000)); QVERIFY(child.waitForFinished(15000));
+    QCOMPARE(child.exitCode(), 73);
+    QCOMPARE(dt::SettingsStore(ctx, config).inspect().current->document_sha256, first.document_sha256);
+    const auto destination = rt::fs::path(temporary.path().toStdWString()) / "export.json";
+    QCOMPARE(QFile::exists(dt::storage::name(destination)), stage == "profile_export_published");
+    QCOMPARE(dt::ProfileService(ctx, config).exportSaved(destination), first.settings.profile);
+    QCOMPARE(dt::ProfileService(ctx, config).readImport(destination).document, templateBytes());
+}
 void SettingsStoreTests::firstCommitTermination_data() {
     QTest::addColumn<QString>("stage");
     for (const auto *kind : {"profile", "settings"}) {
@@ -352,6 +477,11 @@ int main(int argc, char **argv) {
             const auto observer = [&](std::string_view actual, QSaveFile *) {
                 if (actual == stage) TerminateProcess(GetCurrentProcess(), 73);
             };
+            if (stage.starts_with("profile_export_")) {
+                (void)dt::ProfileService(ctx, config, observer).exportSaved(
+                    rt::fs::path(arguments.at(2).toStdWString()) / "export.json");
+                return 74;
+            }
             const auto profile = dt::ProfileService(ctx, config, observer).prepare(secondBytes());
             (void)dt::SettingsStore(ctx, config, observer).commit(profile, dt::SettingsStore::defaultValues(),
                 arguments.at(4).toStdString());
