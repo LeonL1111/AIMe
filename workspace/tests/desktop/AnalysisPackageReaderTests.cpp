@@ -53,6 +53,18 @@ private slots:
                 QVERIFY(origin["analysis_id"] == row["analysis_id"]);
                 QVERIFY(run["verdicts"] == row["verdicts"]);
                 QCOMPARE(rt::sha256Text(result.run_document), row["result_sha256"].get<std::string>());
+                if (row.contains("profile_parameters")) {
+                    QCOMPARE(package.profile->parameters.size(), std::size_t{133});
+                    Json parameters = Json::object();
+                    for (const auto &[name, value] : package.profile->parameters)
+                        parameters[name] = std::visit([](auto item) { return Json(item); }, value);
+                    QVERIFY(parameters == row["profile_parameters"]);
+                    for (const auto *key : {"parameter_manifest_sha256", "profile_document_sha256", "profile_canonical_sha256"})
+                        QVERIFY(run["source"][key] == row["profile_source"][key]);
+                    QCOMPARE(rt::sha256Text(package.profile_document), run["source"]["profile_document_sha256"].get<std::string>());
+                    QCOMPARE(config.profileSha256(package.profile->parameters),
+                        package.profile->profileSha256);
+                }
             } else {
                 QFile file(QString::fromStdString(rt::pathToUtf8(input)));
                 if (!file.open(QIODevice::ReadOnly)) QFAIL("History fixture read failed");

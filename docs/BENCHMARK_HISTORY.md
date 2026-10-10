@@ -54,4 +54,6 @@ Core/desktop 组件身份保留为 source_report_recorded 或 operator_supplied�
 
 缺 stream/列不会补造采集；新 CSV 只提供完整列头和原来实际可用的值。对应指标 value=null/status=unavailable，并将有关 PERFORMANCE_PASS/TRACKING_QUALITY_PASS/ACQUISITION_DIAGNOSTIC_ONLY 与 DATA_SUFFICIENT 标为 INCONCLUSIVE。CONFIG_VALID 仅反映原配置检查，不代表数据充分。
 
-BenchmarkHistoryTests 覆盖两类黄金操作、阈值隔离、默认数值、来源与输入 SHA、缺值、失败/中断终态、单位/时基/版本/歧义/私有状态/资源拒绝及直接 CLI；可附 `--schema-tools D:/DevTools/Python/validation-packages` 进行离线 Draft2020-12 校验。WorkerRuntimeTests 验证冻结私有入口；BenchmarkHistoryFixtures 生成 10 组结果，AnalysisPackageReaderTests 验证 Qt 的原值、单位、状态、判定、analysis_id/操作、Profile 和原文件 SHA。
+BenchmarkHistoryTests 覆盖两类黄金操作、阈值隔离、默认数值、来源与输入 SHA、缺值、失败/中断终态、单位/时基/版本/歧义/私有状态/资源拒绝及直接 CLI；可附 `--schema-tools D:/DevTools/Python/validation-packages` 进行离线 Draft2020-12 校验。WorkerRuntimeTests 验证冻结私有入口；BenchmarkHistoryFixtures 生成历史及当前双轴配置矩阵，AnalysisPackageReaderTests 验证 Qt 的原值、单位、状态、判定、analysis_id/操作、Profile 和原文件 SHA。
+
+当前133项Profile的软件验证覆盖两轴四种开关组合、比例0.5/1.5、默认1.0及双精度往返值。Benchmark租约锁定、运行快照、Profile原始/canonical/manifest Hash、显式迁移/重新分析及Qt读取保持同源；未知manifest被拒绝并释放租约。样本流及四族1.0.0定义保持，轴配置不会将既有黄金指标或判定自动改为不可用或达标。这些合成验证不代表真实游戏轨迹或实机跟踪效果。
