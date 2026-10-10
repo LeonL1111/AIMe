@@ -385,7 +385,7 @@ AnalysisPackage readBenchmarkPackage(Archive &archive, const std::map<std::strin
     }
     checkCancel(cancelled);
     auto profileBytes = documents.at("parameter_profile.json");
-    auto profile = aimer::ProfileCodec::decode(profileBytes, config, runtime::pathToUtf8(path.stem()));
+    auto profile = aimer::ProfileCodec::decodeCompatible(profileBytes, config, runtime::pathToUtf8(path.stem()));
     if (current) {
         const auto &source = package.at("source");
         if (source.value("profile_document_sha256", Json{}) != runtime::sha256Text(profileBytes)
@@ -422,7 +422,10 @@ AnalysisPackage AnalysisPackageReader::read(const runtime::fs::path &path,
     if (format == AnalysisPackageFormat::Benchmark)
         return readBenchmarkPackage(archive, members, std::move(packageBytes), package, config, path, cancelled);
     if (!package.contains("version") || package["version"] != Json("v1.23")) fail("PACKAGE_VERSION");
-    if (!package.contains("manifest_sha256") || digest(package["manifest_sha256"]) != digest(Json(config.snapshot()->manifestSha256())))
+    if (!package.contains("manifest_sha256")) fail("PACKAGE_PARAMETER_MANIFEST");
+    const auto packageManifest = digest(package["manifest_sha256"]);
+    if (packageManifest != digest(Json(config.snapshot()->manifestSha256())) &&
+        packageManifest != digest(Json(aimer::legacyTrackingManifestSha256)))
         fail("PACKAGE_PARAMETER_MANIFEST");
     if (!package.contains("files") || !package["files"].is_array()) fail("PACKAGE_FILES");
     std::set<QString> seen;
@@ -463,7 +466,8 @@ AnalysisPackage AnalysisPackageReader::read(const runtime::fs::path &path,
     }
     if (!expected.contains("parameter_profile.json")) fail("PACKAGE_PROFILE_MISSING");
     checkCancel(cancelled);
-    auto profile = aimer::ProfileCodec::decode(profileBytes, config, runtime::pathToUtf8(path.stem()));
+    auto profile = aimer::ProfileCodec::decodeCompatible(profileBytes, config, runtime::pathToUtf8(path.stem()));
+    if (packageManifest != digest(Json(profile.manifestSha256))) fail("PACKAGE_PARAMETER_MANIFEST");
     std::optional<BenchmarkResult> result = std::nullopt;
     if (resultError.empty() && (!runBytes.empty() || !performanceBytes.empty())) {
         try { result = BenchmarkResultReader::read(runBytes.empty() ? "{}" : runBytes, {}, performanceBytes); }

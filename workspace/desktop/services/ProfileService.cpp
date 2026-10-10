@@ -78,7 +78,7 @@ ImportedProfileDocument ProfileService::readImport(const runtime::fs::path &path
         throw std::runtime_error("PROFILE_IMPORT_READ");
     cancel();
     aimer::TrackingProfile profile;
-    try { profile = aimer::ProfileCodec::decode(bytes, config_, runtime::pathToUtf8(selected.stem())); }
+    try { profile = aimer::ProfileCodec::decodeCompatible(bytes, config_, runtime::pathToUtf8(selected.stem())); }
     catch (const std::invalid_argument &error) { throw std::runtime_error(error.what()); }
     return {std::move(bytes), std::move(profile)};
 }

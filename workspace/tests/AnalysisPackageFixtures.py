@@ -238,9 +238,51 @@ def create_native_reader_fixtures(directory: Path, baseline: Path) -> None:
     record(write("duplicate-json.zip", package_bytes=b'{"schema":"a","schema":"b"}'), "PACKAGE_JSON_DUPLICATE_KEY")
     bad = json.loads(raw); bad["profile_sha256"] = "0" * 64
     record(write("profile-hash.zip", profile_bytes=profile.encode_json_document(bad)), "PROFILE_PROFILE_HASH_MISMATCH")
+    legacy_root = Path(__file__).resolve().parents[2] / "docs/baseline/fixtures"
+    legacy_manifest = profile.load_tracking_manifest(
+        legacy_root / "TRACKING_PARAMETERS.json",
+        expected_sha256="5F9DFC1FDAE53F8DA073ED9B4B7656CA457BE9BCDA08DD12BDE97BEC802794CC",
+    )
+    legacy_raw = (legacy_root / "default_profile.json").read_bytes()
+    legacy_document = json.loads(legacy_raw)
+    profile.validate_tracking_profile_document(legacy_document, legacy_manifest)
+    (directory / "legacy-profile.json").write_bytes(legacy_raw)
+    write("legacy-129.zip", profile_bytes=legacy_raw,
+          change=lambda p: p.update(manifest_sha256=legacy_manifest.sha256))
+    write("legacy-package-current-profile.zip",
+          change=lambda p: p.update(manifest_sha256=legacy_manifest.sha256))
+    write("current-package-legacy-profile.zip", profile_bytes=legacy_raw)
+    corrupt = copy.deepcopy(legacy_document)
+    corrupt["profile_sha256"] = "0" * 64
+    (directory / "legacy-profile-bad-hash.json").write_bytes(profile.encode_json_document(corrupt))
+    write("legacy-profile-bad-hash.zip", profile_bytes=profile.encode_json_document(corrupt),
+          change=lambda p: p.update(manifest_sha256=legacy_manifest.sha256))
+    write("legacy-file-bad-hash.zip", profile_bytes=legacy_raw,
+          change=lambda p: (p.update(manifest_sha256=legacy_manifest.sha256),
+                            p["files"][0].update(sha256="0" * 64)))
+    write("legacy-unknown-manifest.zip", profile_bytes=legacy_raw,
+          change=lambda p: p.update(manifest_sha256="0" * 64))
+    for name, changes in (
+        ("non-default", {"association.low_max_cost": 0.56}),
+        ("head-body", {"selection.body_first_head_fallback_enabled": True,
+                       "control.body_anchor_offset_ratio": 0.2}),
+        ("derived", {"gmc.grid_size": 5, "gmc.max_features": 250}),
+    ):
+        variant = copy.deepcopy(legacy_document)
+        variant["parameters"].update(changes)
+        variant["profile_sha256"] = profile.tracking_profile_sha256(variant["parameters"], legacy_manifest)
+        profile.validate_tracking_profile_document(variant, legacy_manifest)
+        variant_raw = profile.encode_json_document(variant)
+        (directory / ("legacy-" + name + ".json")).write_bytes(variant_raw)
+        write("legacy-" + name + ".zip", profile_bytes=variant_raw,
+              change=lambda p: p.update(manifest_sha256=legacy_manifest.sha256))
     (directory / "profile.json").write_bytes(raw)
     (directory / "index.json").write_text(json.dumps({"result": "passed", "profile_sha256": document["profile_sha256"],
-        "profile_document_sha256": hashlib.sha256(raw).hexdigest(), "cases": index}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        "profile_document_sha256": hashlib.sha256(raw).hexdigest(),
+        "legacy_profile_sha256": legacy_document["profile_sha256"],
+        "legacy_manifest_sha256": legacy_manifest.sha256,
+        "legacy_profile_document_sha256": hashlib.sha256(legacy_raw).hexdigest(),
+        "cases": index}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"result": "passed", "fixtures": len(index), "oracle_positive": sum(bool(i["oracle"]) for i in index)}))
 
 
@@ -369,6 +411,33 @@ def create_benchmark_reader_fixtures(directory: Path, baseline: Path) -> None:
         files['metrics.csv.meta.json'] = contracts.canonical(value)
     publish('b03-sidecar.zip', bad_sidecar, error='PACKAGE_CSV_METADATA')
     publish('b03-role.zip', lambda files, package: package['members'][0].update(role='csv'), error='PACKAGE_MEMBER_ROLE')
+    legacy_raw = (Path(__file__).resolve().parents[2] / "docs/baseline/fixtures/default_profile.json").read_bytes()
+    legacy_document = json.loads(legacy_raw)
+    def legacy(files, package, field=None):
+        files['parameter_profile.json'] = legacy_raw
+        legacy_source = copy.deepcopy(package['source'])
+        legacy_source.update(profile_document_sha256=contracts.sha256(legacy_raw),
+                             profile_canonical_sha256=legacy_document['profile_sha256'].lower(),
+                             parameter_manifest_sha256=legacy_document['manifest_sha256'].lower())
+        if field:
+            legacy_source[field] = '0' * 64
+        package['source'] = legacy_source
+        for name, data in list(files.items()):
+            if not name.endswith('.json') or name in ('parameter_profile.json', 'parameter_snapshot.json'):
+                continue
+            value = json.loads(data)
+            if 'source' in value:
+                value['source'] = legacy_source
+                files[name] = contracts.canonical(value)
+    publish('b03-legacy-129.zip', legacy)
+    for field in ('profile_document_sha256', 'profile_canonical_sha256', 'parameter_manifest_sha256'):
+        publish('b03-legacy-' + field + '.zip',
+                lambda files, package, field=field: legacy(files, package, field),
+                error='PACKAGE_PROFILE_IDENTITY')
+    def legacy_raw_tamper(files, package):
+        legacy(files, package)
+        files['parameter_profile.json'] += b' '
+    publish('b03-legacy-raw-tamper.zip', legacy_raw_tamper, error='PACKAGE_PROFILE_IDENTITY')
     (directory / 'benchmark-index.json').write_bytes(contracts.canonical({'cases': cases}))
 
 

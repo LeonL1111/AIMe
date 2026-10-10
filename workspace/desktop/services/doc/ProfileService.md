@@ -9,7 +9,7 @@
 | `ProfileService(RuntimeContext context, const TrackingConfig &config, WriteObserver observer = {})` | Copies the context and borrows the parameter definitions; the config must outlive the service. Production leaves the observer empty. |
 | `ProfileReference prepare(std::string_view document) const` | Validates the original UTF-8 document, preserves its exact bytes, publishes an immutable file and reads it back. Returns the reference for a later Settings commit. |
 | `TrackingProfile load(const ProfileReference &reference) const` | Validates the restricted relative path, raw document SHA, native codec, canonical parameter SHA and manifest SHA. |
-| `ImportedProfileDocument readImport(path, cancelled = {}) const` | Reads bounded JSON or a fully verified native analysis ZIP, preserves original Profile bytes, and returns a decoded Profile for later confirmation/publication. |
+| `ImportedProfileDocument readImport(path, cancelled = {}) const` | Reads bounded JSON or a fully verified native analysis ZIP, preserves original Profile bytes and current or pinned legacy identity for read-only preview. |
 | `static void validateReference(const ProfileReference &reference)` | Requires `profiles/<lowercase raw SHA>.json` and exact hash representations before filesystem access. |
 
 ## ProfileReference
@@ -24,6 +24,13 @@
 ## Publication and lifecycle
 
 Imported documents contain `document` and `profile`. ZIP detection uses the native parser, independent of extension; a malformed `.zip` reports an archive error. JSON and ZIP source names both use ProfileCodec normalization. Cancellation is polled before/after validation and at bounded file reads. See [AnalysisPackageReader](AnalysisPackageReader.md) for format dispatch, integrity limits and cancellation ownership. Read-only import alone creates no Settings or immutable Profile files.
+
+`readImport` uses `ProfileCodec::decodeCompatible`: the approved legacy 129-value
+manifest remains an original identity view, not a current Profile. `prepare` and
+`load` retain strict current-contract validation. Applying or publishing legacy
+values requires the caller to explicitly use `convertForApplication` and encode
+the resulting complete current Profile; this service does not automatically
+convert, apply to Core, or commit Settings.
 
 The service uses `QSaveFile` with direct write fallback disabled to write a unique adjacent pending file. A Windows rename without replacement publishes the final immutable name. Existing final files are compared byte for byte and never overwritten. A competing publisher must have identical bytes. Failed or interrupted pending files are outside recovery discovery.
 

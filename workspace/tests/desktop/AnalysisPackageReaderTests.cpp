@@ -133,8 +133,20 @@ private slots:
             if (state == QStringLiteral("unsupported")) QVERIFY(!package.profile);
             else {
                 QVERIFY(package.profile.has_value());
-                QCOMPARE(package.profile->profileSha256, baseline["profile_sha256"].get<std::string>());
-                QCOMPARE(rt::sha256Text(package.profile_document), baseline["profile_document_sha256"].get<std::string>());
+                const bool legacy = name == QStringLiteral("b03-legacy-129.zip");
+                QCOMPARE(package.profile->profileSha256,
+                    baseline[legacy ? "legacy_profile_sha256" : "profile_sha256"].get<std::string>());
+                QCOMPARE(rt::sha256Text(package.profile_document),
+                    baseline[legacy ? "legacy_profile_document_sha256" : "profile_document_sha256"].get<std::string>());
+                if (legacy) {
+                    QCOMPARE(package.profile->parameters.size(), std::size_t{129});
+                    QCOMPARE(package.profile->manifestSha256, baseline["legacy_manifest_sha256"].get<std::string>());
+                    const auto source = Json::parse(package.result->source_document);
+                    QCOMPARE(source["profile_document_sha256"].get<std::string>(),
+                        baseline["legacy_profile_document_sha256"].get<std::string>());
+                    QCOMPARE(QString::fromStdString(source["parameter_manifest_sha256"].get<std::string>()).toUpper(),
+                        QString::fromStdString(baseline["legacy_manifest_sha256"].get<std::string>()));
+                }
             }
             QVERIFY(!rt::fs::exists(fixture("executed-marker")));
             if (name == QStringLiteral("b03-current.zip"))
@@ -194,6 +206,71 @@ private slots:
         QCOMPARE(imported.profile.sourceName, aimer::ProfileCodec::decode(original.document, config, std::string(180, 'x')).sourceName);
         rejects([&] { (void)service.readImport(fixture("broken.zip")); }, "PACKAGE_ZIP_OPEN");
         rejects([&] { (void)service.readImport(fixture("profile.json"), [] { return true; }); }, "PACKAGE_CANCELLED");
+    }
+    void legacyImportRetainsIdentityUntilExplicitConversion() {
+        const aimer::TrackingConfig config;
+        const auto snapshot = config.snapshot();
+        const auto index = rt::detail::objectFromFile(fixture("index.json"));
+        QTemporaryDir temporary; QVERIFY(temporary.isValid());
+        rt::RuntimeContext context;
+        context.mode = "test";
+        context.data_root = rt::fs::path(temporary.path().toStdWString()) / L"data";
+        context.package_root = rt::fs::path(temporary.path().toStdWString()) / L"package";
+        const dt::ProfileService service(context, config);
+        const auto original = service.readImport(fixture("legacy-profile.json"));
+        for (const auto *name : {"legacy-profile.json", "legacy-129.zip", "b03-legacy-129.zip"}) {
+            const auto path = fixture(name);
+            const auto rawHash = rt::sha256File(path);
+            const auto imported = service.readImport(path);
+            QCOMPARE(imported.document, original.document);
+            QCOMPARE(imported.profile.parameters.size(), std::size_t{129});
+            QCOMPARE(imported.profile.parameters, original.profile.parameters);
+            QCOMPARE(imported.profile.profileSha256, index["legacy_profile_sha256"].get<std::string>());
+            QCOMPARE(imported.profile.manifestSha256, index["legacy_manifest_sha256"].get<std::string>());
+            QCOMPARE(rt::sha256Text(imported.document), index["legacy_profile_document_sha256"].get<std::string>());
+            QVERIFY(!rt::fs::exists(context.data_root));
+            rejects([&] { (void)service.prepare(imported.document); }, "PROFILE_MANIFEST_HASH_MISMATCH");
+            QVERIFY(!rt::fs::exists(context.data_root));
+            rejects([&] { (void)service.readImport(path, [] { return true; }); }, "PACKAGE_CANCELLED");
+            QCOMPARE(rt::sha256File(path), rawHash);
+        }
+        for (const auto &entry : {
+                std::pair{"legacy-package-current-profile.zip", "PACKAGE_PARAMETER_MANIFEST"},
+                std::pair{"current-package-legacy-profile.zip", "PACKAGE_PARAMETER_MANIFEST"},
+                std::pair{"legacy-profile-bad-hash.json", "PROFILE_PROFILE_HASH_MISMATCH"},
+                std::pair{"legacy-profile-bad-hash.zip", "PROFILE_PROFILE_HASH_MISMATCH"},
+                std::pair{"legacy-file-bad-hash.zip", "PACKAGE_FILE_HASH"},
+                std::pair{"legacy-unknown-manifest.zip", "PACKAGE_PARAMETER_MANIFEST"}}) {
+            const auto path = fixture(entry.first);
+            const auto rawHash = rt::sha256File(path);
+            rejects([&] { (void)service.readImport(path); }, entry.second);
+            QCOMPARE(rt::sha256File(path), rawHash);
+            QVERIFY(!rt::fs::exists(context.data_root));
+        }
+        for (const auto &entry : {
+                std::pair{"non-default", "9D1ECCF838E533CCF0B5406A9079780BAEB1C9D1123BDE87CA35D67B7CD9C932"},
+                std::pair{"head-body", "72D3C137CD0D04F60CF238255FFC3336F5622730AA0963F86FBA9FE03A16DA7C"},
+                std::pair{"derived", "E19C80F401236A5BB18558CD1B3B8E07159A9E4B76CF3045662FB9A76391FDE7"}}) {
+            const auto prefix = std::string("legacy-") + entry.first;
+            const auto jsonHash = rt::sha256File(fixture(prefix + ".json"));
+            const auto archiveHash = rt::sha256File(fixture(prefix + ".zip"));
+            const auto json = service.readImport(fixture(prefix + ".json"));
+            const auto archive = service.readImport(fixture(prefix + ".zip"));
+            QCOMPARE(json.document, archive.document);
+            QCOMPARE(json.profile.parameters, archive.profile.parameters);
+            QCOMPARE(json.profile.profileSha256, std::string(entry.second));
+            QCOMPARE(json.profile.manifestSha256, original.profile.manifestSha256);
+            QCOMPARE(rt::sha256File(fixture(prefix + ".json")), jsonHash);
+            QCOMPARE(rt::sha256File(fixture(prefix + ".zip")), archiveHash);
+            QVERIFY(!rt::fs::exists(context.data_root));
+        }
+        const auto converted = aimer::ProfileCodec::convertForApplication(
+            original.document, config, "2026-10-10T09:00:00Z", original.profile.sourceName);
+        const auto reference = service.prepare(aimer::ProfileCodec::encode(converted, config));
+        QCOMPARE(service.load(reference).parameters, config.defaultValues());
+        QCOMPARE(reference.manifest_sha256, snapshot->manifestSha256());
+        QCOMPARE(original.profile.manifestSha256, index["legacy_manifest_sha256"].get<std::string>());
+        QCOMPARE(config.snapshot(), snapshot);
     }
     void streamingInputCancellationAndCleanup() {
         const aimer::TrackingConfig config;
