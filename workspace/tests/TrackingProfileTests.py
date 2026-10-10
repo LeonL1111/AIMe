@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -231,6 +232,24 @@ def main() -> int:
     manifest = profile.load_tracking_manifest(
         SOURCE_ROOT / "TRACKING_PARAMETERS.json"
     )
+    require(profile.load_tracking_manifest(manifest.path, expected_sha256=manifest.sha256.lower()).sha256 == manifest.sha256,
+            "explicit trusted manifest hash must remain strict and normalized")
+    expect_error("invalid_hash", lambda: profile.load_tracking_manifest(manifest.path, expected_sha256=""),
+                 "missing trusted hash must be rejected")
+    expect_error("manifest_file_hash_mismatch",
+                 lambda: profile.load_tracking_manifest(manifest.path, expected_sha256="A" * 64),
+                 "an unrelated trusted hash must not accept the local manifest")
+    alternate = replace(manifest, sha256="A" * 64)
+    alternate_profile = profile.build_default_tracking_profile(alternate, created_at="2026-10-10T00:00:00Z")
+    alternate_runtime = FakeRuntime(alternate)
+    require(not profile.apply_tracking_profile_to_runtime(alternate_runtime.request, alternate_profile, source="test").runtime_changed,
+            "runtime snapshot must bind to the validated profile manifest")
+    mismatch_runtime = FakeRuntime(manifest)
+    expect_error("runtime_manifest_mismatch",
+                 lambda: profile.apply_tracking_profile_to_runtime(mismatch_runtime.request, alternate_profile, source="test"),
+                 "a mismatched runtime manifest must reject before apply")
+    require([command["command"] for command in mismatch_runtime.commands] == ["get_tracking_parameters"],
+            "manifest rejection must not dispatch an apply request")
     require(len(manifest.definitions) == 129, "manifest must contain 129 parameters")
 
     bundled_path = SOURCE_ROOT / "AIMeTrackingProfile.json"

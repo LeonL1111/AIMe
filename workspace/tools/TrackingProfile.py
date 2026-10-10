@@ -271,10 +271,12 @@ def _load_tracking_manifest_contract(
     )
 
 
-def load_tracking_manifest(path: Path | None = None) -> TrackingParameterManifest:
+def load_tracking_manifest(
+    path: Path | None = None, *, expected_sha256: str = TRACKING_PARAMETERS_SHA256
+) -> TrackingParameterManifest:
     return _load_tracking_manifest_contract(
         path or resolve_tracking_manifest_path(),
-        expected_sha256=TRACKING_PARAMETERS_SHA256,
+        expected_sha256=_normalized_sha256(expected_sha256, "expected manifest_sha256"),
         expected_schema="aimer.v1.23.tracking-parameters.v1",
         expected_version=VERSION_ID,
     )
@@ -1034,12 +1036,12 @@ def _runtime_response(
     return response
 
 
-def _validate_runtime_snapshot(response: Mapping[str, Any]) -> None:
+def _validate_runtime_snapshot(response: Mapping[str, Any], expected_sha256: str) -> None:
     if response.get("ok") is not True:
         raise TrackingProfileError(
             "runtime_rejected", "tracking runtime rejected the snapshot request"
         )
-    if response.get("manifest_sha256") != TRACKING_PARAMETERS_SHA256:
+    if response.get("manifest_sha256") != expected_sha256:
         raise TrackingProfileError(
             "runtime_manifest_mismatch",
             "tracking runtime manifest SHA-256 is incompatible",
@@ -1101,7 +1103,7 @@ def apply_tracking_profile_to_runtime(
     before = _runtime_response(
         request, {"command": "get_tracking_parameters"}, timeout=1.5
     )
-    _validate_runtime_snapshot(before)
+    _validate_runtime_snapshot(before, profile.manifest_sha256)
     if before.get("locked"):
         raise TrackingProfileError(
             "runtime_locked", "Benchmark has locked tracking parameters"
