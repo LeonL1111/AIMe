@@ -158,7 +158,7 @@ if(BUILD_TESTING)
         "${AIME_PROJECT_ROOT}/shared/runtime/r2/python/python.exe" -I -B -X utf8
         "${PROJECT_SOURCE_DIR}/tests/AnalysisPackageFixtures.py"
         --native-reader-fixtures "${CMAKE_BINARY_DIR}/archive-fixtures"
-        --baseline "${AIME_PROJECT_ROOT}/docs/baseline/fixtures/default_profile.json")
+        --baseline "${PROJECT_SOURCE_DIR}/defaults/profile.template.json")
     set_tests_properties(AnalysisPackageFixtures PROPERTIES FIXTURES_SETUP AnalysisPackageFixtures)
     add_test(NAME BenchmarkHistoryFixtures COMMAND
         "${AIME_PROJECT_ROOT}/shared/runtime/r2/python/python.exe" -I -B -X utf8
@@ -335,7 +335,7 @@ if(BUILD_TESTING)
     target_link_libraries(ParameterEditModelTests PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test aime_config aime_runtime)
     target_include_directories(ParameterEditModelTests PRIVATE models ui "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     target_compile_definitions(ParameterEditModelTests PRIVATE
-        "AIME_PARAMETER_MANIFEST=\"${AIME_PROJECT_ROOT}/docs/baseline/fixtures/TRACKING_PARAMETERS.json\"")
+        "AIME_PARAMETER_MANIFEST=\"${PROJECT_SOURCE_DIR}/TRACKING_PARAMETERS.json\"")
     set_target_properties(ParameterEditModelTests PROPERTIES WIN32_EXECUTABLE FALSE
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
     aime_compile_options(ParameterEditModelTests)

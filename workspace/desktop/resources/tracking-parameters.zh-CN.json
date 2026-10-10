@@ -144,6 +144,10 @@
     "control.cs2_jacobian_calibration_y": {"name": "CS2垂直局部雅可比校准比例", "description": "Counter-Strike 2垂直局部雅可比映射的既有校准比例，将像素误差映射为控制需求。"},
     "control.maximum_jacobian_ratio": {"name": "局部雅可比增益比例上限", "description": "限制非线性局部雅可比映射的最大增益比例，保留既有输出保护。"},
     "control.body_anchor_offset_ratio": {"name": "身体瞄点偏移比例", "description": "身体瞄点从框中心向上偏移的框高比例；0.22对应自上而下28%，范围−0.4～0.4对应90%～10%，仅影响身体框。"},
-    "selection.body_first_head_fallback_enabled": {"name": "头身自适应", "description": "开启后同一人物身体优先，身体框不可用时回退头框；关闭后保持既有精确部位选择。身体高度只影响身体框。"}
+    "selection.body_first_head_fallback_enabled": {"name": "头身自适应", "description": "开启后同一人物身体优先，身体框不可用时回退头框；关闭后保持既有精确部位选择。身体高度只影响身体框。"},
+    "control.x_enabled": {"name": "水平辅助", "description": "允许水平辅助位移；关闭后停止新的水平辅助派发，保留检测、预览与用户物理鼠标输入。"},
+    "control.y_enabled": {"name": "垂直辅助", "description": "允许垂直辅助位移；关闭后停止新的垂直辅助派发，保留检测、预览与用户物理鼠标输入。"},
+    "control.x_tracking_ratio": {"name": "水平跟踪需求比例", "description": "缩放校准后的水平位置纠正与可信目标运动需求；与垂直轴共用原带宽、阻尼和安全保护。"},
+    "control.y_tracking_ratio": {"name": "垂直跟踪需求比例", "description": "缩放校准后的垂直位置纠正与可信目标运动需求；与水平轴共用原带宽、阻尼和安全保护。"}
   }
 }

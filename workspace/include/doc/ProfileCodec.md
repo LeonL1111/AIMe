@@ -2,7 +2,7 @@
 
 ## Overview
 
-`aimer::ProfileCodec` decodes, validates, hashes, and encodes the existing AIMe tracking-profile business format. It is part of `aime_config`, uses `TrackingConfig` as the sole source of the 129 parameter definitions and validation rules, and does not depend on Qt, GPU libraries, or Python at runtime.
+`aimer::ProfileCodec` decodes, validates, hashes, and encodes the existing AIMe tracking-profile business format. It is part of `aime_config`, uses `TrackingConfig` as the sole source of the current 133 parameter definitions and validation rules, and does not depend on Qt, GPU libraries, or Python at runtime.
 
 The stored profile schema and version remain `aimer.v1.23.tracking-profile.v1` and `v1.23`. Application build/runtime identity is tracked separately.
 
@@ -30,7 +30,7 @@ The stored profile schema and version remain `aimer.v1.23.tracking-profile.v1` a
 
 ### `ProfileCodec::decodeParameters(document, config)`
 
-Decodes the complete parameter object of an authenticated Core snapshot using the same strict parser, 129-name coverage, types, ranges, read-only and cross-field rules as stored profiles. The caller separately checks route, revision, manifest SHA and canonical profile SHA.
+Decodes the complete parameter object of an authenticated Core snapshot using the same strict parser, current 133-name coverage, types, ranges, read-only and cross-field rules as stored profiles. The caller separately checks route, revision, manifest SHA and canonical profile SHA.
 
 ### `ProfileCodec::decode(document, config, sourceName)`
 
@@ -50,4 +50,4 @@ Invalid inputs throw `std::invalid_argument` with a stable `PROFILE_` category; 
 
 ## Validation evidence
 
-`ProfileCodecTests` consumes the frozen A01 default document, exact canonical text and positive/negative Python-origin vectors. It checks all 129 defaults, manifest and canonical SHA identity, round trips, types, timestamp and hash failures, read-only values, duplicate keys, payload bounds, and int64 edges.
+`ProfileCodecTests` consumes the current 133-parameter default template and `tests/fixtures/v2.1/profile_vectors.json`. The exact canonical text preserves the frozen A01 129-parameter prefix and appends only the four approved axis defaults. Native and Python tests check current identities, positive/negative vectors, round trips, types, timestamp and hash failures, read-only values, duplicate keys, payload bounds, and int64 edges. Frozen A01 files retain their original identities; applying an old Profile requires explicit conversion.

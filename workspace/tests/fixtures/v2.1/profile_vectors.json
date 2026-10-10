@@ -1,0 +1,35 @@
+{
+  "schema": "aime.v2.1.profile-golden.v1",
+  "manifest_sha256": "6248340617B1D876BDBE7A223F5C9AFADCF705DA0F37DB59BE1C3CB30F5B8A12",
+  "default_profile_sha256": "776303AEDD06E3659D5C36BF9427742AE30B93AB483F3D3A8C64EC4BB0188D0E",
+  "canonical_suffix": "control.x_enabled=true\ncontrol.y_enabled=true\ncontrol.x_tracking_ratio=1.0\ncontrol.y_tracking_ratio=1.0\n",
+  "positive": [
+    {
+      "id": "fraction",
+      "changes": {"association.low_max_cost": 0.56},
+      "expected_profile_sha256": "FAD9F0307A7CAB388836D5F20049FC685576A9154228093A1864B312B6018648"
+    },
+    {
+      "id": "float_integer",
+      "changes": {"control.normal_bandwidth_base": 2.0},
+      "expected_profile_sha256": "7D35FD4E612DB6119D23A41B755F9C64859ACCCA2DB1FD0DB615FFD1F92B083C"
+    },
+    {
+      "id": "axes",
+      "changes": {"control.x_enabled": false, "control.y_tracking_ratio": 1.5},
+      "expected_profile_sha256": "744AB811FE71FA1C194E1A469F5BB0B5A0FC845E899A63C364E89C8F0E93FFB1"
+    }
+  ],
+  "negative": [
+    {"id": "unknown", "changes": {"v21.unknown": 1}, "expected_error_code": "unknown_parameter"},
+    {"id": "missing_axis", "remove": ["control.x_enabled"], "expected_error_code": "missing_parameter"},
+    {"id": "x_boolean_type", "changes": {"control.x_enabled": 1}, "expected_error_code": "type_mismatch"},
+    {"id": "y_boolean_type", "changes": {"control.y_enabled": 0}, "expected_error_code": "type_mismatch"},
+    {"id": "x_below_range", "changes": {"control.x_tracking_ratio": 0.49}, "expected_error_code": "out_of_range"},
+    {"id": "x_above_range", "changes": {"control.x_tracking_ratio": 1.51}, "expected_error_code": "out_of_range"},
+    {"id": "y_below_range", "changes": {"control.y_tracking_ratio": 0.49}, "expected_error_code": "out_of_range"},
+    {"id": "y_above_range", "changes": {"control.y_tracking_ratio": 1.51}, "expected_error_code": "out_of_range"},
+    {"id": "y_float_type", "changes": {"control.y_tracking_ratio": "1.0"}, "expected_error_code": "type_mismatch"},
+    {"id": "integer_overflow", "changes": {"model.width": 9223372036854775808}, "expected_error_code": "out_of_range"}
+  ]
+}

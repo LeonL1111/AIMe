@@ -1,6 +1,6 @@
 # ProfileService
 
-`aime::desktop::ProfileService` prepares and validates immutable tracking Profile files under the validated RuntimeContext data root. It links Qt Core, `aime_runtime`, `aime_config` and frozen minizip for native archive import; it uses the original `ProfileCodec` schema, version, 129 parameter constraints and canonical hash. Ordinary Profile operations require no Python process.
+`aime::desktop::ProfileService` prepares and validates immutable tracking Profile files under the validated RuntimeContext data root. It links Qt Core, `aime_runtime`, `aime_config` and frozen minizip for native archive import; it uses the original `ProfileCodec` schema and version with the current 133 parameter constraints and canonical hash. Ordinary Profile operations require no Python process.
 
 ## Public API
 

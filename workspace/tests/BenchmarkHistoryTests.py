@@ -31,7 +31,7 @@ def source_fixture(directory, case, *, state='complete', analyze=True):
     metadata = copy.deepcopy(case['metadata'])
     snapshot = SessionContractSnapshot(evaluation(metadata.get('scenario', '实战观察')))
     source = contracts.read_document(ROOT / 'workspace/benchmark/fixtures/result_1.0.0.json')['source']
-    raw = (ROOT / 'docs/baseline/fixtures/default_profile.json').read_bytes()
+    raw = (ROOT / 'workspace/defaults/profile.template.json').read_bytes()
     profile = contracts.decode_document(raw)
     source.update(profile_document_sha256=contracts.sha256(raw), profile_canonical_sha256=profile['profile_sha256'].lower(),
                   parameter_manifest_sha256=profile['manifest_sha256'].lower())

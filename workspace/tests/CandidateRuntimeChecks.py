@@ -1459,6 +1459,13 @@ def main():
     run_id = 'a29-' + uuid.uuid4().hex
     instance = str(uuid.uuid4())
     core_file, context, core = aime.candidate_test_context(package, 'core', run_id, instance)
+    parameter_manifest_path = package / 'contracts/TRACKING_PARAMETERS.json'
+    if aime.sha(parameter_manifest_path) != context['build_snapshot']['contracts']['parameters']:
+        raise RuntimeError('CANDIDATE_PARAMETER_MANIFEST_IDENTITY')
+    parameter_manifest = aime.read(parameter_manifest_path)
+    parameter_names = {entry['name'] for entry in parameter_manifest['parameter_entries']}
+    if len(parameter_names) != parameter_manifest['parameter_count']:
+        raise RuntimeError('CANDIDATE_PARAMETER_MANIFEST_COUNT')
     desktop_file, _, desktop = aime.candidate_test_context(package, 'desktop', run_id, instance)
     benchmark_file, _, _ = aime.candidate_test_context(package, 'benchmark', run_id, instance)
     temporary = Path(context['paths']['temp_root'])
@@ -1535,10 +1542,12 @@ def main():
             check = aime.read(control_report)
             if result.returncode or check['result'] != 'passed' or not check['status']['paused']:
                 raise RuntimeError('CANDIDATE_CONTROL_SMOKE: ' + str(check.get('error_code')))
-            if len(check['parameters']['parameters']) != 129:
+            if (set(check['parameters']['parameters']) != parameter_names
+                    or check['parameters']['manifest_sha256'].lower()
+                    != context['build_snapshot']['contracts']['parameters']):
                 raise RuntimeError('CANDIDATE_PARAMETER_COUNT')
             report.update(core_ready=True, core_paused=True, control_and_parameters=True,
-                          parameter_count=129, control_report=str(control_report))
+                          parameter_count=len(parameter_names), control_report=str(control_report))
         finally:
             try:
                 if child.poll() is None and credentials and identity:

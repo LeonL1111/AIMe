@@ -80,7 +80,7 @@ def main():
                                        'owner_pid': os.getpid(), 'lease_ms': 1000}, timeout=3)
         assert lock['ok'] and lock['locked']
         snapshot = client.request('get_tracking_parameters', timeout=3)
-        assert snapshot['ok'] and len(snapshot['parameters']) == 129
+        assert snapshot['ok'] and len(snapshot['parameters']) == 133
         # Let the shortest supported lease expire; do not send keepalive or change parameters.
         time.sleep(1.3)
         expired = client.request_payload({'command': 'heartbeat_tracking_parameters_lock',
@@ -203,7 +203,7 @@ def main():
         summary = {'result': 'passed', 'channel': channel, 'instance_id': context['instance_id'],
                    'session_id': session_id, 'producer_id': prepared['producer_id'],
                    'isolated_bootstrap': True, 'attached_core_preserved': True,
-                   'lease_expiry_rejected': True, 'parameter_count': 129,
+                   'lease_expiry_rejected': True, 'parameter_count': 133,
                    'cache_path': status['model_runtime_cache_path'],
                    'cache_compatibility_id': status['cache_compatibility_id'],
                    'business_exit_code': result.returncode, 'business_terminal_state': session['state'],

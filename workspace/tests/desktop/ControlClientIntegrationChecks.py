@@ -82,7 +82,7 @@ def main():
             document['profile_sha256'] = snapshot['profile_sha256']
             profile = validate_tracking_profile_document(document, manifest, source_name='Core snapshot')
             assert type(snapshot['revision']) is int and snapshot['revision'] >= 1
-            assert len(snapshot['parameters']) == 129 and snapshot['manifest_sha256'] == manifest.sha256
+            assert len(snapshot['parameters']) == 133 and snapshot['manifest_sha256'] == manifest.sha256
             assert snapshot['profile_sha256'] == profile.profile_sha256
         evidence.append({'name': name, 'exit_code': result.returncode, 'report_file': str(output),
                          'result': report['result'], 'error_code': report.get('error_code')})

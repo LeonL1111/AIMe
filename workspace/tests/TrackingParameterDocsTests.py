@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import re
 from pathlib import Path
 
@@ -38,7 +39,9 @@ def main() -> int:
     entries = manifest["parameter_entries"]
     names = [str(entry["name"]) for entry in entries]
     headings = [match.group(1) for match in HEADING_RE.finditer(document)]
-    require(len(entries) == 129, "the v1.23 manifest must contain 129 parameters")
+    require(len(entries) == 133, "the current v1.23-format manifest must contain 133 parameters")
+    require(hashlib.sha256(manifest_bytes).hexdigest().upper() in document,
+            "documentation must publish the exact current manifest identity")
     require(len(headings) == len(entries), "documentation section count must match the manifest")
     require(set(headings) == set(names), "documentation parameter names must match the manifest")
     require("aimer.v1.23.tracking-profile.v1" in document, "profile schema must be documented")

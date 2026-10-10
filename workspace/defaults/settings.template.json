@@ -2,9 +2,9 @@
   "schema": "aime.v2.defaults.v1",
   "settings_schema": "aime.v2.desktop-settings.v1",
   "profile_template": "profile.template.json",
-  "profile_document_sha256": "8aed44ba6b68b9d721cf20c3ed109a853a7e211ebd5b23efc8003d16281b91cc",
-  "profile_sha256": "916FBB4BFEE8D67D4E8200EC69919D447938B25C344977B61C602A132DB7F65A",
-  "manifest_sha256": "5F9DFC1FDAE53F8DA073ED9B4B7656CA457BE9BCDA08DD12BDE97BEC802794CC",
+  "profile_document_sha256": "d11be8dc0a351095369f33e5cfb3e06b6a8c170cd0ae45256e9667d055f2fb2d",
+  "profile_sha256": "776303AEDD06E3659D5C36BF9427742AE30B93AB483F3D3A8C64EC4BB0188D0E",
+  "manifest_sha256": "6248340617B1D876BDBE7A223F5C9AFADCF705DA0F37DB59BE1C3CB30F5B8A12",
   "values": {
     "target": "ct_head",
     "game_sensitivity": 1,

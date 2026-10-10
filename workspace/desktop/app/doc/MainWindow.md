@@ -76,7 +76,7 @@ void showPanel(aime::desktop::MainWindow &window,
 
 运行页通过 `AppController` 将暂停、继续、停止、目标、游戏灵敏度和跟踪强度映射到 Core 原命令。ControlClient 对请求进行有界排队：暂停和停止优先，设置请求在 Core 返回前显示 Pending；拒绝结果以 ack 呈现，超时不会自动重发，而是关闭该请求并重新读取状态。
 
-启动使用显式 v2 上下文和 `CoreSupervisor` 的自有句柄。新 Core 初始暂停；Profile、基础值和热键全部确认且 Settings 提交后，再重读运行配置，按原启动习惯继续运行。129参数编辑、基本设置草稿/无效输入、恢复冲突或关闭意图都会阻止自动继续和手动继续。Apply、保存重试和显式恢复均委托 ProfileCoordinator，页面不直接写文件或发 TCP。诊断绑定关闭自动配置，用于原只读/暂停控制矩阵。
+启动使用显式 v2 上下文和 `CoreSupervisor` 的自有句柄。新 Core 初始暂停；Profile、基础值和热键全部确认且 Settings 提交后，再重读运行配置，按原启动习惯继续运行。133参数编辑、基本设置草稿/无效输入、恢复冲突或关闭意图都会阻止自动继续和手动继续。Apply、保存重试和显式恢复均委托 ProfileCoordinator，页面不直接写文件或发 TCP。诊断绑定关闭自动配置，用于原只读/暂停控制矩阵。
 
 参数页的 v1 导入动作使用原生 QFileDialog 选择旧 Settings；打开前和选择后均核对草稿、操作及关闭状态。文件读取和原 Profile 校验委托 ProfileCoordinator 的单文件线程，再走原 CAS/基础设置确认/保存。页面显示 Settings 保存、catalog 失败提示与继承默认模板原因。
 

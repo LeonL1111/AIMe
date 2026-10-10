@@ -16,9 +16,9 @@ The nine original preview commands are whitelisted through PreviewOptions. `send
 
 `refreshParameters()` queues a coalesced read of the original `get_tracking_parameters` command. At most one read is in flight and one further read is pending. It shares the authenticated route and 1 MiB frame limit; parameter reads use the separate 2000 ms default large-response/handshake budget. They do not overwrite status or acknowledge writes.
 
-`parametersReady(QByteArray)` carries a stable response copy; `parametersJson()` returns the last routed snapshot, cleared on disconnect. ParameterEditModel checks all129 values, manifest/canonical SHA and exact uint64 revision before adopting it. Status reconciliation and control commands retain priority.
+`parametersReady(QByteArray)` carries a stable response copy; `parametersJson()` returns the last routed snapshot, cleared on disconnect. ParameterEditModel checks all133 values, manifest/canonical SHA and exact uint64 revision before adopting it. Status reconciliation and control commands retain priority.
 
-`applyParameters(uint64_t baseRevision, const QByteArray &parametersJson)` validates all129 typed values with Native ProfileCodec, then queues the original CAS command on the same authenticated channel. It preserves exact integer revision and double encoding. The source is fixed to `qt-profile`; callers cannot inject route fields or bypass the queue through `sendCommand`.
+`applyParameters(uint64_t baseRevision, const QByteArray &parametersJson)` validates all133 typed values with Native ProfileCodec, then queues the original CAS command on the same authenticated channel. It preserves exact integer revision and double encoding. The source is fixed to `qt-profile`; callers cannot inject route fields or bypass the queue through `sendCommand`.
 
 The original parameter ack has revision/manifest/profile/lock fields, independently of ordinary status. `commandAck` carries it without changing `statusJson` or inventing runtime values. A subsequent parameter read is coalesced automatically. Parameter CAS uses the separate large-response budget. After an unconfirmed CAS, writes are blocked until a parameter snapshot is read; the client does not retry the mutation. The operation coordinator must still verify expected hashes/revision and decide whether disk saving is permitted.
 

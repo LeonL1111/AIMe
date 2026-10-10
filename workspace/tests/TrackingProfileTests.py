@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import runpy
 import sys
 import tempfile
 import zipfile
@@ -25,7 +26,7 @@ from AnalysisPackageFixtures import create_analysis_package_fixtures
 
 
 EXPECTED_DEFAULT_PROFILE_SHA256 = (
-    "916FBB4BFEE8D67D4E8200EC69919D447938B25C344977B61C602A132DB7F65A"
+    "776303AEDD06E3659D5C36BF9427742AE30B93AB483F3D3A8C64EC4BB0188D0E"
 )
 VERSION_ROOT = PROJECT_ROOT / "build" / "test-fixtures"
 PARAMETER_PACKAGE_ROOT = VERSION_ROOT / "parameter-packages"
@@ -250,7 +251,61 @@ def main() -> int:
                  "a mismatched runtime manifest must reject before apply")
     require([command["command"] for command in mismatch_runtime.commands] == ["get_tracking_parameters"],
             "manifest rejection must not dispatch an apply request")
-    require(len(manifest.definitions) == 129, "manifest must contain 129 parameters")
+    require(len(manifest.definitions) == 133, "manifest must contain 133 parameters")
+    import AIMePaths
+    with patch.object(AIMePaths, "RUNTIME_CONTEXT", {
+        "build_snapshot": {"contracts": {"parameters": "a" * 64}}
+    }, create=True):
+        declared = runpy.run_path(str(TOOLS_DIR / "V123RuntimeContract.py"))
+    require(declared["TRACKING_PARAMETERS_SHA256"] == "A" * 64,
+            "worker manifest pin must come from validated RuntimeContext, not source defaults")
+    expect_error("manifest_file_hash_mismatch",
+                 lambda: profile.load_tracking_manifest(manifest.path,
+                     expected_sha256=declared["TRACKING_PARAMETERS_SHA256"]),
+                 "worker context identity mismatch must fail closed")
+    golden = json.loads((SOURCE_ROOT / "tests/fixtures/v2.1/profile_vectors.json").read_text(encoding="utf-8"))
+    require(manifest.sha256 == golden["manifest_sha256"],
+            "current manifest must match the independently pinned golden")
+    current_default = profile.build_default_tracking_profile(manifest, created_at="2026-10-01T00:00:00Z")
+    frozen_path = PROJECT_ROOT / "docs/baseline/fixtures/TRACKING_PARAMETERS.json"
+    frozen_manifest = profile.load_tracking_manifest(frozen_path,
+        expected_sha256="5F9DFC1FDAE53F8DA073ED9B4B7656CA457BE9BCDA08DD12BDE97BEC802794CC")
+    frozen_profile = profile.load_tracking_profile(PROJECT_ROOT / "docs/baseline/fixtures/default_profile.json", frozen_manifest)
+    require(frozen_profile.profile_sha256 == "916FBB4BFEE8D67D4E8200EC69919D447938B25C344977B61C602A132DB7F65A",
+            "frozen default identity must be preserved")
+    canonical = "".join(f"{definition['name']}={profile._canonical_value(definition, current_default.parameters[definition['name']])}\n"
+                        for definition in manifest.definitions)
+    require(canonical == (PROJECT_ROOT / "docs/baseline/fixtures/default_profile.canonical.txt").read_text(encoding="utf-8")
+            + golden["canonical_suffix"], "new canonical must only append the four axis defaults")
+    frozen_vectors = json.loads((PROJECT_ROOT / "docs/baseline/fixtures/profile_vectors.json").read_text(encoding="utf-8"))
+    for vector in frozen_vectors["positive"]:
+        require(profile.validate_tracking_profile_document(vector["input"], frozen_manifest).profile_sha256
+                == vector["expected_profile_sha256"], "frozen positive golden changed")
+    for vector in frozen_vectors["negative"]:
+        expect_error(vector["expected_error_code"],
+                     lambda vector=vector: profile.validate_tracking_profile_document(vector["input"], frozen_manifest),
+                     "frozen rejection golden changed")
+    for kind in ("positive", "negative"):
+        for vector in golden[kind]:
+            document = copy.deepcopy(current_default.document())
+            document["parameters"].update(vector.get("changes", {}))
+            for name in vector.get("remove", []):
+                del document["parameters"][name]
+            if kind == "positive":
+                document["profile_sha256"] = vector["expected_profile_sha256"]
+                require(profile.validate_tracking_profile_document(document, manifest).profile_sha256
+                        == vector["expected_profile_sha256"], "current positive golden changed")
+            else:
+                expect_error(vector["expected_error_code"],
+                             lambda document=document: profile.validate_tracking_profile_document(document, manifest),
+                             "current rejection golden changed")
+    for name in ("control.x_tracking_ratio", "control.y_tracking_ratio"):
+        for value in (float("nan"), float("inf"), -float("inf")):
+            document = copy.deepcopy(current_default.document())
+            document["parameters"][name] = value
+            expect_error("non_finite_value",
+                         lambda document=document: profile.validate_tracking_profile_document(document, manifest),
+                         "axis ratios must reject non-finite values")
 
     bundled_path = SOURCE_ROOT / "AIMeTrackingProfile.json"
     bundled = profile.load_tracking_profile(bundled_path, manifest)
@@ -305,7 +360,7 @@ def main() -> int:
         )
         require(
             len(v122_profile.parameters) == 128
-            and len(migrated.parameters) == 129
+            and len(migrated.parameters) == 133
             and all(
                 migrated.parameters[name] == value
                 for name, value in v122_profile.parameters.items()
@@ -314,11 +369,11 @@ def main() -> int:
                 "selection.body_first_head_fallback_enabled"
             ] is False
             and migrated.parameters["control.body_anchor_offset_ratio"] == 0.22,
-            "V1.22 active profile must migrate losslessly plus one disabled flag",
+            "V1.22 active profile must migrate losslessly with approved defaults",
         )
         require(
             migrated.profile_sha256
-            == "2EBC159C0EF6625C1ED3734391E3A5BC571768D3A132E9F650FD438FCDBA6DC7",
+            == "58F2576E30E4B4947A7EB47950E54F31770E3675D97FCFF6706D93DA05A3122D",
             "migrated active profile SHA-256 is stale",
         )
         default_parameters = profile.build_default_tracking_profile(

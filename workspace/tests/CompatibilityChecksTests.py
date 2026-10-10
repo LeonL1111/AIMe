@@ -15,7 +15,7 @@ import CompatibilityChecks as gate
 
 class CompatibilityChecksTests(unittest.TestCase):
     def report(self):
-        profile = gate.aime.read(ROOT / 'docs/baseline/fixtures/default_profile.json')
+        profile = gate.aime.read(ROOT / 'workspace/defaults/profile.template.json')
         model = gate.aime.read(ROOT / 'docs/baseline/fixtures/MODEL_CONTRACT.json')
         return {'parameters': {'parameters': profile['parameters'], 'profile_sha256': profile['profile_sha256']},
                 'status': {'paused': True, 'gpu_mode_self_test_passed': True,
@@ -26,7 +26,7 @@ class CompatibilityChecksTests(unittest.TestCase):
 
     def test_parameter_and_actual_self_test_gates(self):
         original = self.report()
-        self.assertEqual(gate.candidate_control(original)['parameters'], 129)
+        self.assertEqual(gate.candidate_control(original)['parameters'], 133)
         for group, key, value in (
             ('parameters', 'profile_sha256', '0' * 64),
             ('status', 'gpu_mode_self_test_passed', False),
@@ -48,6 +48,12 @@ class CompatibilityChecksTests(unittest.TestCase):
         del changed['parameters']['parameters']['model.width']
         with self.assertRaisesRegex(ValueError, 'A34_PARAMETER_NAMES'):
             gate.candidate_control(changed)
+        for name, value in (('control.x_enabled', False), ('control.y_enabled', 1),
+                            ('control.x_tracking_ratio', 1.5), ('control.y_tracking_ratio', 0.5)):
+            changed = copy.deepcopy(original)
+            changed['parameters']['parameters'][name] = value
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                gate.candidate_control(changed)
 
     def test_supported_registry_rejects_retired_tests(self):
         names = {name for replacements in gate.RETIRED.values() for name in replacements}

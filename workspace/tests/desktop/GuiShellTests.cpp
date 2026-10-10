@@ -709,7 +709,7 @@ private slots:
         }
         auto *table = window.findChild<QTableView *>(QStringLiteral("parameterTable"));
         QVERIFY(table);
-        QCOMPARE(table->model()->rowCount(), 129);
+        QCOMPARE(table->model()->rowCount(), 133);
         QCOMPARE(table->model()->columnCount(), 5);
         QVERIFY(window.findChild<QLineEdit *>(QStringLiteral("parameterSearch"))->isEnabled());
         QCOMPARE(window.findChild<QComboBox *>(QStringLiteral("parameterModuleFilter"))->count(), 12);

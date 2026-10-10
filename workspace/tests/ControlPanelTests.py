@@ -446,8 +446,8 @@ def run_a16_actual_backend_probe(port: int, duration_ms: int) -> int:
                 application.tracking_edits.load_runtime_response(
                     snapshot, preserve_pending=True)
                 application.update_tracking_parameter_status()
-                require(len(snapshot.get("parameters", {})) == 129,
-                        "actual backend tracking snapshot must contain 129 parameters")
+                require(len(snapshot.get("parameters", {})) == 133,
+                        "actual backend tracking snapshot must contain 133 parameters")
                 counters["tracking"] += 1
             except BaseException:
                 fail(traceback.format_exc())
@@ -705,8 +705,8 @@ def main() -> int:
             and success.settings.hotkey_t_head == "Alt+C"
             and success.settings.tracking_profile_name.endswith("（V1.23迁移）")
             and migrated_profile.profile_sha256
-            == "2EBC159C0EF6625C1ED3734391E3A5BC571768D3A132E9F650FD438FCDBA6DC7"
-            and len(migrated_profile.parameters) == 129
+            == "58F2576E30E4B4947A7EB47950E54F31770E3675D97FCFF6706D93DA05A3122D"
+            and len(migrated_profile.parameters) == 133
             and migrated_profile.parameters[
                 "selection.body_first_head_fallback_enabled"
             ] is False
@@ -857,7 +857,7 @@ def main() -> int:
             len([module for module, _label in panel.TRACKING_MODULES
                  if module != "fixed_contract"]) == 10,
             "tracking diagnostics must expose ten editable modules and one fixed contract")
-    require(len(tracking_model.definitions_by_name) == 129,
+    require(len(tracking_model.definitions_by_name) == 133,
             "tracking model must initialize the complete parameter manifest")
     require(
         len([definition for definition in tracking_manifest.definitions
@@ -1592,7 +1592,7 @@ def main() -> int:
                 application.drain_queue()
             toggle_request = fake_tracking_client.apply_requests[-1]
             require(
-                len(toggle_request["parameters"]) == 129
+                len(toggle_request["parameters"]) == 133
                 and {
                     name for name, value in toggle_request["parameters"].items()
                     if value != toggle_before[name]
@@ -1619,7 +1619,7 @@ def main() -> int:
                 and fake_tracking_client.parameters[
                     panel.BODY_ANCHOR_OFFSET_PARAMETER] == 0.08
                 and application.body_aim_height_var.get() == "42",
-                "one scale drag must submit exactly one 129-parameter transaction",
+                "one scale drag must submit exactly one 133-parameter transaction",
             )
 
             invalid_apply_before = len(fake_tracking_client.apply_requests)

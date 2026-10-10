@@ -3570,7 +3570,7 @@ void testTrackingParameterControlProtocolAndLockLifecycle() {
         server, TestJson{{"command", "get_tracking_parameters"}});
     require(initial.value("ok", false) && initial.contains("parameters") &&
                 initial["parameters"].is_object() &&
-                initial["parameters"].size() == 129,
+                initial["parameters"].size() == 133,
             "get_tracking_parameters must return the complete parameter object");
     for (const char *field : {"revision", "manifest_sha256", "profile_sha256",
                               "changed_parameters", "reset_scope", "errors",

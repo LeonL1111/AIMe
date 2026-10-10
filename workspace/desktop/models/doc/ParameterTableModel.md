@@ -2,7 +2,7 @@
 
 内置`resources/tracking-parameters.zh-CN.json`以稳定ID提供全部有效参数的中文名称、说明、模块与单位；构造时验证有效定义键集及非空文案，资源缺失或不完整显式报错。类型、默认、范围、步进、只读/派生和编辑规则继续取自TrackingConfig，不改manifest或Profile身份。工具提示包含功能、技术ID、范围及生效方式；搜索同时匹配中文和技术标识，表格右键动作可复制当前参数技术ID。`moduleLabel()`提供同源中文分类名称。
 
-源模型是QAbstractTableModel，行数由有效清单决定（当前129项），保持清单顺序；QSortFilterProxyModel子类提供模块过滤、大小写不敏感搜索和排序。所有编辑通过稳定name进入ParameterEditModel。
+源模型是QAbstractTableModel，行数由有效清单决定（当前133项），保持清单顺序；QSortFilterProxyModel子类提供模块过滤、大小写不敏感搜索和排序。所有编辑通过稳定name进入ParameterEditModel。
 
 ## 所有权和线程
 

@@ -36,7 +36,7 @@ private slots:
     void catalogCoversEveryManifestParameter() {
         aimer::TrackingConfig config;
         aime::desktop::ParameterEditModel edits(config);
-        QCOMPARE(edits.definitions().size(), std::size_t{129});
+        QCOMPARE(edits.definitions().size(), std::size_t{133});
         QCOMPARE(edits.modules().size(), std::size_t{11});
         aime::desktop::ParameterTableModel table(edits);
         QAbstractItemModelTester tester(&table, QAbstractItemModelTester::FailureReportingMode::QtTest);
@@ -44,7 +44,7 @@ private slots:
         const bool opened = fixture.open(QIODevice::ReadOnly);
         QVERIFY(opened);
         const auto manifest = aime::runtime::detail::objectFromJson(fixture.readAll().toStdString());
-        QCOMPARE(table.rowCount(), 129);
+        QCOMPARE(table.rowCount(), 133);
         QCOMPARE(table.columnCount(), aime::desktop::ParameterTableModel::ColumnCount);
         std::set<QString> names;
         std::set<QString> modules;
@@ -76,7 +76,7 @@ private slots:
                 QCOMPARE(table.index(row, aime::desktop::ParameterTableModel::DraftColumn).data().toString().toStdString(), definition.defaultText);
             modules.insert(index.data(aime::desktop::ParameterTableModel::ModuleRole).toString());
         }
-        QCOMPARE(names.size(), std::size_t{129});
+        QCOMPARE(names.size(), std::size_t{133});
         QCOMPARE(modules.size(), std::size_t{11});
         for (std::size_t i = 0; i < config.modules().size(); ++i) {
             QCOMPARE(config.modules()[i].id, manifest.at("module_definitions").at(i).at("id").get<std::string>());
@@ -102,6 +102,14 @@ private slots:
         QVERIFY(proxy.index(0, 0).data(Qt::ToolTipRole).toString().contains(QStringLiteral("范围：-0.4～0.4")));
         proxy.setSearchText(QStringLiteral("归一化新息平方"));
         QCOMPARE(proxy.rowCount(), 3);
+        for (const auto name : {"control.x_enabled", "control.y_enabled",
+                                "control.x_tracking_ratio", "control.y_tracking_ratio"}) {
+            proxy.setSearchText(QString::fromUtf8(name));
+            QCOMPARE(proxy.rowCount(), 1);
+            const auto index = proxy.index(0, 0);
+            QVERIFY(index.data().toString().contains(name[8] == 'x' ? QStringLiteral("水平") : QStringLiteral("垂直")));
+            QVERIFY(index.data(Qt::ToolTipRole).toString().contains(QString::fromUtf8(name)));
+        }
         QCOMPARE(table.moduleLabel(QStringLiteral("observer")), QStringLiteral("状态观测器"));
         QCOMPARE(edits.draftValues(), values);
         QCOMPARE(config.profileSha256(edits.draftValues()), before);
@@ -306,7 +314,7 @@ private slots:
         aime::desktop::ParameterTableModel source(edits);
         aime::desktop::ParameterFilterProxyModel proxy;
         proxy.setSourceModel(&source);
-        QCOMPARE(proxy.rowCount(), 129);
+        QCOMPARE(proxy.rowCount(), 133);
         proxy.setModuleId(QStringLiteral("gmc"));
         proxy.setSearchText(QStringLiteral("grid_size"));
         QVERIFY(proxy.rowCount() >= 1);
