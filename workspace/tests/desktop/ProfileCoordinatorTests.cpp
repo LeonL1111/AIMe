@@ -694,6 +694,44 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(apply, "clicked", Qt::DirectConnection)); QTest::qWait(30);
         QCOMPARE(commands_.count("set_hotkey_pause"), 0); QVERIFY(editor->property("draftDirty").toBool());
     }
+    void trackingApplyRechecksFreshnessAndPreservesDraft_data() {
+        QTest::addColumn<bool>("renderStale");
+        QTest::newRow("expired-before-refresh") << false;
+        QTest::newRow("expired-rendered") << true;
+    }
+    void trackingApplyRechecksFreshnessAndPreservesDraft() {
+        QFETCH(bool, renderStale);
+        aimer::TrackingConfig config; saved(config, config.defaultValues(), preferences_);
+        dt::MainWindow window; dt::ControlClient client; window.show();
+        window.bindRuntime(client, context_);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        QTRY_VERIFY(operation->canApply() && window.runtimeState()->isFresh());
+        auto *model = window.parameterEditModel();
+        QVERIFY(model->setDraftValue("motion.ocm_history_capacity", std::int64_t{12}));
+        auto *apply = window.findChild<QPushButton *>(QStringLiteral("applyParameterDraftButton")); QVERIFY(apply);
+        QTRY_VERIFY(apply->isEnabled());
+        for (auto *timer : window.findChildren<QTimer *>(QString{}, Qt::FindDirectChildrenOnly)) timer->stop();
+        QSignalSpy status(&client, &dt::ControlClient::statusReady);
+        QVERIFY(client.refreshStatus()); QTRY_VERIFY(status.size() > 0);
+        for (auto *timer : window.findChildren<QTimer *>(QString{}, Qt::FindDirectChildrenOnly)) timer->stop();
+        const auto draft = model->draftValues();
+        const auto before = dt::SettingsStore(context_, config).inspect().current->document_sha256;
+        const auto beforeRevision = runtime_->snapshot()->revision();
+        QTest::qSleep(3100);
+        QVERIFY(!window.runtimeState()->isFresh());
+        if (renderStale) { window.runtimeState()->refreshFreshness(); QVERIFY(!apply->isEnabled()); }
+        else QVERIFY(apply->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(apply, "clicked", Qt::DirectConnection)); QTest::qWait(30);
+        QVERIFY(!apply->isEnabled()); QVERIFY(apply->accessibleDescription().contains(QStringLiteral("新鲜")));
+        QVERIFY(!operation->isBusy()); QVERIFY(operation->canApply());
+        QCOMPARE(commands_.count(QStringLiteral("apply_tracking_parameters")), 0);
+        QCOMPARE(runtime_->snapshot()->revision(), beforeRevision); QVERIFY(model->draftValues() == draft); QVERIFY(model->hasDraft());
+        QCOMPARE(dt::SettingsStore(context_, config).inspect().current->document_sha256, before);
+        QVERIFY(client.refreshStatus()); QTRY_VERIFY(apply->isEnabled());
+        apply->click(); QTRY_VERIFY(!operation->isBusy()); QCOMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+        QCOMPARE(commands_.count(QStringLiteral("apply_tracking_parameters")), 1); QVERIFY(!model->hasDraft());
+        QCOMPARE(std::get<std::int64_t>(*model->currentValue("motion.ocm_history_capacity")), std::int64_t{12});
+    }
     void hotkeyCaptureExpiryCancelsConsistently() {
         dt::MainWindow window; dt::ControlClient client; window.show(); window.activateWindow(); window.bindRuntime(client, context_);
         window.findChild<QTabWidget *>("pageTabs")->setCurrentWidget(window.findChild<QWidget *>("hotkeysPage"));

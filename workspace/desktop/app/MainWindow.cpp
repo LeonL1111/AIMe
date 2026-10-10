@@ -681,7 +681,11 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
             connect(findChild<QPushButton *>(QString::fromLatin1(name)), &QPushButton::clicked, this,
                     [this, method] { (profiles_->*method)(); });
         };
-        profileAction("applyParameterDraftButton", &ProfileCoordinator::applyDraft);
+        connect(findChild<QPushButton *>(QStringLiteral("applyParameterDraftButton")), &QPushButton::clicked, this, [this] {
+            if (state_->isFresh() && !startup_pending_ && !closing_ && !close_waiting_ && !close_requested_)
+                profiles_->applyDraft();
+            renderControls();
+        });
         profileAction("retrySettingsButton", &ProfileCoordinator::retrySave);
         profileAction("restoreSavedSettingsButton", &ProfileCoordinator::restoreSaved);
         connect(findChild<QPushButton *>(QStringLiteral("adoptDefaultConfigurationButton")), &QPushButton::clicked, this, [this] {
@@ -824,7 +828,6 @@ void MainWindow::renderProfile() {
     const bool error = state == ProfileCoordinator::State::Conflict || state == ProfileCoordinator::State::RecoveryRequired;
     statusProperties(label, error ? QStringLiteral("error") : unsaved || profiles_->isBusy() || parameter_edit_model_->hasDraft()
         ? QStringLiteral("warning") : QString{}, profiles_->isBusy(), unsaved || parameter_edit_model_->hasDraft());
-    findChild<QPushButton *>(QStringLiteral("applyParameterDraftButton"))->setEnabled(profiles_->canApply() && !startup_pending_ && !closing_ && !close_waiting_);
     findChild<QPushButton *>(QStringLiteral("retrySettingsButton"))->setEnabled(profiles_->canRetrySave() && !closing_ && !close_waiting_);
     findChild<QPushButton *>(QStringLiteral("restoreSavedSettingsButton"))->setEnabled(profiles_->canRestoreSaved()
         && client_ && client_->canWrite() && !parameter_edit_model_->runtimeLocked()
@@ -1284,6 +1287,14 @@ void MainWindow::renderBodyHeight() {
 void MainWindow::renderControls() {
     renderPreview();
     renderHotkeys();
+    auto *apply = findChild<QPushButton *>(QStringLiteral("applyParameterDraftButton"));
+    const bool fresh = state_->isFresh();
+    apply->setEnabled(profiles_ && profiles_->canApply() && fresh
+        && !startup_pending_ && !closing_ && !close_waiting_ && !close_requested_);
+    const auto applyReason = !fresh ? tr("等待当前实例的新鲜状态；参数草稿保留")
+        : startup_pending_ || closing_ || close_waiting_ || close_requested_ ? tr("等待启动或关闭流程结束；参数草稿保留")
+        : tr("在完整当前基线上应用草稿，等待 Core 确认后保存；请先处理编辑、冲突或保护状态。");
+    apply->setToolTip(applyReason); apply->setAccessibleDescription(applyReason);
     const bool ready = client_ && client_->canWrite() && state_->isFresh()
         && state_->connection() == RuntimeStateModel::Connection::Connected && !controller_->isBusy();
     const bool protectedSession = benchmark_ && benchmark_->protectedSession();
