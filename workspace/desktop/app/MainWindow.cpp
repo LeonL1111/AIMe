@@ -271,7 +271,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
         presentError(code, stage);
     });
     connect(findChild<BenchmarkResultsView *>(), &BenchmarkResultsView::reportFailed, this,
-        [this](const QString &code) { presentError(code, QStringLiteral("benchmark-report")); });
+        [this](const QString &code) { cancelBenchmarkClose(); presentError(code, QStringLiteral("benchmark-report")); });
+    connect(findChild<BenchmarkResultsView *>(), &BenchmarkResultsView::reportLoaded, this, &MainWindow::finishCloseWait);
     const auto available = screen()->availableGeometry();
     const QSize initial((std::min)(1120, available.width()), (std::min)(860, available.height()));
     resize(initial);
@@ -615,7 +616,9 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
     }
     benchmark_ = new BenchmarkCoordinator(this);
     connect(benchmark_, &BenchmarkCoordinator::errorOccurred, this,
-        [this](const QString &code, const QString &stage, const QString &operation) { presentError(code, stage, {}, operation); });
+        [this](const QString &code, const QString &stage, const QString &operation) {
+            cancelBenchmarkClose(); presentError(code, stage, {}, operation);
+        });
     benchmark_->bind(client, context, contextFile, options);
     findChild<BenchmarkPage *>()->bind(*benchmark_, profiles_, client, [this] {
         return profiles_ && profiles_->canResume() && state_->isFresh() && !basicDraftActive()
@@ -706,7 +709,15 @@ void MainWindow::renderProfile() {
     finishCloseWait();
 }
 void MainWindow::finishCloseWait() {
-    if (!close_waiting_ || (profiles_ && profiles_->isBusy()) || (benchmark_ && benchmark_->preparing())) return;
+    if (!close_waiting_ || close_dialog_ || (profiles_ && profiles_->isBusy()) || (benchmark_ && benchmark_->preparing())) return;
+    if (close_benchmark_pending_ && benchmark_ && benchmark_->protectedSession()) {
+        if (!close_benchmark_stop_sent_ && benchmark_->canStop()) {
+            close_benchmark_stop_sent_ = true;
+            if (!benchmark_->stop()) cancelBenchmarkClose();
+        }
+        return;
+    }
+    if (close_benchmark_pending_ && findChild<BenchmarkResultsView *>()->loading()) return;
     if (close_save_pending_) {
         close_save_pending_ = false;
         if (!profiles_ || profiles_->state() != ProfileCoordinator::State::Idle) {
@@ -720,6 +731,10 @@ void MainWindow::finishCloseWait() {
     }
     QTimer::singleShot(0, this, [this] {
         if (!close_waiting_) return;
+        if (close_benchmark_pending_ && ((benchmark_ && (benchmark_->protectedSession() || benchmark_->preparing()))
+                || findChild<BenchmarkResultsView *>()->loading())) return;
+        close_benchmark_pending_ = false; close_benchmark_stop_sent_ = false;
+        if (close_benchmark_deadline_) close_benchmark_deadline_->stop();
         close_waiting_ = false; close();
     });
 }
@@ -1102,6 +1117,7 @@ void MainWindow::renderControls() {
         : !ready ? tr("运行状态尚未确认，请查看运行页状态") : tr("运行状态已确认，可在运行页操作");
     if (!text.isEmpty()) operationSummary += tr(" · 最近结果：%1").arg(text);
     if (close_save_failed_) operationSummary += tr(" · 关闭已取消：配置尚未保存");
+    if (close_benchmark_failed_) operationSummary += tr(" · 关闭已取消：测试收尾未确认");
     setStatusText(operation, pendingOperation ? text : operationSummary);
     statusProperties(operation, pendingOperation || protectedSession ? QStringLiteral("warning") : QString{}, pendingOperation);
     updateSummary();
@@ -1153,6 +1169,11 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("正在等待配置事务结束后关闭"));
         return;
     }
+    if (benchmark_ && (benchmark_->protectedSession() || benchmark_->preparing() || close_benchmark_pending_) && !background_requested_) {
+        event->ignore();
+        promptBenchmarkClose();
+        return;
+    }
     if (benchmark_ && benchmark_->preparing()) {
         close_waiting_ = true; event->ignore();
         findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("正在等待 worker 启动确认，窗口保持打开"));
@@ -1163,11 +1184,6 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         background_requested_ = false; close_requested_ = false; close_save_discarded_ = false;
         event->ignore(); renderControls();
         findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("后台继续未确认，窗口保持打开，请核对当前实例与请求状态"));
-        return;
-    }
-    if (benchmark_ && benchmark_->protectedSession()) {
-        close_requested_ = false; close_save_discarded_ = false; event->ignore(); renderControls();
-        findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("测试仍受保护：请结束测试并等待收尾，或明确选择后台继续"));
         return;
     }
     if (!close_confirmed_ && controller_->ownsCore()) {
@@ -1185,6 +1201,63 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     if (client_ && client_->isAttaching()) (void)controller_->stop();
     if (client_) client_->disconnectCore();
     event->accept();
+}
+
+void MainWindow::cancelBenchmarkClose() {
+    if (!close_benchmark_pending_ && !(background_requested_ && close_waiting_)) return;
+    close_benchmark_pending_ = false; close_benchmark_stop_sent_ = false; close_benchmark_failed_ = true;
+    if (close_benchmark_deadline_) close_benchmark_deadline_->stop();
+    close_waiting_ = false; close_requested_ = false; background_requested_ = false; close_save_discarded_ = false;
+    renderControls();
+}
+void MainWindow::promptBenchmarkClose() {
+    auto *dialog = new QMessageBox(QMessageBox::Warning, tr("退出程序"), tr("性能测试尚未结束。"), QMessageBox::NoButton, this);
+    dialog->setObjectName(QStringLiteral("benchmarkCloseDialog")); dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowModality(Qt::WindowModal);
+    auto *end = dialog->addButton(tr("结束测试并退出"), QMessageBox::AcceptRole);
+    auto *background = dialog->addButton(tr("后台继续"), QMessageBox::ActionRole);
+    auto *cancel = dialog->addButton(tr("取消"), QMessageBox::RejectRole);
+    end->setObjectName(QStringLiteral("endBenchmarkBeforeCloseButton"));
+    background->setObjectName(QStringLiteral("backgroundBenchmarkCloseButton"));
+    cancel->setObjectName(QStringLiteral("cancelBenchmarkCloseButton"));
+    dialog->setDefaultButton(cancel); dialog->setEscapeButton(cancel);
+    const auto update = [this, dialog, end, background] {
+        end->setEnabled(benchmark_ && benchmark_->panelOwnedSession());
+        background->setEnabled(client_ && client_->isConnected() && !controller_->isBusy()
+            && (!controller_->hasPending() || (benchmark_ && benchmark_->preparing())));
+        dialog->setInformativeText(benchmark_ && !benchmark_->panelOwnedSession()
+            ? tr("此测试由外部会话管理；关闭面板后测试继续。") : tr("结束测试将等待结果、worker 退出与保护释放。"));
+    };
+    update(); connect(benchmark_, &BenchmarkCoordinator::changed, dialog, update);
+    connect(controller_, &AppController::changed, dialog, update);
+    close_requested_ = false; close_dialog_ = dialog;
+    connect(dialog, &QDialog::finished, this, [this, dialog, end, background] {
+        close_dialog_.clear();
+        if (dialog->clickedButton() == background && client_ && client_->isConnected()
+                && !controller_->isBusy() && (!controller_->hasPending() || (benchmark_ && benchmark_->preparing()))) {
+            close_benchmark_pending_ = false; close_benchmark_stop_sent_ = false; close_waiting_ = false;
+            if (close_benchmark_deadline_) close_benchmark_deadline_->stop();
+            close_benchmark_failed_ = false; background_requested_ = true; close(); return;
+        }
+        if (dialog->clickedButton() == end && benchmark_ && benchmark_->panelOwnedSession()) {
+            if (!close_benchmark_deadline_) {
+                close_benchmark_deadline_ = new QTimer(this);
+                close_benchmark_deadline_->setObjectName(QStringLiteral("benchmarkCloseDeadline"));
+                close_benchmark_deadline_->setSingleShot(true);
+                connect(close_benchmark_deadline_, &QTimer::timeout, this, [this] {
+                    cancelBenchmarkClose(); presentError(QStringLiteral("BENCH_STOP_TIMEOUT"), QStringLiteral("benchmark-close"));
+                });
+            }
+            // Preparation has a 30 s budget; worker finalization has a further 60 s budget.
+            close_benchmark_deadline_->start(std::chrono::seconds(90));
+            close_benchmark_failed_ = false; close_benchmark_pending_ = true; close_benchmark_stop_sent_ = false;
+            close_requested_ = true; close_waiting_ = true; renderControls(); finishCloseWait(); return;
+        }
+        close_benchmark_pending_ = false; close_benchmark_stop_sent_ = false; close_waiting_ = false;
+        if (close_benchmark_deadline_) close_benchmark_deadline_->stop();
+        close_requested_ = false; background_requested_ = false; close_save_discarded_ = false; renderControls();
+    });
+    renderControls(); dialog->open();
 }
 
 void MainWindow::promptUnsavedClose() {

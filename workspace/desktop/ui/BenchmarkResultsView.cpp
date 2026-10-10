@@ -147,10 +147,10 @@ BenchmarkResultsView::~BenchmarkResultsView() {
 }
 bool BenchmarkResultsView::loading() const noexcept { return worker_ != nullptr; }
 BenchmarkMetricModel *BenchmarkResultsView::metricModel() const noexcept { return model_; }
-void BenchmarkResultsView::cancelRead() { if (cancellation_) cancellation_->store(true); }
+void BenchmarkResultsView::cancelRead() { pending_path_.clear(); if (cancellation_) cancellation_->store(true); }
 void BenchmarkResultsView::setLoading(bool loading) { open_->setEnabled(!loading); cancel_->setEnabled(loading); progress_->setVisible(loading); }
 void BenchmarkResultsView::loadPath(const QString &path) {
-    if (loading()) return;
+    if (loading()) { cancelRead(); pending_path_ = path; return; }
     cancellation_ = std::make_shared<std::atomic_bool>(false);
     const auto cancelled = cancellation_;
     const auto job = std::make_shared<ReportJob>();
@@ -163,6 +163,9 @@ void BenchmarkResultsView::loadPath(const QString &path) {
     connect(worker, &QThread::finished, this, [this, worker, job, path] {
         worker->deleteLater();
         worker_ = nullptr; setLoading(false);
+        if (!pending_path_.isEmpty()) {
+            const auto next = pending_path_; pending_path_.clear(); loadPath(next); return;
+        }
         if (job->error.isEmpty()) {
             const QPointer<BenchmarkResultsView> guard(this);
             displayResult(std::move(job->result), path, job->preview);

@@ -11,6 +11,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "HotkeyCodec.hpp"
 #include "../../desktop/ui/HotkeyEditor.hpp"
 #include "../../desktop/ui/BenchmarkPage.hpp"
+#include "../../desktop/ui/BenchmarkResultsView.hpp"
 #include "../../desktop/app/MainWindow.hpp"
 #include "../../desktop/app/AppController.hpp"
 #include "CoreInstance.hpp"
@@ -790,6 +791,142 @@ private slots:
         refused.clear(); reopened.refresh(); QTRY_VERIFY(!refused.isEmpty());
         QCOMPARE(refused.last().at(0).toString(), QStringLiteral("BENCH_SESSION_SCAN_LIMIT"));
         QCOMPARE(refused.last().at(1).toString(), QStringLiteral("benchmark-session"));
+    }
+    void benchmarkCloseChoices_data() {
+        QTest::addColumn<QString>("phase"); QTest::addColumn<QString>("choice"); QTest::addColumn<bool>("external");
+        for (const auto *phase : {"warmup", "recording", "finalizing"})
+            for (const auto *choice : {"cancel", "background", "end"})
+                QTest::newRow(qPrintable(QString::fromLatin1(phase) + QLatin1Char('-') + QString::fromLatin1(choice)))
+                    << QString::fromLatin1(phase) << QString::fromLatin1(choice) << false;
+        QTest::newRow("external-cancel") << QStringLiteral("recording") << QStringLiteral("cancel") << true;
+        QTest::newRow("external-background") << QStringLiteral("recording") << QStringLiteral("background") << true;
+        QTest::newRow("stop-timeout") << QStringLiteral("recording") << QStringLiteral("timeout") << false;
+        QTest::newRow("report-fails") << QStringLiteral("finalizing") << QStringLiteral("report-fails") << false;
+        QTest::newRow("cancel-waiting") << QStringLiteral("recording") << QStringLiteral("cancel-waiting") << false;
+        QTest::newRow("terminal-worker-timeout") << QStringLiteral("complete") << QStringLiteral("terminal-timeout") << false;
+        QTest::newRow("lease-timeout") << QStringLiteral("complete") << QStringLiteral("lease-timeout") << false;
+    }
+    void benchmarkCloseChoices() {
+        QFETCH(QString, phase); QFETCH(QString, choice); QFETCH(bool, external);
+        aimer::TrackingConfig config; saved(config, config.defaultValues(), preferences_);
+        const auto old = dt::SettingsStore(context_, config).inspect().current; QVERIFY(old);
+        context_.runtime_root = rt::pathFromUtf8(AIME_BENCHMARK_RUNTIME);
+        context_.benchmark_root = context_.data_root / "benchmarks"; context_.logs_root = context_.data_root / "logs";
+        context_.components["benchmark"] = {rt::sha256Text("fixture producer"), "unused", context_.core_exe};
+        dt::ChildProcessLaunch child; child.context = context_; child.executable = context_.runtime_root / "python/python.exe";
+        child.working_directory = context_.runtime_root; child.arguments = {L"-I", L"-B", L"-c", L"import time;time.sleep(30)"};
+        child.environment = {{L"SystemRoot", QString::fromLocal8Bit(qgetenv("SystemRoot")).toStdWString()}};
+        auto worker = dt::WindowsChildProcess::launch(child);
+        const auto cleanupWorker = qScopeGuard([&worker] { worker.terminateOwned(0); });
+        const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
+        const auto root = context_.data_root / "state/benchmarks" / id; dt::storage::directory(context_, root);
+        const auto identity = Json::parse(core_->identityJson());
+        Json launch = {{"schema", "aime.v2.worker-context.v1"}, {"session_id", id}, {"owner", external ? "external" : "control_panel"},
+            {"namespace_id", context_.namespace_id}, {"instance_id", context_.instance_id},
+            {"producer_id", context_.components.at("benchmark").component_id}, {"core_identity", identity},
+            {"output_dir", rt::pathToUtf8(context_.benchmark_root / id)}};
+        Json record = launch; record.erase("core_identity"); record.erase("output_dir");
+        record["schema"] = "aime.v2.benchmark-session.v1"; record["state"] = phase.toStdString(); record["phase"] = phase.toStdString();
+        record["progress"] = .25; record["counts"] = Json::object(); record["timing"] = Json::object();
+        record["result"] = Json::object(); record["run_dir"] = ""; record["error"] = "";
+        record["core_pid"] = identity.at("core_pid"); record["core_process_creation_filetime"] = identity.at("process_creation_filetime");
+        record["pid"] = worker.identity().pid; record["process_creation_filetime"] = std::to_string(worker.identity().creation_filetime);
+        record["python_exe"] = rt::pathToUtf8(worker.identity().executable);
+        auto authorization = record; authorization["schema"] = "aime.v2.benchmark-authorization.v1";
+        dt::storage::atomicWrite(context_, root / "worker-context.json", frame(launch), "fixture");
+        dt::storage::atomicWrite(context_, root / "benchmark-session.json", frame(record), "fixture");
+        if (!external) dt::storage::atomicWrite(context_, root / "benchmark-panel-authorization.json", frame(authorization), "fixture");
+        locked_ = true;
+        dt::MainWindow window; dt::ControlClient client; window.show(); window.bindRuntime(client, context_, false, {}, {}, false);
+        QVERIFY(client.attach(context_)); QTRY_VERIFY(client.canWrite()); QVERIFY(client.refreshParameters());
+        auto *coordinator = window.findChild<dt::BenchmarkCoordinator *>(); QVERIFY(coordinator);
+        QTRY_VERIFY(coordinator->protectedSession() && !coordinator->sessionJson().isEmpty());
+        QTRY_VERIFY(coordinator->canStop() == (!external && phase != QStringLiteral("complete")));
+        QVERIFY(!window.close());
+        auto *dialog = window.findChild<QMessageBox *>(QStringLiteral("benchmarkCloseDialog")); QVERIFY(dialog);
+        QTRY_VERIFY(dialog->isVisible());
+        QCOMPARE(dialog->defaultButton()->objectName(), QStringLiteral("cancelBenchmarkCloseButton"));
+        QCOMPARE(dialog->findChild<QPushButton *>(QStringLiteral("endBenchmarkBeforeCloseButton"))->isEnabled(), !external);
+        QVERIFY(dialog->grab().save(QCoreApplication::applicationDirPath()
+            + QStringLiteral("/L2b3-benchmark-close-%1-%2-%3-dpr%4.png").arg(phase, choice, external ? QStringLiteral("external") : QStringLiteral("panel")).arg(dialog->devicePixelRatioF())));
+        if (choice == QStringLiteral("cancel")) {
+            QTest::keyClick(dialog, Qt::Key_Escape); QTRY_VERIFY(!window.findChild<QMessageBox *>(QStringLiteral("benchmarkCloseDialog")));
+            QVERIFY(window.isVisible()); QVERIFY(!worker.exitCode()); QVERIFY(!rt::fs::exists(root / "benchmark-command.json"));
+        } else if (choice == QStringLiteral("background")) {
+            auto *button = dialog->findChild<QPushButton *>(QStringLiteral("backgroundBenchmarkCloseButton")); QTRY_VERIFY(button->isEnabled());
+            button->click(); QTRY_VERIFY(!window.isVisible()); QVERIFY(!worker.exitCode()); QVERIFY(!rt::fs::exists(root / "benchmark-command.json"));
+        } else {
+            dialog->findChild<QPushButton *>(QStringLiteral("endBenchmarkBeforeCloseButton"))->click();
+            if (phase != QStringLiteral("complete")) QTRY_VERIFY(rt::fs::exists(root / "benchmark-command.json"));
+            else QVERIFY(!rt::fs::exists(root / "benchmark-command.json"));
+            QVERIFY(window.isVisible());
+            if (choice == QStringLiteral("timeout")) {
+                coordinator->findChild<QTimer *>(QStringLiteral("benchmarkStopDeadline"))->start(1);
+                QTRY_VERIFY(window.findChild<QLabel *>(QStringLiteral("operationState"))->text().contains(QStringLiteral("测试收尾未确认")));
+                QVERIFY(window.isVisible()); QVERIFY(!worker.exitCode());
+            } else if (choice == QStringLiteral("report-fails")) {
+                window.findChild<dt::BenchmarkResultsView *>()->reportFailed(QStringLiteral("BENCH_FILE_READ_SIZE"));
+                QVERIFY(window.isVisible());
+                QVERIFY(window.findChild<QLabel *>(QStringLiteral("operationState"))->text().contains(QStringLiteral("测试收尾未确认")));
+            } else if (choice == QStringLiteral("terminal-timeout") || choice == QStringLiteral("lease-timeout")) {
+                if (choice == QStringLiteral("lease-timeout")) {
+                    worker.terminateOwned(0); QTRY_VERIFY(worker.exitCode()); coordinator->refresh();
+                    QTest::qWait(50); QVERIFY(coordinator->protectedSession());
+                }
+                window.findChild<QTimer *>(QStringLiteral("benchmarkCloseDeadline"))->start(1);
+                QTRY_VERIFY(window.findChild<QLabel *>(QStringLiteral("operationState"))->text().contains(QStringLiteral("测试收尾未确认")));
+                QVERIFY(window.isVisible()); QVERIFY(!window.close());
+                QTRY_VERIFY(window.findChild<QMessageBox *>(QStringLiteral("benchmarkCloseDialog")));
+                window.findChild<QPushButton *>(QStringLiteral("cancelBenchmarkCloseButton"))->click();
+            } else {
+                if (choice == QStringLiteral("cancel-waiting")) {
+                    QTRY_VERIFY(!window.findChild<QMessageBox *>(QStringLiteral("benchmarkCloseDialog")));
+                    QVERIFY(!window.close());
+                    window.findChild<QPushButton *>(QStringLiteral("cancelBenchmarkCloseButton"))->click();
+                    QTRY_VERIFY(!window.findChild<QMessageBox *>(QStringLiteral("benchmarkCloseDialog")));
+                }
+                record["state"] = "interrupted"; record["error"] = "panel stop requested during warmup";
+                dt::storage::atomicWrite(context_, root / "benchmark-session.json", frame(record), "fixture");
+                coordinator->refresh(); QTRY_COMPARE(Json::parse(coordinator->sessionJson().toStdString()).at("state"), Json("interrupted"));
+                QVERIFY(window.isVisible()); QVERIFY(coordinator->protectedSession());
+                worker.terminateOwned(0); QTRY_VERIFY(worker.exitCode()); coordinator->refresh();
+                QTest::qWait(50); QVERIFY(window.isVisible()); QVERIFY(coordinator->protectedSession());
+                locked_ = false; QVERIFY(client.refreshParameters());
+                QTRY_VERIFY(!coordinator->protectedSession());
+                if (choice == QStringLiteral("cancel-waiting")) { QTest::qWait(50); QVERIFY(window.isVisible()); }
+                else QTRY_VERIFY(!window.isVisible());
+            }
+        }
+        QCOMPARE(rt::sha256File(context_.data_root / "settings.json"), old->document_sha256);
+        QVERIFY(!commands_.contains("shutdown"));
+    }
+    void benchmarkPreparingCloseFailure_data() {
+        QTest::addColumn<QString>("choice");
+        for (const auto *choice : {"cancel", "end", "background"}) QTest::newRow(choice) << QString::fromLatin1(choice);
+    }
+    void benchmarkPreparingCloseFailure() {
+        QFETCH(QString, choice);
+        aimer::TrackingConfig config; saved(config, config.defaultValues(), preferences_);
+        const auto old = dt::SettingsStore(context_, config).inspect().current; QVERIFY(old);
+        paused_ = false;
+        dt::MainWindow window; dt::ControlClient client; window.show();
+        window.bindRuntime(client, context_, false, QStringLiteral("controlled-unused-context.json"), {}, false);
+        QVERIFY(client.attach(context_)); QTRY_VERIFY(client.canWrite());
+        auto *coordinator = window.findChild<dt::BenchmarkCoordinator *>(); QVERIFY(coordinator);
+        QTRY_VERIFY(coordinator->canStart());
+        QSignalSpy errors(coordinator, &dt::BenchmarkCoordinator::errorOccurred);
+        QVERIFY(coordinator->start(frame(preferences_.at("benchmark_draft"))));
+        QVERIFY(coordinator->preparing()); QVERIFY(coordinator->panelOwnedSession());
+        QVERIFY(!window.close());
+        auto *dialog = window.findChild<QMessageBox *>(QStringLiteral("benchmarkCloseDialog")); QVERIFY(dialog);
+        const auto name = choice == QStringLiteral("end") ? QStringLiteral("endBenchmarkBeforeCloseButton")
+            : choice == QStringLiteral("background") ? QStringLiteral("backgroundBenchmarkCloseButton") : QStringLiteral("cancelBenchmarkCloseButton");
+        auto *button = dialog->findChild<QPushButton *>(name); QVERIFY(button); QVERIFY(button->isEnabled()); button->click();
+        QTRY_VERIFY(!errors.isEmpty()); QVERIFY(window.isVisible()); QVERIFY(!coordinator->preparing());
+        if (choice != QStringLiteral("cancel"))
+            QVERIFY(window.findChild<QLabel *>(QStringLiteral("operationState"))->text().contains(QStringLiteral("测试收尾未确认")));
+        QCOMPARE(rt::sha256File(context_.data_root / "settings.json"), old->document_sha256);
+        QVERIFY(!commands_.contains("shutdown"));
     }
     void benchmarkCapabilityMismatchIsRejected() {
         const auto definition = rt::detail::objectFromFile(rt::pathFromUtf8(AIME_BENCHMARK_SAMPLES));

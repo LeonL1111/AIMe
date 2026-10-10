@@ -318,7 +318,7 @@ BenchmarkCoordinator::BenchmarkCoordinator(QObject *parent) : QObject(parent), p
     connect(timer_, &QTimer::timeout, this, &BenchmarkCoordinator::refresh);
     connect(deadline_, &QTimer::timeout, this, [this] {
         if (preparing_) { preparing_ = false; fail(QStringLiteral("BENCH_PREFLIGHT_TIMEOUT")); }
-        else { state_ = tr("worker 尚未发布会话，请查看启动日志"); emit changed(); }
+        else { fail(QStringLiteral("BENCH_SESSION_TIMEOUT")); }
     });
 }
 BenchmarkCoordinator::~BenchmarkCoordinator() {
@@ -358,6 +358,12 @@ void BenchmarkCoordinator::setContext(const runtime::RuntimeContext &context) {
 }
 bool BenchmarkCoordinator::protectedSession() const noexcept { return protected_; }
 bool BenchmarkCoordinator::preparing() const noexcept { return preparing_; }
+bool BenchmarkCoordinator::panelOwnedSession() const noexcept {
+    if (preparing_) return true;
+    if (session_.isEmpty()) return process_ && process_->isOwned() && deadline_->isActive();
+    try { return document(session_).at("owner") == "control_panel"; }
+    catch (const std::exception &) { return false; }
+}
 QString BenchmarkCoordinator::stateText() const { return state_ + (versions_.isEmpty() ? QString{} : QLatin1Char('\n') + versions_); }
 QString BenchmarkCoordinator::outputPath() const { return output_.empty() ? QString{} : storage::name(output_); }
 QByteArray BenchmarkCoordinator::sessionJson() const { return session_; }
@@ -636,8 +642,9 @@ void BenchmarkCoordinator::finished(FileResult result, bool launching) {
         if (record.at("owner") == "external") state_ += tr(" · 外部会话，只读");
         if (stop_pending_ && protected_) state_ += tr(" · 已请求停止，等待 worker 退出与租约释放");
         if (!running) {
+            const bool expectedInterruption = stop_pending_ && record.at("state") == "interrupted";
             if (!protected_) { stop_pending_ = false; stop_deadline_->stop(); }
-            if (!record.at("error").get<std::string>().empty()) {
+            if (!expectedInterruption && !record.at("error").get<std::string>().empty()) {
                 const auto code = stableError(std::runtime_error(record.at("error").get<std::string>()));
                 state_ += QLatin1Char('\n') + ErrorPresenter::text(ErrorPresenter::describe(code, QStringLiteral("benchmark-worker")));
                 QPointer<BenchmarkCoordinator> guard(this);

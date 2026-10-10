@@ -35,6 +35,7 @@ QObject 父对象拥有协调器、计时器和单线程 QThreadPool。ControlCl
 | `void refresh()` | 合并为一个在途文件读取，发现或校验当前实例会话 |
 | `bool protectedSession() const noexcept` | 启动准备或活动会话是否保护运行与配置操作 |
 | `bool preparing() const noexcept` | 启动能力/源码冻结准备是否在途 |
+| `bool panelOwnedSession() const noexcept` | 当前准备、尚在等待首条记录的自有worker或已验证control_panel会话，可用于显示退出选项；不替代stop的授权检查 |
 | `bool canStop() const noexcept` | 当前会话归属、阶段、文件任务及停止请求状态是否允许停止 |
 | `bool canStart() const` | 绑定环境/连接/输出 context 就绪、文件任务与活动进程结束后允许启动；页面与 start 使用相同条件 |
 | `QString stateText() const` | 阶段/错误码、会话身份及已协商版本说明 |
@@ -59,6 +60,8 @@ QObject 父对象拥有协调器、计时器和单线程 QThreadPool。ControlCl
 ControlClient 通过认证 loopback JSON/LF 请求 get_benchmark_capabilities；能力响应独立于 status。冻结源描述符、28 个文件、定义束与四族 reader/writer 支持均在启动进程前核对。dev 只冻结小型 producer 文件到当前实例 temp_root，发行使用包内 payload。私有 Python 以 -I -B -X utf8 启动，stdout/stderr 直接落独立文件。
 
 UUID worker-context 绑定 namespace、实际 Core 实例/进程身份、producer 和输出根。恢复检查会话 schema、Core 与 worker PID/创建时间/映像路径、来源和输出路径；外部会话只能观察。停止文件另外绑定同一身份与新命令 UUID/时间。当前会话解除保护后才允许发现后续会话；worker 已退出但终态未知、活动记录遗留或记录缺失时保持当前归属及保护。扫描最多 4096 目录、每文件 1 MiB、累计 16 MiB，超过边界显示稳定错误。
+
+面板已请求停止后收到 interrupted 终态，其停止原因属于预期收尾；真正 failed、未请求停止的异常中断及报告错误仍通知失败。中断终态本身不解除保护，仍需确认 worker 退出与租约释放后读取结果。
 
 ## 使用示例
 

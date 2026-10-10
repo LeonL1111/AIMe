@@ -37,11 +37,13 @@ Resize reflows run-page cards or a compact run summary. The common header scroll
 
 QObject parenting owns widgets/models/timers/watcher/controller/coordinator. Client destruction stops timers and marks execution unknown. Closing waits for active configuration transactions; owned Core then receives shutdown, while an attached Core is disconnected. Permanent close intent blocks automatic start/resume and cancels a pending restart. Binding twice throws.
 
-普通 X/Alt+F4 在所有运行模式下默认停止本窗口受管 Core，并等待 `stopped` 的真实进程终态。只有明确点击“后台继续并关闭窗口”才调用 `detachCoreForBackground`；该入口要求已确认的受管实例且没有未确认控制请求或配置草稿。Benchmark 仍受保护时普通关闭保持窗口并说明收尾要求。停止未开始或失败时保留窗口并恢复可操作状态；正在外部附接时取消连接，外部进程保持。
+普通 X/Alt+F4 在所有运行模式下默认停止本窗口受管 Core，并等待 `stopped` 的真实进程终态。只有明确选择后台继续才调用 `detachCoreForBackground`；该入口要求已确认实例且没有未确认控制请求或配置草稿。Benchmark准备/采集/收尾期间显示“结束测试并退出”“后台继续”“取消”，默认取消，Esc取消。结束仅适用于已确认control_panel会话，等待原授权stop、worker真实退出、lease释放及报告读取，再停受管Core；准备失败、停止超时、身份/结果失败保持窗口并允许恢复。外部会话只允许后台或取消。后台选择等待正在准备的worker启动确认后关闭，不终止Core或worker。停止未开始或失败时保留窗口并恢复可操作状态；正在外部附接时取消连接，外部进程保持。
 
 已应用但未保存或草稿保存失败时，关闭显示“保存并退出”“放弃保存并退出”“取消”，默认取消，Esc同样取消。保存复用原确认与原子提交，只有协调器确认成功并进入Idle才继续原退出流程；写入失败、版本冲突、断线或确认超时均保留窗口。明确放弃不修改运行值或旧文件，也不跳过Core归属与Benchmark保护。保存条件失效时禁用保存，重复关闭复用当前对话框。
 
 本地高级参数、身体高度、基础数值和五项热键草稿使用相同关闭选项。保存将完整参数草稿与基础设置、热键一起冻结到现有协调事务；无效输入、热键冲突、活动参数编辑、过期状态及运行保护会禁用保存。关闭对话框期间基础输入失焦不自动提交，取消保留所有选择，明确放弃沿用原进程停止流程。
+
+结束测试退出的整体等待上限为90秒，覆盖30秒准备和60秒收尾；终态记录但worker仍在、租约未释放和报告读取均保持窗口。等待中再次关闭可选择取消退出或后台继续，已经发出的测试停止请求不被撤回。超时保留原会话与文件，并显示收尾未确认。
 
 ## Thread Safety
 

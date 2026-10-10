@@ -34,6 +34,7 @@ public:
     void refresh();
     bool protectedSession() const noexcept;
     bool preparing() const noexcept;
+    bool panelOwnedSession() const noexcept;
     bool canStop() const noexcept;
     bool canStart() const;
     QString stateText() const;

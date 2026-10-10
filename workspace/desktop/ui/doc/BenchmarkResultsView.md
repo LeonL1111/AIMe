@@ -12,7 +12,7 @@ The viewer provides an open action, read cancellation/progress, version/definiti
 | --- | --- |
 | `BenchmarkResultsView(QWidget *parent = nullptr)` | Creates a parent-owned viewer with its owned model, proxy and controls. |
 | `~BenchmarkResultsView()` | Cancels and joins an outstanding owned reader thread before destroying child objects. |
-| `loadPath(const QString &path)` | Starts one asynchronous read; calls while a read is active are ignored. Supports ZIP, JSON, CSV and Markdown. |
+| `loadPath(const QString &path)` | Starts one asynchronous read; an active read is cancelled and the latest requested path is retained for serial loading. Superseded results do not emit terminal signals. Supports ZIP, JSON, CSV and Markdown. |
 | `displayResult(BenchmarkResult result, const QString &path = {}, const QString &preview = {})` | GUI-thread delivery of an owned report. Null preview selects original JSON; a supplied preview is explicitly labeled as bounded historical text. |
 | `loading() const noexcept` | Reports whether an owned read is active. |
 | `metricModel() const noexcept` | Borrows the owned model for GUI-thread access. |
@@ -28,6 +28,8 @@ Unknown majors display only safe source/unsupported status, with the raw-data ta
 ## Ownership, lifecycle and thread safety
 
 All public methods and signals belong to the GUI thread. A single QThread reads into a shared-owned private job; cancellation is atomic and polled every 64 KiB. A queued finished callback transfers the DTO to the GUI. The old thread is scheduled for deletion before reentrant model notifications, a QPointer checks receiver lifetime, and terminal signals are the last callback actions. File reading never touches widgets or models.
+
+The pending path has one slot. A new session report replaces an older in-progress history read and starts after that reader exits. Explicit cancellation and destruction clear the pending path. Closing after a Benchmark session waits for this latest report to complete successfully.
 
 ## Usage example
 

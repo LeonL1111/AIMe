@@ -23,6 +23,27 @@ namespace dt = aime::desktop;
 class BenchmarkResultsViewTests final : public QObject {
     Q_OBJECT
 private slots:
+    void newestReportWaitsForCurrentRead_data() {
+        QTest::addColumn<QString>("name"); QTest::addColumn<bool>("valid");
+        QTest::newRow("new-current-report") << QStringLiteral("b03-minor.zip") << true;
+        QTest::newRow("new-report-failure") << QStringLiteral("b03-version-hash.zip") << false;
+    }
+    void newestReportWaitsForCurrentRead() {
+        QFETCH(QString, name); QFETCH(bool, valid);
+        dt::BenchmarkResultsView view;
+        QSignalSpy loaded(&view, &dt::BenchmarkResultsView::reportLoaded);
+        QSignalSpy errors(&view, &dt::BenchmarkResultsView::reportFailed);
+        const auto root = QString::fromUtf8(AIME_ARCHIVE_FIXTURES) + QLatin1Char('/');
+        view.loadPath(root + QStringLiteral("b03-current.zip")); QVERIFY(view.loading());
+        view.loadPath(root + name);
+        QTRY_COMPARE_WITH_TIMEOUT(loaded.size() + errors.size(), 1, 10000);
+        QCOMPARE(loaded.size(), valid ? 1 : 0); QCOMPARE(errors.size(), valid ? 0 : 1);
+        QVERIFY(!view.loading());
+        if (valid) {
+            QCOMPARE(view.findChild<QLabel *>(QStringLiteral("benchmarkResultPath"))->text(), root + name);
+            QCOMPARE(view.metricModel()->rowCount(), 80);
+        }
+    }
     void interactiveScreenCapture() {
         if (!qEnvironmentVariableIsSet("AIME_B03_SCREEN_CAPTURE")) QSKIP("Interactive capture runs separately");
         dt::BenchmarkResultsView view;

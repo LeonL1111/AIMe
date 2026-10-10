@@ -53,7 +53,8 @@ def run_case(case: str) -> dict:
         aime.write(output, report)
         if result.returncode or report.get('result') != 'passed':
             raise RuntimeError(f'Benchmark harness exited {result.returncode}; {output}')
-        assert report['gui_reopened'] and report['report_loaded'] and report['settings_preserved']
+        assert report['gui_reopened'] == (case != 'close-stop')
+        assert report['report_loaded'] and report['settings_preserved']
         assert report['state'] == ('complete' if case == 'complete' else 'interrupted')
         identity_file = Path(context['paths']['data_root']) / 'state/instances' / report['core_instance'] / 'instance.json'
         identity = aime.read(identity_file)
@@ -79,7 +80,7 @@ def main() -> None:
                                capture_output=True, check=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
     if b'cs2.exe' in processes.stdout.lower():
         raise RuntimeError('Controlled resume validation requires CS2 to be closed')
-    results = [run_case(case) for case in ('stop', 'complete')]
+    results = [run_case(case) for case in ('stop', 'complete', 'close-stop')]
     aime.write(ROOT / 'build/A26-workflow-integration.json', {'result': 'passed', 'checks': results})
     print(json.dumps({'result': 'passed', 'checks': results}))
 

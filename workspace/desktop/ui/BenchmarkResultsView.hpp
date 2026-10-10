@@ -45,6 +45,7 @@ private:
     QPushButton *cancel_;
     QProgressBar *progress_;
     QThread *worker_ = nullptr;
+    QString pending_path_;
     std::shared_ptr<std::atomic_bool> cancellation_;
 };
 }

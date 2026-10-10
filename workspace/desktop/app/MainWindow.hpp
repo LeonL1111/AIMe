@@ -72,6 +72,8 @@ private:
     void renderProfile();
     void finishCloseWait();
     void promptUnsavedClose();
+    void promptBenchmarkClose();
+    void cancelBenchmarkClose();
     bool trackingCloseDraftActive() const;
     bool canSaveTrackingCloseDraft() const;
     bool saveTrackingCloseDraft();
@@ -111,6 +113,10 @@ private:
     bool close_save_failed_ = false;
     bool close_save_pending_ = false;
     bool close_save_discarded_ = false;
+    bool close_benchmark_pending_ = false;
+    bool close_benchmark_stop_sent_ = false;
+    bool close_benchmark_failed_ = false;
+    QTimer *close_benchmark_deadline_ = nullptr;
     QPointer<QMessageBox> close_dialog_;
     bool close_requested_ = false;
     bool background_requested_ = false;
