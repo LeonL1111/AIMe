@@ -26,6 +26,7 @@ public:
     ~ProfileCoordinator() override;
     void bind(ControlClient &client, const runtime::RuntimeContext &context);
     bool applyDraft();
+    bool applyDraftAndPreferences(const QByteArray &values);
     bool applySingleParameter(std::string_view name, aimer::TrackingParameterValue value);
     bool applyPreferences(const QByteArray &values);
     bool saveBenchmarkDraft(const QByteArray &draft);

@@ -41,6 +41,8 @@ QObject parenting owns widgets/models/timers/watcher/controller/coordinator. Cli
 
 已应用但未保存或草稿保存失败时，关闭显示“保存并退出”“放弃保存并退出”“取消”，默认取消，Esc同样取消。保存复用原确认与原子提交，只有协调器确认成功并进入Idle才继续原退出流程；写入失败、版本冲突、断线或确认超时均保留窗口。明确放弃不修改运行值或旧文件，也不跳过Core归属与Benchmark保护。保存条件失效时禁用保存，重复关闭复用当前对话框。
 
+本地高级参数、身体高度、基础数值和五项热键草稿使用相同关闭选项。保存将完整参数草稿与基础设置、热键一起冻结到现有协调事务；无效输入、热键冲突、活动参数编辑、过期状态及运行保护会禁用保存。关闭对话框期间基础输入失焦不自动提交，取消保留所有选择，明确放弃沿用原进程停止流程。
+
 ## Thread Safety
 
 The window, client and model belong to the GUI thread. Network operations are asynchronous. Refresh changes labels only, retaining draft text/selection/focus, saved state and parameter-table content.

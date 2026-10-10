@@ -972,7 +972,10 @@ private slots:
             QVERIFY(!apply->isEnabled());
         }
         percent->setValue(30); QVERIFY(!window.close()); QVERIFY(window.isVisible());
-        QVERIFY(window.findChild<QLabel *>(QStringLiteral("bodyHeightFeedback"))->text().contains(QStringLiteral("关闭已取消")));
+        QVERIFY(window.findChild<QMessageBox *>(QStringLiteral("unsavedCloseDialog")));
+        window.findChild<QPushButton *>(QStringLiteral("cancelCloseButton"))->click();
+        QTRY_VERIFY(!window.findChild<QMessageBox *>(QStringLiteral("unsavedCloseDialog")));
+        QCOMPARE(percent->value(), 30);
         window.findChild<QPushButton *>(QStringLiteral("discardBodyHeightButton"))->click(); QCOMPARE(percent->value(), 29);
         QVERIFY(window.parameterEditModel()->setDraftValue("motion.ocm_history_capacity", std::int64_t{12}));
         QVERIFY(!percent->isEnabled()); QVERIFY(!apply->isEnabled());
@@ -988,10 +991,134 @@ private slots:
         QCOMPARE(std::get<double>(runtime_->snapshot()->values().at("control.body_anchor_offset_ratio")), 0.19);
         QVERIFY(window.close());
     }
+    void trackingCloseDraftChoices_data() {
+        QTest::addColumn<QString>("kind"); QTest::addColumn<QString>("choice");
+        QTest::newRow("parameter-save") << QStringLiteral("parameter") << QStringLiteral("save");
+        QTest::newRow("body-save") << QStringLiteral("body") << QStringLiteral("save");
+        QTest::newRow("combined-save") << QStringLiteral("combined") << QStringLiteral("save");
+        QTest::newRow("combined-cancel") << QStringLiteral("combined") << QStringLiteral("cancel");
+        QTest::newRow("combined-discard") << QStringLiteral("combined") << QStringLiteral("discard");
+        QTest::newRow("body-conflict") << QStringLiteral("body-conflict") << QStringLiteral("blocked");
+        QTest::newRow("invalid-parameter") << QStringLiteral("invalid") << QStringLiteral("blocked");
+        QTest::newRow("hotkey-save") << QStringLiteral("hotkey") << QStringLiteral("save");
+        QTest::newRow("all-save") << QStringLiteral("all") << QStringLiteral("save");
+        QTest::newRow("all-cancel") << QStringLiteral("all") << QStringLiteral("cancel");
+        QTest::newRow("all-discard") << QStringLiteral("all") << QStringLiteral("discard");
+        QTest::newRow("invalid-basic") << QStringLiteral("invalid-basic") << QStringLiteral("blocked");
+        QTest::newRow("duplicate-hotkey") << QStringLiteral("duplicate-hotkey") << QStringLiteral("blocked");
+        QTest::newRow("protection") << QStringLiteral("locked") << QStringLiteral("blocked");
+    }
+    void trackingCloseDraftChoices() {
+        QFETCH(QString, kind); QFETCH(QString, choice);
+        aimer::TrackingConfig config; saved(config, config.defaultValues(), preferences_);
+        const auto old = dt::SettingsStore(context_, config).inspect().current; QVERIFY(old);
+        dt::MainWindow window; dt::ControlClient client; window.show(); window.bindRuntime(client, context_);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        QTRY_VERIFY(operation->canApply());
+        auto expected = runtime_->snapshot()->values();
+        auto *percent = window.findChild<QSpinBox *>(QStringLiteral("bodyHeightPercent")); QVERIFY(percent);
+        if (kind == QStringLiteral("body") || kind == QStringLiteral("combined") || kind == QStringLiteral("body-conflict") || kind == QStringLiteral("all")) {
+            percent->setValue(35); expected["control.body_anchor_offset_ratio"] = 0.15;
+        }
+        if (kind != QStringLiteral("body")) {
+            QVERIFY(window.parameterEditModel()->setDraftValue("motion.ocm_history_capacity", std::int64_t{12}));
+            expected["motion.ocm_history_capacity"] = std::int64_t{12};
+        }
+        if (kind == QStringLiteral("body-conflict"))
+            QVERIFY(window.parameterEditModel()->setDraftValue("control.body_anchor_offset_ratio", 0.2));
+        if (kind == QStringLiteral("invalid")) window.parameterEditModel()->setInvalidText("motion.ocm_history_capacity", QStringLiteral("bad"));
+        if (kind == QStringLiteral("hotkey") || kind == QStringLiteral("all") || kind == QStringLiteral("duplicate-hotkey")) {
+            auto *editor = window.findChild<dt::HotkeyEditor *>(QStringLiteral("hotkey_pauseEditor")); QVERIFY(editor);
+            editor->setFocus(); editor->selectAll(); QTest::keyClicks(editor, "F9");
+        }
+        if (kind == QStringLiteral("duplicate-hotkey")) {
+            auto *editor = window.findChild<dt::HotkeyEditor *>(QStringLiteral("hotkey_resumeEditor"));
+            editor->setText(QStringLiteral("F9")); editor->setProperty("draftDirty", true);
+        }
+        if (kind == QStringLiteral("all") || kind == QStringLiteral("invalid-basic")) {
+            auto *editor = window.findChild<QLineEdit *>(QStringLiteral("gameSensitivityEditor"));
+            editor->setText(kind == QStringLiteral("all") ? QStringLiteral("1.5") : QStringLiteral("bad"));
+            editor->setProperty("draftDirty", true);
+        }
+        if (kind == QStringLiteral("locked")) { locked_ = true; QVERIFY(client.refreshParameters()); QTRY_VERIFY(window.parameterEditModel()->runtimeLocked()); }
+        QVERIFY(!window.close());
+        auto *dialog = window.findChild<QMessageBox *>(QStringLiteral("unsavedCloseDialog")); QVERIFY(dialog);
+        auto *save = dialog->findChild<QPushButton *>(QStringLiteral("saveBeforeCloseButton")); QVERIFY(save);
+        if (choice == QStringLiteral("blocked")) { QTRY_VERIFY(!save->isEnabled()); QVERIFY(!dialog->informativeText().isEmpty()); }
+        else QTRY_VERIFY(save->isEnabled());
+        QTRY_VERIFY(dialog->isVisible());
+        QVERIFY(dialog->grab().save(QCoreApplication::applicationDirPath()
+            + QStringLiteral("/L2b2-local-close-%1-%2-dpr%3.png").arg(kind, choice).arg(dialog->devicePixelRatioF())));
+        if (choice == QStringLiteral("save")) {
+            save->click(); QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle); QTRY_VERIFY(!window.isVisible());
+            QVERIFY(runtime_->snapshot()->values() == expected);
+            const auto stored = dt::SettingsStore(context_, config).inspect().current; QVERIFY(stored);
+            QVERIFY(dt::ProfileService(context_, config).load(stored->settings.profile).parameters == expected);
+            const auto values = Json::parse(stored->settings.values_json);
+            if (kind == QStringLiteral("hotkey") || kind == QStringLiteral("all")) {
+                QCOMPARE(preferences_.at("hotkey_pause"), Json("F9"));
+                QCOMPARE(values.at("hotkey_pause"), Json("F9"));
+            }
+            if (kind == QStringLiteral("all")) {
+                QCOMPARE(preferences_.at("game_sensitivity"), Json(1.5));
+                QCOMPARE(values.at("game_sensitivity"), Json(1.5));
+            }
+            QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+        } else {
+            dialog->findChild<QPushButton *>(choice == QStringLiteral("discard")
+                ? QStringLiteral("discardBeforeCloseButton") : QStringLiteral("cancelCloseButton"))->click();
+            if (choice == QStringLiteral("discard")) QTRY_VERIFY(!window.isVisible());
+            else { QTRY_VERIFY(!window.findChild<QMessageBox *>(QStringLiteral("unsavedCloseDialog"))); QVERIFY(window.isVisible()); }
+            QVERIFY(runtime_->snapshot()->values() == config.defaultValues());
+            QCOMPARE(rt::sha256File(context_.data_root / "settings.json"), old->document_sha256);
+            QCOMPARE(commands_.count("apply_tracking_parameters"), 0);
+        }
+        QVERIFY(!commands_.contains("shutdown"));
+    }
     void unsavedCloseChoices_data() {
         QTest::addColumn<QString>("choice");
         for (const auto *name : {"cancel", "discard", "save", "save-fails", "save-unavailable", "revision-conflict", "disconnected", "timeout"})
             QTest::newRow(name) << QString::fromLatin1(name);
+    }
+    void combinedCloseSaveFailureRetriesWithoutReapplying() {
+        dt::MainWindow window; dt::ControlClient client; window.show(); window.bindRuntime(client, context_);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        QTRY_VERIFY(operation->canApply());
+        auto expected = runtime_->snapshot()->values();
+        expected["motion.ocm_history_capacity"] = std::int64_t{12};
+        expected["control.body_anchor_offset_ratio"] = 0.15;
+        window.findChild<QSpinBox *>(QStringLiteral("bodyHeightPercent"))->setValue(35);
+        QVERIFY(window.parameterEditModel()->setDraftValue("motion.ocm_history_capacity", std::int64_t{12}));
+        auto *hotkey = window.findChild<dt::HotkeyEditor *>(QStringLiteral("hotkey_head_body_adaptiveEditor"));
+        hotkey->setText(QStringLiteral("F9")); hotkey->setProperty("draftDirty", true);
+        auto *numeric = window.findChild<QLineEdit *>(QStringLiteral("trackingStrengthEditor"));
+        numeric->setText(QStringLiteral("1.5")); numeric->setProperty("draftDirty", true); numeric->setFocus();
+        const auto blocked = context_.data_root / "settings.json";
+        auto injected = std::make_shared<bool>(false);
+        connect(operation, &dt::ProfileCoordinator::changed, &window, [operation, blocked, injected] {
+            if (!*injected && operation->state() == dt::ProfileCoordinator::State::Saving) {
+                *injected = true; QVERIFY(rt::fs::create_directory(blocked));
+            }
+        });
+        QVERIFY(!window.close());
+        auto *save = window.findChild<QPushButton *>(QStringLiteral("saveBeforeCloseButton")); QVERIFY(save);
+        QTRY_VERIFY(save->isEnabled()); save->click();
+        QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::AppliedUnsaved);
+        QVERIFY(window.isVisible()); QVERIFY(runtime_->snapshot()->values() == expected);
+        QVERIFY(hotkey->property("draftDirty").toBool());
+        QCOMPARE(preferences_.at("tracking_strength"), Json(1.5));
+        QCOMPARE(preferences_.at("hotkey_head_body_adaptive"), Json("F9"));
+        QVERIFY(!window.close());
+        save = window.findChild<QPushButton *>(QStringLiteral("saveBeforeCloseButton")); QVERIFY(save);
+        QTRY_VERIFY(save->isEnabled()); QVERIFY(rt::fs::remove(blocked)); save->click();
+        QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle); QTRY_VERIFY(!window.isVisible());
+        const auto stored = dt::SettingsStore(context_, *runtime_).inspect().current; QVERIFY(stored);
+        QVERIFY(dt::ProfileService(context_, *runtime_).load(stored->settings.profile).parameters == expected);
+        const auto values = Json::parse(stored->settings.values_json);
+        QCOMPARE(values.at("tracking_strength"), Json(1.5));
+        QCOMPARE(values.at("hotkey_head_body_adaptive"), Json("F9"));
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+        QVERIFY(!commands_.contains("shutdown"));
     }
     void unsavedCloseChoices() {
         QFETCH(QString, choice);
@@ -1029,6 +1156,14 @@ private slots:
             if (choice == QStringLiteral("save-unavailable")) {
                 client.disconnectCore(); client.operationFailed(QStringLiteral("CONTROL_DISCONNECTED"));
                 QVERIFY(!operation->canRetrySave());
+                QTRY_VERIFY(!save->isEnabled());
+                save->click(); QVERIFY(window.isVisible()); QVERIFY(dialog->isVisible());
+                dialog->findChild<QPushButton *>(QStringLiteral("cancelCloseButton"))->click();
+                QTRY_VERIFY(!window.findChild<QMessageBox *>(QStringLiteral("unsavedCloseDialog")));
+                QCOMPARE(operation->state(), dt::ProfileCoordinator::State::AppliedUnsaved);
+                QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+                QVERIFY(!commands_.contains("shutdown"));
+                return;
             }
             if (choice == QStringLiteral("revision-conflict")) {
                 auto values = runtime_->snapshot()->values(); values["motion.ocm_history_capacity"] = std::int64_t{12};

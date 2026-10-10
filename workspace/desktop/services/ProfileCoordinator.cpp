@@ -276,6 +276,10 @@ bool ProfileCoordinator::applyDraft() {
     requireThread();
     return canApply() && applyValues(model_.draftValues());
 }
+bool ProfileCoordinator::applyDraftAndPreferences(const QByteArray &values) {
+    requireThread();
+    return canApply() && begin(model_.draftValues(), values.toStdString(), true);
+}
 bool ProfileCoordinator::applySingleParameter(std::string_view name, aimer::TrackingParameterValue value) {
     requireThread();
     if (!canApply() || model_.dirtyCount() || model_.isReadOnly(name) || !model_.currentValue(name)) return false;

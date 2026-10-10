@@ -72,6 +72,10 @@ private:
     void renderProfile();
     void finishCloseWait();
     void promptUnsavedClose();
+    bool trackingCloseDraftActive() const;
+    bool canSaveTrackingCloseDraft() const;
+    bool saveTrackingCloseDraft();
+    QByteArray closeDraftPreferences() const;
     void configureStartup();
     void changePreference(const char *key, const QVariant &value);
     bool basicDraftActive(bool includeBodyHeight = true) const;

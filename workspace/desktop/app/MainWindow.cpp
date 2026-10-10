@@ -433,6 +433,7 @@ void MainWindow::connectActions() {
         if (!editor) throw std::runtime_error("WINDOW_CONTROL_WIDGETS");
         connect(editor, &QLineEdit::textEdited, this, [this, editor] { editor->setProperty("draftDirty", true); renderControls(); });
         connect(editor, &QLineEdit::editingFinished, this, [this, editor, key] {
+            if (close_dialog_ || close_requested_) return;
             bool ok = false;
             const auto number = editor->text().toDouble(&ok);
             if (!editor->hasAcceptableInput() || !ok || !std::isfinite(number))
@@ -1126,12 +1127,6 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     if (close_dialog_) {
         event->ignore(); close_dialog_->raise(); close_dialog_->activateWindow(); return;
     }
-    if (body_height_dirty_ && !(profiles_ && profiles_->isBusy())) {
-        close_requested_ = false; background_requested_ = false; event->ignore();
-        body_height_message_ = tr("关闭已取消，请先应用或恢复身体瞄点高度的选择值。");
-        findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(findChild<QWidget *>(QStringLiteral("otherFeaturesPage")));
-        renderControls(); return;
-    }
     if (hotkeyCaptureActive()) {
         for (const auto &option : hotkeyOptions)
             findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"))->cancelCapture();
@@ -1139,7 +1134,7 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         event->ignore(); return;
     }
     if (profiles_ && !profiles_->isBusy() && !close_save_discarded_
-            && (profiles_->state() == ProfileCoordinator::State::AppliedUnsaved
+            && (trackingCloseDraftActive() || profiles_->state() == ProfileCoordinator::State::AppliedUnsaved
                 || profiles_->state() == ProfileCoordinator::State::DraftUnsaved
                 || (close_save_failed_ && (profiles_->state() == ProfileCoordinator::State::Conflict
                     || profiles_->state() == ProfileCoordinator::State::RecoveryRequired)))) {
@@ -1194,6 +1189,9 @@ void MainWindow::closeEvent(QCloseEvent *event) {
 
 void MainWindow::promptUnsavedClose() {
     const auto pendingState = profiles_->state();
+    const bool trackingDraft = trackingCloseDraftActive()
+        && pendingState != ProfileCoordinator::State::AppliedUnsaved
+        && pendingState != ProfileCoordinator::State::DraftUnsaved;
     auto *dialog = new QMessageBox(QMessageBox::Warning, tr("退出程序"),
         pendingState == ProfileCoordinator::State::AppliedUnsaved
             ? tr("当前运行已应用，配置尚未保存。") : tr("配置草稿尚未保存。"), QMessageBox::NoButton, this);
@@ -1207,10 +1205,18 @@ void MainWindow::promptUnsavedClose() {
     cancel->setObjectName(QStringLiteral("cancelCloseButton"));
     dialog->setDefaultButton(cancel); dialog->setEscapeButton(cancel);
     auto *page = findChild<BenchmarkPage *>();
-    save->setEnabled(pendingState == ProfileCoordinator::State::AppliedUnsaved
-        ? profiles_->canRetrySave() : pendingState == ProfileCoordinator::State::DraftUnsaved && page->hasUnsavedDraft());
+    const auto updateSave = [this, dialog, save, trackingDraft, pendingState, page] {
+        const bool allowed = trackingDraft ? canSaveTrackingCloseDraft()
+            : pendingState == ProfileCoordinator::State::AppliedUnsaved ? profiles_->canRetrySave()
+            : pendingState == ProfileCoordinator::State::DraftUnsaved && page->hasUnsavedDraft();
+        save->setEnabled(allowed);
+        dialog->setInformativeText(trackingDraft && !allowed ? tr("请先处理输入、其它草稿或参数冲突。") : QString{});
+    };
+    updateSave();
+    connect(profiles_, &ProfileCoordinator::changed, dialog, updateSave);
+    QTimer::singleShot(0, dialog, updateSave);
     close_requested_ = false; close_dialog_ = dialog;
-    connect(dialog, &QDialog::finished, this, [this, dialog, save, discard, pendingState] {
+    connect(dialog, &QDialog::finished, this, [this, dialog, save, discard, pendingState, trackingDraft] {
         close_dialog_.clear();
         if (!profiles_ || profiles_->isBusy() || profiles_->state() != pendingState) {
             background_requested_ = false; renderControls(); return;
@@ -1221,17 +1227,79 @@ void MainWindow::promptUnsavedClose() {
         if (dialog->clickedButton() != save) {
             background_requested_ = false; renderControls(); return;
         }
-        close_requested_ = true; close_waiting_ = true; close_save_pending_ = true;
-        const bool submitted = pendingState == ProfileCoordinator::State::AppliedUnsaved
+        close_requested_ = true;
+        const bool submitted = trackingDraft ? saveTrackingCloseDraft()
+            : pendingState == ProfileCoordinator::State::AppliedUnsaved
             ? profiles_->retrySave() : pendingState == ProfileCoordinator::State::DraftUnsaved
                 && findChild<BenchmarkPage *>()->saveDraft();
         if (!submitted) {
             close_requested_ = false; close_waiting_ = false; close_save_pending_ = false; background_requested_ = false;
             close_save_failed_ = true;
+        } else {
+            close_waiting_ = true; close_save_pending_ = true;
         }
         renderControls(); finishCloseWait();
     });
     renderControls(); dialog->open();
+}
+
+bool MainWindow::trackingCloseDraftActive() const {
+    return basicDraftActive() || parameter_edit_model_->dirtyCount() != 0 || parameter_edit_model_->hasActiveEditor();
+}
+bool MainWindow::canSaveTrackingCloseDraft() const {
+    if (!profiles_ || !profiles_->canApply() || !state_->isFresh() || controller_->isBusy()
+            || controller_->hasPending() || startup_pending_ || hotkeyCaptureActive()
+            || findChild<BenchmarkPage *>()->hasUnsavedDraft()) return false;
+    try { (void)closeDraftPreferences(); }
+    catch (const std::exception &) { return false; }
+    if (!body_height_dirty_) return true;
+    const auto *percent = findChild<QSpinBox *>(QStringLiteral("bodyHeightPercent"));
+    if (!percent->hasAcceptableInput()) return false;
+    const auto candidate = (50 - percent->value()) / 100.0;
+    const auto *draft = parameter_edit_model_->draftValue("control.body_anchor_offset_ratio");
+    const auto *offset = draft ? std::get_if<double>(draft) : nullptr;
+    return !parameter_edit_model_->isDirty("control.body_anchor_offset_ratio")
+        || (offset && *offset == candidate);
+}
+bool MainWindow::saveTrackingCloseDraft() {
+    if (!canSaveTrackingCloseDraft()) return false;
+    const auto preferences = closeDraftPreferences();
+    if (body_height_dirty_) {
+        const auto candidate = (50 - findChild<QSpinBox *>(QStringLiteral("bodyHeightPercent"))->value()) / 100.0;
+        if (!parameter_edit_model_->setDraftValue("control.body_anchor_offset_ratio", candidate)) return false;
+        body_height_request_ = candidate;
+    }
+    if (!profiles_->applyDraftAndPreferences(preferences)) return false;
+    const auto values = runtime::detail::objectFromJson(preferences.toStdString());
+    HotkeyValues hotkeys;
+    for (std::size_t index = 0; index < hotkeyOptions.size(); ++index)
+        hotkeys[index] = QString::fromStdString(values.at(hotkeyOptions[index].field).get<std::string>());
+    submitted_hotkeys_ = hotkeys; hotkey_apply_pending_ = true; hotkey_message_.clear();
+    return true;
+}
+QByteArray MainWindow::closeDraftPreferences() const {
+    auto values = runtime::detail::objectFromJson(profiles_->preferences().toStdString());
+    const auto status = state_->snapshot();
+    if (!status) throw std::invalid_argument("PROFILE_STATUS_INCOMPLETE");
+    for (const auto *field : {"target", "game_sensitivity", "tracking_strength"}) values[field] = status->at(field);
+    for (const auto &[name, key] : {std::pair{"gameSensitivityEditor", "game_sensitivity"},
+                                  std::pair{"trackingStrengthEditor", "tracking_strength"}}) {
+        const auto *editor = findChild<QLineEdit *>(QString::fromLatin1(name));
+        bool ok = false;
+        const auto number = editor->text().toDouble(&ok);
+        if (!editor->hasAcceptableInput() || !ok || !std::isfinite(number)) throw std::invalid_argument("PROFILE_PREFERENCES_INVALID");
+        if (editor->property("draftDirty").toBool()) values[key] = number;
+    }
+    HotkeyValues hotkeys;
+    for (std::size_t index = 0; index < hotkeyOptions.size(); ++index) {
+        const auto *field = hotkeyOptions[index].field;
+        const auto *editor = findChild<HotkeyEditor *>(QString::fromLatin1(field) + QStringLiteral("Editor"));
+        hotkeys[index] = editor->property("draftDirty").toBool() ? editor->text()
+            : QString::fromStdString(status->at(field).get<std::string>());
+    }
+    hotkeys = normalizeHotkeySet(hotkeys);
+    for (std::size_t index = 0; index < hotkeyOptions.size(); ++index) values[hotkeyOptions[index].field] = hotkeys[index].toStdString();
+    return QByteArray::fromStdString(SettingsStore::validateValues(values.dump()));
 }
 
 void MainWindow::updatePollingBudget() {

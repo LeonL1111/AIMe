@@ -15,6 +15,7 @@ File jobs capture immutable values, context and references. They construct their
 | Constructor `(model, config, parent, observer)` | Creates a coordinator with borrowed model/configuration and QObject ownership |
 | `bind(client, context)` | Binds once and asynchronously validates committed Settings and its exact Profile reference |
 | `applyDraft()` | Freezes a valid, conflict-free complete draft at its original base revision and applies/saves it |
+| `applyDraftAndPreferences(values)` | Freezes the same complete parameter draft together with validated basic settings and hotkeys; confirms both before saving |
 | `applyPreferences(values)` | Validates complete Settings preferences; confirms the current Profile and basic settings before saving |
 | `saveBenchmarkDraft(draft)` | Saves only the original ten-field Benchmark draft, offline or online; retains the committed Profile reference, preparing native defaults on first use; retries from DraftUnsaved |
 | `restoreSaved()` | Explicitly applies loaded committed configuration, or native defaults on first use, with the current revision |
