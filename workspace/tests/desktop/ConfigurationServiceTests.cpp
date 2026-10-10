@@ -60,6 +60,49 @@ Json legacy(const aimer::TrackingConfig &config, std::string path) {
         {"benchmark_draft", {{"scenario", "旧版场景"}, {"ignored", "not adopted"}}},
         {"core_pid", 1234}, {"port", 47639}, {"unrelated", Json::object()}};
 }
+Json legacySlot(const rt::RuntimeContext &ctx, const aimer::TrackingConfig &config, bool priorDefinition) {
+    QFile fixture(QString::fromUtf8(AIME_LEGACY_PROFILE));
+    if (!fixture.open(QIODevice::ReadOnly)) throw std::runtime_error("FIXTURE_READ");
+    const auto bytes = fixture.readAll();
+    if (fixture.error() != QFileDevice::NoError) throw std::runtime_error("FIXTURE_READ");
+    auto profile = aimer::ProfileCodec::decodeCompatible(bytes.toStdString(), config);
+    profile.parameters["selection.body_first_head_fallback_enabled"] = true;
+    profile.parameters["control.body_anchor_offset_ratio"] = 0.15;
+    std::string canonical;
+    Json parameters = Json::object();
+    for (const auto &definition : config.definitions())
+        if (profile.parameters.contains(definition.name)) {
+            const auto &value = profile.parameters.at(definition.name);
+            canonical += definition.name + "=" + config.parameterText(definition.name, value) + "\n";
+            parameters[definition.name] = std::visit([](auto item) { return Json(item); }, value);
+        }
+    auto document = Json::parse(bytes.toStdString());
+    document["parameters"] = parameters;
+    document["profile_sha256"] = aimer::TrackingConfig::canonicalProfileSha256(canonical);
+    const auto raw = document.dump(2) + "\n", digest = rt::sha256Text(raw);
+    auto contract = Json::parse(dt::dataContractsJson(dt::SettingsStore::contracts(config)));
+    contract["parameters_manifest_sha256"] = QString::fromStdString(profile.manifestSha256).toLower().toStdString();
+    auto values = Json::parse(dt::SettingsStore::defaultValues());
+    values["game_sensitivity"] = 1.23456789; values["tracking_strength"] = 1.125;
+    values["hotkey_pause"] = "F8"; values["hotkey_head_body_adaptive"] = "F9";
+    values["benchmark_draft"]["scenario"] = "旧槽草稿";
+    if (priorDefinition) {
+        contract["settings_definition_sha256"] = "cc2f6e78197d8e0e0e1ebf9bb7de485f5c862eb3bcb52524fe2538947ce7c805";
+        values.erase("hotkey_head_body_adaptive");
+    }
+    const Json settings = {{"schema", dt::desktopSettingsSchema}, {"data_contract", contract},
+        {"commit_sequence", std::uint64_t{7}}, {"values", values}, {"profile", {
+            {"relative_profile_path", "profiles/" + digest + ".json"}, {"document_sha256", digest},
+            {"profile_sha256", document["profile_sha256"]}, {"manifest_sha256", profile.manifestSha256}}}};
+    write(ctx, ctx.data_root / "profiles" / (digest + ".json"), raw);
+    write(ctx, ctx.data_root / "settings.json", settings.dump());
+    auto catalogContext = ctx; catalogContext.data_root = ctx.data_root.parent_path().parent_path();
+    write(catalogContext, catalogContext.data_root / "catalog.json",
+        Json{{"schema", "aime.v2.configuration-catalog.v1"}, {"latest_release_id", ctx.release_id},
+            {"releases", {{ctx.release_id, {{"settings_document_sha256", rt::sha256Text(settings.dump())},
+                {"data_contract", contract}}}}}}.dump());
+    return settings;
+}
 }
 class ConfigurationServiceTests final : public QObject {
     Q_OBJECT
@@ -236,6 +279,98 @@ private slots:
         QCOMPARE(rt::sha256File(file), sourceHash);
         auto catalog = rt::detail::objectFromFile(old.data_root.parent_path().parent_path() / "catalog.json");
         QCOMPARE(catalog.at("releases").at("old-definition").at("data_contract"), document.at("data_contract"));
+    }
+    void legacyManifestInheritancePreservesRollback_data() {
+        QTest::addColumn<bool>("priorDefinition");
+        QTest::newRow("current-settings-definition") << false;
+        QTest::newRow("prior-settings-definition") << true;
+    }
+    void legacyManifestInheritancePreservesRollback() {
+        QFETCH(bool, priorDefinition);
+        QTemporaryDir temp(pattern()); QVERIFY(temp.isValid()); aimer::TrackingConfig config;
+        const auto old = context(temp.path(), "release", "legacy");
+        const auto document = legacySlot(old, config, priorDefinition);
+        const auto sourceHash = rt::sha256File(old.data_root / "settings.json");
+        const auto oldSettings = dt::SettingsStore(old, config).decodeForInheritance(document.dump());
+        rejects([&] { (void)dt::SettingsStore(old, config).decode(document.dump()); }, "SETTINGS_CONTRACT");
+        const auto profilePath = old.data_root / rt::pathFromUtf8(oldSettings.profile.relative_profile_path);
+        const auto sourceProfile = aimer::ProfileCodec::decodeCompatible(dt::storage::read(old, profilePath).toStdString(), config);
+        const auto next = context(temp.path(), "release", "current");
+        const auto inherited = dt::ConfigurationService(next, config).initialize(); QVERIFY(inherited.current);
+        QCOMPARE(inherited.current->settings.values_json, oldSettings.values_json);
+        const auto converted = dt::ProfileService(next, config).load(inherited.current->settings.profile);
+        QCOMPARE(converted.parameters.size(), std::size_t{133});
+        for (const auto &[name, value] : sourceProfile.parameters) QCOMPARE(converted.parameters.at(name), value);
+        QCOMPARE(converted.parameters.at("control.x_enabled"), aimer::TrackingParameterValue{true});
+        QCOMPARE(converted.parameters.at("control.y_enabled"), aimer::TrackingParameterValue{true});
+        QCOMPARE(converted.parameters.at("control.x_tracking_ratio"), aimer::TrackingParameterValue{1.0});
+        QCOMPARE(converted.parameters.at("control.y_tracking_ratio"), aimer::TrackingParameterValue{1.0});
+        const auto again = dt::ConfigurationService(next, config).initialize(); QVERIFY(again.current);
+        QCOMPARE(again.current->document_sha256, inherited.current->document_sha256);
+        QCOMPARE(rt::sha256File(old.data_root / "settings.json"), sourceHash);
+        QCOMPARE(rt::sha256File(profilePath), oldSettings.profile.document_sha256);
+        auto values = Json::parse(again.current->settings.values_json); values["target"] = "t";
+        const auto saved = dt::SettingsStore(next, config).commit(again.current->settings.profile,
+            values.dump(), again.current->document_sha256);
+        dt::ConfigurationService(next, config).recordCommitted(saved);
+        QCOMPARE(dt::SettingsStore(old, config).decodeForInheritance(dt::storage::read(old, old.data_root / "settings.json").toStdString()).values_json,
+            oldSettings.values_json);
+        QCOMPARE(rt::sha256File(old.data_root / "settings.json"), sourceHash);
+        QCOMPARE(rt::sha256File(profilePath), oldSettings.profile.document_sha256);
+    }
+    void legacyManifestInheritanceFailureAndIndexedHistory() {
+        QTemporaryDir temp(pattern()); QVERIFY(temp.isValid()); aimer::TrackingConfig config;
+        const auto old = context(temp.path(), "release", "legacy");
+        const auto document = legacySlot(old, config, true);
+        const auto indexedHash = rt::sha256File(old.data_root / "settings.json");
+        write(old, old.data_root / "history" / (indexedHash + ".settings.json"), document.dump());
+        auto newer = document; newer["values"]["target"] = "t"; newer["commit_sequence"] = std::uint64_t{8};
+        write(old, old.data_root / "settings.json", newer.dump());
+        const auto sourceHash = rt::sha256File(old.data_root / "settings.json");
+        const auto next = context(temp.path(), "release", "current");
+        dt::ConfigurationService broken(next, config, [](std::string_view phase, QSaveFile *) {
+            if (phase == "settings_written") throw std::runtime_error("INJECTED_LEGACY_FAILURE");
+        });
+        rejects([&] { (void)broken.initialize(); }, "INJECTED_LEGACY_FAILURE");
+        QVERIFY(!dt::SettingsStore(next, config).inspect().current);
+        const auto inherited = dt::ConfigurationService(next, config).initialize(); QVERIFY(inherited.current);
+        QCOMPARE(inherited.current->settings.values_json,
+            dt::SettingsStore(old, config).decodeForInheritance(document.dump()).values_json);
+        QCOMPARE(rt::sha256File(old.data_root / "settings.json"), sourceHash);
+        QCOMPARE(rt::sha256File(old.data_root / "history" / (indexedHash + ".settings.json")), indexedHash);
+    }
+    void legacyManifestInheritanceRejectsInvalidSource_data() {
+        QTest::addColumn<QString>("kind");
+        for (const auto *kind : {"definition", "manifest", "profile-contract", "canonical", "profile-raw", "values"})
+            QTest::newRow(kind) << QString::fromLatin1(kind);
+    }
+    void legacyManifestInheritanceRejectsInvalidSource() {
+        QFETCH(QString, kind);
+        QTemporaryDir temp(pattern()); QVERIFY(temp.isValid()); aimer::TrackingConfig config;
+        const auto old = context(temp.path(), "release", "legacy");
+        auto document = legacySlot(old, config, true);
+        if (kind == "definition") document["data_contract"]["settings_definition_sha256"] = std::string(64, '0');
+        if (kind == "manifest") document["data_contract"]["parameters_manifest_sha256"] = std::string(64, '0');
+        if (kind == "profile-contract") document["profile"]["manifest_sha256"] = config.snapshot()->manifestSha256();
+        if (kind == "canonical") document["profile"]["profile_sha256"] = std::string(64, '0');
+        if (kind == "values") document["values"]["game_sensitivity"] = -1.0;
+        if (kind == "profile-raw") {
+            const auto file = old.data_root / rt::pathFromUtf8(document["profile"]["relative_profile_path"].get<std::string>());
+            write(old, file, dt::storage::read(old, file).toStdString() + " ");
+        }
+        write(old, old.data_root / "settings.json", document.dump());
+        auto catalogContext = old; catalogContext.data_root = old.data_root.parent_path().parent_path();
+        const auto catalogFile = catalogContext.data_root / "catalog.json";
+        auto catalog = rt::detail::objectFromFile(catalogFile);
+        catalog["releases"]["legacy"]["settings_document_sha256"] = rt::sha256Text(document.dump());
+        catalog["releases"]["legacy"]["data_contract"] = document["data_contract"];
+        write(catalogContext, catalogFile, catalog.dump());
+        const auto sourceHash = rt::sha256File(old.data_root / "settings.json");
+        const auto next = context(temp.path(), "release", "current");
+        const auto rejected = dt::ConfigurationService(next, config).initialize();
+        QVERIFY(!rejected.current); QVERIFY(!rejected.notice.empty());
+        QVERIFY(!dt::SettingsStore(next, config).inspect().current);
+        QCOMPARE(rt::sha256File(old.data_root / "settings.json"), sourceHash);
     }
     void inheritanceFailurePreservesSourceAndRetries() {
         QTemporaryDir temp(pattern()); aimer::TrackingConfig config; const auto old = context(temp.path(), "release", "source");

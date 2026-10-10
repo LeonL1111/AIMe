@@ -8,6 +8,14 @@ The service links Qt Core, `aime_runtime`, `aime_config` and `DataMigration`. Th
 
 Settings hold only validated user preferences and a Profile reference. Target, finite sensitivity within Core's float range, strength, canonical hotkeys, Benchmark draft strings and window dimensions are checked. Hotkeys retain the original main-key conflict and reserved-combination rules. Incomplete Benchmark strings remain valid drafts; session launch validation belongs to the Benchmark coordinator. Unknown fields, runtime identity, credentials, duplicate JSON keys, invalid types, oversized/deep documents and incompatible contracts are rejected.
 
+`decodeForInheritance(document)` is a read-only cross-slot source validator. It
+also accepts the pinned legacy 129-value manifest with either known Settings
+definition, validates the unchanged source contract and preferences, and requires
+the Profile reference manifest to match that contract. It does not convert or
+publish documents. Own-slot `decode` and recovery retain the current manifest
+boundary; ConfigurationService verifies the source Profile bytes and performs
+conversion only when publishing a new slot.
+
 ## Public API
 
 | API | Behavior |

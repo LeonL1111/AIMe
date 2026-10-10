@@ -143,8 +143,6 @@ ConfigurationLoad ConfigurationService::initialize() const {
         if (id.empty()) return {};
         if (id == context_.release_id) fail("CONFIG_INHERIT_CURRENT_MISSING");
         const auto &entry = catalog.at("releases").at(id);
-        if (!SettingsStore::canReadContracts(entry.at("data_contract").dump(), config_))
-            fail("CONFIG_INHERIT_INCOMPATIBLE");
         auto prior = context_;
         prior.data_root = runtime::checkedAbsolutePath(context_.data_root.parent_path() / runtime::pathFromUtf8(id));
         runtime::requireUnprotectedPath(prior.data_root, context_.protected_roots);
@@ -161,10 +159,19 @@ ConfigurationLoad ConfigurationService::initialize() const {
         }
         if (runtime::detail::objectFromJson(sourceBytes).at("data_contract") != entry.at("data_contract"))
             fail("CONFIG_INHERIT_INCOMPATIBLE");
-        source = SettingsStore(prior, config_).decode(sourceBytes);
-        (void)ProfileService(prior, config_).load(source.profile);
+        source = SettingsStore(prior, config_).decodeForInheritance(sourceBytes);
         profileBytes = storage::read(prior, prior.data_root / runtime::pathFromUtf8(source.profile.relative_profile_path)).toStdString();
         if (runtime::sha256Text(profileBytes) != source.profile.document_sha256) fail("CONFIG_INHERIT_PROFILE_HASH");
+        aimer::TrackingProfile profile;
+        try { profile = aimer::ProfileCodec::decodeCompatible(profileBytes, config_); }
+        catch (const std::invalid_argument &error) { throw std::runtime_error(error.what()); }
+        if (profile.profileSha256 != source.profile.profile_sha256 || profile.manifestSha256 != source.profile.manifest_sha256)
+            fail("CONFIG_INHERIT_PROFILE_HASH");
+        if (profile.manifestSha256 != config_.snapshot()->manifestSha256()) {
+            const auto converted = aimer::ProfileCodec::convertForApplication(profileBytes, config_,
+                QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs).toStdString());
+            profileBytes = aimer::ProfileCodec::encode(converted, config_);
+        }
     } catch (const std::runtime_error &error) { return {std::nullopt, error.what()}; }
     const auto reference = ProfileService(context_, config_, observer_).prepare(profileBytes);
     auto committed = SettingsStore(context_, config_, observer_).commit(reference, source.values_json, "");

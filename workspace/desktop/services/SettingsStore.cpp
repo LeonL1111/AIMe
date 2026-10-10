@@ -148,10 +148,28 @@ bool SettingsStore::canReadContracts(std::string_view contract, const aimer::Tra
     return supplied == expected;
 }
 DesktopSettings SettingsStore::decode(std::string_view bytes) const {
+    return decodeDocument(bytes, false);
+}
+DesktopSettings SettingsStore::decodeForInheritance(std::string_view bytes) const {
+    return decodeDocument(bytes, true);
+}
+DesktopSettings SettingsStore::decodeDocument(std::string_view bytes, bool inheritance) const {
     const auto document = runtime::detail::objectFromJson(bytes, "SETTINGS");
     runtime::detail::keysExactly(document, {"schema", "data_contract", "commit_sequence", "profile", "values"});
-    if (text(document, "schema") != desktopSettingsSchema
-            || !canReadContracts(document.at("data_contract").dump(), config_)) fail("SETTINGS_CONTRACT");
+    const auto &contract = document.at("data_contract");
+    bool readable = canReadContracts(contract.dump(), config_);
+    if (!readable && inheritance) {
+        auto expected = Json::parse(dataContractsJson(contracts(config_)));
+        auto manifest = std::string(aimer::legacyTrackingManifestSha256);
+        std::transform(manifest.begin(), manifest.end(), manifest.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+        expected["parameters_manifest_sha256"] = manifest;
+        readable = contract == expected;
+        expected["settings_definition_sha256"] = "cc2f6e78197d8e0e0e1ebf9bb7de485f5c862eb3bcb52524fe2538947ce7c805";
+        readable = readable || contract == expected;
+    }
+    if (text(document, "schema") != desktopSettingsSchema || !readable) fail("SETTINGS_CONTRACT");
     if (document.at("data_contract").at("settings_definition_sha256") != AIME_SETTINGS_DEFINITION_SHA256
             && document.at("values").contains("hotkey_head_body_adaptive")) fail("SETTINGS_CONTRACT");
     const auto &profile = document.at("profile");
@@ -159,6 +177,11 @@ DesktopSettings SettingsStore::decode(std::string_view bytes) const {
     ProfileReference reference = {text(profile, "relative_profile_path"), text(profile, "document_sha256"),
         text(profile, "profile_sha256"), text(profile, "manifest_sha256")};
     ProfileService::validateReference(reference);
+    auto manifest = contract.at("parameters_manifest_sha256").get<std::string>();
+    std::transform(manifest.begin(), manifest.end(), manifest.begin(), [](unsigned char c) {
+        return static_cast<char>(std::toupper(c));
+    });
+    if (reference.manifest_sha256 != manifest) fail("SETTINGS_PROFILE_CONTRACT");
     return {sequence(document), std::move(reference), preferences(document.at("values").dump()).dump()};
 }
 std::string SettingsStore::encode(const DesktopSettings &settings) const {

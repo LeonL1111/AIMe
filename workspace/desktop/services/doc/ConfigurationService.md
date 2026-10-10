@@ -52,6 +52,15 @@ The Widgets action requires connected writable Core and settled editors. The fil
 
 First use of a missing slot verifies the indexed compatible source Settings and Profile raw/canonical/manifest hashes. Only Profile and preferences are copied into an independent Settings commit. Cache, history, logs, results, credentials, PID/ports, leases and active sessions stay in their own slots.
 
+The pinned legacy 129-value manifest is accepted only through
+`SettingsStore::decodeForInheritance`, with either known Settings definition.
+The original source contract, indexed Settings SHA and Profile reference remain
+the validation inputs. `decodeCompatible` validates unchanged Profile bytes;
+`convertForApplication` supplies the four default axis values and a current
+identity only in the destination. Compatible current Profiles retain their
+original bytes. Existing destination Settings always take precedence; own-slot
+recovery and dev/test migration do not gain the legacy manifest whitelist.
+
 If a Settings commit preceded its catalog update, the exact indexed SHA may select its immutable committed history snapshot. The service never scans history for a substitute or selects a newer unindexed document; the selected bytes and original Profile reference must still validate.
 
 Invalid/incompatible sources yield defaults with a retained reason. Own-slot corruption and target write failure throw and hold startup paused. An existing old slot wins on rollback; compatible restart/rollback reads do not rewrite catalog or old Settings. Saving changes only the active slot.
