@@ -210,6 +210,225 @@ private slots:
     }
     void init() { scenario_.clear(); protection_.clear(); commands_.clear(); createCore(); }
     void cleanup() { server_.close(); core_.reset(); }
+    void trackingImportStagesCompleteDraftWithoutApplying_data() {
+        QTest::addColumn<QString>("kind");
+        QTest::addColumn<bool>("offline");
+        for (const auto *kind : {"current-json", "legacy-json", "current-zip"})
+            for (const bool offline : {false, true})
+                QTest::newRow((QString::fromLatin1(kind) + (offline ? "-offline" : "-online")).toUtf8().constData())
+                    << QString::fromLatin1(kind) << offline;
+    }
+    void trackingImportStagesCompleteDraftWithoutApplying() {
+        QFETCH(QString, kind); QFETCH(bool, offline);
+        aimer::TrackingConfig config;
+        preferences_["target"] = "t_head"; preferences_["hotkey_pause"] = "F9";
+        preferences_["benchmark_draft"]["map_name"] = "saved draft";
+        saved(config, config.defaultValues(), preferences_);
+        auto current = runtime_->snapshot()->values(); current["motion.ocm_history_capacity"] = std::int64_t{14};
+        QVERIFY(runtime_->replaceAll(current, runtime_->snapshot()->revision()).ok());
+        dt::ParameterEditModel model(config); dt::ControlClient client;
+        if (!offline) attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_);
+        QTRY_VERIFY(operation.isLoaded());
+        QSignalSpy conversions(&operation, &dt::ProfileCoordinator::profileConverted);
+        const auto before = dt::SettingsStore(context_, config).inspect().current->document_sha256;
+        const auto preferences = operation.preferences();
+        auto expected = config.defaultValues();
+        auto path = context_.data_root / "tracking.json";
+        std::string bytes;
+        if (kind == "current-json") {
+            auto profile = aimer::ProfileCodec::defaults(config, "2026-10-03T00:00:00Z");
+            expected["motion.ocm_history_capacity"] = std::int64_t{11};
+            profile.parameters = expected; profile.profileSha256 = config.profileSha256(expected);
+            bytes = aimer::ProfileCodec::encode(profile, config);
+        } else if (kind == "legacy-json") {
+            QFile file(QString::fromUtf8(AIME_LEGACY_PROFILE));
+            if (!file.open(QIODevice::ReadOnly)) QFAIL("Legacy Profile open failed");
+            bytes = file.readAll().toStdString();
+        } else path = rt::pathFromUtf8(AIME_ARCHIVE_FIXTURES) / "valid-method-8.zip";
+        if (!bytes.empty()) dt::storage::atomicWrite(context_, path, QByteArray::fromStdString(bytes), "fixture");
+        const auto sourceHash = rt::sha256File(path);
+        QVERIFY(operation.canLoadTrackingDraft());
+        QVERIFY(operation.importTrackingDraft(path));
+        QVERIFY(!operation.importTrackingDraft(path));
+        QTRY_VERIFY(!operation.isBusy());
+        QCOMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
+        QCOMPARE(model.draftValues(), expected);
+        QCOMPARE(operation.preferences(), preferences);
+        QCOMPARE(dt::SettingsStore(context_, config).inspect().current->document_sha256, before);
+        QCOMPARE(rt::sha256File(path), sourceHash);
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 0);
+        QCOMPARE(runtime_->snapshot()->values(), current);
+        QCOMPARE(conversions.size(), kind == "legacy-json" ? 1 : 0);
+        if (offline) {
+            QVERIFY(!operation.canApply()); QVERIFY(model.hasDraft());
+            attach(client, model);
+            QCOMPARE(model.draftValues(), expected);
+            QVERIFY(model.hasConflicts()); QVERIFY(!operation.canApply());
+            model.discardDraft(); QVERIFY(!model.hasDraft());
+            QVERIFY(operation.importTrackingDraft(path)); QTRY_VERIFY(!operation.isBusy());
+            QCOMPARE(model.draftValues(), expected); QVERIFY(operation.canApply());
+        }
+        else {
+            QVERIFY(operation.applyDraft());
+            QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
+            QCOMPARE(runtime_->snapshot()->values(), expected);
+            QCOMPARE(Json::parse(operation.preferences().toStdString()), preferences_);
+            QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+            QCOMPARE(rt::sha256File(path), sourceHash);
+        }
+    }
+    void trackingDefaultsAreOnlyDraftAndPreservePreferences() {
+        aimer::TrackingConfig config;
+        preferences_["target"] = "t_head"; preferences_["hotkey_pause"] = "F9";
+        preferences_["benchmark_draft"]["map_name"] = "keep";
+        auto current = runtime_->snapshot()->values(); current["motion.ocm_history_capacity"] = std::int64_t{14};
+        QVERIFY(runtime_->replaceAll(current, runtime_->snapshot()->revision()).ok());
+        saved(config, current, preferences_);
+        dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        const auto before = dt::SettingsStore(context_, config).inspect().current->document_sha256;
+        const auto preferences = operation.preferences();
+        QVERIFY(operation.restoreTrackingDefaults());
+        QCOMPARE(model.draftValues(), config.defaultValues());
+        QCOMPARE(runtime_->snapshot()->values(), current);
+        QCOMPARE(operation.preferences(), preferences);
+        QCOMPARE(dt::SettingsStore(context_, config).inspect().current->document_sha256, before);
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 0);
+        QVERIFY(!operation.restoreTrackingDefaults());
+        QVERIFY(!operation.importTrackingDraft(context_.data_root / "not-read.json"));
+        model.discardDraft();
+        QVERIFY(model.beginEditing("motion.ocm_history_capacity"));
+        QVERIFY(!operation.restoreTrackingDefaults());
+        model.endEditing("motion.ocm_history_capacity");
+        client.setBenchmarkProtected(true);
+        QVERIFY(!operation.restoreTrackingDefaults());
+        QVERIFY(!operation.importTrackingDraft(context_.data_root / "not-read.json"));
+        client.setBenchmarkProtected(false);
+        locked_ = true;
+        QVERIFY(client.refreshParameters()); QTRY_VERIFY(model.runtimeLocked());
+        QVERIFY(!operation.restoreTrackingDefaults());
+        QVERIFY(!operation.importTrackingDraft(context_.data_root / "not-read.json"));
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 0);
+    }
+    void trackingImportRejectsChangedDraftAndBadSource() {
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        QVERIFY(!operation.canExportSavedProfile());
+        QVERIFY(!operation.exportSavedProfile(context_.data_root / "not-written.json"));
+        auto profile = aimer::ProfileCodec::defaults(config, "2026-10-03T00:00:00Z");
+        profile.parameters["motion.ocm_history_capacity"] = std::int64_t{11};
+        profile.profileSha256 = config.profileSha256(profile.parameters);
+        const auto path = context_.data_root / "tracking.json";
+        dt::storage::atomicWrite(context_, path, QByteArray::fromStdString(aimer::ProfileCodec::encode(profile, config)), "fixture");
+        QSignalSpy errors(&operation, &dt::ProfileCoordinator::errorOccurred);
+        QVERIFY(!operation.importTrackingDraft({}));
+        QVERIFY(operation.importTrackingDraft(path));
+        QVERIFY(model.setDraftValue("motion.ocm_history_capacity", std::int64_t{10}));
+        QTRY_VERIFY(!operation.isBusy());
+        QCOMPARE(operation.state(), dt::ProfileCoordinator::State::Conflict);
+        QCOMPARE(std::get<std::int64_t>(*model.draftValue("motion.ocm_history_capacity")), std::int64_t{10});
+        QVERIFY(!errors.isEmpty());
+        QCOMPARE(errors.last().at(0).toString(), QStringLiteral("PROFILE_IMPORT_EDIT_CONFLICT"));
+        model.discardDraft();
+        auto bad = Json::parse(aimer::ProfileCodec::encode(profile, config)); bad["profile_sha256"] = std::string(64, 'A');
+        for (const auto &bytes : {QByteArray::fromStdString(bad.dump()), QByteArray(1024 * 1024 + 1, 'x')}) {
+            dt::storage::atomicWrite(context_, path, bytes.left(1024 * 1024), "fixture");
+            if (bytes.size() > 1024 * 1024) {
+                QFile file(dt::storage::name(path));
+                if (!file.open(QIODevice::Append)) QFAIL("Oversize Profile fixture open failed");
+                QCOMPARE(file.write("x", 1), qint64{1}); file.close();
+            }
+            QVERIFY(operation.importTrackingDraft(path)); QTRY_VERIFY(!operation.isBusy());
+            QCOMPARE(operation.state(), dt::ProfileCoordinator::State::Conflict);
+            QCOMPARE(model.dirtyCount(), 0);
+        }
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 0);
+        QVERIFY(!dt::SettingsStore(context_, config).inspect().current);
+    }
+    void trackingImportCancellationAndTimeoutReleaseWorker() {
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client;
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        QSignalSpy errors(&operation, &dt::ProfileCoordinator::errorOccurred);
+        const auto input = rt::pathFromUtf8(AIME_ARCHIVE_FIXTURES) / "valid-stream.zip";
+        QVERIFY(operation.importTrackingDraft(input));
+        QVERIFY(operation.cancelTrackingImport()); QVERIFY(operation.isBusy());
+        QTRY_VERIFY(!operation.isBusy());
+        QCOMPARE(operation.state(), dt::ProfileCoordinator::State::Conflict);
+        QCOMPARE(errors.last().at(0).toString(), QStringLiteral("PACKAGE_CANCELLED"));
+        QVERIFY(!model.hasDraft()); QVERIFY(!operation.cancelTrackingImport());
+        QVERIFY(operation.importTrackingDraft(input));
+        const auto timers = operation.findChildren<QTimer *>(QString{}, Qt::FindDirectChildrenOnly);
+        QCOMPARE(timers.size(), 1);
+        QVERIFY(QMetaObject::invokeMethod(timers.front(), "timeout", Qt::DirectConnection));
+        QTRY_VERIFY(!operation.isBusy());
+        QCOMPARE(operation.state(), dt::ProfileCoordinator::State::Conflict);
+        QCOMPARE(errors.last().at(0).toString(), QStringLiteral("PROFILE_CONFIRM_TIMEOUT"));
+        QVERIFY(!model.hasDraft()); QCOMPARE(commands_.count("apply_tracking_parameters"), 0);
+    }
+    void completeTrackingDraftBlocksSeparateBasicSettings() {
+        aimer::TrackingConfig config;
+        saved(config, config.defaultValues(), preferences_);
+        dt::MainWindow window; dt::ControlClient client;
+        window.show(); window.bindRuntime(client, context_);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        QTRY_VERIFY(operation->isLoaded() && operation->canApply() && !operation->isBusy());
+        auto *model = window.parameterEditModel(); QVERIFY(model);
+        const auto current = *model->currentValues();
+        const auto disk = dt::SettingsStore(context_, config).inspect().current;
+        QVERIFY(disk);
+        const auto before = disk->document_sha256;
+        QVERIFY(model->loadSavedDraft(current, true));
+        QCOMPARE(model->dirtyCount(), 0); QVERIFY(model->hasDraft());
+        auto values = Json::parse(operation->preferences().toStdString()); values["target"] = "t_head";
+        QVERIFY(!operation->applyPreferences(frame(values)));
+        for (const auto *name : {"targetEditor", "gameSensitivityEditor", "trackingStrengthEditor", "restoreDefaultsButton"})
+            QVERIFY(!window.findChild<QWidget *>(QString::fromLatin1(name))->isEnabled());
+        QVERIFY(model->hasDraft()); QCOMPARE(model->draftValues(), current);
+        QCOMPARE(dt::SettingsStore(context_, config).inspect().current->document_sha256, before);
+        const auto count = commands_.count("apply_tracking_parameters");
+        QVERIFY(operation->applyDraft()); QTRY_VERIFY(!operation->isBusy());
+        QCOMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+        QVERIFY(!model->hasDraft());
+        QCOMPARE(commands_.count("apply_tracking_parameters"), count + 1);
+        QTRY_VERIFY(window.findChild<QWidget *>(QStringLiteral("targetEditor"))->isEnabled());
+    }
+    void trackingExportKeepsAppliedUnsavedStateAndSavedIdentity() {
+        aimer::TrackingConfig config; saved(config, config.defaultValues(), preferences_);
+        const auto savedState = *dt::SettingsStore(context_, config).inspect().current;
+        dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        bool failExport = false;
+        dt::ProfileCoordinator operation(model, config, nullptr, [&](std::string_view phase, QSaveFile *) {
+            if (phase == "settings_opened") throw std::runtime_error("STORE_INJECTED_WRITE");
+            if (failExport && phase == "profile_export_partial") throw std::runtime_error("STORE_WRITE_OPEN:13");
+        });
+        operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        QVERIFY(model.setDraftValue("motion.ocm_history_capacity", std::int64_t{10}));
+        QVERIFY(operation.applyDraft());
+        QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::AppliedUnsaved);
+        const auto text = operation.stateText();
+        QSignalSpy exported(&operation, &dt::ProfileCoordinator::trackingProfileExported);
+        QSignalSpy errors(&operation, &dt::ProfileCoordinator::errorOccurred);
+        const auto destination = rt::fs::path(root_.path().toStdWString()) / (context_.instance_id + "-export.json");
+        QVERIFY(operation.canExportSavedProfile()); QVERIFY(operation.exportSavedProfile(destination));
+        QVERIFY(!operation.exportSavedProfile(destination));
+        QTRY_VERIFY(!operation.isBusy());
+        QCOMPARE(operation.state(), dt::ProfileCoordinator::State::AppliedUnsaved);
+        QCOMPARE(operation.stateText(), text); QVERIFY(operation.canRetrySave());
+        QCOMPARE(exported.size(), 1);
+        QCOMPARE(exported.at(0).at(1).toString(), QString::fromStdString(savedState.settings.profile.document_sha256));
+        QCOMPARE(dt::ProfileService(context_, config).readImport(destination).profile.parameters, config.defaultValues());
+        failExport = true;
+        const auto failed = destination.parent_path() / (context_.instance_id + "-failed.json");
+        QVERIFY(operation.exportSavedProfile(failed)); QTRY_VERIFY(!operation.isBusy());
+        QCOMPARE(operation.state(), dt::ProfileCoordinator::State::AppliedUnsaved);
+        QCOMPARE(operation.stateText(), text); QVERIFY(operation.canRetrySave());
+        QCOMPARE(errors.last().at(1).toString(), QStringLiteral("profile-export"));
+        QCOMPARE(errors.last().at(0).toString(), QStringLiteral("STORE_WRITE_OPEN:13"));
+        QVERIFY(!QFile::exists(dt::storage::name(failed)));
+        QCOMPARE(dt::SettingsStore(context_, config).inspect().current->document_sha256, savedState.document_sha256);
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+    }
     void hotkeyDraftValidationApplyAndReload() {
         aimer::TrackingConfig config; saved(config, config.snapshot()->values(), preferences_);
         dt::MainWindow window; dt::ControlClient client; window.show(); window.bindRuntime(client, context_);
@@ -1051,6 +1270,15 @@ private slots:
         aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client;
         client.setTimeouts(std::chrono::milliseconds(100), std::chrono::milliseconds(150)); attach(client, model);
         dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        QSignalSpy uncertain(&client, &dt::ControlClient::commandUncertain);
+        QSignalSpy acknowledgements(&client, &dt::ControlClient::commandAck);
+        QSignalSpy errors(&operation, &dt::ProfileCoordinator::errorOccurred);
+        const auto diagnostic = qScopeGuard([&] {
+            if (operation.state() != dt::ProfileCoordinator::State::Conflict)
+                qWarning() << "CAS failure evidence" << scenario << "state" << operation.state()
+                    << "ack" << acknowledgements.size() << "uncertain" << uncertain.size()
+                    << "error" << (errors.isEmpty() ? QString{} : errors.last().at(0).toString());
+        });
         QVERIFY(model.setDraftValue("motion.ocm_history_capacity", std::int64_t{10})); QVERIFY(operation.applyDraft());
         QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Conflict);
         QVERIFY(!dt::SettingsStore(context_, config).inspect().current);
@@ -1207,6 +1435,9 @@ private slots:
     }
     void trackingCloseDraftChoices_data() {
         QTest::addColumn<QString>("kind"); QTest::addColumn<QString>("choice");
+        for (const auto *choice : {"save", "cancel", "discard"})
+            QTest::newRow((QStringLiteral("complete-") + QString::fromLatin1(choice)).toUtf8().constData())
+                << QStringLiteral("complete") << QString::fromLatin1(choice);
         QTest::newRow("parameter-save") << QStringLiteral("parameter") << QStringLiteral("save");
         QTest::newRow("body-save") << QStringLiteral("body") << QStringLiteral("save");
         QTest::newRow("combined-save") << QStringLiteral("combined") << QStringLiteral("save");
@@ -1234,7 +1465,10 @@ private slots:
         if (kind == QStringLiteral("body") || kind == QStringLiteral("combined") || kind == QStringLiteral("body-conflict") || kind == QStringLiteral("all")) {
             percent->setValue(35); expected["control.body_anchor_offset_ratio"] = 0.15;
         }
-        if (kind != QStringLiteral("body")) {
+        if (kind == QStringLiteral("complete")) {
+            QVERIFY(window.parameterEditModel()->loadSavedDraft(expected, true));
+            QCOMPARE(window.parameterEditModel()->dirtyCount(), 0);
+        } else if (kind != QStringLiteral("body")) {
             QVERIFY(window.parameterEditModel()->setDraftValue("motion.ocm_history_capacity", std::int64_t{12}));
             expected["motion.ocm_history_capacity"] = std::int64_t{12};
         }
@@ -1286,6 +1520,8 @@ private slots:
             QVERIFY(runtime_->snapshot()->values() == config.defaultValues());
             QCOMPARE(rt::sha256File(context_.data_root / "settings.json"), old->document_sha256);
             QCOMPARE(commands_.count("apply_tracking_parameters"), 0);
+            if (kind == QStringLiteral("complete") && choice == QStringLiteral("cancel"))
+                QVERIFY(window.parameterEditModel()->hasDraft());
         }
         QVERIFY(!commands_.contains("shutdown"));
     }

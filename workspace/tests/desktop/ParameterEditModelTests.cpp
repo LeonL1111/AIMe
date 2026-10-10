@@ -33,6 +33,31 @@ private:
     }
 
 private slots:
+    void completeOfflineDraftSurvivesFirstSnapshot() {
+        aimer::TrackingConfig config;
+        aime::desktop::ParameterEditModel edits(config);
+        const auto defaults = config.defaultValues();
+        QVERIFY(edits.loadSavedDraft(defaults, true));
+        QCOMPARE(edits.dirtyCount(), 0);
+        QVERIFY(edits.hasDraft());
+        QVERIFY(!edits.loadSavedDraft(defaults, true));
+        auto current = defaults;
+        current["motion.ocm_history_capacity"] = std::int64_t{14};
+        QVERIFY(edits.updateRuntimeSnapshot("new-core", 1, current));
+        QCOMPARE(edits.draftValues(), defaults);
+        QVERIFY(edits.hasConflicts());
+        QVERIFY(edits.isConflicted("motion.ocm_history_capacity"));
+        QVERIFY(edits.beginEditing("motion.ocm_history_capacity"));
+        edits.endEditing("motion.ocm_history_capacity");
+        QCOMPARE(edits.draftValues(), defaults);
+        edits.discardDraft();
+        QVERIFY(!edits.hasDraft()); QVERIFY(!edits.hasConflicts());
+        QCOMPARE(edits.draftValues(), current);
+        QVERIFY(edits.loadSavedDraft(current, true));
+        QCOMPARE(edits.dirtyCount(), 0); QVERIFY(edits.hasDraft());
+        QVERIFY(edits.acknowledgeApplied("new-core", 1, current));
+        QVERIFY(!edits.hasDraft());
+    }
     void catalogCoversEveryManifestParameter() {
         aimer::TrackingConfig config;
         aime::desktop::ParameterEditModel edits(config);

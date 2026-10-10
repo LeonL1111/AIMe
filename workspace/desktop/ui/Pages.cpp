@@ -352,12 +352,13 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
         const auto revisionText = revision ? QString::number(static_cast<qulonglong>(*revision)) : QObject::tr("未知");
         QString status = QObject::tr("草稿 %1 项 · 显示 %2 / %3 项 · 基线版本 %4 · 当前版本 %5")
             .arg(model->dirtyCount()).arg(proxy->rowCount()).arg(model->definitions().size()).arg(baseText, revisionText);
+        if (model->hasDraft() && model->dirtyCount() == 0) status += QObject::tr(" · 完整跟踪草稿待应用或取消");
         if (model->hasConflicts()) status += QObject::tr(" · Core 已更新，请先取消或核对草稿");
         if (constraintsInvalid) status += QObject::tr(" · 部分跨参数约束待调整");
         setStatusText(draftStatus, status);
         statusProperties(draftStatus, model->hasConflicts() || constraintsInvalid ? QStringLiteral("error")
-            : model->dirtyCount() ? QStringLiteral("warning") : QString{}, false, model->dirtyCount() != 0);
-        discard->setEnabled(model->dirtyCount() > 0);
+            : model->hasDraft() ? QStringLiteral("warning") : QString{}, false, model->hasDraft());
+        discard->setEnabled(model->hasDraft());
         refresh->setEnabled(model->runtimeConnected());
         if (model->hasRuntimeSnapshot()) {
             runtimeStatus->setText((model->runtimeConnected()

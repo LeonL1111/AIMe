@@ -66,6 +66,32 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 class GuiShellTests final : public QObject {
     Q_OBJECT
 private slots:
+    void completeTrackingDraftRemainsVisibleAndKeyboardCancellable() {
+        aime::desktop::MainWindow window; window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs")); QVERIFY(tabs);
+        tabs->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("trackingPage")));
+        auto *model = window.parameterEditModel(); QVERIFY(model);
+        aimer::TrackingConfig config;
+        QVERIFY(model->loadSavedDraft(config.defaultValues(), true));
+        QCOMPARE(model->dirtyCount(), 0); QVERIFY(model->hasDraft());
+        auto *status = window.findChild<QLabel *>(QStringLiteral("parameterDraftStatus")); QVERIFY(status);
+        auto *discard = window.findChild<QPushButton *>(QStringLiteral("cancelDraftButton")); QVERIFY(discard);
+        QVERIFY(status->text().contains(QStringLiteral("完整跟踪草稿")));
+        QVERIFY(discard->isEnabled());
+        auto current = config.defaultValues(); current["motion.ocm_history_capacity"] = std::int64_t{14};
+        QVERIFY(model->updateRuntimeSnapshot(QStringLiteral("new-core"), 1, current));
+        QCOMPARE(model->draftValues(), config.defaultValues()); QVERIFY(model->hasConflicts());
+        QCoreApplication::processEvents();
+        QVERIFY(status->text().contains(QStringLiteral("Core 已更新")));
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
+            + QStringLiteral("/S2b-complete-draft-conflict.png")));
+        if (qEnvironmentVariableIsSet("AIME_UI_CAPTURE_MS"))
+            QTest::qWait((std::min)(30000, (std::max)(0, qEnvironmentVariableIntValue("AIME_UI_CAPTURE_MS"))));
+        discard->setFocus(); QTest::keyClick(discard, Qt::Key_Space);
+        QVERIFY(!model->hasDraft()); QVERIFY(!discard->isEnabled());
+        QCOMPARE(model->draftValues(), current);
+    }
     void statusPresentation() {
         QWidget root; QLabel label(&root); label.setProperty("role", "secondary");
         label.setText(QStringLiteral("校验失败，请调整输入"));

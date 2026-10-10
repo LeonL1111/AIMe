@@ -629,7 +629,7 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
     benchmark_->bind(client, context, contextFile, options);
     findChild<BenchmarkPage *>()->bind(*benchmark_, profiles_, client, [this] {
         return profiles_ && profiles_->canResume() && state_->isFresh() && !basicDraftActive()
-            && !parameter_edit_model_->dirtyCount() && !startup_pending_ && !controller_->isBusy()
+            && !parameter_edit_model_->hasDraft() && !startup_pending_ && !controller_->isBusy()
             && !close_requested_ && !closing_ && !close_waiting_;
     });
     connect(benchmark_, &BenchmarkCoordinator::changed, this, &MainWindow::renderControls);
@@ -650,7 +650,7 @@ void MainWindow::changePreference(const char *key, const QVariant &value) {
     if (value.metaType().id() == QMetaType::QString) preferences[key] = value.toString().toStdString();
     else preferences[key] = value.toDouble();
     if (!profiles_->applyPreferences(QByteArray::fromStdString(preferences.dump())))
-        findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("设置未提交，请先核对参数冲突或输入"));
+        findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("设置未提交，请先处理跟踪草稿、冲突或输入"));
 }
 void MainWindow::presentError(const QString &code, const QString &stage, const QString &request, const QString &operation) {
     const auto instance = context_ ? QString::fromStdString(controller_->context().instance_id) : QString{};
@@ -705,8 +705,8 @@ void MainWindow::renderProfile() {
     if (state == ProfileCoordinator::State::Idle) close_save_failed_ = false;
     const bool unsaved = state == ProfileCoordinator::State::AppliedUnsaved || state == ProfileCoordinator::State::DraftUnsaved;
     const bool error = state == ProfileCoordinator::State::Conflict || state == ProfileCoordinator::State::RecoveryRequired;
-    statusProperties(label, error ? QStringLiteral("error") : unsaved || profiles_->isBusy() || parameter_edit_model_->dirtyCount() != 0
-        ? QStringLiteral("warning") : QString{}, profiles_->isBusy(), unsaved || parameter_edit_model_->dirtyCount() != 0);
+    statusProperties(label, error ? QStringLiteral("error") : unsaved || profiles_->isBusy() || parameter_edit_model_->hasDraft()
+        ? QStringLiteral("warning") : QString{}, profiles_->isBusy(), unsaved || parameter_edit_model_->hasDraft());
     findChild<QPushButton *>(QStringLiteral("applyParameterDraftButton"))->setEnabled(profiles_->canApply() && !startup_pending_ && !closing_ && !close_waiting_);
     findChild<QPushButton *>(QStringLiteral("retrySettingsButton"))->setEnabled(profiles_->canRetrySave() && !closing_ && !close_waiting_);
     findChild<QPushButton *>(QStringLiteral("restoreSavedSettingsButton"))->setEnabled(profiles_->isLoaded() && !profiles_->isBusy()
@@ -864,7 +864,7 @@ void MainWindow::renderHotkeys() {
         numericDraft = numericDraft || editor->hasFocus() || editor->property("draftDirty").toBool() || !editor->hasAcceptableInput();
     }
     findChild<QPushButton *>(QStringLiteral("applyHotkeysButton"))->setEnabled(ready && dirty && !capturing
-        && validation.isEmpty() && profiles_->canApply() && !numericDraft && parameter_edit_model_->dirtyCount() == 0);
+        && validation.isEmpty() && profiles_->canApply() && !numericDraft && !parameter_edit_model_->hasDraft());
     findChild<QPushButton *>(QStringLiteral("cancelHotkeysButton"))->setEnabled((dirty || capturing)
         && (!profiles_ || !profiles_->isBusy()));
     const auto text = capturing ? tr("正在录制 · Esc 取消")
@@ -879,7 +879,7 @@ void MainWindow::renderHotkeys() {
     label->setText(text); label->setAccessibleDescription(text);
 }
 void MainWindow::applyHotkeys() {
-    if (!canEditHotkeys() || hotkeyCaptureActive() || !profiles_->canApply() || parameter_edit_model_->dirtyCount()) return;
+    if (!canEditHotkeys() || hotkeyCaptureActive() || !profiles_->canApply() || parameter_edit_model_->hasDraft()) return;
     for (const auto *name : {"gameSensitivityEditor", "trackingStrengthEditor"}) {
         const auto *editor = findChild<QLineEdit *>(QString::fromLatin1(name));
         if (editor->hasFocus() || editor->property("draftDirty").toBool() || !editor->hasAcceptableInput()) return;
@@ -1037,7 +1037,7 @@ void MainWindow::renderBodyHeight() {
     current->setAccessibleDescription(current->toolTip());
     setStatusText(findChild<QLabel *>(QStringLiteral("currentAimPoint")), tr("当前瞄点：%1").arg(state_->aimPointText()));
     const bool available = profiles_ && profiles_->canApply() && fresh && validCurrent && !controller_->hasPending()
-        && !controller_->isBusy() && !parameter_edit_model_->dirtyCount() && !basicDraftActive(false)
+        && !controller_->isBusy() && !parameter_edit_model_->hasDraft() && !basicDraftActive(false)
         && !startup_pending_ && !closing_ && !close_requested_ && !close_waiting_ && !body_height_request_ && !head_body_request_;
     adaptive->setEnabled(available && enabled && !body_height_dirty_);
     const auto adaptiveHelp = adaptive->isEnabled() ? tr("身体优先，同一目标身体框不可用时回退头框。")
@@ -1050,7 +1050,7 @@ void MainWindow::renderBodyHeight() {
     retry->setVisible(profiles_ && profiles_->canRetrySave());
     retry->setEnabled(profiles_ && profiles_->canRetrySave() && !closing_ && !close_requested_);
     auto text = !percent->hasAcceptableInput() ? tr("请输入10%～90%的整数")
-        : parameter_edit_model_->dirtyCount() || parameter_edit_model_->hasActiveEditor() ? tr("请先处理参数草稿")
+        : parameter_edit_model_->hasDraft() || parameter_edit_model_->hasActiveEditor() ? tr("请先处理参数草稿")
         : body_height_request_ || head_body_request_ ? tr("正在应用…")
         : body_height_dirty_ ? fresh ? tr("未应用") : tr("连接中断，修改值已保留")
         : QString{};
@@ -1105,7 +1105,7 @@ void MainWindow::renderControls() {
     enable("restartCoreButton", editable && !settingsPending);
     enable("closeBackgroundButton", ready && controller_->ownsCore() && !settingsPending
         && !startup_pending_ && !close_requested_ && !closing_ && !close_waiting_
-        && !parameter_edit_model_->dirtyCount() && !basicDraftActive()
+        && !parameter_edit_model_->hasDraft() && !basicDraftActive()
         && (!profiles_ || (!profiles_->isBusy() && profiles_->state() == ProfileCoordinator::State::Idle)));
     auto *background = findChild<QPushButton *>(QStringLiteral("closeBackgroundButton"));
     const auto backgroundReason = background->isEnabled()
@@ -1113,10 +1113,18 @@ void MainWindow::renderControls() {
         : tr("后台继续需要已确认的受管 Core，且配置事务和草稿已处理");
     background->setToolTip(backgroundReason); background->setAccessibleDescription(backgroundReason);
     enable("refreshStatusButton", ready);
-    enable("restoreDefaultsButton", editable && !settingsPending);
-    enable("targetEditor", editable && !controller_->hasPending(QStringLiteral("set_target")));
-    enable("gameSensitivityEditor", editable && !controller_->hasPending(QStringLiteral("set_game_sensitivity")));
-    enable("trackingStrengthEditor", editable && !controller_->hasPending(QStringLiteral("set_tracking_strength")));
+    const bool basicsEditable = editable && !parameter_edit_model_->hasDraft();
+    enable("restoreDefaultsButton", basicsEditable && !settingsPending);
+    enable("targetEditor", basicsEditable && !controller_->hasPending(QStringLiteral("set_target")));
+    enable("gameSensitivityEditor", basicsEditable && !controller_->hasPending(QStringLiteral("set_game_sensitivity")));
+    enable("trackingStrengthEditor", basicsEditable && !controller_->hasPending(QStringLiteral("set_tracking_strength")));
+    if (parameter_edit_model_->hasDraft()) {
+        const auto reason = tr("请先在跟踪参数页应用或取消草稿");
+        for (const auto *name : {"targetEditor", "gameSensitivityEditor", "trackingStrengthEditor", "restoreDefaultsButton"}) {
+            auto *widget = findChild<QWidget *>(QString::fromLatin1(name));
+            widget->setToolTip(reason); widget->setAccessibleDescription(reason);
+        }
+    }
     auto *operation = findChild<QLabel *>(QStringLiteral("operationState"));
     const auto text = controller_->operationText();
     const bool pendingOperation = controller_->isBusy() || controller_->hasPending();
@@ -1324,7 +1332,7 @@ void MainWindow::promptUnsavedClose() {
 }
 
 bool MainWindow::trackingCloseDraftActive() const {
-    return basicDraftActive() || parameter_edit_model_->dirtyCount() != 0 || parameter_edit_model_->hasActiveEditor();
+    return basicDraftActive() || parameter_edit_model_->hasDraft() || parameter_edit_model_->hasActiveEditor();
 }
 bool MainWindow::canSaveTrackingCloseDraft() const {
     if (!profiles_ || !profiles_->canApply() || !state_->isFresh() || controller_->isBusy()

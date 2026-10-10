@@ -30,7 +30,8 @@
 | `updateRuntimeSnapshot(instance, revision, values)` | 校验完整快照，拒绝零revision、同实例倒退、同revision不同值；有草稿或打开编辑器时仅更新运行快照 |
 | `acceptRuntimeResponse(response, expectedInstance)` | 检查严格JSON、协议/实例、revision类型、清单和canonical SHA、133参数完整性，失败保留状态 |
 | `acknowledgeApplied(instance, revision, submittedValues)` | 调用方核对CAS ack后确认提交值并重设完整基线，保留请求期间产生的新草稿/失败文本/编辑器。拒绝断线、其他实例、旧revision或同revision不同值，不覆盖更高外部版本 |
-| `loadSavedDraft(values)` | 校验完整保存值并作为启动草稿载入；已有dirty、无效文本或活动编辑器时拒绝，不覆盖用户编辑 |
+| `hasDraft()` | 包含逐字段修改和明确加载的完整跟踪草稿；完整草稿与基线相同也必须由用户应用或取消，字段修改计数不虚增 |
+| `loadSavedDraft(values, explicitDraft = false)` | 校验完整保存值并作为启动草稿载入；已有草稿、无效文本或活动编辑器时拒绝。明确导入/默认恢复传true，保护完整用户意图，首次连接及后续快照不得自动覆盖 |
 | `discardDraft()` | 显式取消数值及失败文本草稿，采用当前完整快照或默认基线 |
 
 逐字段编辑允许暂时不满足跨字段组合约束；`validateDraft()` 会失败，完整 Profile 不能使用该组合。派生参数不能直接编辑。刷新不会把多个 revision 的值混合成基线，不会自动确认草稿。

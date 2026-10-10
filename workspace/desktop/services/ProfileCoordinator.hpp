@@ -12,6 +12,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QPointer>
 #include <QTimer>
 #include <chrono>
+#include <atomic>
+#include <memory>
 #include <utility>
 
 namespace aime::desktop {
@@ -32,6 +34,10 @@ public:
     bool saveBenchmarkDraft(const QByteArray &draft);
     bool restoreSaved();
     bool importV1(const runtime::fs::path &settingsFile);
+    bool importTrackingDraft(const runtime::fs::path &profileFile);
+    bool cancelTrackingImport();
+    bool restoreTrackingDefaults();
+    bool exportSavedProfile(const runtime::fs::path &destination);
     bool retrySave();
     bool configureStartup(const runtime::RuntimeContext &context);
     [[nodiscard]] State state() const;
@@ -41,6 +47,8 @@ public:
     [[nodiscard]] bool canRetrySave() const;
     [[nodiscard]] bool canResume() const;
     [[nodiscard]] bool canImport() const;
+    [[nodiscard]] bool canLoadTrackingDraft() const;
+    [[nodiscard]] bool canExportSavedProfile() const;
     [[nodiscard]] QByteArray preferences() const;
     [[nodiscard]] QString stateText() const;
 signals:
@@ -49,8 +57,9 @@ signals:
     void loaded(bool valid);
     void startupFinished(bool confirmed);
     void profileConverted(const QString &identity);
+    void trackingProfileExported(const QString &path, const QString &documentSha256);
 private:
-    enum class FileJob { Load, Prepare, Save, Import, BenchmarkDraft };
+    enum class FileJob { Load, Prepare, Save, Import, BenchmarkDraft, TrackingImport, Export };
     struct FileResult {
         std::optional<CommittedSettings> settings = std::nullopt;
         std::optional<ProfileReference> reference = std::nullopt;
@@ -83,8 +92,10 @@ private:
     std::optional<runtime::RuntimeContext> context_ = std::nullopt;
     QThreadPool *pool_;
     bool file_running_ = false;
+    std::shared_ptr<std::atomic_bool> file_cancelled_;
     QTimer *deadline_;
     FileJob file_job_ = FileJob::Load;
+    State file_return_state_ = State::Idle;
     State state_ = State::Loading;
     bool loaded_ = false;
     bool startup_ = false;

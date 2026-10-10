@@ -209,6 +209,7 @@ if(BUILD_TESTING)
     target_include_directories(ProfileCoordinatorTests PRIVATE services models "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     target_compile_definitions(ProfileCoordinatorTests PRIVATE
         "AIME_BENCHMARK_RUNTIME=\"${AIME_PROJECT_ROOT}/shared/runtime/r2\""
+        "AIME_ARCHIVE_FIXTURES=\"${CMAKE_BINARY_DIR}/archive-fixtures\""
         "AIME_LEGACY_PROFILE=\"${AIME_PROJECT_ROOT}/docs/baseline/fixtures/default_profile.json\""
         "AIME_BENCHMARK_SAMPLES=\"${PROJECT_SOURCE_DIR}/benchmark/contracts/samples/1.0.0/definition.json\"")
     set_target_properties(ProfileCoordinatorTests PROPERTIES WIN32_EXECUTABLE FALSE
@@ -218,6 +219,7 @@ if(BUILD_TESTING)
     qt_finalize_executable(ProfileCoordinatorTests)
     add_test(NAME ProfileCoordinatorTests COMMAND ProfileCoordinatorTests -o -,txt
         -o "${CMAKE_BINARY_DIR}/tests/ProfileCoordinatorTests-results.xml,xunitxml")
+    set_tests_properties(ProfileCoordinatorTests PROPERTIES FIXTURES_REQUIRED AnalysisPackageFixtures)
     qt_add_executable(RuntimeStateModelTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/RuntimeStateModelTests.cpp"
         models/RuntimeStateModel.cpp models/RuntimeStateModel.hpp)
