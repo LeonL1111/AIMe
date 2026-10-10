@@ -48,6 +48,7 @@ public:
     [[nodiscard]] bool canResume() const;
     [[nodiscard]] bool canImport() const;
     [[nodiscard]] bool canLoadTrackingDraft() const;
+    [[nodiscard]] bool canCancelTrackingImport() const;
     [[nodiscard]] bool canExportSavedProfile() const;
     [[nodiscard]] QByteArray preferences() const;
     [[nodiscard]] QString stateText() const;
@@ -58,6 +59,8 @@ signals:
     void startupFinished(bool confirmed);
     void profileConverted(const QString &identity);
     void trackingProfileExported(const QString &path, const QString &documentSha256);
+    void trackingDraftLoaded(const QString &path);
+    void trackingImportCancelled();
 private:
     enum class FileJob { Load, Prepare, Save, Import, BenchmarkDraft, TrackingImport, Export };
     struct FileResult {

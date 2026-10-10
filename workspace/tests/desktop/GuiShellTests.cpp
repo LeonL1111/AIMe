@@ -237,6 +237,21 @@ private slots:
             auto *scroll = qobject_cast<QScrollArea *>(tabs->widget(page)); QVERIFY(scroll);
             auto *heading = scroll->findChild<QLabel *>(scroll->objectName() + QStringLiteral("Title")); QVERIFY(heading);
             QCOMPARE(heading->text(), tabs->tabText(page));
+            if (scroll->objectName() == QStringLiteral("trackingPage")) {
+                for (const auto *name : {"importTrackingProfileButton", "exportSavedProfileButton",
+                        "restoreTrackingDefaultsButton", "importV1SettingsButton"}) {
+                    auto *button = scroll->findChild<QPushButton *>(QString::fromLatin1(name)); QVERIFY(button);
+                    scroll->ensureWidgetVisible(button); QCoreApplication::processEvents();
+                    const QRect rect(button->mapTo(scroll->viewport(), QPoint{}), button->size());
+                    QVERIFY2(scroll->viewport()->rect().contains(rect),
+                        qPrintable(QStringLiteral("%1: button [%2,%3 %4x%5], viewport %6x%7")
+                            .arg(QString::fromLatin1(name)).arg(rect.x()).arg(rect.y())
+                            .arg(rect.width()).arg(rect.height()).arg(scroll->viewport()->width())
+                            .arg(scroll->viewport()->height())));
+                    QVERIFY(button->height() >= button->fontMetrics().height() + 8);
+                    QVERIFY(!button->accessibleName().isEmpty()); QVERIFY(!button->accessibleDescription().isEmpty());
+                }
+            }
             QVERIFY(heading->font().pointSizeF() > scroll->font().pointSizeF());
             QVERIFY2(scroll->viewport()->height() >= scroll->fontMetrics().height() * 2,
                 qPrintable(QStringLiteral("page%1 viewport%2 line%3").arg(page).arg(scroll->viewport()->height()).arg(scroll->fontMetrics().height())));
@@ -718,6 +733,14 @@ private slots:
                 QVERIFY(!button->accessibleName().isEmpty());
                 QVERIFY(!button->accessibleDescription().isEmpty());
                 QVERIFY(!button->property("requiresCore").toBool());
+                continue;
+            }
+            if (button->objectName() == QStringLiteral("importTrackingProfileButton")
+                    || button->objectName() == QStringLiteral("exportSavedProfileButton")
+                    || button->objectName() == QStringLiteral("restoreTrackingDefaultsButton")
+                    || button->objectName() == QStringLiteral("cancelTrackingImportButton")) {
+                QVERIFY(!button->isEnabled()); QVERIFY(!button->property("requiresCore").toBool());
+                QVERIFY(!button->accessibleName().isEmpty()); QVERIFY(!button->accessibleDescription().isEmpty());
                 continue;
             }
             QVERIFY(!button->isEnabled());

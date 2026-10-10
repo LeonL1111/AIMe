@@ -38,10 +38,12 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QFrame>
 #include <QFileSystemWatcher>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QMessageBox>
 #include "../services/PreviewOptions.hpp"
 #include <QCheckBox>
 #include <QGridLayout>
+#include <QBoxLayout>
 #include <QLabel>
 #include <QPushButton>
 #include <QProgressBar>
@@ -288,7 +290,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     connect(parameter_edit_model_, &ParameterEditModel::refreshRequested, this, [this] {
         if (client_ && client_->isConnected()) client_->refreshParameters();
     });
-    connect(tabs, &QTabWidget::currentChanged, this, [this] { updatePollingBudget(); });
+    connect(tabs, &QTabWidget::currentChanged, this, [this] { updatePollingBudget(); updateSummary(); });
     connect(state_, &RuntimeStateModel::changed, this, &MainWindow::renderRuntime);
     connect(state_, &RuntimeStateModel::changed, this, [this] {
         if (state_->connection() != RuntimeStateModel::Connection::Connected)
@@ -581,8 +583,35 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
                 renderLogs();
             }
         });
+        const auto trackingStatus = [this](const QString &text, const QString &severity) {
+            auto *label = findChild<QLabel *>(QStringLiteral("trackingFileStatus"));
+            label->setProperty("pending", false); label->setProperty("draftMessage", false);
+            label->setToolTip({});
+            setStatusText(label, text); statusProperties(label, severity); label->show();
+        };
         connect(profiles_, &ProfileCoordinator::errorOccurred, this,
-            [this](const QString &code, const QString &stage) { presentError(code, stage); });
+            [this, trackingStatus](const QString &code, const QString &stage) {
+                QPointer<MainWindow> guard(this);
+                presentError(code, stage);
+                if (guard && findChild<QLabel *>(QStringLiteral("trackingFileStatus"))->property("pending").toBool())
+                    trackingStatus(code == QStringLiteral("PACKAGE_CANCELLED")
+                        ? tr("导入已取消，已有草稿和原文件保持")
+                        : ErrorPresenter::text(ErrorPresenter::describe(code, stage)),
+                        code == QStringLiteral("PACKAGE_CANCELLED") ? QString{} : QStringLiteral("error"));
+            });
+        connect(profiles_, &ProfileCoordinator::trackingDraftLoaded, this, [this, trackingStatus](const QString &path) {
+            trackingStatus(tr("已载入 %1 的完整跟踪草稿；核对“当前运行值 / 本地草稿”后，再应用并保存")
+                .arg(QFileInfo(path).fileName()), QStringLiteral("warning"));
+            findChild<QLabel *>(QStringLiteral("trackingFileStatus"))->setProperty("draftMessage", true);
+        });
+        connect(profiles_, &ProfileCoordinator::trackingProfileExported, this,
+            [this, trackingStatus](const QString &path, const QString &hash) {
+                trackingStatus(tr("已导出最后成功保存的完整跟踪配置：%1").arg(QFileInfo(path).fileName()), {});
+                findChild<QLabel *>(QStringLiteral("trackingFileStatus"))->setToolTip(tr("文档 SHA256：%1").arg(hash));
+            });
+        connect(profiles_, &ProfileCoordinator::trackingImportCancelled, this, [trackingStatus] {
+            trackingStatus(QObject::tr("导入已取消，已有草稿和原文件保持"), {});
+        });
         connect(profiles_, &ProfileCoordinator::loaded, this, [this](bool valid) {
             if (valid) {
                 const auto values = runtime::detail::objectFromJson(profiles_->preferences().toStdString());
@@ -614,6 +643,49 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
         profileAction("applyParameterDraftButton", &ProfileCoordinator::applyDraft);
         profileAction("retrySettingsButton", &ProfileCoordinator::retrySave);
         profileAction("restoreSavedSettingsButton", &ProfileCoordinator::restoreSaved);
+        connect(findChild<QPushButton *>(QStringLiteral("importTrackingProfileButton")), &QPushButton::clicked, this,
+            [this, trackingStatus] {
+                if (!profiles_->canLoadTrackingDraft() || close_requested_) return;
+                QPointer<MainWindow> guard(this);
+                const auto selected = QFileDialog::getOpenFileName(this, tr("选择完整跟踪 Profile 或分析 ZIP"),
+                    {}, tr("跟踪配置 (*.json *.zip);;所有文件 (*)"));
+                if (!guard || selected.isEmpty() || close_requested_) return;
+                if (profiles_->importTrackingDraft(runtime::fs::path(selected.toStdWString())) && guard) {
+                    trackingStatus(tr("正在校验跟踪配置；完成后载入草稿，等待明确应用"), QStringLiteral("warning"));
+                    findChild<QLabel *>(QStringLiteral("trackingFileStatus"))->setProperty("pending", true);
+                    renderProfile();
+                } else if (guard) trackingStatus(
+                    tr("当前状态已变化，无法导入；请检查草稿、活动编辑或测试保护后重试"), QStringLiteral("warning"));
+            });
+        connect(findChild<QPushButton *>(QStringLiteral("exportSavedProfileButton")), &QPushButton::clicked, this,
+            [this, trackingStatus] {
+                if (!profiles_->canExportSavedProfile() || close_requested_) return;
+                QPointer<MainWindow> guard(this);
+                const auto selected = QFileDialog::getSaveFileName(this, tr("导出已保存跟踪配置：选择新文件"),
+                    QStringLiteral("tracking-profile.json"), tr("Profile JSON (*.json)"), nullptr, QFileDialog::DontConfirmOverwrite);
+                if (!guard || selected.isEmpty() || close_requested_) return;
+                if (profiles_->exportSavedProfile(runtime::fs::path(selected.toStdWString())) && guard) {
+                    trackingStatus(tr("正在导出最后成功保存的完整跟踪配置"), QStringLiteral("warning"));
+                    findChild<QLabel *>(QStringLiteral("trackingFileStatus"))->setProperty("pending", true);
+                } else if (guard) trackingStatus(
+                    tr("当前状态已变化，无法导出；请等待当前操作结束并确认已有成功保存的配置"), QStringLiteral("warning"));
+            });
+        connect(findChild<QPushButton *>(QStringLiteral("restoreTrackingDefaultsButton")), &QPushButton::clicked, this,
+            [this, trackingStatus] {
+                QPointer<MainWindow> guard(this);
+                if (!close_requested_ && profiles_->restoreTrackingDefaults() && guard) {
+                    trackingStatus(tr("跟踪默认值已载入完整草稿；核对差异后再应用并保存"), QStringLiteral("warning"));
+                    findChild<QLabel *>(QStringLiteral("trackingFileStatus"))->setProperty("draftMessage", true);
+                }
+            });
+        connect(findChild<QPushButton *>(QStringLiteral("cancelTrackingImportButton")), &QPushButton::clicked, this,
+            [this, trackingStatus] {
+                QPointer<MainWindow> guard(this);
+                if (profiles_->cancelTrackingImport() && guard) {
+                    trackingStatus(tr("正在取消导入，等待文件读取结束"), QStringLiteral("warning"));
+                    findChild<QLabel *>(QStringLiteral("trackingFileStatus"))->setProperty("pending", true);
+                }
+            });
         connect(findChild<QPushButton *>(QStringLiteral("importV1SettingsButton")), &QPushButton::clicked, this, [this] {
             if (!profiles_->canImport() || basicDraftActive() || close_requested_) return;
             const auto selected = QFileDialog::getOpenFileName(this, tr("选择 v1 settings.json"), {}, tr("JSON 配置 (*.json)"));
@@ -712,6 +784,17 @@ void MainWindow::renderProfile() {
     findChild<QPushButton *>(QStringLiteral("restoreSavedSettingsButton"))->setEnabled(profiles_->isLoaded() && !profiles_->isBusy()
         && client_ && client_->canWrite() && !parameter_edit_model_->runtimeLocked()
         && !parameter_edit_model_->hasActiveEditor() && !startup_pending_ && !closing_ && !close_waiting_);
+    const bool fileActions = !startup_pending_ && !close_requested_ && !closing_ && !close_waiting_;
+    for (const auto *name : {"importTrackingProfileButton", "restoreTrackingDefaultsButton"})
+        findChild<QPushButton *>(QString::fromLatin1(name))->setEnabled(fileActions && profiles_->canLoadTrackingDraft());
+    findChild<QPushButton *>(QStringLiteral("exportSavedProfileButton"))->setEnabled(fileActions && profiles_->canExportSavedProfile());
+    auto *cancelImport = findChild<QPushButton *>(QStringLiteral("cancelTrackingImportButton"));
+    cancelImport->setVisible(profiles_->canCancelTrackingImport());
+    cancelImport->setEnabled(!closing_ && profiles_->canCancelTrackingImport());
+    auto *fileStatus = findChild<QLabel *>(QStringLiteral("trackingFileStatus"));
+    if (fileStatus->property("draftMessage").toBool() && !parameter_edit_model_->hasDraft()) {
+        fileStatus->setProperty("draftMessage", false); fileStatus->clear(); fileStatus->hide();
+    }
     renderControls();
     finishCloseWait();
 }
@@ -1591,6 +1674,15 @@ void MainWindow::updateSummary() {
     navigation->setFixedWidth((std::max)(160, navigation->fontMetrics().horizontalAdvance(tr("实时预览")) + 48));
     for (int row = 0; row < navigation->count(); ++row)
         navigation->item(row)->setSizeHint(QSize(0, (std::max)(44, navigation->fontMetrics().height() + 20)));
+    auto *tracking = findChild<QScrollArea *>(QStringLiteral("trackingPage"));
+    auto *fileActions = findChild<QBoxLayout *>(QStringLiteral("trackingFileActionsLayout"));
+    int requiredWidth = fileActions->spacing() * 2;
+    for (const auto *name : {"importTrackingProfileButton", "exportSavedProfileButton", "restoreTrackingDefaultsButton"})
+        requiredWidth += findChild<QPushButton *>(QString::fromLatin1(name))->sizeHint().width();
+    const auto margins = tracking->widget()->layout()->contentsMargins();
+    const auto direction = tracking->viewport()->width() - margins.left() - margins.right() < requiredWidth
+        ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
+    if (fileActions->direction() != direction) fileActions->setDirection(direction);
     dataLocation_->setVisible(width() >= 950);
 }
 }

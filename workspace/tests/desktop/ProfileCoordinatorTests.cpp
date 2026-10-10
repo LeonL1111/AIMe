@@ -17,6 +17,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "CoreInstance.hpp"
 #include "JsonSupport.hpp"
 #include <QFile>
+#include <QFileDialog>
 #include <QHostAddress>
 #include <QSignalSpy>
 #include <QLineEdit>
@@ -350,12 +351,13 @@ private slots:
         aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client;
         dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
         QSignalSpy errors(&operation, &dt::ProfileCoordinator::errorOccurred);
+        QSignalSpy cancelled(&operation, &dt::ProfileCoordinator::trackingImportCancelled);
         const auto input = rt::pathFromUtf8(AIME_ARCHIVE_FIXTURES) / "valid-stream.zip";
         QVERIFY(operation.importTrackingDraft(input));
         QVERIFY(operation.cancelTrackingImport()); QVERIFY(operation.isBusy());
         QTRY_VERIFY(!operation.isBusy());
-        QCOMPARE(operation.state(), dt::ProfileCoordinator::State::Conflict);
-        QCOMPARE(errors.last().at(0).toString(), QStringLiteral("PACKAGE_CANCELLED"));
+        QCOMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
+        QCOMPARE(cancelled.size(), 1); QVERIFY(errors.isEmpty());
         QVERIFY(!model.hasDraft()); QVERIFY(!operation.cancelTrackingImport());
         QVERIFY(operation.importTrackingDraft(input));
         const auto timers = operation.findChildren<QTimer *>(QString{}, Qt::FindDirectChildrenOnly);
@@ -392,6 +394,143 @@ private slots:
         QVERIFY(!model->hasDraft());
         QCOMPARE(commands_.count("apply_tracking_parameters"), count + 1);
         QTRY_VERIFY(window.findChild<QWidget *>(QStringLiteral("targetEditor"))->isEnabled());
+    }
+    void trackingFileButtonsUseDialogsAndConfirmedBoundaries_data() {
+        QTest::addColumn<QString>("kind");
+        for (const auto *kind : {"defaults", "import-current", "import-legacy", "import-bad", "import-protected",
+                "cancel-import", "cancel-active-import", "export", "export-existing", "export-busy", "cancel-export"})
+            QTest::newRow(kind) << QString::fromLatin1(kind);
+    }
+    void trackingFileButtonsUseDialogsAndConfirmedBoundaries() {
+        QFETCH(QString, kind);
+        const bool previous = QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+        QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+        const auto dialogMode = qScopeGuard([previous] {
+            QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, previous);
+        });
+        aimer::TrackingConfig config; saved(config, config.defaultValues(), preferences_);
+        const auto disk = dt::SettingsStore(context_, config).inspect().current; QVERIFY(disk);
+        auto current = runtime_->snapshot()->values(); current["motion.ocm_history_capacity"] = std::int64_t{14};
+        QVERIFY(runtime_->replaceAll(current, runtime_->snapshot()->revision()).ok());
+        dt::MainWindow window; dt::ControlClient client; window.show(); window.bindRuntime(client, context_);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        QTRY_VERIFY(operation->canApply() && operation->canLoadTrackingDraft());
+        QSignalSpy errors(operation, &dt::ProfileCoordinator::errorOccurred);
+        auto *model = window.parameterEditModel();
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(
+            window.findChild<QWidget *>(QStringLiteral("trackingPage")));
+        const auto preferences = operation->preferences();
+        const auto beforeCas = commands_.count("apply_tracking_parameters");
+        auto *status = window.findChild<QLabel *>(QStringLiteral("trackingFileStatus")); QVERIFY(status);
+        const bool exporting = kind.startsWith("export") || kind == QStringLiteral("cancel-export");
+        auto selected = exporting
+            ? rt::fs::path(root_.path().toStdWString()) / (context_.instance_id + "-ui-export.json")
+            : context_.data_root / L"完整 跟踪配置.json";
+        auto expected = config.defaultValues();
+        if (!exporting && kind != QStringLiteral("defaults") && kind != QStringLiteral("cancel-import")) {
+            if (kind == QStringLiteral("cancel-active-import"))
+                selected = rt::pathFromUtf8(AIME_ARCHIVE_FIXTURES) / "valid-stream.zip";
+            else {
+                std::string bytes;
+                if (kind == QStringLiteral("import-legacy")) {
+                    QFile fixture(QString::fromUtf8(AIME_LEGACY_PROFILE));
+                    if (!fixture.open(QIODevice::ReadOnly)) QFAIL("Legacy tracking fixture open failed");
+                    bytes = fixture.readAll().toStdString();
+                } else {
+                    auto profile = aimer::ProfileCodec::defaults(config, "2026-10-03T00:00:00Z");
+                    expected["motion.ocm_history_capacity"] = std::int64_t{11};
+                    profile.parameters = expected; profile.profileSha256 = config.profileSha256(expected);
+                    bytes = aimer::ProfileCodec::encode(profile, config);
+                    if (kind == QStringLiteral("import-bad")) {
+                        auto bad = Json::parse(bytes); bad["profile_sha256"] = std::string(64, 'A'); bytes = bad.dump();
+                    }
+                }
+                dt::storage::atomicWrite(context_, selected, QByteArray::fromStdString(bytes), "fixture");
+            }
+        }
+        const auto sourceHash = QFile::exists(dt::storage::name(selected)) ? rt::sha256File(selected) : std::string{};
+        if (exporting) {
+            QVERIFY(model->setDraftValue("motion.ocm_history_capacity", std::int64_t{10}));
+            client.setBenchmarkProtected(true);
+            if (kind == QStringLiteral("export-existing")) {
+                auto output = context_; output.data_root = selected.parent_path();
+                dt::storage::atomicWrite(output, selected, QByteArrayLiteral("existing bytes"), "fixture");
+            }
+        }
+        auto *button = window.findChild<QPushButton *>(exporting ? QStringLiteral("exportSavedProfileButton")
+            : kind == QStringLiteral("defaults") ? QStringLiteral("restoreTrackingDefaultsButton")
+            : QStringLiteral("importTrackingProfileButton"));
+        QVERIFY(button); QVERIFY(button->isEnabled());
+        QTimer picker; QTimer watchdog; watchdog.setSingleShot(true);
+        bool dialogVisited = false;
+        if (kind != QStringLiteral("defaults")) {
+            connect(&picker, &QTimer::timeout, &window, [&] {
+                auto *dialog = window.findChild<QFileDialog *>();
+                if (!dialog) return;
+                picker.stop(); dialogVisited = true;
+                if (kind == QStringLiteral("cancel-import") || kind == QStringLiteral("cancel-export")) dialog->reject();
+                else {
+                    if (kind == QStringLiteral("import-protected")) client.setBenchmarkProtected(true);
+                    if (kind == QStringLiteral("export-busy"))
+                        QVERIFY(operation->exportSavedProfile(selected.parent_path() / L"background-export.json"));
+                    dialog->selectFile(dt::storage::name(selected));
+                    if (!QMetaObject::invokeMethod(dialog, "accept", Qt::DirectConnection)) dialog->reject();
+                }
+            });
+            connect(&watchdog, &QTimer::timeout, &window, [&] {
+                if (auto *dialog = window.findChild<QFileDialog *>()) dialog->reject();
+            });
+            picker.start(10); watchdog.start(5000);
+        }
+        button->setFocus(); QTest::keyClick(button, Qt::Key_Space);
+        picker.stop(); watchdog.stop();
+        if (kind != QStringLiteral("defaults")) QVERIFY(dialogVisited);
+        if (kind == QStringLiteral("import-protected") || kind == QStringLiteral("export-busy")) {
+            QVERIFY(status->isVisible()); QVERIFY(status->text().contains(QStringLiteral("当前状态已变化")));
+            QVERIFY(!status->property("pending").toBool());
+        }
+        if (kind == QStringLiteral("cancel-active-import")) {
+            auto *cancel = window.findChild<QPushButton *>(QStringLiteral("cancelTrackingImportButton")); QVERIFY(cancel);
+            QVERIFY(cancel->isVisible()); QVERIFY(cancel->isEnabled());
+            cancel->setFocus(); QTest::keyClick(cancel, Qt::Key_Space);
+        }
+        QTRY_VERIFY(!operation->isBusy());
+        QCOMPARE(runtime_->snapshot()->values(), current);
+        QCOMPARE(operation->preferences(), preferences);
+        QCOMPARE(commands_.count("apply_tracking_parameters"), beforeCas);
+        QCOMPARE(dt::SettingsStore(context_, config).inspect().current->document_sha256, disk->document_sha256);
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const auto expectedDpr = qEnvironmentVariable("AIME_EXPECT_DPR");
+        if (!expectedDpr.isEmpty()) QCOMPARE(window.devicePixelRatioF(), expectedDpr.toDouble());
+        QVERIFY(window.grab().save(QCoreApplication::applicationDirPath()
+            + QStringLiteral("/S2c-tracking-file-%1-dpr%2.png").arg(kind).arg(window.devicePixelRatioF())));
+        if (kind == QStringLiteral("defaults") || kind == QStringLiteral("import-current") || kind == QStringLiteral("import-legacy")) {
+            QCOMPARE(model->draftValues(), expected); QVERIFY(model->hasDraft());
+            QVERIFY(status->isVisible()); QVERIFY(status->property("draftMessage").toBool());
+            QCOMPARE(window.findChild<QPushButton *>(QStringLiteral("importTrackingProfileButton"))->isEnabled(), false);
+            QVERIFY(!window.findChild<QPushButton *>(QStringLiteral("restoreTrackingDefaultsButton"))->isEnabled());
+            model->discardDraft(); QVERIFY(!status->isVisible());
+        } else if (kind == QStringLiteral("export")) {
+            QCOMPARE(dt::ProfileService(context_, config).readImport(selected).profile.parameters, config.defaultValues());
+            QVERIFY(model->hasDraft()); QVERIFY(status->text().contains(QStringLiteral("成功保存")));
+        } else if (kind == QStringLiteral("export-busy")) {
+            QVERIFY(!QFile::exists(dt::storage::name(selected)));
+            QCOMPARE(dt::ProfileService(context_, config).readImport(selected.parent_path() / L"background-export.json")
+                .profile.parameters, config.defaultValues());
+        } else if (kind == QStringLiteral("export-existing")) {
+            QCOMPARE(rt::sha256File(selected), rt::sha256Text("existing bytes"));
+            QVERIFY(status->isVisible()); QVERIFY(!status->text().isEmpty());
+            QVERIFY(!errors.isEmpty());
+            QCOMPARE(errors.last().at(0).toString(), QStringLiteral("STORE_IMMUTABLE_CHANGED"));
+        } else if (kind == QStringLiteral("import-bad") || kind == QStringLiteral("cancel-active-import")
+                || kind == QStringLiteral("import-protected")) {
+            QVERIFY(!model->hasDraft()); QVERIFY(!status->property("pending").toBool());
+            QVERIFY(status->isVisible());
+        } else {
+            QVERIFY(!status->isVisible());
+            if (!exporting) QVERIFY(!model->hasDraft());
+        }
+        if (!sourceHash.empty()) QCOMPARE(rt::sha256File(selected), sourceHash);
     }
     void trackingExportKeepsAppliedUnsavedStateAndSavedIdentity() {
         aimer::TrackingConfig config; saved(config, config.defaultValues(), preferences_);

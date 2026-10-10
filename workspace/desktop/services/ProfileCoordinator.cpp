@@ -114,6 +114,10 @@ bool ProfileCoordinator::canExportSavedProfile() const {
     requireThread();
     return loaded_ && context_ && saved_ && !isBusy() && state_ != State::RecoveryRequired;
 }
+bool ProfileCoordinator::canCancelTrackingImport() const {
+    requireThread();
+    return file_running_ && file_job_ == FileJob::TrackingImport && file_cancelled_ && !file_cancelled_->load();
+}
 QString ProfileCoordinator::stateText() const {
     switch (state_) {
     case State::Loading: return tr("正在校验已提交设置");
@@ -125,7 +129,9 @@ QString ProfileCoordinator::stateText() const {
         return result;
     }
     case State::Preparing:
-        if (file_job_ == FileJob::TrackingImport) return tr("正在校验跟踪配置，准备草稿");
+        if (file_job_ == FileJob::TrackingImport)
+            return file_cancelled_ && file_cancelled_->load()
+                ? tr("正在取消导入，等待文件读取结束") : tr("正在校验跟踪配置，准备草稿");
         if (file_job_ == FileJob::Export) return tr("正在导出已保存的跟踪配置");
         return tr("正在校验并准备 Profile");
     case State::Refreshing: return tr("正在读取完整配置，准备单项调整");
@@ -254,8 +260,14 @@ void ProfileCoordinator::fileFinished(const FileResult &result) {
     }
     if (file_job_ == FileJob::TrackingImport) {
         if (state_ != State::Preparing) { emit changed(); return; }
+        const auto path = QString::fromStdWString(import_file_.native());
         deadline_->stop();
-        if (cancelled) { fail(QStringLiteral("PACKAGE_CANCELLED")); return; }
+        if (cancelled) {
+            QPointer<ProfileCoordinator> guard(this);
+            transition(file_return_state_);
+            if (guard) emit trackingImportCancelled();
+            return;
+        }
         if (!result.error.isEmpty()) { fail(result.error); return; }
         if (model_.currentInstanceId() != instance_ || model_.currentRevision().value_or(0) != base_revision_
                 || model_.draftValues() != original_ || model_.hasDraft() || model_.hasActiveEditor()
@@ -270,6 +282,7 @@ void ProfileCoordinator::fileFinished(const FileResult &result) {
         if (!guard) return;
         error_.clear(); transition(State::Idle);
         if (guard && !result.notice.isEmpty()) emit profileConverted(result.notice);
+        if (guard) emit trackingDraftLoaded(path);
         return;
     }
     if (file_job_ == FileJob::BenchmarkDraft) {
@@ -405,6 +418,7 @@ bool ProfileCoordinator::importTrackingDraft(const runtime::fs::path &profileFil
     import_file_ = profileFile;
     instance_ = model_.currentInstanceId(); base_revision_ = model_.currentRevision().value_or(0);
     original_ = model_.draftValues(); file_job_ = FileJob::TrackingImport;
+    file_return_state_ = state_;
     QPointer<ProfileCoordinator> guard(this);
     deadline_->start(30000); transition(State::Preparing);
     if (!guard) return false;
@@ -430,6 +444,7 @@ bool ProfileCoordinator::cancelTrackingImport() {
     requireThread();
     if (!file_running_ || file_job_ != FileJob::TrackingImport || !file_cancelled_) return false;
     file_cancelled_->store(true); deadline_->stop();
+    emit changed();
     return true;
 }
 bool ProfileCoordinator::exportSavedProfile(const runtime::fs::path &destination) {

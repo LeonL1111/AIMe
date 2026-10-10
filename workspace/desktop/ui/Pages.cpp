@@ -314,8 +314,36 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     actionRow->addWidget(discard);
     actionRow->addStretch();
     layout->addLayout(actionRow);
+    auto *trackingActions = new QHBoxLayout;
+    trackingActions->setObjectName(QStringLiteral("trackingFileActionsLayout"));
+    QPushButton *cancelImport = nullptr;
+    for (const auto &[name, text, help] : {
+            std::tuple{"importTrackingProfileButton", QObject::tr("导入跟踪配置"),
+                QObject::tr("选择完整 Profile JSON 或安全分析 ZIP；校验后仅载入跟踪草稿，核对差异后再应用。离线可预览。")},
+            std::tuple{"exportSavedProfileButton", QObject::tr("导出已保存"),
+                QObject::tr("导出最后成功保存的完整跟踪 Profile，不将草稿或尚未保存的运行值当作已保存配置。")},
+            std::tuple{"restoreTrackingDefaultsButton", QObject::tr("恢复跟踪默认"),
+                QObject::tr("将跟踪参数清单默认值载入草稿；不改变基础设置、热键或性能测试草稿，应用后才影响 Core。")},
+            std::tuple{"cancelTrackingImportButton", QObject::tr("取消导入"),
+                QObject::tr("取消正在校验的文件；等待读取结束，保留已有草稿和原文件。")}}) {
+        auto *button = new QPushButton(text, content);
+        button->setObjectName(QString::fromLatin1(name));
+        button->setAccessibleName(text); button->setAccessibleDescription(help); button->setToolTip(help);
+        button->setMinimumHeight(36); button->setEnabled(false);
+        if (std::string_view(name) == "cancelTrackingImportButton") { button->hide(); cancelImport = button; }
+        else trackingActions->addWidget(button, 0, Qt::AlignLeft);
+    }
+    trackingActions->addStretch();
+    layout->addLayout(trackingActions);
+    auto *fileStatus = description({}, content);
+    fileStatus->setObjectName(QStringLiteral("trackingFileStatus"));
+    fileStatus->setAccessibleName(QObject::tr("跟踪配置文件操作结果"));
+    fileStatus->hide();
+    auto *fileFeedback = new QHBoxLayout;
+    fileFeedback->addWidget(fileStatus, 1); fileFeedback->addWidget(cancelImport);
+    layout->addLayout(fileFeedback);
     auto *otherActions = new QHBoxLayout;
-    auto *importV1 = new QPushButton(QObject::tr("导入 v1 配置"), content);
+    auto *importV1 = new QPushButton(QObject::tr("导入旧版基础配置"), content);
     importV1->setObjectName(QStringLiteral("importV1SettingsButton"));
     importV1->setAccessibleName(importV1->text());
     importV1->setAccessibleDescription(QObject::tr("选择旧版 settings.json；校验 Profile，等待 Core 确认后保存到当前配置。请先完成或取消草稿。"));
@@ -329,9 +357,6 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     refresh->setProperty("requiresCore", true);
     refresh->setEnabled(model->runtimeConnected());
     otherActions->addWidget(refresh);
-    otherActions->addWidget(unavailableAction(QObject::tr("导入"), content));
-    otherActions->addWidget(unavailableAction(QObject::tr("导出"), content));
-    otherActions->addWidget(unavailableAction(QObject::tr("恢复默认值"), content));
     otherActions->addStretch();
     layout->addLayout(otherActions);
 

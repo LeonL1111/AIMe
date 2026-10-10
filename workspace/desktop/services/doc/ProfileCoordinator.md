@@ -23,6 +23,7 @@ File jobs capture immutable values, context and references. They construct their
 | `canImport()` | Requires applicable Core and settled parameter drafts; the window additionally gates basic editors |
 | `importTrackingDraft(profileFile)` | Validates bounded JSON or a safe native analysis ZIP on the file worker, explicitly converts approved legacy identity and loads a complete tracking-only draft; never sends CAS or saves Settings |
 | `cancelTrackingImport()` | Requests thread-safe cancellation of the active tracking import; busy status remains until the worker actually finishes |
+| `canCancelTrackingImport()` | Indicates a live import worker that has not yet been asked to cancel |
 | `restoreTrackingDefaults()` | Loads current manifest defaults into a complete tracking draft without changing Core or preferences |
 | `canLoadTrackingDraft()` | Allows offline validation/preview after Settings load; refuses busy/recovery/unsaved states, existing drafts/editors and runtime/Benchmark protection |
 | `exportSavedProfile(destination)` | Exports the successfully committed Profile through ProfileService; a dirty or applied-unsaved runtime does not replace that saved identity |
@@ -40,6 +41,9 @@ File jobs capture immutable values, context and references. They construct their
 ## States and signals
 
 Tracking import and export use `Preparing` with operation-specific progress text.
+`trackingDraftLoaded(path)` is emitted only after a complete verified import is
+accepted into the tracking draft; current and legacy inputs share this signal.
+The source path is captured before completion notifications can start another job.
 Import captures the current instance/revision and entire draft; a changed snapshot,
 new edit or protection arriving before file completion rejects the result and
 keeps existing values. Invalid/oversized input and cancellation before selection
@@ -65,7 +69,10 @@ that event is not an application or save confirmation.
 Import cancellation, timeout and destruction set the worker's shared atomic
 cancellation flag. The existing archive reader polls it at bounded reads; the
 coordinator rejects any cancelled result and releases busy status only on actual
-worker completion. Timeout is not implemented by abandoning a live ZIP reader.
+worker completion. Explicit user cancellation restores the previous settled
+state/error and emits `trackingImportCancelled()` without creating a new failure;
+timeout retains its failure state. Timeout is not implemented by abandoning a
+live ZIP reader.
 
 `profileConverted(identity)` records a validated legacy-to-current conversion
 after the existing import guards accept its application transaction. The bounded

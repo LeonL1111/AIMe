@@ -8,13 +8,21 @@
 
 ProfileCoordinatorTests 分别覆盖 tracking trace 和 Benchmark 参数保护期间的预览矩阵，Core拒绝/丢失回执、缺失/错误字段、过期、点击瞬间门禁和关闭流程。AIMeDesktopTests 验证9项辅助技术信息、最小窗口滚动可达性，并将预览页顶部/操作区渲染截图写入构建测试目录。原 DebugPreviewTests 继续验证渲染、分辨率适配、窗口资源、WM_DPICHANGED、捕获区域避让和用户关闭/重开行为。
 
-跟踪诊断页提供129参数/11模块、搜索、列排序、本地草稿、取消和复制。只读/派生值可选择和复制；当前值经认证通道读取完整Core快照。默认文本和非默认17位精度沿用原参数规范，失败输入、dirty及基线/当前版本冲突显式显示。无快照为“—”，断线保留标为历史的快照；刷新不改写草稿或活动编辑器。
+跟踪参数页按当前清单提供133参数/11模块、搜索、列排序、本地草稿、取消和复制。只读/派生值可选择和复制；当前值经认证通道读取完整Core快照。默认文本和非默认17位精度沿用原参数规范，失败输入、dirty及基线/当前版本冲突显式显示。无快照为“—”，断线保留标为历史的快照；刷新不改写草稿或活动编辑器。
 
-参数页可见时每2秒读取，trace保护时10秒，离开参数页或最小化时暂停参数轮询。普通状态遥测保持原节奏。草稿保存在窗口会话中，应用/导入/导出/默认重置当前有禁用说明。API见 [ParameterEditModel](../workspace/desktop/models/doc/ParameterEditModel.md)、[ParameterTableModel](../workspace/desktop/models/doc/ParameterTableModel.md) 和 [ParameterValueDelegate](../workspace/desktop/ui/doc/ParameterValueDelegate.md)。
+参数页可见时每2秒读取，trace保护时10秒，离开参数页或最小化时暂停参数轮询。普通状态遥测保持原节奏。草稿保存在窗口会话中，“应用并保存”需要已认证、新鲜且版本一致的Core，等待完整确认和保存。“导入跟踪配置”及“恢复跟踪默认”可离线形成完整草稿，已有草稿、活动编辑或测试保护时先处理当前状态；明确完整草稿即使有0项字段差异，也需应用或取消，首次连接不会覆盖。API见 [ParameterEditModel](../workspace/desktop/models/doc/ParameterEditModel.md)、[ParameterTableModel](../workspace/desktop/models/doc/ParameterTableModel.md) 和 [ParameterValueDelegate](../workspace/desktop/ui/doc/ParameterValueDelegate.md)。
+
+跟踪配置操作路径：
+
+1. 跟踪参数 → 导入跟踪配置 → 选择完整Profile JSON或安全分析ZIP → 校验后核对“当前运行值 / 本地草稿”及版本冲突 → 明确应用并保存。选择对话框取消不发起工作；文件读取中的“取消导入”等待worker实际结束，保留原文件和已有草稿。已批准的旧来源先校验原身份，转换为当前完整草稿；当前来源不按缺项猜测。
+2. 跟踪参数 → 导出已保存 → 明确选择新文件 → 完成后显示最后成功保存配置的导出结果，文档SHA256可在提示中查看。导出绑定已提交Settings的完整不可变Profile；草稿、仅已应用但未保存的运行值不代替该身份。无已保存配置禁用；不同的现有文件、活动数据槽和保护根均不覆盖。只读导出无需可写Core，并保持原保存失败状态。
+3. 跟踪参数 → 恢复跟踪默认 → 核对完整草稿 → 明确应用并保存。仅载入当前清单的跟踪参数默认值，不改变基础设置、热键或性能测试草稿。取消草稿后恢复当前基线；基础设置的独立提交需先处理跟踪草稿，关闭窗口的明确联合保存仍可确认全部草稿。
+
+配置操作使用既有Qt按钮、文件对话框和状态/错误呈现；窄布局将跟踪文件操作排列为纵向，保留键盘和滚动可达性。
 
 `--control-smoke` 等待身份、状态与完整参数快照，并把参数对象/精确revision/canonical SHA纳入只读报告；报告不包含认证凭据。实际集成检查使用原Python Profile oracle复核同一参数快照，不发送参数修改或resume。
 
-`workspace/desktop/app` 提供入口和 MainWindow，`ui/Pages` 组织五个页面，`ui/Theme` 使用 Fusion、QPalette 和嵌入的 QSS。源码和测试由 `desktop/CMakeLists.txt` 接入 workspace 的同一构建图。
+`workspace/desktop/app` 提供入口和 MainWindow，`ui/Pages` 组织七个页面，`ui/Theme` 使用 Fusion、QPalette 和嵌入的 QSS。源码和测试由 `desktop/CMakeLists.txt` 接入 workspace 的同一构建图。
 
 页面依次为运行与状态、实时预览、跟踪诊断、Benchmark、热键与日志。初始状态为 Disconnected，Core 状态未知，设置尚未加载；已有同一实例的 ready Core 时，正常面板自动校验并只读附着。连接、Core运行和保存状态分别显示，概要与原八组详情来自真实遥测。写操作按后续任务接入，当前仍禁用并保留说明。
 
@@ -63,7 +71,7 @@ ctest --preset test-release -R '^AIMeDesktopTests$' --output-on-failure
 
 该检查在独立开发 channel 验证两次启动恢复和第二认证客户端的旧 revision 竞争。配置确认后短暂 resume 并立即 pause，最后认证停止精确自有 Core；不会模拟鼠标或键盘输入。`--observe-ui` 在第二轮已确认暂停时留出截图窗口。诊断模式 `--smoke-test`、`--control-smoke` 保持不自动配置/恢复运行。
 
-“导入 v1 配置”由用户选择旧 `settings.json`。原生服务校验已知 PanelSettings 字段和原 Profile SHA，只在旧绝对路径不可用时尝试所选文件邻接的同名 Profile；旧文件保持只读。参数及基础编辑器需先完成或取消草稿。导入随后走完整 Core 确认和当前槽保存流程。
+“导入旧版基础配置”由用户选择旧 `settings.json`。原生服务校验已知 PanelSettings 字段和原 Profile SHA，只在旧绝对路径不可用时尝试所选文件邻接的同名 Profile；旧文件保持只读。参数及基础编辑器需先完成或取消草稿。该操作随后走完整 Core 确认和当前槽保存流程，与只形成跟踪草稿的“导入跟踪配置”分开。“恢复已保存配置”仍明确应用已保存的完整配置。
 
 兼容 dev Build 复用稳定数据域中的原 Settings 字节；已声明的契约迁移使用 DataMigration 和严格源/目标校验，未知契约保持暂停。正式发行的 catalog 只索引已提交配置，新 release 槽校验后复制 Settings/Profile；旧槽独立用于回退，Cache 与活动实例/会话不继承。继承失败采用默认模板时保留原因，索引写失败提示与 Settings 保存状态独立。
 
