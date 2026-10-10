@@ -49,7 +49,7 @@ ctest --preset test-release -R '^AIMeDesktopTests$' --output-on-failure
 & shared/runtime/r2/python/python.exe -I -B -X utf8 workspace/tests/desktop/ControlClientIntegrationChecks.py
 ```
 
-该检查创建独立开发 channel，复用工具准备缓存，启动自有且初始暂停的真实 Core；验证当前 Qt GUI 的身份/状态读取、错误凭据拒绝、恢复和选项校验，最后认证 shutdown 关闭自有 Core。真实 GPU/输入初始化是该检查的环境要求；业务查询只读，测试不会发送 resume。每次运行的实例和日志留在该 channel 的开发数据目录，汇总证据位于 build/verification/A12-integration.json。
+该检查创建独立开发 channel，复用工具准备缓存，启动自有且初始暂停的真实 Core；验证当前 Qt GUI 的身份/状态读取、错误凭据拒绝、恢复和选项校验，最后认证 shutdown 关闭自有 Core。真实 GPU/输入初始化是该检查的环境要求；业务查询只读，测试不会发送 resume。每次运行的实例和日志留在该 channel 的开发数据目录，汇总证据位于 `build/verification/A12-<channel>-integration.json`；不同验证轮次应使用独立 channel，以同时保留原报告和绑定的运行字节。
 
 正常面板可见时每秒读取状态，最小化时5秒，Core报告trace保护时10秒；同类读取合并。来源和更新时间随指标显示，超过三轮轮询预算的数据标为上次/已过期，Core运行状态改为未知。零有效样本的流水线P95、推理容量和抖动显示不可用；未锁定目标时不把目标年龄当有效测量。缺失值不填零，未来枚举原值可见，计数保留uint64精度。遥测刷新保留编辑内容、选择、焦点和保存状态。API见 [RuntimeStateModel](../workspace/desktop/models/doc/RuntimeStateModel.md) 与 [MainWindow](../workspace/desktop/app/doc/MainWindow.md)。
 

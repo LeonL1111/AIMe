@@ -139,8 +139,9 @@ def main():
                 child.terminate()
                 child.wait(timeout=10)
     summary['owned_core_exit_code'] = child.returncode
-    aime.write(aime.BUILD / 'verification/A12-integration.json', summary)
-    print(json.dumps({'result': 'passed', 'evidence': str(aime.BUILD / 'verification/A12-integration.json')}))
+    evidence_file = aime.BUILD / 'verification' / ('A12-' + channel + '-integration.json')
+    aime.write(evidence_file, summary)
+    print(json.dumps({'result': 'passed', 'evidence': str(evidence_file)}))
 
 
 if __name__ == '__main__':
