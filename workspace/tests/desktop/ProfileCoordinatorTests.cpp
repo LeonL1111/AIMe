@@ -1023,14 +1023,17 @@ private slots:
         auto external = preferences_; external["benchmark_draft"]["scenario"] = "external saved value";
         const auto competing = dt::SettingsStore(context_, config).commit(current->settings.profile, external.dump(), current->document_sha256);
         QSignalSpy changed(operation, &dt::ProfileCoordinator::changed);
+        QSignalSpy modelChanges(window.parameterEditModel(), &dt::ParameterEditModel::changed);
         if (background) {
             // Inject the close intent into this isolated peer fixture; process ownership is tested by the harness.
             auto *button = window.findChild<QPushButton *>(QStringLiteral("closeBackgroundButton")); QVERIFY(button);
             QVERIFY(QMetaObject::invokeMethod(button, "clicked", Qt::DirectConnection));
         } else QVERIFY(!window.close());
         QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::DraftUnsaved);
-        const auto settled = changed.size(); QTest::qWait(350);
-        QCOMPARE(changed.size(), settled); QVERIFY(window.isVisible()); QVERIFY(page->hasUnsavedDraft());
+        const auto settled = changed.size(); const auto modelSettled = modelChanges.size(); QTest::qWait(350);
+        QVERIFY2(changed.size() == settled, qPrintable(QStringLiteral("Coordinator notifications %1 -> %2, model delta %3, state %4")
+            .arg(settled).arg(changed.size()).arg(modelChanges.size() - modelSettled).arg(operation->stateText())));
+        QVERIFY(window.isVisible()); QVERIFY(page->hasUnsavedDraft());
         QVERIFY(window.findChild<QLabel *>(QStringLiteral("operationState"))->text().contains(QStringLiteral("关闭已取消")));
         QVERIFY(!window.close());
         auto *dialog = window.findChild<QMessageBox *>(QStringLiteral("unsavedCloseDialog")); QVERIFY(dialog);
@@ -1525,7 +1528,12 @@ private slots:
         QCOMPARE(x->checkState(), Qt::PartiallyChecked); QCOMPARE(y->checkState(), Qt::PartiallyChecked);
         QCOMPARE(commands_.count("apply_tracking_parameters"), count);
     }
-    void axisSwitchSaveFailureRetryAndReload() {
+    void axisConfigurationSaveFailureRetryAndReload_data() {
+        QTest::addColumn<bool>("ratio");
+        QTest::newRow("switch") << false; QTest::newRow("ratio") << true;
+    }
+    void axisConfigurationSaveFailureRetryAndReload() {
+        QFETCH(bool, ratio);
         dt::MainWindow window; dt::ControlClient client; window.bindRuntime(client, context_);
         auto *x = window.findChild<QCheckBox *>(QStringLiteral("axisXEnabled")); QVERIFY(x);
         auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
@@ -1537,8 +1545,14 @@ private slots:
                 *injected = true; QVERIFY(rt::fs::create_directory(blockedPointer));
             }
         });
-        x->click(); QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::AppliedUnsaved);
-        QVERIFY(!x->isChecked()); QVERIFY(!x->isEnabled());
+        if (ratio) {
+            auto *editor = window.findChild<QLineEdit *>(QStringLiteral("axisXRatioEditor"));
+            editor->setText(QStringLiteral("0.7")); editor->setProperty("draftDirty", true);
+            QVERIFY(QMetaObject::invokeMethod(editor, "textEdited", Qt::DirectConnection, Q_ARG(QString, editor->text())));
+            window.findChild<QPushButton *>(QStringLiteral("axisXApplyButton"))->click();
+        } else x->click();
+        QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::AppliedUnsaved);
+        QCOMPARE(x->isChecked(), ratio); QVERIFY(!x->isEnabled());
         QVERIFY(window.findChild<QLabel *>(QStringLiteral("axisControlFeedback"))->text().contains(QStringLiteral("保存失败")));
         auto *retry = window.findChild<QPushButton *>(QStringLiteral("retryAxisSaveButton")); QVERIFY(retry->isEnabled());
         QVERIFY(rt::fs::remove(blockedPointer)); retry->click();
@@ -1546,8 +1560,97 @@ private slots:
         QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
         dt::MainWindow reopened; dt::ControlClient next; reopened.bindRuntime(next, context_);
         auto *restored = reopened.findChild<QCheckBox *>(QStringLiteral("axisXEnabled"));
-        QTRY_VERIFY(restored->isEnabled()); QVERIFY(!restored->isChecked());
+        QTRY_VERIFY(restored->isEnabled()); QCOMPARE(restored->isChecked(), ratio);
+        if (ratio) QCOMPARE(reopened.findChild<QLineEdit *>(QStringLiteral("axisXRatioEditor"))->text().toDouble(), 0.7);
         QVERIFY(reopened.findChild<QCheckBox *>(QStringLiteral("axisYEnabled"))->isChecked());
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+    }
+    void axisRatioInputsUsePreciseConfirmedValuesAndSingleTransactions_data() {
+        QTest::addColumn<QString>("axis"); QTest::addColumn<QString>("text");
+        for (const auto *axis : {"X", "Y"})
+            for (const auto *text : {"0.5", "1.5", "0.61234567890123457"})
+                QTest::newRow((QString::fromLatin1(axis) + QLatin1Char('-') + QString::fromLatin1(text)).toUtf8().constData())
+                    << QString::fromLatin1(axis) << QString::fromLatin1(text);
+    }
+    void axisRatioInputsUsePreciseConfirmedValuesAndSingleTransactions() {
+        QFETCH(QString, axis); QFETCH(QString, text);
+        auto expected = runtime_->snapshot()->values();
+        expected["control.x_tracking_ratio"] = 0.7123456789012345;
+        QVERIFY(runtime_->replaceAll(expected, runtime_->snapshot()->revision()).ok());
+        dt::MainWindow window; dt::ControlClient client; window.bindRuntime(client, context_); window.show();
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("otherFeaturesPage")));
+        const auto prefix = QStringLiteral("axis") + axis;
+        const auto name = "control." + axis.toLower().toStdString() + "_tracking_ratio";
+        auto *editor = window.findChild<QLineEdit *>(prefix + QStringLiteral("RatioEditor")); QVERIFY(editor);
+        auto *apply = window.findChild<QPushButton *>(prefix + QStringLiteral("ApplyButton")); QVERIFY(apply);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        QTRY_VERIFY(editor->isEnabled());
+        QCOMPARE(window.findChild<QLineEdit *>(QStringLiteral("axisXRatioEditor"))->text().toDouble(), 0.7123456789012345);
+        editor->setFocus(); editor->selectAll(); QTest::keyClicks(editor, text);
+        QVERIFY(editor->property("draftDirty").toBool()); QVERIFY(apply->isEnabled());
+        QCOMPARE(runtime_->snapshot()->values(), expected); QVERIFY(!window.parameterEditModel()->hasDraft());
+        QVERIFY(!window.findChild<QCheckBox *>(QStringLiteral("axisXEnabled"))->isEnabled());
+        apply->setFocus(); QTest::keyClick(apply, Qt::Key_Space); QVERIFY(!apply->isEnabled());
+        QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+        expected[name] = text.toDouble();
+        QCOMPARE(runtime_->snapshot()->values(), expected); QCOMPARE(*window.parameterEditModel()->currentValues(), expected);
+        QVERIFY(!editor->property("draftDirty").toBool()); QCOMPARE(editor->text().toDouble(), text.toDouble());
+        const auto savedState = dt::SettingsStore(context_, *runtime_).inspect().current; QVERIFY(savedState);
+        QCOMPARE(dt::ProfileService(context_, *runtime_).load(savedState->settings.profile).parameters, expected);
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+        auto *page = window.findChild<QScrollArea *>(QStringLiteral("otherFeaturesPage"));
+        page->ensureWidgetVisible(editor); QCoreApplication::processEvents();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const auto expectedDpr = qEnvironmentVariable("AIME_EXPECT_DPR");
+        if (!expectedDpr.isEmpty()) QCOMPARE(window.devicePixelRatioF(), expectedDpr.toDouble());
+        QVERIFY(window.grab().save(QCoreApplication::applicationDirPath()
+            + QStringLiteral("/U7b-ratio-%1-%2-dpr%3.png").arg(axis, text).arg(window.devicePixelRatioF())));
+    }
+    void axisRatioSelectionAndCursorSurviveRefreshAndExplicitRestore() {
+        dt::MainWindow window; dt::ControlClient client; window.bindRuntime(client, context_); window.show();
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("otherFeaturesPage")));
+        auto *editor = window.findChild<QLineEdit *>(QStringLiteral("axisXRatioEditor")); QVERIFY(editor);
+        QTRY_VERIFY(editor->isEnabled());
+        window.findChild<QScrollArea *>(QStringLiteral("otherFeaturesPage"))->ensureWidgetVisible(editor);
+        QVERIFY(QTest::qWaitForWindowExposed(&window)); editor->setFocus(); QTRY_VERIFY(editor->hasFocus());
+        editor->selectAll(); const auto selected = editor->selectedText(); const auto position = editor->cursorPosition();
+        QSignalSpy status(&client, &dt::ControlClient::statusReady);
+        QVERIFY(client.refreshStatus()); QTRY_VERIFY(!status.isEmpty());
+        QCOMPARE(editor->selectedText(), selected); QCOMPARE(editor->cursorPosition(), position);
+        editor->deselect(); editor->setCursorPosition(1); status.clear();
+        QVERIFY(client.refreshStatus()); QTRY_VERIFY(!status.isEmpty()); QCOMPARE(editor->cursorPosition(), 1);
+        editor->selectAll(); QTest::keyClicks(editor, "0.8");
+        window.findChild<QPushButton *>(QStringLiteral("axisXDiscardButton"))->click();
+        QVERIFY(!editor->property("draftDirty").toBool()); QCOMPARE(editor->text().toDouble(), 1.0);
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 0);
+    }
+    void axisRatioCandidatesStayLocalAcrossInvalidInputOtherAxisAndAdvancedConflict() {
+        dt::MainWindow window; dt::ControlClient client; window.bindRuntime(client, context_);
+        auto *x = window.findChild<QLineEdit *>(QStringLiteral("axisXRatioEditor"));
+        auto *y = window.findChild<QLineEdit *>(QStringLiteral("axisYRatioEditor"));
+        QTRY_VERIFY(x->isEnabled() && y->isEnabled());
+        const auto edit = [](QLineEdit *editor, const QString &text) {
+            editor->setText(text); editor->setProperty("draftDirty", true);
+            return QMetaObject::invokeMethod(editor, "textEdited", Qt::DirectConnection, Q_ARG(QString, text));
+        };
+        QVERIFY(edit(x, QStringLiteral("1e999")));
+        auto *apply = window.findChild<QPushButton *>(QStringLiteral("axisXApplyButton"));
+        QVERIFY(!apply->isEnabled()); QVERIFY(!x->hasAcceptableInput());
+        QVERIFY(QMetaObject::invokeMethod(apply, "clicked", Qt::DirectConnection));
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 0);
+        QVERIFY(edit(x, QStringLiteral("0.7"))); QVERIFY(edit(y, QStringLiteral("1.2")));
+        apply->click(); auto *operation = window.findChild<dt::ProfileCoordinator *>();
+        QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+        QVERIFY(!x->property("draftDirty").toBool()); QVERIFY(y->property("draftDirty").toBool());
+        QCOMPARE(std::get<double>(runtime_->snapshot()->values().at("control.x_tracking_ratio")), 0.7);
+        QCOMPARE(std::get<double>(runtime_->snapshot()->values().at("control.y_tracking_ratio")), 1.0);
+        QCOMPARE(y->text(), QStringLiteral("1.2"));
+        QVERIFY(window.parameterEditModel()->setDraftValue("control.y_tracking_ratio", 0.8));
+        QVERIFY(!window.findChild<QPushButton *>(QStringLiteral("axisYApplyButton"))->isEnabled());
+        QCOMPARE(y->text(), QStringLiteral("1.2"));
+        window.findChild<QPushButton *>(QStringLiteral("axisYDiscardButton"))->click();
+        QVERIFY(!y->property("draftDirty").toBool());
+        QCOMPARE(std::get<double>(*window.parameterEditModel()->draftValue("control.y_tracking_ratio")), 0.8);
         QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
     }
     void headBodyToggleSharesConfirmedParameterAndProtectsDrafts() {
@@ -1679,6 +1782,11 @@ private slots:
         QTest::newRow("invalid-basic") << QStringLiteral("invalid-basic") << QStringLiteral("blocked");
         QTest::newRow("duplicate-hotkey") << QStringLiteral("duplicate-hotkey") << QStringLiteral("blocked");
         QTest::newRow("protection") << QStringLiteral("locked") << QStringLiteral("blocked");
+        for (const auto *choice : {"save", "cancel", "discard"})
+            QTest::newRow((QStringLiteral("axes-") + QString::fromLatin1(choice)).toUtf8().constData())
+                << QStringLiteral("axes") << QString::fromLatin1(choice);
+        QTest::newRow("axes-conflict") << QStringLiteral("axes-conflict") << QStringLiteral("blocked");
+        QTest::newRow("axes-invalid") << QStringLiteral("axes-invalid") << QStringLiteral("blocked");
     }
     void trackingCloseDraftChoices() {
         QFETCH(QString, kind); QFETCH(QString, choice);
@@ -1688,6 +1796,17 @@ private slots:
         auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
         QTRY_VERIFY(operation->canApply());
         auto expected = runtime_->snapshot()->values();
+        if (kind.startsWith(QStringLiteral("axes"))) {
+            for (const auto *axis : {"X", "Y"}) {
+                auto *editor = window.findChild<QLineEdit *>(QStringLiteral("axis") + QString::fromLatin1(axis) + QStringLiteral("RatioEditor"));
+                const auto text = axis[0] == 'X' ? kind == QStringLiteral("axes-invalid") ? QStringLiteral("1e999") : QStringLiteral("0.7")
+                    : QStringLiteral("1.2");
+                editor->setText(text); editor->setProperty("draftDirty", true);
+                QVERIFY(QMetaObject::invokeMethod(editor, "textEdited", Qt::DirectConnection, Q_ARG(QString, text)));
+                expected["control." + QString::fromLatin1(axis).toLower().toStdString() + "_tracking_ratio"] = text.toDouble();
+            }
+            if (kind == QStringLiteral("axes-conflict")) QVERIFY(window.parameterEditModel()->setDraftValue("control.x_tracking_ratio", 0.8));
+        }
         auto *percent = window.findChild<QSpinBox *>(QStringLiteral("bodyHeightPercent")); QVERIFY(percent);
         if (kind == QStringLiteral("body") || kind == QStringLiteral("combined") || kind == QStringLiteral("body-conflict") || kind == QStringLiteral("all")) {
             percent->setValue(35); expected["control.body_anchor_offset_ratio"] = 0.15;
@@ -1749,6 +1868,8 @@ private slots:
             QCOMPARE(commands_.count("apply_tracking_parameters"), 0);
             if (kind == QStringLiteral("complete") && choice == QStringLiteral("cancel"))
                 QVERIFY(window.parameterEditModel()->hasDraft());
+            if (kind.startsWith(QStringLiteral("axes")) && choice != QStringLiteral("discard"))
+                QVERIFY(window.findChild<QLineEdit *>(QStringLiteral("axisYRatioEditor"))->property("draftDirty").toBool());
         }
         QVERIFY(!commands_.contains("shutdown"));
     }
@@ -1762,6 +1883,13 @@ private slots:
         auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
         QTRY_VERIFY(operation->canApply());
         auto expected = runtime_->snapshot()->values();
+        for (const auto *axis : {"X", "Y"}) {
+            auto *editor = window.findChild<QLineEdit *>(QStringLiteral("axis") + QString::fromLatin1(axis) + QStringLiteral("RatioEditor"));
+            const auto text = axis[0] == 'X' ? QStringLiteral("0.7") : QStringLiteral("1.2");
+            editor->setText(text); editor->setProperty("draftDirty", true);
+            QVERIFY(QMetaObject::invokeMethod(editor, "textEdited", Qt::DirectConnection, Q_ARG(QString, text)));
+            expected["control." + QString::fromLatin1(axis).toLower().toStdString() + "_tracking_ratio"] = text.toDouble();
+        }
         expected["motion.ocm_history_capacity"] = std::int64_t{12};
         expected["control.body_anchor_offset_ratio"] = 0.15;
         window.findChild<QSpinBox *>(QStringLiteral("bodyHeightPercent"))->setValue(35);
@@ -1782,6 +1910,8 @@ private slots:
         QTRY_VERIFY(save->isEnabled()); save->click();
         QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::AppliedUnsaved);
         QVERIFY(window.isVisible()); QVERIFY(runtime_->snapshot()->values() == expected);
+        QVERIFY(!window.findChild<QLineEdit *>(QStringLiteral("axisXRatioEditor"))->property("draftDirty").toBool());
+        QVERIFY(!window.findChild<QLineEdit *>(QStringLiteral("axisYRatioEditor"))->property("draftDirty").toBool());
         QVERIFY(hotkey->property("draftDirty").toBool());
         QCOMPARE(preferences_.at("tracking_strength"), Json(1.5));
         QCOMPARE(preferences_.at("hotkey_head_body_adaptive"), Json("F9"));

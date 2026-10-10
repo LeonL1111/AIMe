@@ -517,7 +517,7 @@ QWidget *createOtherFeaturesPage(QWidget *parent) {
     layout->addWidget(box);
     QVBoxLayout *axes;
     auto *axisBox = group(QObject::tr("水平 / 垂直辅助"), content, axes);
-    axes->addWidget(description(QObject::tr("两轴共用原带宽、阻尼及二维安全保护。关闭辅助轴不停止目标检测。"), axisBox));
+    axes->addWidget(description(QObject::tr("比例作用于校准后的跟踪需求，范围0.5～1.5，默认1.0。两轴共用原带宽、阻尼及二维安全保护；关闭辅助轴不停止检测。"), axisBox));
     for (const auto &[axis, label] : {std::pair{"X", "水平辅助"}, std::pair{"Y", "垂直辅助"}}) {
         const auto prefix = QStringLiteral("axis") + QString::fromLatin1(axis);
         auto *enabled = new QCheckBox(QObject::tr(label), axisBox);
@@ -530,6 +530,28 @@ QWidget *createOtherFeaturesPage(QWidget *parent) {
         auto *currentRatio = description(QObject::tr("运行跟踪需求比例：未知"), axisBox);
         currentRatio->setObjectName(prefix + QStringLiteral("RatioCurrent"));
         axes->addWidget(currentRatio);
+        auto *form = new QFormLayout;
+        form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+        form->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+        auto *ratio = new QLineEdit(axisBox);
+        ratio->setObjectName(prefix + QStringLiteral("RatioEditor"));
+        ratio->setPlaceholderText(QStringLiteral("0.5～1.5"));
+        ratio->setAccessibleName(QObject::tr(label) + QObject::tr("跟踪需求比例"));
+        ratio->setAccessibleDescription(QObject::tr("输入0.5至1.5的有限数值，默认1.0；仅明确应用后改变本轴需求比例，不改变校准、带宽或阻尼。"));
+        ratio->setToolTip(ratio->accessibleDescription()); ratio->setMinimumHeight(36);
+        auto *validator = new QDoubleValidator(0.5, 1.5, 323, ratio);
+        validator->setLocale(QLocale::c()); validator->setNotation(QDoubleValidator::ScientificNotation);
+        ratio->setValidator(validator); ratio->setEnabled(false); ratio->setProperty("requiresCore", true);
+        form->addRow(QObject::tr("跟踪需求比例"), ratio); axes->addLayout(form);
+        auto *buttons = new QHBoxLayout;
+        for (const auto &[suffix, text] : {std::pair{"ApplyButton", "应用本轴比例"}, std::pair{"DiscardButton", "恢复当前比例"}}) {
+            auto *button = unavailableAction(QObject::tr(text), axisBox);
+            button->setObjectName(prefix + QString::fromLatin1(suffix));
+            button->setAccessibleDescription(QObject::tr("明确应用本轴比例，或只取消本轴输入；另一轴与其它参数保持。"));
+            button->setToolTip(button->accessibleDescription());
+            buttons->addWidget(button, 0, Qt::AlignLeft);
+        }
+        buttons->addStretch(); axes->addLayout(buttons);
     }
     auto *axisFeedback = description(QObject::tr("请先连接并确认当前运行配置。"), axisBox);
     axisFeedback->setObjectName(QStringLiteral("axisControlFeedback")); axes->addWidget(axisFeedback);

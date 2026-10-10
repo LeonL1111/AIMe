@@ -355,6 +355,31 @@ void MainWindow::connectActions() {
             }
             renderAxisControls();
         });
+        const auto prefix = QStringLiteral("axis") + QString::fromLatin1(axis);
+        const auto ratioName = "control." + QString::fromLatin1(axis).toLower().toStdString() + "_tracking_ratio";
+        auto *ratio = findChild<QLineEdit *>(prefix + QStringLiteral("RatioEditor"));
+        connect(ratio, &QLineEdit::textEdited, this, [this, ratio] {
+            ratio->setProperty("draftDirty", true); axis_message_.clear(); renderControls();
+        });
+        auto *apply = findChild<QPushButton *>(prefix + QStringLiteral("ApplyButton"));
+        connect(apply, &QPushButton::clicked, this, [this, ratio, apply, ratioName] {
+            if (!apply->isEnabled() || !profiles_ || !ratio->hasAcceptableInput()) return;
+            bool valid = false; const auto value = ratio->text().toDouble(&valid);
+            if (!valid || !std::isfinite(value) || value < 0.5 || value > 1.5) return;
+            axis_request_ = std::make_pair(ratioName, value); axis_message_.clear();
+            if (!profiles_->applySingleParameter(ratioName, value)) {
+                axis_request_.reset(); axis_message_ = tr("比例未提交，输入已保留，请核对配置状态。");
+            }
+            renderControls();
+        });
+        connect(findChild<QPushButton *>(prefix + QStringLiteral("DiscardButton")), &QPushButton::clicked,
+            this, [this, ratio, ratioName] {
+                if (axis_request_) return;
+                const auto *value = parameter_edit_model_->currentValue(ratioName);
+                const QSignalBlocker blocker(ratio);
+                ratio->setText(value ? parameter_edit_model_->valueText(ratioName, *value) : QString{});
+                ratio->setProperty("draftDirty", false); axis_message_.clear(); renderControls();
+            });
     }
     connect(findChild<QPushButton *>(QStringLiteral("retryAxisSaveButton")), &QPushButton::clicked, this, [this] {
         if (profiles_) profiles_->retrySave();
@@ -844,11 +869,15 @@ void MainWindow::finishCloseWait() {
         close_waiting_ = false; close();
     });
 }
-bool MainWindow::basicDraftActive(bool includeBodyHeight) const {
+bool MainWindow::basicDraftActive(bool includeBodyHeight, bool includeAxes) const {
     for (const auto *name : {"gameSensitivityEditor", "trackingStrengthEditor"}) {
         const auto *editor = findChild<QLineEdit *>(QString::fromLatin1(name));
         if (editor->hasFocus() || editor->property("draftDirty").toBool() || !editor->hasAcceptableInput()) return true;
     }
+    if (includeAxes)
+        for (const auto *axis : {"X", "Y"})
+            if (findChild<QLineEdit *>(QStringLiteral("axis") + QString::fromLatin1(axis)
+                    + QStringLiteral("RatioEditor"))->property("draftDirty").toBool()) return true;
     return hotkeyDraftActive() || (includeBodyHeight && body_height_dirty_);
 }
 bool MainWindow::hotkeyCaptureActive() const {
@@ -1100,14 +1129,20 @@ void MainWindow::renderAxisControls() {
     const bool fresh = state_->isFresh() && parameter_edit_model_->runtimeConnected();
     if (axis_request_ && profiles_ && !profiles_->isBusy()) {
         const auto *value = parameter_edit_model_->currentValue(axis_request_->first);
-        const auto *enabled = value ? std::get_if<bool>(value) : nullptr;
-        axis_message_ = fresh && enabled && *enabled == axis_request_->second
+        const bool confirmed = fresh && value && *value == axis_request_->second;
+        axis_message_ = confirmed
             ? tr("本轴运行值已确认。") : tr("修改尚未确认，请核对配置状态。");
+        if (confirmed)
+            for (const auto *axis : {"X", "Y"})
+                if (axis_request_->first == "control." + QString::fromLatin1(axis).toLower().toStdString() + "_tracking_ratio")
+                    findChild<QLineEdit *>(QStringLiteral("axis") + QString::fromLatin1(axis)
+                        + QStringLiteral("RatioEditor"))->setProperty("draftDirty", false);
         axis_request_.reset();
     }
     const bool available = profiles_ && profiles_->canApply() && fresh && !controller_->hasPending()
-        && !controller_->isBusy() && !parameter_edit_model_->hasDraft() && !basicDraftActive()
+        && !controller_->isBusy() && !parameter_edit_model_->hasDraft() && !basicDraftActive(true, false)
         && !startup_pending_ && !closing_ && !close_requested_ && !close_waiting_ && !axis_request_;
+    QString ratioMessage;
     for (const auto *axis : {"X", "Y"}) {
         const auto prefix = QStringLiteral("axis") + QString::fromLatin1(axis);
         const auto parameter = "control." + QString::fromLatin1(axis).toLower().toStdString();
@@ -1117,7 +1152,7 @@ void MainWindow::renderAxisControls() {
         const QSignalBlocker blocker(check);
         check->setTristate(!fresh || !enabled);
         check->setCheckState(fresh && enabled ? *enabled ? Qt::Checked : Qt::Unchecked : Qt::PartiallyChecked);
-        check->setEnabled(available && enabled);
+        check->setEnabled(available && enabled && !basicDraftActive());
         const auto help = check->isEnabled() ? tr("仅改变本轴辅助输出，等待确认后保存；另一轴保持原值。")
             : tr("需要确认运行配置，且没有草稿、活动编辑或测试保护。");
         check->setToolTip(help); check->setAccessibleDescription(help);
@@ -1126,19 +1161,41 @@ void MainWindow::renderAxisControls() {
         setStatusText(ratio, ratioValue ? tr("%1跟踪需求比例：%2")
             .arg(fresh ? tr("运行") : tr("上次"), parameter_edit_model_->valueText(parameter + "_tracking_ratio", *ratioValue))
             : tr("运行跟踪需求比例：未知"));
+        auto *editor = findChild<QLineEdit *>(prefix + QStringLiteral("RatioEditor"));
+        const auto *currentRatio = ratioValue ? std::get_if<double>(ratioValue) : nullptr;
+        if (editor->property("draftDirty").toBool() && close_save_pending_ && profiles_ && !profiles_->isBusy()
+                && (profiles_->state() == ProfileCoordinator::State::Idle || profiles_->state() == ProfileCoordinator::State::AppliedUnsaved)) {
+            bool valid = false; const auto candidate = editor->text().toDouble(&valid);
+            if (fresh && valid && currentRatio && *currentRatio == candidate) editor->setProperty("draftDirty", false);
+        }
+        if (!editor->property("draftDirty").toBool() && !editor->hasFocus()) {
+            const QSignalBlocker editorBlocker(editor);
+            const auto text = currentRatio ? parameter_edit_model_->valueText(parameter + "_tracking_ratio", *ratioValue) : QString{};
+            if (editor->text() != text) editor->setText(text);
+        }
+        const bool dirty = editor->property("draftDirty").toBool();
+        editor->setEnabled(available && currentRatio);
+        findChild<QPushButton *>(prefix + QStringLiteral("ApplyButton"))->setEnabled(available && currentRatio && dirty && editor->hasAcceptableInput());
+        findChild<QPushButton *>(prefix + QStringLiteral("DiscardButton"))->setEnabled(dirty && !axis_request_);
+        if (dirty) ratioMessage = editor->hasAcceptableInput()
+            ? tr("比例输入尚未应用；明确应用或恢复当前比例")
+            : tr("请输入0.5～1.5的有限数值；当前输入已保留");
     }
     auto *retry = findChild<QPushButton *>(QStringLiteral("retryAxisSaveButton"));
     const bool retrySave = profiles_ && profiles_->canRetrySave();
     retry->setVisible(retrySave); retry->setEnabled(retrySave && !closing_ && !close_requested_);
+    if (!ratioMessage.isEmpty() && !axis_message_.isEmpty()) ratioMessage += QLatin1Char(' ') + axis_message_;
     auto text = retrySave ? tr("已应用，保存失败；当前运行值已确认，可重试保存")
-        : axis_request_ ? tr("正在应用本轴开关，等待完整确认与保存")
+        : axis_request_ ? tr("正在应用本轴设置，等待完整确认与保存")
+        : !ratioMessage.isEmpty() ? ratioMessage
         : !available ? tr("请先确认运行配置并处理草稿或测试保护")
         : axis_message_;
     if (profiles_ && (profiles_->state() == ProfileCoordinator::State::Conflict
             || profiles_->state() == ProfileCoordinator::State::RecoveryRequired)) text += QLatin1Char(' ') + profiles_->stateText();
     auto *feedback = findChild<QLabel *>(QStringLiteral("axisControlFeedback"));
     setStatusText(feedback, text); feedback->setVisible(!text.isEmpty());
-    statusProperties(feedback, retrySave || axis_request_ ? QStringLiteral("warning") : QString{}, axis_request_.has_value());
+    statusProperties(feedback, retrySave || axis_request_ || !ratioMessage.isEmpty() ? QStringLiteral("warning") : QString{},
+        axis_request_.has_value(), !ratioMessage.isEmpty());
 }
 void MainWindow::renderBodyHeight() {
     auto *adaptive = findChild<QCheckBox *>(QStringLiteral("headBodyAdaptiveCheck"));
@@ -1484,6 +1541,16 @@ bool MainWindow::canSaveTrackingCloseDraft() const {
             || findChild<BenchmarkPage *>()->hasUnsavedDraft()) return false;
     try { (void)closeDraftPreferences(); }
     catch (const std::exception &) { return false; }
+    for (const auto *axis : {"X", "Y"}) {
+        const auto *editor = findChild<QLineEdit *>(QStringLiteral("axis") + QString::fromLatin1(axis) + QStringLiteral("RatioEditor"));
+        if (!editor->property("draftDirty").toBool()) continue;
+        bool valid = false; const auto candidate = editor->text().toDouble(&valid);
+        if (!editor->hasAcceptableInput() || !valid || !std::isfinite(candidate) || candidate < 0.5 || candidate > 1.5) return false;
+        const auto name = "control." + QString::fromLatin1(axis).toLower().toStdString() + "_tracking_ratio";
+        const auto *draft = parameter_edit_model_->draftValue(name);
+        const auto *ratio = draft ? std::get_if<double>(draft) : nullptr;
+        if (parameter_edit_model_->isDirty(name) && (!ratio || *ratio != candidate)) return false;
+    }
     if (!body_height_dirty_) return true;
     const auto *percent = findChild<QSpinBox *>(QStringLiteral("bodyHeightPercent"));
     if (!percent->hasAcceptableInput()) return false;
@@ -1496,6 +1563,11 @@ bool MainWindow::canSaveTrackingCloseDraft() const {
 bool MainWindow::saveTrackingCloseDraft() {
     if (!canSaveTrackingCloseDraft()) return false;
     const auto preferences = closeDraftPreferences();
+    for (const auto *axis : {"X", "Y"}) {
+        const auto *editor = findChild<QLineEdit *>(QStringLiteral("axis") + QString::fromLatin1(axis) + QStringLiteral("RatioEditor"));
+        if (editor->property("draftDirty").toBool() && !parameter_edit_model_->setDraftValue(
+                "control." + QString::fromLatin1(axis).toLower().toStdString() + "_tracking_ratio", editor->text().toDouble())) return false;
+    }
     if (body_height_dirty_) {
         const auto candidate = (50 - findChild<QSpinBox *>(QStringLiteral("bodyHeightPercent"))->value()) / 100.0;
         if (!parameter_edit_model_->setDraftValue("control.body_anchor_offset_ratio", candidate)) return false;

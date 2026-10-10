@@ -259,6 +259,22 @@ private slots:
                     QVERIFY(scroll->viewport()->rect().contains(QRect(check->mapTo(scroll->viewport(), QPoint{}), check->size())));
                     QVERIFY(!check->accessibleName().isEmpty()); QVERIFY(!check->accessibleDescription().isEmpty());
                 }
+                for (const auto *axis : {"X", "Y"}) {
+                    const auto prefix = QStringLiteral("axis") + QString::fromLatin1(axis);
+                    for (const auto *suffix : {"RatioEditor", "ApplyButton", "DiscardButton"}) {
+                        auto *control = scroll->findChild<QWidget *>(prefix + QString::fromLatin1(suffix)); QVERIFY(control);
+                        // QLineEdit exposes a cursor rectangle; acceptance checks the entire control.
+                        const auto center = control->mapTo(scroll->widget(), control->rect().center());
+                        scroll->ensureVisible(center.x(), center.y(), (control->width() + 1) / 2 + 4, (control->height() + 1) / 2 + 4);
+                        QCoreApplication::processEvents();
+                        const QRect rect(control->mapTo(scroll->viewport(), QPoint{}), control->size());
+                        QVERIFY2(scroll->viewport()->rect().contains(rect),
+                            qPrintable(QStringLiteral("%1: [%2,%3 %4x%5], viewport %6x%7")
+                                .arg(control->objectName()).arg(rect.x()).arg(rect.y()).arg(rect.width()).arg(rect.height())
+                                .arg(scroll->viewport()->width()).arg(scroll->viewport()->height())));
+                        QVERIFY(!control->accessibleName().isEmpty()); QVERIFY(!control->accessibleDescription().isEmpty());
+                    }
+                }
             }
             QVERIFY(heading->font().pointSizeF() > scroll->font().pointSizeF());
             QVERIFY2(scroll->viewport()->height() >= scroll->fontMetrics().height() * 2,

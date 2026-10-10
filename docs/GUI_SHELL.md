@@ -10,7 +10,7 @@ ProfileCoordinatorTests 分别覆盖 tracking trace 和 Benchmark 参数保护�
 
 跟踪参数页按当前清单提供133参数/11模块、搜索、列排序、本地草稿、取消和复制。只读/派生值可选择和复制；当前值经认证通道读取完整Core快照。默认文本和非默认17位精度沿用原参数规范，失败输入、dirty及基线/当前版本冲突显式显示。无快照为“—”，断线保留标为历史的快照；刷新不改写草稿或活动编辑器。
 
-参数页可见时每2秒读取，trace保护时10秒，离开参数页或最小化时暂停参数轮询。普通状态遥测保持原节奏。草稿保存在窗口会话中，“应用并保存”需要已认证、新鲜且版本一致的Core，等待完整确认和保存。“导入跟踪配置”及“恢复跟踪默认”可离线形成完整草稿，已有草稿、活动编辑或测试保护时先处理当前状态；明确完整草稿即使有0项字段差异，也需应用或取消，首次连接不会覆盖。API见 [ParameterEditModel](../workspace/desktop/models/doc/ParameterEditModel.md)、[ParameterTableModel](../workspace/desktop/models/doc/ParameterTableModel.md) 和 [ParameterValueDelegate](../workspace/desktop/ui/doc/ParameterValueDelegate.md)。
+参数页或其它功能页可见时每2秒读取，trace保护时10秒，离开这两页或最小化时暂停参数轮询。普通状态遥测保持原节奏。草稿保存在窗口会话中，“应用并保存”需要已认证、新鲜且版本一致的Core，等待完整确认和保存。“导入跟踪配置”及“恢复跟踪默认”可离线形成完整草稿，已有草稿、活动编辑或测试保护时先处理当前状态；明确完整草稿即使有0项字段差异，也需应用或取消，首次连接不会覆盖。API见 [ParameterEditModel](../workspace/desktop/models/doc/ParameterEditModel.md)、[ParameterTableModel](../workspace/desktop/models/doc/ParameterTableModel.md) 和 [ParameterValueDelegate](../workspace/desktop/ui/doc/ParameterValueDelegate.md)。
 
 跟踪配置操作路径：
 
@@ -20,7 +20,9 @@ ProfileCoordinatorTests 分别覆盖 tracking trace 和 Benchmark 参数保护�
 
 配置操作使用既有Qt按钮、文件对话框和状态/错误呈现；窄布局将跟踪文件操作排列为纵向，保留键盘和滚动可达性。
 
-其它功能 → 水平 / 垂直辅助提供各轴独立开关，默认均开启。点击或按 Space 后复用单项配置事务，先刷新完整参数，再进行版本校验、Core确认和保存；等待期间显示最近确认值，不把点击值当作运行结果。另一轴、需求比例及其它参数保持完整快照原值，比例当前回显并可在跟踪参数中编辑。草稿、活动编辑、测试保护或失效连接会禁用快捷开关，断连显示未知三态；已应用但保存失败时保留确认运行值，并提供共用重试保存。双轴关闭不停止检测，两轴仍共用原带宽、阻尼、校准与二维安全保护。
+其它功能 → 水平 / 垂直辅助提供各轴独立开关，默认均开启。点击或按 Space 后复用单项配置事务，先刷新完整参数，再进行版本校验、Core确认和保存；等待期间显示最近确认值，不把点击值当作运行结果。另一轴及其它参数保持完整快照原值。草稿、活动编辑、测试保护或失效连接会禁用快捷开关，断连显示未知三态；已应用但保存失败时保留确认运行值，并提供共用重试保存。双轴关闭不停止检测，两轴仍共用原带宽、阻尼、校准与二维安全保护。
+
+每轴跟踪需求比例输入范围为0.5～1.5、默认1.0，保留当前原生双精度值。输入仅是本地候选，“应用本轴比例”经同一单项事务确认并保存；“恢复当前比例”只取消本轴输入，不取消高级参数草稿或另一轴候选。比例作用于校准后的需求，不替代全局跟踪强度、校准、带宽或阻尼。关闭窗口遇到未应用输入时，明确选择保存、放弃或取消；双轴输入可联合保存到完整Profile，非法输入或与高级表同字段草稿冲突会禁用关闭保存。
 
 `--control-smoke` 等待身份、状态与完整参数快照，并把参数对象/精确revision/canonical SHA纳入只读报告；报告不包含认证凭据。实际集成检查使用原Python Profile oracle复核同一参数快照，不发送参数修改或resume。
 
