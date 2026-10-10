@@ -103,7 +103,32 @@ CAS uncertainty uses the client's full-parameter re-read and never resubmits CAS
 
 Initial corruption becomes RecoveryRequired, preserves the original files and holds startup paused. The coordinator never selects orphan Profiles as recovery candidates. File input/output remains subject to A17 size, path, ownership and atomic-publication limits. Operation codes are stable, input-free text; credentials are never surfaced.
 
-ConfigurationService supplies compatible dev reuse and validated release first-use inheritance during Load. Import preserves original Profile bytes and rejects edits or runtime changes during reading. After successful Settings commit, release catalog publication is attempted independently: an index failure is a notice and does not misreport the committed Settings as unsaved. Initialization defaults caused by failed inheritance retain their reason after successful startup save.
+ConfigurationService supplies compatible dev reuse and validated release first-use inheritance during Load. Import preserves original Profile bytes and rejects edits or runtime changes during reading. After successful Settings commit, release catalog publication is attempted independently: an index failure is a notice and does not misreport the committed Settings as unsaved.
+
+Failed first-use inheritance becomes RecoveryRequired and emits `loaded(false)`;
+neither startup configuration nor resume is available. Only
+`canAdoptDefaultConfiguration()` permits the explicit
+`adoptDefaultConfiguration()` action: an authenticated paused Core, settled
+editors, current complete parameter snapshot and no Benchmark protection are
+required. This action applies and confirms complete default tracking/basic
+settings through the existing transaction, then saves the current slot. It does
+not resume Core or overwrite the source slot. A save failure stays
+AppliedUnsaved and uses the existing save-only retry. The original inheritance
+reason remains visible. Own-slot corruption does not permit this action.
+`canRestoreSaved()` and `restoreSaved()` reject unresolved inheritance without a
+current commit, including default adoption's AppliedUnsaved state; another
+restore transaction cannot bypass its paused save-only retry.
+
+`needsDefaultConfigurationChoice()` identifies only an unresolved inheritance
+failure with no current commit. The window permits explicit managed-Core startup
+in that state, but not automatic startup or configuration. The recovery
+transaction checks paused status during preparation, basic acknowledgements,
+final confirmation and save-only retry; loss of that condition is an error, not
+a successful recovery. Untouched unknown basic-input displays do not block the
+full default transaction; edited candidates still do.
+If the new commit exists but its final runtime confirmation fails, ordinary
+parameter application, tracking-draft loading and resume remain blocked. Explicit restoration requires a paused
+Core and retains the recovery transaction's pause checks until confirmation.
 
 ## External communication and example
 

@@ -24,6 +24,10 @@ constexpr std::array<const char *, 5> clearKeys = {"hotkey_pause", "hotkey_ct_he
 constexpr int basicSteps = static_cast<int>(clearKeys.size() + basicKeys.size());
 const char *keyFor(int index) { return index < static_cast<int>(clearKeys.size()) ? clearKeys.at(index) : basicKeys.at(index - clearKeys.size()); }
 QString commandFor(int index) { return QStringLiteral("set_") + QString::fromLatin1(keyFor(index)); }
+bool pausedStatus(const QByteArray &response) {
+    try { return Json::parse(response.toStdString()).at("paused").get<bool>(); }
+    catch (const std::exception &) { return false; }
+}
 std::uint64_t revision(const Json &value) {
     const auto &r = value.at("revision");
     if (!r.is_number_unsigned() || r == 0) throw std::runtime_error("PROFILE_REVISION");
@@ -82,7 +86,7 @@ bool ProfileCoordinator::isBusy() const {
 }
 bool ProfileCoordinator::isLoaded() const { return loaded_; }
 bool ProfileCoordinator::canApply() const {
-    return loaded_ && !isBusy() && state_ != State::RecoveryRequired && state_ != State::AppliedUnsaved && state_ != State::DraftUnsaved
+    return loaded_ && !default_adoption_ && !isBusy() && state_ != State::RecoveryRequired && state_ != State::AppliedUnsaved && state_ != State::DraftUnsaved
         && client_ && client_->canWrite() && !client_->benchmarkProtected() && model_.runtimeConnected() && !model_.runtimeLocked()
         && model_.currentRevision() && model_.baseRevision() == model_.currentRevision()
         && model_.baseInstanceId() == model_.currentInstanceId() && !model_.hasConflicts()
@@ -94,18 +98,43 @@ bool ProfileCoordinator::matchingRuntime() const {
         && model_.currentValues() && *model_.currentValues() == submitted_;
 }
 bool ProfileCoordinator::canRetrySave() const {
-    return state_ == State::AppliedUnsaved && !isBusy() && prepared_ && matchingRuntime();
+    return state_ == State::AppliedUnsaved && !isBusy() && prepared_ && matchingRuntime()
+        && (!default_adoption_ || pausedStatus(client_->statusJson()));
+}
+bool ProfileCoordinator::canRestoreSaved() const {
+    return loaded_ && !isBusy() && state_ != State::RecoveryRequired && (saved_ || load_notice_.isEmpty())
+        && model_.runtimeConnected() && !model_.hasActiveEditor()
+        && (!default_adoption_ || (client_ && pausedStatus(client_->statusJson())));
 }
 bool ProfileCoordinator::canResume() const {
-    return loaded_ && state_ == State::Idle && !isBusy() && client_ && client_->canWrite() && !client_->benchmarkProtected()
+    return loaded_ && !default_adoption_ && state_ == State::Idle && !isBusy() && client_ && client_->canWrite() && !client_->benchmarkProtected()
         && model_.runtimeConnected() && !model_.runtimeLocked() && !model_.hasDraft()
         && !model_.hasActiveEditor() && !model_.hasConflicts() && model_.validateDraft().ok();
+}
+bool ProfileCoordinator::canAdoptDefaultConfiguration() const {
+    return needsDefaultConfigurationChoice()
+        && client_ && client_->canWrite() && !client_->benchmarkProtected()
+        && model_.runtimeConnected() && !model_.runtimeLocked() && !model_.hasDraft()
+        && !model_.hasActiveEditor() && !model_.hasConflicts()
+        && model_.baseRevision() == model_.currentRevision()
+        && model_.baseInstanceId() == model_.currentInstanceId() && model_.validateDraft().ok()
+        && pausedStatus(client_->statusJson());
+}
+bool ProfileCoordinator::needsDefaultConfigurationChoice() const {
+    return loaded_ && !saved_ && state_ == State::RecoveryRequired && !load_notice_.isEmpty() && !isBusy();
+}
+bool ProfileCoordinator::adoptDefaultConfiguration() {
+    requireThread();
+    if (!canAdoptDefaultConfiguration()) return false;
+    state_ = State::Idle;
+    if (begin(config_.defaultValues(), SettingsStore::defaultValues(), true)) { default_adoption_ = true; return true; }
+    transition(State::RecoveryRequired); return false;
 }
 QByteArray ProfileCoordinator::preferences() const { return QByteArray::fromStdString(preferences_); }
 bool ProfileCoordinator::canImport() const { return canApply() && !model_.hasDraft(); }
 bool ProfileCoordinator::canLoadTrackingDraft() const {
     requireThread();
-    return loaded_ && context_ && !isBusy() && (state_ == State::Idle || state_ == State::Conflict)
+    return loaded_ && !default_adoption_ && context_ && !isBusy() && (state_ == State::Idle || state_ == State::Conflict)
         && !model_.hasDraft() && !model_.hasActiveEditor() && !model_.hasConflicts()
         && model_.validateDraft().ok() && !model_.runtimeLocked()
         && (!client_ || !client_->benchmarkProtected());
@@ -142,7 +171,7 @@ QString ProfileCoordinator::stateText() const {
     case State::AppliedUnsaved: return tr("AppliedUnsaved · Core 已应用，保存失败：%1；可重试保存").arg(ErrorPresenter::text(ErrorPresenter::describe(error_, QStringLiteral("settings-save"))));
     case State::DraftUnsaved: return tr("Benchmark 草稿保存失败：%1；草稿已保留，可重新保存").arg(ErrorPresenter::text(ErrorPresenter::describe(error_, QStringLiteral("settings-save"))));
     case State::Conflict: return ErrorPresenter::text(ErrorPresenter::describe(error_, QStringLiteral("profile-confirm")));
-    case State::RecoveryRequired: return tr("Core 保持暂停。\n%1").arg(ErrorPresenter::text(ErrorPresenter::describe(error_, QStringLiteral("settings-load"))));
+    case State::RecoveryRequired: return tr("配置未确认，禁止自动继续。\n%1").arg(ErrorPresenter::text(ErrorPresenter::describe(error_, QStringLiteral("settings-load"))));
     }
     return {};
 }
@@ -150,6 +179,7 @@ void ProfileCoordinator::transition(State state) { state_ = state; emit changed(
 void ProfileCoordinator::fail(const QString &code, State state) {
     QPointer<ProfileCoordinator> guard(this);
     if (file_cancelled_) file_cancelled_->store(true);
+    if (default_adoption_ && state == State::Conflict && !saved_) state = State::RecoveryRequired;
     error_ = code; deadline_->stop(); saving_confirmed_ = false; quick_change_.reset();
     const bool startup = startup_; startup_ = false;
     transition(state);
@@ -309,11 +339,17 @@ void ProfileCoordinator::fileFinished(const FileResult &result) {
         notice_ = result.notice;
         load_notice_ = result.load_notice;
         if (saved_) preferences_ = saved_->settings.values_json;
+        if (!saved_ && !load_notice_.isEmpty()) {
+            fail(load_notice_, State::RecoveryRequired); emit loaded(false); return;
+        }
         transition(State::Idle); emit loaded(true); return;
     }
     if (file_job_ == FileJob::Prepare) {
         if (state_ != State::Preparing) { emit changed(); return; }
         if (!result.error.isEmpty()) { fail(result.error); return; }
+        if (default_adoption_ && (!client_ || !pausedStatus(client_->statusJson()))) {
+            fail(QStringLiteral("PROFILE_DEFAULT_RECOVERY_NOT_PAUSED")); return;
+        }
         if (!client_ || !client_->canWrite() || !model_.runtimeConnected() || model_.currentInstanceId() != instance_
                 || model_.currentRevision() != base_revision_ || !model_.currentValues()
                 || *model_.currentValues() != original_ || model_.runtimeLocked()) {
@@ -348,7 +384,7 @@ bool ProfileCoordinator::begin(const aimer::TrackingConfig::Values &values, cons
     catch (const std::exception &) { fail(QStringLiteral("PROFILE_PREFERENCES_INVALID")); return false; }
     instance_ = model_.currentInstanceId(); base_revision_ = *model_.currentRevision(); expected_revision_ = base_revision_;
     if (!model_.currentValues()) return false;
-    original_ = *model_.currentValues(); submitted_ = values; prepared_.reset(); error_.clear();
+    original_ = *model_.currentValues(); submitted_ = values; prepared_.reset(); error_.clear(); default_adoption_ = false;
     imported_document_ = profileDocument;
     apply_basics_ = basics; saving_confirmed_ = false; snapshot_confirmed_ = false; post_save_ = false;
     file_job_ = FileJob::Prepare;
@@ -399,9 +435,12 @@ bool ProfileCoordinator::saveBenchmarkDraft(const QByteArray &draft) {
 }
 bool ProfileCoordinator::restoreSaved() {
     requireThread();
-    if (isBusy() || !loaded_ || state_ == State::RecoveryRequired || !model_.runtimeConnected() || model_.hasActiveEditor()) return false;
+    if (!canRestoreSaved()) return false;
     // Explicit recovery uses the latest revision, never the revision of the original failed save.
-    return begin(saved_values_, saved_ ? saved_->settings.values_json : SettingsStore::defaultValues(), true);
+    const bool defaultAdoption = default_adoption_;
+    const bool accepted = begin(saved_values_, saved_ ? saved_->settings.values_json : SettingsStore::defaultValues(), true);
+    if (accepted) default_adoption_ = defaultAdoption;
+    return accepted;
 }
 bool ProfileCoordinator::importV1(const runtime::fs::path &settingsFile) {
     requireThread();
@@ -492,7 +531,7 @@ void ProfileCoordinator::ack(const QString &command, const QByteArray &response,
             // Core stores these numeric preferences as float. Compare their original float value.
             const bool equal = expected.is_number()
                 ? value.at(key).get<float>() == expected.get<float>() : value.at(key) == expected;
-            if (!equal || (startup_ && value.at("paused") != true)) throw std::runtime_error("PROFILE_BASIC_ACK");
+            if (!equal || ((startup_ || default_adoption_) && value.at("paused") != true)) throw std::runtime_error("PROFILE_BASIC_ACK");
             if (++basic_index_ < basicSteps) sendBasic();
             else { saving_confirmed_ = true; snapshot_confirmed_ = false; transition(State::Confirming); client_->refreshParameters(); }
         } catch (const std::exception &) { fail(QStringLiteral("PROFILE_BASIC_ACK_MISMATCH")); }
@@ -551,7 +590,7 @@ bool ProfileCoordinator::matchingPreferences(const QByteArray &response) const {
             if (desired.at(key).is_number()) { if (value.at(key).get<float>() != desired.at(key).get<float>()) return false; }
             else if (value.at(key) != desired.at(key)) return false;
         }
-        return !startup_ || value.at("paused") == true;
+        return !(startup_ || default_adoption_) || value.at("paused") == true;
     } catch (const std::exception &) { return false; }
 }
 void ProfileCoordinator::status(const QByteArray &response) {
@@ -560,7 +599,7 @@ void ProfileCoordinator::status(const QByteArray &response) {
             fail(QStringLiteral("PROFILE_CONFIGURATION_CHANGED")); return;
         }
         if (post_save_) {
-            post_save_ = false; const bool startup = startup_; startup_ = false; deadline_->stop();
+            post_save_ = false; const bool startup = startup_; startup_ = false; default_adoption_ = false; deadline_->stop();
             transition(State::Idle);
             if (startup) emit startupFinished(canResume());
             return;

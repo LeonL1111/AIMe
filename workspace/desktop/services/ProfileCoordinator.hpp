@@ -40,12 +40,16 @@ public:
     bool exportSavedProfile(const runtime::fs::path &destination);
     bool retrySave();
     bool configureStartup(const runtime::RuntimeContext &context);
+    bool adoptDefaultConfiguration();
     [[nodiscard]] State state() const;
     [[nodiscard]] bool isBusy() const;
     [[nodiscard]] bool isLoaded() const;
     [[nodiscard]] bool canApply() const;
     [[nodiscard]] bool canRetrySave() const;
+    [[nodiscard]] bool canRestoreSaved() const;
     [[nodiscard]] bool canResume() const;
+    [[nodiscard]] bool canAdoptDefaultConfiguration() const;
+    [[nodiscard]] bool needsDefaultConfigurationChoice() const;
     [[nodiscard]] bool canImport() const;
     [[nodiscard]] bool canLoadTrackingDraft() const;
     [[nodiscard]] bool canCancelTrackingImport() const;
@@ -102,6 +106,7 @@ private:
     State state_ = State::Loading;
     bool loaded_ = false;
     bool startup_ = false;
+    bool default_adoption_ = false;
     bool apply_basics_ = false;
     bool saving_confirmed_ = false;
     bool snapshot_confirmed_ = false;

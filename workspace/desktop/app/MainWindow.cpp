@@ -684,6 +684,10 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
         profileAction("applyParameterDraftButton", &ProfileCoordinator::applyDraft);
         profileAction("retrySettingsButton", &ProfileCoordinator::retrySave);
         profileAction("restoreSavedSettingsButton", &ProfileCoordinator::restoreSaved);
+        connect(findChild<QPushButton *>(QStringLiteral("adoptDefaultConfigurationButton")), &QPushButton::clicked, this, [this] {
+            if (!close_requested_ && !closing_ && !close_waiting_ && !startup_pending_
+                    && state_->isFresh() && !basicDraftActive(true, true, false)) profiles_->adoptDefaultConfiguration();
+        });
         connect(findChild<QPushButton *>(QStringLiteral("importTrackingProfileButton")), &QPushButton::clicked, this,
             [this, trackingStatus] {
                 if (!profiles_->canLoadTrackingDraft() || close_requested_) return;
@@ -822,7 +826,7 @@ void MainWindow::renderProfile() {
         ? QStringLiteral("warning") : QString{}, profiles_->isBusy(), unsaved || parameter_edit_model_->hasDraft());
     findChild<QPushButton *>(QStringLiteral("applyParameterDraftButton"))->setEnabled(profiles_->canApply() && !startup_pending_ && !closing_ && !close_waiting_);
     findChild<QPushButton *>(QStringLiteral("retrySettingsButton"))->setEnabled(profiles_->canRetrySave() && !closing_ && !close_waiting_);
-    findChild<QPushButton *>(QStringLiteral("restoreSavedSettingsButton"))->setEnabled(profiles_->isLoaded() && !profiles_->isBusy()
+    findChild<QPushButton *>(QStringLiteral("restoreSavedSettingsButton"))->setEnabled(profiles_->canRestoreSaved()
         && client_ && client_->canWrite() && !parameter_edit_model_->runtimeLocked()
         && !parameter_edit_model_->hasActiveEditor() && !startup_pending_ && !closing_ && !close_waiting_);
     const bool fileActions = !startup_pending_ && !close_requested_ && !closing_ && !close_waiting_;
@@ -869,10 +873,11 @@ void MainWindow::finishCloseWait() {
         close_waiting_ = false; close();
     });
 }
-bool MainWindow::basicDraftActive(bool includeBodyHeight, bool includeAxes) const {
+bool MainWindow::basicDraftActive(bool includeBodyHeight, bool includeAxes, bool requireValidInputs) const {
     for (const auto *name : {"gameSensitivityEditor", "trackingStrengthEditor"}) {
         const auto *editor = findChild<QLineEdit *>(QString::fromLatin1(name));
-        if (editor->hasFocus() || editor->property("draftDirty").toBool() || !editor->hasAcceptableInput()) return true;
+        if (editor->hasFocus() || editor->property("draftDirty").toBool()
+                || (requireValidInputs && !editor->hasAcceptableInput())) return true;
     }
     if (includeAxes)
         for (const auto *axis : {"X", "Y"})
@@ -1292,13 +1297,19 @@ void MainWindow::renderControls() {
     };
     enable("connectCoreButton", client_ && !client_->isConnected() && !controller_->isBusy() && !attaching_);
     enable("startCoreButton", controller_->canStart() && !attaching_ && !close_requested_
-        && (!profiles_ || (profiles_->isLoaded() && !profiles_->isBusy() && profiles_->state() != ProfileCoordinator::State::RecoveryRequired)));
+        && (!profiles_ || (profiles_->isLoaded() && !profiles_->isBusy()
+            && (profiles_->state() != ProfileCoordinator::State::RecoveryRequired || profiles_->needsDefaultConfigurationChoice()))));
     enable("stopCoreButton", !protectedSession && (ready || controller_->ownsCore()) && !closing_);
     enable("pauseCoreButton", ready && !protectedSession && !controller_->hasPending(QStringLiteral("pause")));
     const bool settingsPending = controller_->hasPending(QStringLiteral("set_target"))
         || controller_->hasPending(QStringLiteral("set_game_sensitivity")) || controller_->hasPending(QStringLiteral("set_tracking_strength"));
     const bool profileReady = !profiles_ || (!startup_pending_ && profiles_->canResume() && !basicDraftActive() && !close_requested_);
     controller_->setConfigurationReady(profileReady);
+    auto *adoptDefaults = findChild<QPushButton *>(QStringLiteral("adoptDefaultConfigurationButton"));
+    adoptDefaults->setVisible(profiles_ && profiles_->needsDefaultConfigurationChoice());
+    // This full default transaction replaces untouched unknown inputs, not edited candidates.
+    adoptDefaults->setEnabled(ready && profiles_ && profiles_->canAdoptDefaultConfiguration() && !basicDraftActive(true, true, false)
+        && !startup_pending_ && !close_requested_ && !closing_ && !close_waiting_);
     enable("importV1SettingsButton", profiles_ && profiles_->canImport() && !basicDraftActive()
         && !startup_pending_ && !close_requested_ && !closing_ && !close_waiting_ && editable);
     enable("resumeCoreButton", ready && profileReady && !settingsPending && !controller_->hasPending(QStringLiteral("resume")));

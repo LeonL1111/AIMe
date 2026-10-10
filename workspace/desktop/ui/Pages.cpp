@@ -314,6 +314,14 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     actionRow->addWidget(discard);
     actionRow->addStretch();
     layout->addLayout(actionRow);
+    auto *adoptDefaults = new QPushButton(QObject::tr("明确采用默认配置"), content);
+    adoptDefaults->setObjectName(QStringLiteral("adoptDefaultConfigurationButton"));
+    adoptDefaults->setAccessibleName(adoptDefaults->text());
+    adoptDefaults->setAccessibleDescription(QObject::tr("仅旧发行槽继承失败时可选。校验并应用默认跟踪和基础设置，保存到当前槽，Core保持暂停；旧槽及损坏的当前设置不被覆盖。"));
+    adoptDefaults->setToolTip(adoptDefaults->accessibleDescription());
+    adoptDefaults->setProperty("requiresCore", true);
+    adoptDefaults->setMinimumHeight(36); adoptDefaults->setEnabled(false); adoptDefaults->setVisible(false);
+    layout->addWidget(adoptDefaults, 0, Qt::AlignLeft);
     auto *trackingActions = new QHBoxLayout;
     trackingActions->setObjectName(QStringLiteral("trackingFileActionsLayout"));
     QPushButton *cancelImport = nullptr;

@@ -82,7 +82,7 @@ private:
     QByteArray closeDraftPreferences() const;
     void configureStartup();
     void changePreference(const char *key, const QVariant &value);
-    bool basicDraftActive(bool includeBodyHeight = true, bool includeAxes = true) const;
+    bool basicDraftActive(bool includeBodyHeight = true, bool includeAxes = true, bool requireValidInputs = true) const;
     void renderBodyHeight();
     bool body_height_dirty_ = false;
     std::optional<double> body_height_request_ = std::nullopt;

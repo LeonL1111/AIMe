@@ -40,6 +40,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <atomic>
 #include <fstream>
 #include <memory>
+#include <windows.h>
 
 namespace dt = aime::desktop;
 namespace rt = aime::runtime;
@@ -55,6 +56,7 @@ class ProfileCoordinatorTests final : public QObject {
     Json preview_;
     QStringList commands_;
     QString scenario_;
+    int recovery_status_count_ = 0;
     bool paused_ = true;
     bool locked_ = false;
     QString protection_;
@@ -130,6 +132,11 @@ class ProfileCoordinatorTests final : public QObject {
                 }
                 if (command == "pause") paused_ = true;
                 if (command == "resume") paused_ = false;
+                if ((scenario_ == "defaults-resume-basic" && command == "set_target")
+                        || (scenario_ == "defaults-resume-confirm" && command == "get_status")
+                        || (scenario_ == "defaults-resume-postsave" && command == "get_status" && ++recovery_status_count_ == 2)) {
+                    paused_ = false; scenario_.clear();
+                }
                 result = statusResult();
                 result["ok"] = valid;
                 if (scenario_ == "basic-reject" && command == "set_game_sensitivity") result["ok"] = false;
@@ -152,7 +159,7 @@ class ProfileCoordinatorTests final : public QObject {
     void createCore() {
         QVERIFY(root_.isValid());
         runtime_ = std::make_unique<aimer::TrackingConfig>();
-        preferences_ = Json::parse(dt::SettingsStore::defaultValues()); paused_ = true; locked_ = false;
+        preferences_ = Json::parse(dt::SettingsStore::defaultValues()); paused_ = true; locked_ = false; recovery_status_count_ = 0;
         preview_ = {{"preview_state", "disabled"}, {"preview_error", ""}, {"preview_fps", 0.0},
             {"preview_publish_count", 0}, {"preview_overwrite_count", 0}, {"preview_clone_count", 0}};
         for (const auto &option : dt::previewOptions) preview_[option.field] = false;
@@ -926,22 +933,172 @@ private slots:
         QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Conflict);
         QCOMPARE(commands_.count("apply_tracking_parameters"), 0); QVERIFY(!dt::SettingsStore(context_, config).inspect().current);
     }
-    void defaultStartupKeepsInheritanceFailureNotice() {
+    void inheritanceFailureRequiresExplicitDefaults_data() {
+        QTest::addColumn<QString>("kind");
+        for (const auto *kind : {"adopt", "editor", "locked", "running", "benchmark", "save-failure",
+                "basic-resume", "confirm-resume", "retry-running", "post-save-resume"})
+            QTest::newRow(kind) << QString::fromLatin1(kind);
+    }
+    void inheritanceFailureRequiresExplicitDefaults() {
+        QFETCH(QString, kind);
         aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
-        auto release = context_; release.mode = "release"; release.namespace_id = "default"; release.release_id = "new-release";
-        release.data_root = rt::fs::path(root_.path().toStdWString()) / "user/AIMe2/releases/new-release";
+        auto release = context_; release.mode = "release"; release.namespace_id = "default";
+        release.release_id = "new-release-" + kind.toStdString();
+        release.data_root = rt::fs::path(root_.path().toStdWString()) / "user/AIMe2/releases" / rt::pathFromUtf8(release.release_id);
         auto catalog = release; catalog.data_root = release.data_root.parent_path().parent_path();
         dt::storage::directory(catalog, catalog.data_root);
         const auto document = Json{{"schema", "aime.v2.configuration-catalog.v1"}, {"latest_release_id", "old-release"},
             {"releases", {{"old-release", {{"settings_document_sha256", rt::sha256Text("missing committed settings")},
                 {"data_contract", Json::parse(dt::dataContractsJson(dt::SettingsStore::contracts(config)))}}}}}}.dump();
         dt::storage::atomicWrite(catalog, catalog.data_root / "catalog.json", QByteArray::fromStdString(document), "fixture");
-        dt::ProfileCoordinator operation(model, config); operation.bind(client, release); QTRY_VERIFY(operation.isLoaded());
+        auto failSave = std::make_shared<std::atomic_bool>(kind == QStringLiteral("save-failure") || kind == QStringLiteral("retry-running"));
+        dt::ProfileCoordinator operation(model, config, nullptr, [failSave](std::string_view phase, QSaveFile *) {
+            if (*failSave && phase == "settings_written") throw std::runtime_error("INJECTED_DEFAULT_FAILURE");
+        });
+        operation.bind(client, release); QTRY_VERIFY(operation.isLoaded());
+        QCOMPARE(operation.state(), dt::ProfileCoordinator::State::RecoveryRequired);
         QVERIFY(operation.stateText().contains(QStringLiteral("STORE_READ")));
-        QVERIFY(operation.configureStartup(release)); QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
+        QVERIFY(!operation.configureStartup(release)); QVERIFY(!operation.canResume()); QVERIFY(!operation.applyDraft());
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 0);
+        QVERIFY(!dt::SettingsStore(release, config).inspect().current);
+        QVERIFY(operation.needsDefaultConfigurationChoice());
+        if (kind == QStringLiteral("editor")) {
+            QVERIFY(model.beginEditing("motion.ocm_history_capacity"));
+            QVERIFY(!operation.adoptDefaultConfiguration()); model.endEditing("motion.ocm_history_capacity");
+        } else if (kind == QStringLiteral("locked")) {
+            locked_ = true; QVERIFY(client.refreshParameters()); QTRY_VERIFY(model.runtimeLocked());
+            QVERIFY(!operation.adoptDefaultConfiguration());
+            locked_ = false; QVERIFY(client.refreshParameters()); QTRY_VERIFY(!model.runtimeLocked());
+        } else if (kind == QStringLiteral("running")) {
+            paused_ = false; QVERIFY(client.refreshStatus());
+            QTRY_VERIFY(!Json::parse(client.statusJson().toStdString()).at("paused").get<bool>());
+            QVERIFY(!operation.adoptDefaultConfiguration());
+            paused_ = true; QVERIFY(client.refreshStatus());
+            QTRY_VERIFY(Json::parse(client.statusJson().toStdString()).at("paused").get<bool>());
+        } else if (kind == QStringLiteral("benchmark")) {
+            client.setBenchmarkProtected(true); QVERIFY(!operation.adoptDefaultConfiguration());
+            client.setBenchmarkProtected(false);
+        }
+        if (kind == QStringLiteral("basic-resume")) scenario_ = "defaults-resume-basic";
+        if (kind == QStringLiteral("confirm-resume")) scenario_ = "defaults-resume-confirm";
+        if (kind == QStringLiteral("post-save-resume")) scenario_ = "defaults-resume-postsave";
+        QVERIFY(operation.canAdoptDefaultConfiguration()); QVERIFY(operation.adoptDefaultConfiguration());
+        QVERIFY(!operation.adoptDefaultConfiguration());
+        if (kind == QStringLiteral("basic-resume") || kind == QStringLiteral("confirm-resume")) {
+            QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::RecoveryRequired);
+            QVERIFY(!dt::SettingsStore(release, config).inspect().current);
+            QVERIFY(!operation.canResume()); QVERIFY(!paused_);
+            paused_ = true; QVERIFY(client.refreshStatus());
+            QTRY_VERIFY(operation.canAdoptDefaultConfiguration()); QVERIFY(operation.adoptDefaultConfiguration());
+        }
+        if (kind == QStringLiteral("post-save-resume")) {
+            QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Conflict);
+            QVERIFY(dt::SettingsStore(release, config).inspect().current);
+            QVERIFY(!operation.canResume()); QVERIFY(!operation.canApply());
+            QVERIFY(!operation.canLoadTrackingDraft()); QVERIFY(!operation.restoreTrackingDefaults());
+            model.discardDraft(); QVERIFY(!operation.canResume());
+            QVERIFY(!operation.canRestoreSaved()); QVERIFY(!operation.restoreSaved());
+            paused_ = true; QVERIFY(client.refreshStatus()); QTRY_VERIFY(operation.canRestoreSaved());
+            scenario_ = "defaults-resume-basic"; QVERIFY(operation.restoreSaved());
+            QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Conflict);
+            QVERIFY(!paused_); QVERIFY(!operation.canApply()); QVERIFY(!operation.canRestoreSaved());
+            paused_ = true; QVERIFY(client.refreshStatus()); QTRY_VERIFY(operation.canRestoreSaved());
+            QVERIFY(operation.restoreSaved());
+        }
+        if (*failSave) {
+            QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::AppliedUnsaved);
+            QVERIFY(!dt::SettingsStore(release, config).inspect().current); QVERIFY(paused_);
+            const auto casCount = commands_.count("apply_tracking_parameters");
+            if (kind == QStringLiteral("retry-running")) {
+                paused_ = false; QVERIFY(client.refreshStatus());
+                QTRY_VERIFY(!Json::parse(client.statusJson().toStdString()).at("paused").get<bool>());
+                QVERIFY(!operation.canRetrySave()); QVERIFY(!operation.retrySave());
+                QVERIFY(!operation.canRestoreSaved()); QVERIFY(!operation.restoreSaved());
+                QCOMPARE(commands_.count("apply_tracking_parameters"), casCount);
+                QVERIFY(!dt::SettingsStore(release, config).inspect().current);
+                paused_ = true; QVERIFY(client.refreshStatus()); QTRY_VERIFY(operation.canRetrySave());
+            }
+            *failSave = false; QVERIFY(operation.retrySave());
+            QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
+            QCOMPARE(commands_.count("apply_tracking_parameters"), casCount);
+        } else QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
         QVERIFY(dt::SettingsStore(release, config).inspect().current);
         QVERIFY(operation.stateText().contains(QStringLiteral("STORE_READ")));
         QVERIFY(operation.stateText().contains(QStringLiteral("默认模板")));
+        QVERIFY(paused_); QVERIFY(!commands_.contains("resume"));
+        QCOMPARE(Json::parse(operation.preferences().toStdString()), Json::parse(dt::SettingsStore::defaultValues()));
+        QVERIFY(!operation.canAdoptDefaultConfiguration());
+    }
+    void inheritanceRecoveryButtonIsExplicitAndKeepsPaused() {
+        aimer::TrackingConfig config; dt::MainWindow window; dt::ControlClient client;
+        auto release = context_; release.mode = "release"; release.namespace_id = "default"; release.release_id = "new-release-keyboard";
+        release.data_root = rt::fs::path(root_.path().toStdWString()) / "user/AIMe2/releases/new-release-keyboard";
+        release.state_root = release.data_root / "state/instances" / release.instance_id;
+        release.credentials_file = release.state_root / "credentials.json";
+        auto catalog = release; catalog.data_root = release.data_root.parent_path().parent_path();
+        dt::storage::directory(catalog, catalog.data_root);
+        const auto document = Json{{"schema", "aime.v2.configuration-catalog.v1"}, {"latest_release_id", "old-release"},
+            {"releases", {{"old-release", {{"settings_document_sha256", rt::sha256Text("missing committed settings")},
+                {"data_contract", Json::parse(dt::dataContractsJson(dt::SettingsStore::contracts(config)))}}}}}}.dump();
+        dt::storage::atomicWrite(catalog, catalog.data_root / "catalog.json", QByteArray::fromStdString(document), "fixture");
+        window.bindRuntime(client, release, true, dt::storage::name(release.data_root / "runtime-context.json"));
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::RecoveryRequired);
+        QTRY_VERIFY(window.findChild<QPushButton *>(QStringLiteral("startCoreButton"))->isEnabled());
+        QVERIFY(operation->needsDefaultConfigurationChoice()); QVERIFY(!operation->canAdoptDefaultConfiguration());
+        QVERIFY(!commands_.contains("resume")); QVERIFY(!commands_.contains("apply_tracking_parameters"));
+        core_.reset(); context_ = release;
+        core_ = std::make_unique<rt::CoreInstance>(context_, context_.components.at("core").component_id,
+            R"({"schema":"aime.v2.capture-capabilities.v1"})");
+        core_->publish("ready", server_.serverPort());
+        window.runtimeState()->beginConnecting(QString::fromStdString(context_.instance_id));
+        attach(client, *window.parameterEditModel());
+        QTRY_VERIFY2(window.runtimeState()->isFresh(), qPrintable(window.runtimeState()->connectionText()));
+        const auto available = QGuiApplication::primaryScreen()->availableGeometry();
+        window.resize((std::min)(840, available.width()), (std::min)(620, available.height())); window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(
+            window.findChild<QWidget *>(QStringLiteral("trackingPage")));
+        QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::RecoveryRequired);
+        auto *button = window.findChild<QPushButton *>(QStringLiteral("adoptDefaultConfigurationButton")); QVERIFY(button);
+        QTRY_VERIFY(button->isVisible()); QTRY_VERIFY(operation->canAdoptDefaultConfiguration());
+        QTRY_VERIFY2(button->isEnabled(), qPrintable(QStringLiteral("sensitivity=%1/%2/%3 strength=%4/%5/%6")
+            .arg(window.findChild<QLineEdit *>(QStringLiteral("gameSensitivityEditor"))->text())
+            .arg(window.findChild<QLineEdit *>(QStringLiteral("gameSensitivityEditor"))->hasAcceptableInput())
+            .arg(window.findChild<QLineEdit *>(QStringLiteral("gameSensitivityEditor"))->property("draftDirty").toBool())
+            .arg(window.findChild<QLineEdit *>(QStringLiteral("trackingStrengthEditor"))->text())
+            .arg(window.findChild<QLineEdit *>(QStringLiteral("trackingStrengthEditor"))->hasAcceptableInput())
+            .arg(window.findChild<QLineEdit *>(QStringLiteral("trackingStrengthEditor"))->property("draftDirty").toBool())));
+        QVERIFY(!button->accessibleDescription().isEmpty());
+        auto *page = window.findChild<QScrollArea *>(QStringLiteral("trackingPage")); QVERIFY(page);
+        const auto revealButton = [&] {
+            const auto center = button->mapTo(page->widget(), button->rect().center());
+            page->ensureVisible(center.x(), center.y(), button->width() / 2 + 4, button->height() / 2 + 4);
+            return page->viewport()->rect().contains(QRect(button->mapTo(page->viewport(), QPoint{}), button->size()));
+        };
+        QTRY_VERIFY2(revealButton(), qPrintable(QStringLiteral("button=%1,%2 %3x%4 viewport=%5x%6")
+            .arg(button->mapTo(page->viewport(), QPoint{}).x()).arg(button->mapTo(page->viewport(), QPoint{}).y())
+            .arg(button->width()).arg(button->height()).arg(page->viewport()->width()).arg(page->viewport()->height())));
+        const auto expectedDpr = qEnvironmentVariable("AIME_EXPECT_DPR");
+        if (!expectedDpr.isEmpty()) QCOMPARE(window.devicePixelRatioF(), expectedDpr.toDouble());
+        QVERIFY(window.grab().save(QCoreApplication::applicationDirPath()
+            + QStringLiteral("/C3b-recovery-dpr%1.png").arg(window.devicePixelRatioF())));
+        QVERIFY(!dt::SettingsStore(release, config).inspect().current);
+        QVERIFY(!commands_.contains("apply_tracking_parameters"));
+        auto *sensitivity = window.findChild<QLineEdit *>(QStringLiteral("gameSensitivityEditor"));
+        sensitivity->setProperty("draftDirty", true);
+        QVERIFY(QMetaObject::invokeMethod(sensitivity, "textEdited", Qt::DirectConnection, Q_ARG(QString, QString{})));
+        QVERIFY(!button->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(button, "clicked", Qt::DirectConnection));
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 0);
+        QCOMPARE(operation->state(), dt::ProfileCoordinator::State::RecoveryRequired);
+        sensitivity->setProperty("draftDirty", false);
+        QVERIFY(QMetaObject::invokeMethod(operation, "changed", Qt::DirectConnection));
+        QTRY_VERIFY(button->isEnabled());
+        button->setFocus(); QTest::keyClick(button, Qt::Key_Space);
+        QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+        QVERIFY(dt::SettingsStore(release, config).inspect().current);
+        QVERIFY(button->isHidden()); QVERIFY(paused_); QVERIFY(!commands_.contains("resume"));
     }
     void saveFailureRetriesWithoutCasOrRollback_data() {
         QTest::addColumn<bool>("quick");
@@ -2190,6 +2347,8 @@ private slots:
         dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
         dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
         QCOMPARE(operation.state(), dt::ProfileCoordinator::State::RecoveryRequired);
+        QVERIFY(!operation.needsDefaultConfigurationChoice());
+        QVERIFY(!operation.canAdoptDefaultConfiguration()); QVERIFY(!operation.adoptDefaultConfiguration());
         QVERIFY(!operation.configureStartup(context_)); QVERIFY(!operation.applyDraft()); QVERIFY(paused_);
     }
     void activeEditorAndLockRefuseApplication() {
@@ -2277,5 +2436,20 @@ private slots:
         QVERIFY(!commands_.contains("set_preview_enabled"));
     }
 };
-QTEST_MAIN(ProfileCoordinatorTests)
+int main(int argc, char **argv) {
+    const auto expected = qEnvironmentVariable("AIME_EXPECT_DPR");
+    if (!expected.isEmpty()) {
+        bool valid = false; const auto target = expected.toDouble(&valid);
+        if (!valid || target < 1 || target > 2) return 2;
+        const auto previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        if (!previous) return 3;
+        const auto dpi = GetDpiForSystem();
+        if (!SetThreadDpiAwarenessContext(previous) || !dpi) return 4;
+        qunsetenv("QT_SCREEN_SCALE_FACTORS");
+        qputenv("QT_SCALE_FACTOR", QByteArray::number(target * 96.0 / dpi, 'g', 17));
+    }
+    QApplication app(argc, argv);
+    ProfileCoordinatorTests tests;
+    return QTest::qExec(&tests, argc, argv);
+}
 #include "ProfileCoordinatorTests.moc"
