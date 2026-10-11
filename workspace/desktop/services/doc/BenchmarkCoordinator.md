@@ -40,6 +40,7 @@ QObject 父对象拥有协调器、计时器和单线程 QThreadPool。ControlCl
 | `bool panelOwnedSession() const noexcept` | 当前准备、尚在等待首条记录的自有worker或已验证control_panel会话，可用于显示退出选项；不替代stop的授权检查 |
 | `bool canStop() const noexcept` | 当前会话归属、阶段、文件任务及停止请求状态是否允许停止 |
 | `bool canStart() const` | 绑定环境/连接/输出 context 就绪、文件任务与活动进程结束后允许启动；页面与 start 使用相同条件 |
+| `QString startBlocker() const` | 同一启动门禁的具体原因；空字符串表示可启动，不替代 start 的配置、状态与身份复核 |
 | `QString stateText() const` | 阶段/错误码、会话身份及已协商版本说明 |
 | `QString outputPath() const` | 会话输出根或已确认的实际 run 目录 |
 | `QByteArray sessionJson() const` | 最近已验证的权威会话记录副本 |

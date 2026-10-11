@@ -1347,6 +1347,55 @@ private slots:
         QTRY_VERIFY(!page->hasUnsavedDraft());
         QTRY_VERIFY(!window.isVisible());
     }
+    void benchmarkStartReadinessUsesCurrentRuntimeWithoutResuming() {
+        preferences_["benchmark_draft"]["scenario"] = "synthetic readiness";
+        preferences_["benchmark_draft"]["duration_minutes"] = "1";
+        preferences_["benchmark_draft"]["resolution"] = "1920x1080";
+        preferences_["benchmark_draft"]["game_fps_cap"] = "200";
+        aimer::TrackingConfig config; saved(config, config.defaultValues(), preferences_);
+        dt::ControlClient client; dt::MainWindow window;
+        window.bindRuntime(client, context_, true, QString::fromStdWString((context_.state_root / "launch-context.json").wstring()));
+        window.show();
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(window.findChild<QWidget *>("benchmarkPage"));
+        auto *start = window.findChild<QPushButton *>(QStringLiteral("startBenchmarkButton")); QVERIFY(start);
+        auto *readiness = window.findChild<QLabel *>(QStringLiteral("benchmarkStartReadiness")); QVERIFY(readiness);
+        QTRY_VERIFY(readiness->text().contains(QStringLiteral("Core 已暂停")));
+        QVERIFY(!start->isEnabled()); QVERIFY(readiness->isVisible());
+        QCOMPARE(readiness->textFormat(), Qt::PlainText);
+        QCOMPARE(start->accessibleDescription(), readiness->text());
+        QTest::mouseClick(start, Qt::LeftButton);
+        QVERIFY(paused_); QVERIFY(!window.findChild<dt::BenchmarkCoordinator *>()->protectedSession());
+        QVERIFY(!commands_.contains(QStringLiteral("resume")));
+        paused_ = false; QVERIFY(client.refreshStatus());
+        QTRY_VERIFY(start->isEnabled());
+        QVERIFY(readiness->text().contains(QStringLiteral("可开始测试")));
+        protection_ = "tracking"; QVERIFY(client.refreshStatus());
+        QTRY_VERIFY(readiness->text().contains(QStringLiteral("已有轨迹")));
+        QVERIFY(!start->isEnabled());
+        protection_.clear(); preferences_["game_sensitivity"] = 1.25; QVERIFY(client.refreshStatus());
+        QTRY_VERIFY(readiness->text().contains(QStringLiteral("1.000")));
+        QVERIFY(!start->isEnabled());
+        preferences_["game_sensitivity"] = 1.0; QVERIFY(client.refreshStatus());
+        QTRY_VERIFY(start->isEnabled());
+        auto *duration = window.findChild<QLineEdit *>(QStringLiteral("benchmark_duration_minutes")); QVERIFY(duration);
+        duration->setFocus(); duration->selectAll(); QTest::keyClick(duration, Qt::Key_Backspace);
+        QTRY_VERIFY(readiness->text().contains(QStringLiteral("有效测试配置")));
+        QVERIFY(!start->isEnabled());
+        QTest::keyClicks(duration, "1"); QTRY_VERIFY(start->isEnabled());
+        auto *message = window.findChild<QLabel *>(QStringLiteral("benchmarkMessage")); QVERIFY(message);
+        QVERIFY(message->isHidden());
+        auto *profiles = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(profiles);
+        QVERIFY(profiles->saveBenchmarkDraft(frame(preferences_.at("benchmark_draft"))));
+        QVERIFY(!window.findChild<dt::BenchmarkPage *>()->saveDraft());
+        QVERIFY(message->isVisible());
+        QVERIFY(message->text().contains(QStringLiteral("草稿尚未保存")));
+        QCOMPARE(message->accessibleDescription(), message->text());
+        QTRY_VERIFY(!profiles->isBusy());
+        client.disconnectCore();
+        QTRY_VERIFY(!start->isEnabled());
+        QTRY_VERIFY2(readiness->text().contains(QStringLiteral("连接")) || readiness->text().contains(QStringLiteral("新鲜状态")),
+                     qPrintable(readiness->text()));
+    }
     void benchmarkConfigurationVectors() {
         auto draft = preferences_.at("benchmark_draft");
         draft["scenario"] = "  中文自定义场景  "; draft["map_name"] = "  dust2  "; draft["weapon"] = "  AK-47  ";

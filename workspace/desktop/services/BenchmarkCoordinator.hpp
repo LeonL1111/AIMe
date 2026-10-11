@@ -37,6 +37,7 @@ public:
     bool panelOwnedSession() const noexcept;
     bool canStop() const noexcept;
     bool canStart() const;
+    QString startBlocker() const;
     QString stateText() const;
     QString outputPath() const;
     QByteArray sessionJson() const;

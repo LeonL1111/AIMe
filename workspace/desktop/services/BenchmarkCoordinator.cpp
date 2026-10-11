@@ -470,8 +470,16 @@ void BenchmarkCoordinator::prepare() {
     }));
 }
 bool BenchmarkCoordinator::canStart() const {
-    return context_ && client_ && client_->canWrite() && !protected_ && !file_running_ && !preparing_
-        && !context_file_.isEmpty() && (!process_ || process_->exitCode().has_value());
+    return startBlocker().isEmpty();
+}
+QString BenchmarkCoordinator::startBlocker() const {
+    if (!context_ || context_file_.isEmpty()) return tr("运行环境尚未绑定，请重新连接 Core。");
+    if (!client_ || !client_->canWrite()) return tr("等待已验证的 Core 连接。");
+    if (preparing_) return tr("测试正在准备，请等待能力校验完成。");
+    if (protected_) return tr("已有测试会话，请先等待结束或停止当前测试。");
+    if (file_running_) return tr("正在检查会话文件，请稍候。");
+    if (process_ && !process_->exitCode().has_value()) return tr("worker 正在收尾，请等待进程退出。");
+    return {};
 }
 bool BenchmarkCoordinator::canStop() const noexcept {
     if (!protected_ || preparing_ || file_running_ || stop_pending_ || session_.isEmpty()) return false;

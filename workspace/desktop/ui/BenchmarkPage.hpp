@@ -22,7 +22,7 @@ class BenchmarkPage final : public QWidget {
 public:
     explicit BenchmarkPage(QWidget *parent = nullptr);
     void bind(BenchmarkCoordinator &coordinator, ProfileCoordinator *profiles, ControlClient &client,
-        std::function<bool()> ready);
+        std::function<QString()> startBlocker);
     bool hasUnsavedDraft() const noexcept;
     bool saveDraft();
     void render();
@@ -33,16 +33,19 @@ private:
     QByteArray draft() const;
     void loadDraft();
     void begin();
+    void setMessage(const QString &text);
+    QString startBlocker() const;
     std::map<std::string, QWidget *> editors_;
     QPointer<BenchmarkCoordinator> coordinator_;
     QPointer<ProfileCoordinator> profiles_;
     QPointer<ControlClient> client_;
-    std::function<bool()> ready_;
+    std::function<QString()> start_blocker_;
     QByteArray pending_draft_;
     QLabel *state_;
     QLabel *protection_;
     QLabel *details_;
     QLabel *message_;
+    QLabel *readiness_;
     QProgressBar *progress_;
     QPushButton *start_;
     QPushButton *stop_;

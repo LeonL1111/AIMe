@@ -804,10 +804,15 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
         if (guard) renderLogs();
     });
     benchmark_->bind(client, context, contextFile, options);
-    findChild<BenchmarkPage *>()->bind(*benchmark_, profiles_, client, [this] {
-        return profiles_ && profiles_->canResume() && state_->isFresh() && !basicDraftActive()
-            && !parameter_edit_model_->hasDraft() && !startup_pending_ && !controller_->isBusy()
-            && !close_requested_ && !closing_ && !close_waiting_;
+    findChild<BenchmarkPage *>()->bind(*benchmark_, profiles_, client, [this]() -> QString {
+        if (close_requested_ || closing_ || close_waiting_) return tr("正在关闭窗口，请先完成或取消关闭。");
+        if (startup_pending_ || controller_->isBusy()) return tr("运行操作正在进行，请等待 Core 确认。");
+        if (!state_->isFresh()) return tr("等待当前 Core 的新鲜状态；请检查连接。");
+        if (basicDraftActive()) return tr("运行页有未保存设置，请先应用或还原。");
+        if (parameter_edit_model_->hasDraft() || parameter_edit_model_->hasActiveEditor())
+            return tr("跟踪参数有草稿或正在编辑，请先应用保存或取消。");
+        if (!profiles_ || !profiles_->canResume()) return tr("Profile 尚未就绪，请处理配置保存、冲突或恢复提示。");
+        return {};
     });
     connect(benchmark_, &BenchmarkCoordinator::changed, this, &MainWindow::renderControls);
     connect(benchmark_, &BenchmarkCoordinator::changed, this, &MainWindow::finishCloseWait);
@@ -1439,6 +1444,7 @@ void MainWindow::renderControls() {
     statusProperties(operation, pendingOperation || protectedSession ? QStringLiteral("warning") : QString{}, pendingOperation);
     updateSummary();
     renderAxisControls();
+    findChild<BenchmarkPage *>()->render();
     const auto status = state_->snapshot();
     if (!ready || !status) { renderBodyHeight(); return; }
     auto *target = findChild<QComboBox *>(QStringLiteral("targetEditor"));
