@@ -224,28 +224,55 @@ if(-not $rejected){throw 'pending unsafe restoration accepted'}
         script = next(value for value in checks.ui_action.__code__.co_consts
                       if isinstance(value, str) and 'public static class AIMeLabUiDpi' in value)
         native = re.search(r"Add-Type -TypeDefinition @'\n(.*?)\n'@", script, re.S).group(1)
-        action = re.search(r"(  \$keys=-join .*?::SendWait\('\^a'\+\$keys\))", script, re.S).group(1)
+        action = re.search(r"  (\[AIMeLabUiDpi\]::TypeUnicode\(\$owned.Id,\$text\))", script).group(1)
         probe = r"""
 $ErrorActionPreference='Stop'
-Add-Type -TypeDefinition 'NATIVE_DEFINITION'
+Add-Type -TypeDefinition @'
+NATIVE_DEFINITION
+'@
 Add-Type -AssemblyName System.Windows.Forms
 $form=[Windows.Forms.Form]::new();$form.Text='AIMe keyboard entry check';$form.ShowInTaskbar=$false
 $edit=[Windows.Forms.TextBox]::new();$edit.Name='benchmark_scenario';$edit.Text='previous';$form.Controls.Add($edit)
+# The legacy .NET Framework single-line Edit fixture needs the Qt Ctrl+A behavior explicitly.
+$edit.add_KeyDown({if($_.Control -and $_.KeyCode -eq [Windows.Forms.Keys]::A){$edit.SelectAll();$_.SuppressKeyPress=$true}})
 try {
  $form.Show();$form.Activate();$null=$edit.Focus();[Windows.Forms.Application]::DoEvents()
+ $deadline=[DateTime]::UtcNow.AddSeconds(2)
+ while([AIMeLabUiDpi]::ForegroundOwner() -ne $PID -and [DateTime]::UtcNow -lt $deadline){
+  [Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 20
+ }
  if([AIMeLabUiDpi]::ForegroundOwner() -ne $PID){throw 'editor did not receive foreground'}
- $text='回退 {+^%~()[]} 验证'
+ $owned=@{Id=$PID}
+ foreach($bad in @("bad`ntext",("x"*4097))){
+  $rejected=$false;try{[AIMeLabUiDpi]::TypeUnicode($PID,$bad)}catch{if($_.Exception.InnerException.Message -ceq 'LOCAL_UI_TEXT_INPUT'){$rejected=$true}else{throw}}
+  if(-not $rejected -or $edit.Text -cne 'previous'){throw 'invalid keyboard input was accepted'}
+ }
+ $rejected=$false;try{[AIMeLabUiDpi]::TypeUnicode([uint32]::MaxValue,'wrong owner')}catch{if($_.Exception.InnerException.Message -ceq 'LOCAL_UI_TEXT_FOCUS'){$rejected=$true}else{throw}}
+ if(-not $rejected -or $edit.Text -cne 'previous'){throw 'foreign foreground was accepted'}
+ foreach($text in @('回退 {+^%~()[]} 验证 😀','',('x'*4096))){
+ $form.Activate();$null=$edit.Focus();[Windows.Forms.Application]::DoEvents()
+ if([AIMeLabUiDpi]::ForegroundOwner() -ne $PID){throw 'editor did not receive foreground for input case'}
  $operation={ACTION_DEFINITION}
  & $operation
  [Windows.Forms.Application]::DoEvents()
- if($edit.Text -cne $text){throw 'Unicode input did not roundtrip'}
+ $deadline=[DateTime]::UtcNow.AddSeconds(2)
+ while($edit.Text -cne $text -and [DateTime]::UtcNow -lt $deadline){
+  if([AIMeLabUiDpi]::ForegroundOwner() -ne $PID){throw ('editor lost foreground; input length='+$text.Length+'; foreground='+[AIMeLabUiDpi]::ForegroundOwner())}
+  [Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 20
+ }
+ if($edit.Text -cne $text){
+  [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+  @{expected_length=$text.Length;actual_length=$edit.Text.Length}|ConvertTo-Json -Compress
+  throw 'Unicode input did not roundtrip'
+ }
+ }
 } finally {$form.Close();$form.Dispose()}
 'passed'
 """.replace('NATIVE_DEFINITION', native).replace('ACTION_DEFINITION', action)
         powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
         result = subprocess.run([str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-Mta', '-Command', probe],
                                 capture_output=True, timeout=20)
-        self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
+        self.assertEqual(result.returncode, 0, result.stdout.decode('utf-8', errors='replace') + result.stderr.decode('utf-8', errors='replace'))
         self.assertIn(b'passed', result.stdout)
 
     def test_root_registry_cleanup_removes_only_exact_pin_in_private_fixture(self):
@@ -455,7 +482,9 @@ catch {if($_.Exception.Message -cne 'SIGNATURE_LAB_KEYBOARD_RESULT'){throw}}
         probe = r"""
 $ErrorActionPreference='Stop'
 $env:PSModulePath=Join-Path $PSHOME 'Modules'
-Add-Type -TypeDefinition 'NATIVE_DEFINITION'
+Add-Type -TypeDefinition @'
+NATIVE_DEFINITION
+'@
 Add-Type -AssemblyName System.Windows.Forms
 $form=[Windows.Forms.Form]::new();$form.Text='AIMe native window check';$form.ShowInTaskbar=$false
 try {
@@ -491,7 +520,9 @@ try {
         try:
             probe = r"""
 $ErrorActionPreference='Stop';$env:PSModulePath=Join-Path $PSHOME 'Modules'
-Add-Type -TypeDefinition 'NATIVE_DEFINITION'
+Add-Type -TypeDefinition @'
+NATIVE_DEFINITION
+'@
 Add-Type -AssemblyName UIAutomationClient;Add-Type -AssemblyName UIAutomationTypes
 $owned=Get-Process -Id TARGET_PID;$null=$owned.Handle
 try {

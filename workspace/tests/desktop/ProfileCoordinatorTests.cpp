@@ -285,6 +285,7 @@ private slots:
         QCOMPARE(rt::sha256File(context_.data_root / "settings.json"), settingsSha);
         if (qEnvironmentVariableIsSet("AIME_UI_CAPTURE_MS")) {
             window.setWindowTitle(QStringLiteral("AIMe v2.1 UI 截图"));
+            tabs->setCurrentIndex(4);
             QTest::qWait((std::min)(30000, (std::max)(0, qEnvironmentVariableIntValue("AIME_UI_CAPTURE_MS"))));
         }
     }
