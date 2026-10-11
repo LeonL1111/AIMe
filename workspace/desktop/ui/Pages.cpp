@@ -657,6 +657,7 @@ QWidget *createDiagnosticsPage(QWidget *parent) {
     QWidget *content;
     QVBoxLayout *layout;
     auto *scroll = page(QStringLiteral("diagnosticsPage"), QObject::tr("诊断"), QObject::tr("筛选运行消息，查看详情并导出诊断"), parent, content, layout);
+    layout->setSizeConstraint(QLayout::SetMinAndMaxSize);
     QVBoxLayout *errors;
     auto *errorBox = group(QObject::tr("近期错误"), content, errors);
     errorBox->setObjectName(QStringLiteral("diagnosticErrorsGroup"));
@@ -689,9 +690,9 @@ QWidget *createDiagnosticsPage(QWidget *parent) {
     errorBox->hide(); layout->addWidget(errorBox);
     QVBoxLayout *logs;
     auto *logBox = group(QObject::tr("诊断日志"), content, logs);
-    auto *logState = description(QObject::tr("等待有效日志目录"), logBox);
-    logState->setObjectName(QStringLiteral("logState"));
-    logs->addWidget(logState);
+    auto *logSummary = description(QObject::tr("等待日志来源"), logBox);
+    logSummary->setObjectName(QStringLiteral("logSummary"));
+    logs->addWidget(logSummary);
     auto *diagnosticState = description(QObject::tr("诊断包含版本、依赖哈希、错误和主动选中的日志。"), logBox);
     diagnosticState->setObjectName(QStringLiteral("diagnosticState"));
     diagnosticState->setTextFormat(Qt::PlainText);
@@ -716,6 +717,8 @@ QWidget *createDiagnosticsPage(QWidget *parent) {
     auto *module = new QLineEdit(logBox);
     module->setObjectName(QStringLiteral("logModuleFilter")); module->setMaxLength(128);
     module->setAccessibleName(QObject::tr("日志模块筛选")); module->setPlaceholderText(QObject::tr("模块名称包含…"));
+    for (auto *field : {static_cast<QWidget *>(producer), static_cast<QWidget *>(level), static_cast<QWidget *>(module)})
+        field->setMinimumHeight((std::max)(36, field->fontMetrics().height() + 12));
     filters->addRow(QObject::tr("模块"), module);
     logs->addLayout(filters);
     auto *logActions = new QHBoxLayout;
@@ -743,6 +746,26 @@ QWidget *createDiagnosticsPage(QWidget *parent) {
     list->setWordWrap(true);
     logs->addWidget(list);
     layout->addWidget(logBox, 1);
+    auto *technicalToggle = new QPushButton(QObject::tr("技术详情"), content);
+    technicalToggle->setObjectName(QStringLiteral("diagnosticTechnicalButton"));
+    technicalToggle->setAccessibleName(technicalToggle->text());
+    technicalToggle->setAccessibleDescription(QObject::tr("展开或收起当前实例、数据位置、版本身份与日志健康计数。"));
+    technicalToggle->setProperty("requiresCore", false); technicalToggle->setCheckable(true); technicalToggle->setMinimumHeight(36);
+    layout->addWidget(technicalToggle);
+    auto *technical = new QWidget(content);
+    technical->setObjectName(QStringLiteral("diagnosticTechnicalContent"));
+    auto *technicalLayout = new QVBoxLayout(technical);
+    technicalLayout->setContentsMargins(0, 0, 0, 0);
+    for (const auto &name : {QStringLiteral("diagnosticInstance"), QStringLiteral("diagnosticDataLocation"),
+            QStringLiteral("diagnosticIdentity"), QStringLiteral("logState")}) {
+        auto *label = description({}, technical);
+        label->setObjectName(name); label->setAccessibleName(QObject::tr("运行与日志技术详情"));
+        label->setTextFormat(Qt::PlainText);
+        label->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        label->setFocusPolicy(Qt::StrongFocus); technicalLayout->addWidget(label);
+    }
+    technical->hide(); layout->addWidget(technical);
+    QObject::connect(technicalToggle, &QPushButton::toggled, technical, &QWidget::setVisible);
     return scroll;
 }
 }

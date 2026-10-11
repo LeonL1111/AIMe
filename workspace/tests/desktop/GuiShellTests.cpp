@@ -53,6 +53,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QGroupBox>
 #include <QProgressBar>
 #include <QStyle>
+#include <QStatusBar>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTableView>
@@ -498,6 +499,109 @@ private slots:
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         QVERIFY(guard.isNull());
     }
+    void diagnosticTechnicalDetailsKeepIdentityAndPathsLocal() {
+        aime::desktop::MainWindow window;
+        aime::desktop::ControlClient client;
+        aime::runtime::RuntimeContext context;
+        context.instance_id = "10000000-0000-4000-8000-000000000001";
+        context.app_version = "v2.1"; context.runtime_id = "r2";
+        context.release_id = "fixture-release"; context.build_id = "fixture-build";
+        context.namespace_id = "test:details";
+        window.bindRuntime(client, context, false, {}, {}, false);
+        const auto path = QStringLiteral("D:/fixture-data/用户配置");
+        window.setDataLocation(path);
+        auto *toggle = window.findChild<QPushButton *>(QStringLiteral("diagnosticTechnicalButton"));
+        auto *content = window.findChild<QWidget *>(QStringLiteral("diagnosticTechnicalContent"));
+        QVERIFY(toggle); QVERIFY(content); QVERIFY(content->isHidden());
+        QVERIFY(toggle->isEnabled()); QVERIFY(!toggle->property("requiresCore").toBool());
+        auto *instance = window.findChild<QLabel *>(QStringLiteral("diagnosticInstance"));
+        auto *location = window.findChild<QLabel *>(QStringLiteral("diagnosticDataLocation"));
+        auto *identity = window.findChild<QLabel *>(QStringLiteral("diagnosticIdentity"));
+        auto *health = window.findChild<QLabel *>(QStringLiteral("logState"));
+        auto *summary = window.findChild<QLabel *>(QStringLiteral("logSummary"));
+        QVERIFY(instance); QVERIFY(location); QVERIFY(identity); QVERIFY(health); QVERIFY(summary);
+        QVERIFY(instance->text().contains(QString::fromStdString(context.instance_id)));
+        QVERIFY(location->text().contains(path)); QVERIFY(identity->text().contains(QStringLiteral("fixture-build")));
+        QVERIFY(health->text().contains(QStringLiteral("Core 日志健康状态未知")));
+        for (const auto *label : window.statusBar()->findChildren<QLabel *>()) {
+            QVERIFY(!label->text().contains(path));
+            QVERIFY(!label->text().contains(QString::fromStdString(context.instance_id)));
+        }
+        QVERIFY(!window.findChild<QLabel *>(QStringLiteral("statusDetail0"))->text().contains(QString::fromStdString(context.instance_id)));
+        QVERIFY(!summary->text().contains(QStringLiteral("IO 错误")));
+        window.resize(760, 460); window.show(); QVERIFY(QTest::qWaitForWindowExposed(&window));
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("diagnosticsPage")));
+        auto *scroll = window.findChild<QScrollArea *>(QStringLiteral("diagnosticsPage")); QVERIFY(scroll);
+        scroll->ensureWidgetVisible(toggle); QCoreApplication::processEvents();
+        QVERIFY(scroll->viewport()->rect().contains(QRect(toggle->mapTo(scroll->viewport(), QPoint{}), toggle->size())));
+        toggle->setFocus(); QTest::keyClick(toggle, Qt::Key_Space);
+        QVERIFY(content->isVisibleTo(&window));
+        for (auto *label : {instance, location, identity, health}) {
+            QCOMPARE(label->textFormat(), Qt::PlainText);
+            QVERIFY(label->textInteractionFlags().testFlag(Qt::TextSelectableByKeyboard));
+            QCOMPARE(label->accessibleDescription(), label->text());
+            QVERIFY(QAccessible::queryAccessibleInterface(label));
+        }
+        window.runtimeState()->setConnection(aime::desktop::RuntimeStateModel::Connection::Disconnected);
+        window.runtimeState()->beginConnecting(QStringLiteral("10000000-0000-4000-8000-000000000002"));
+        QVERIFY(instance->text().contains(QStringLiteral("000000000002")));
+        window.setDataLocation(QStringLiteral("D:/fixture-data/second"));
+        QCOMPARE(location->text(), QStringLiteral("数据位置：D:/fixture-data/second"));
+        QTRY_VERIFY_WITH_TIMEOUT((scroll->ensureWidgetVisible(identity), scroll->viewport()->rect().contains(
+            QRect(identity->mapTo(scroll->viewport(), QPoint{}), identity->size()))), 3000);
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
+            + QStringLiteral("/U8d-details-dpr%1.png").arg(window.devicePixelRatioF())));
+        scroll->ensureWidgetVisible(toggle); QTest::keyClick(toggle, Qt::Key_Space); QVERIFY(content->isHidden());
+        scroll->verticalScrollBar()->setValue(0); QCoreApplication::processEvents();
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
+            + QStringLiteral("/U8d-summary-dpr%1.png").arg(window.devicePixelRatioF())));
+        window.resize(1120, 800); QTest::keyClick(toggle, Qt::Key_Space); QVERIFY(content->isVisibleTo(&window));
+        QTRY_VERIFY_WITH_TIMEOUT((scroll->ensureWidgetVisible(identity), scroll->viewport()->rect().contains(
+            QRect(identity->mapTo(scroll->viewport(), QPoint{}), identity->size()))), 3000);
+        for (const auto *name : {"logProducerFilter", "logLevelFilter", "logModuleFilter"}) {
+            auto *field = window.findChild<QWidget *>(QString::fromLatin1(name)); QVERIFY(field);
+            QVERIFY2(field->height() >= (std::max)(36, field->fontMetrics().height() + 12), name);
+        }
+        auto *producer = window.findChild<QComboBox *>(QStringLiteral("logProducerFilter"));
+        auto *level = window.findChild<QComboBox *>(QStringLiteral("logLevelFilter"));
+        auto *module = window.findChild<QLineEdit *>(QStringLiteral("logModuleFilter"));
+        QTRY_VERIFY_WITH_TIMEOUT(producer->geometry().bottom() < level->geometry().top(), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(level->geometry().bottom() < module->geometry().top(), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(producer->parentWidget()->geometry().bottom() < toggle->geometry().top(), 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(toggle->geometry().bottom() < content->geometry().top(), 3000);
+        scroll->ensureWidgetVisible(identity); QCoreApplication::processEvents();
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
+            + QStringLiteral("/U8d-wide-dpr%1.png").arg(window.devicePixelRatioF())));
+        if (qEnvironmentVariableIsSet("AIME_UI_CAPTURE_MS")) {
+            window.setWindowTitle(QStringLiteral("AIMe v2.1 U8d UI 验证"));
+            QTest::qWait((std::min)(30000, (std::max)(0, qEnvironmentVariableIntValue("AIME_UI_CAPTURE_MS"))));
+        }
+    }
+    void diagnosticLogSummaryKeepsFreshCoreWarnings() {
+        using Json = aime::runtime::detail::Json;
+        const auto fixture = aime::runtime::detail::objectFromFile(aime::runtime::pathFromUtf8(AIME_STATE_FIXTURE_FILE));
+        const auto encode = [](const Json &value) { return QByteArray::fromStdString(value.dump()); };
+        aime::desktop::MainWindow window;
+        auto *state = window.runtimeState(); state->beginConnecting(QStringLiteral("state-fixture"));
+        QVERIFY(state->acceptIdentity(encode(fixture.at("identity"))));
+        auto status = fixture.at("status");
+        status["runtime_log_overrun_count"] = std::uint64_t{0}; status["runtime_log_error_count"] = std::uint64_t{0};
+        status["runtime_log_last_error"] = ""; status["runtime_log_last_critical_error"] = "";
+        QVERIFY(state->acceptStatus(encode(status)));
+        auto *summary = window.findChild<QLabel *>(QStringLiteral("logSummary")); QVERIFY(summary);
+        auto *detail = window.findChild<QLabel *>(QStringLiteral("logState")); QVERIFY(detail);
+        QVERIFY(summary->property("severity").toString().isEmpty());
+        status["runtime_log_error_count"] = std::uint64_t{2}; QVERIFY(state->acceptStatus(encode(status)));
+        QCOMPARE(summary->property("severity").toString(), QStringLiteral("warning"));
+        QVERIFY(summary->text().contains(QStringLiteral("技术详情"))); QVERIFY(!summary->text().contains(QStringLiteral("IO 错误")));
+        QVERIFY(detail->text().contains(QStringLiteral("Core 丢弃 0 / IO 错误 2")));
+        status["runtime_log_error_count"] = std::uint64_t{0}; status["runtime_log_last_critical_error"] = "fixture-critical";
+        QVERIFY(state->acceptStatus(encode(status))); QCOMPARE(summary->property("severity").toString(), QStringLiteral("warning"));
+        QVERIFY(detail->text().contains(QStringLiteral("fixture-critical")));
+        state->setConnection(aime::desktop::RuntimeStateModel::Connection::ConnectionLost, QStringLiteral("CONTROL_TIMEOUT"));
+        QVERIFY(detail->text().contains(QStringLiteral("Core 日志健康状态未知")));
+        QVERIFY(!detail->text().contains(QStringLiteral("fixture-critical"))); QVERIFY(summary->property("severity").toString().isEmpty());
+    }
     void startupValidationKeepsActualStage() {
         QTemporaryDir directory(QApplication::applicationDirPath() + QStringLiteral("/a27-start-XXXXXX"));
         QVERIFY(directory.isValid());
@@ -858,7 +962,8 @@ private slots:
         for (const auto *button : buttons) {
             if (button->objectName() == QStringLiteral("bodyParameterButton")
                     || button->objectName() == QStringLiteral("headBodyParameterButton")
-                    || button->objectName() == QStringLiteral("previewDetailsButton")) {
+                    || button->objectName() == QStringLiteral("previewDetailsButton")
+                    || button->objectName() == QStringLiteral("diagnosticTechnicalButton")) {
                 QVERIFY(button->isEnabled()); QVERIFY(!button->property("requiresCore").toBool());
                 QVERIFY(!button->accessibleName().isEmpty()); QVERIFY(!button->accessibleDescription().isEmpty());
                 continue;

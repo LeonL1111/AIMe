@@ -239,10 +239,11 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     }
     setCentralWidget(root);
     statusBar()->setSizeGripEnabled(true);
-    instanceLocation_ = textLabel(tr("实例：未连接"), this);
-    statusBar()->addWidget(instanceLocation_, 1);
-    dataLocation_ = textLabel(tr("数据位置：尚未加载"), this, "secondary");
-    statusBar()->addWidget(dataLocation_, 1);
+    instanceLocation_ = findChild<QLabel *>(QStringLiteral("diagnosticInstance"));
+    setStatusText(instanceLocation_, tr("实例：未连接"));
+    dataLocation_ = findChild<QLabel *>(QStringLiteral("diagnosticDataLocation"));
+    setStatusText(dataLocation_, tr("数据位置：尚未加载"));
+    setStatusText(findChild<QLabel *>(QStringLiteral("diagnosticIdentity")), tr("运行身份：尚未加载"));
     statusBar()->addPermanentWidget(textLabel(QString::fromLatin1(aime::build::version().data()), this));
     auto *diagnostics = new QPushButton(tr("诊断"), this);
     diagnostics->setObjectName(QStringLiteral("exportDiagnosticsButton"));
@@ -1762,28 +1763,38 @@ void MainWindow::renderLogs() {
     if (!logs_) return;
     auto text = logs_->stateText() + tr("；界面已移出 %1 条").arg(log_model_->evictedCount());
     if (!log_error_.isEmpty()) text += tr("；%1").arg(log_error_);
+    const auto health = log_writer_ ? log_writer_->health() : runtime::LogHealth{};
     if (log_writer_) {
-        const auto health = log_writer_->health();
         text += tr("；GUI 丢弃 %1 / IO 错误 %2").arg(health.overrun).arg(health.errors);
         if (!health.last_error.empty()) text += tr("；%1").arg(QString::fromStdString(health.last_error));
     }
     const auto status = state_->snapshot();
+    bool coreLogIssue = false;
     if (state_->isFresh() && status && status->contains("runtime_log_overrun_count")
             && status->at("runtime_log_overrun_count").is_number_unsigned()
             && status->contains("runtime_log_error_count") && status->at("runtime_log_error_count").is_number_unsigned()) {
+        coreLogIssue = status->at("runtime_log_overrun_count").get<std::uint64_t>() != 0
+            || status->at("runtime_log_error_count").get<std::uint64_t>() != 0;
         text += tr("；Core 丢弃 %1 / IO 错误 %2")
             .arg(status->at("runtime_log_overrun_count").get<std::uint64_t>())
             .arg(status->at("runtime_log_error_count").get<std::uint64_t>());
         for (const auto *key : {"runtime_log_last_error", "runtime_log_last_critical_error"}) {
             if (status->contains(key) && status->at(key).is_string()) {
                 const auto value = QString::fromStdString(status->at(key).get<std::string>()).left(1024);
-                if (!value.isEmpty()) text += tr("；%1").arg(value);
+                if (!value.isEmpty()) { coreLogIssue = true; text += tr("；%1").arg(value); }
             }
         }
     } else text += tr("；Core 日志健康状态未知");
     auto *label = findChild<QLabel *>(QStringLiteral("logState"));
     label->setTextFormat(Qt::PlainText);
     if (label->text() != text) { label->setText(text); label->setAccessibleDescription(text); }
+    const bool recordedErrors = logs_->errorCount() || health.errors || health.overrun || health.critical
+        || !log_error_.isEmpty() || coreLogIssue;
+    const auto summary = recordedErrors ? tr("日志服务有诊断记录，请展开技术详情")
+        : !log_writer_ ? tr("等待日志来源") : logs_->isPaused() ? tr("显示已暂停；各进程继续保存日志")
+        : tr("最近日志实时更新；各进程独立保存");
+    auto *overview = findChild<QLabel *>(QStringLiteral("logSummary"));
+    setStatusText(overview, summary); statusProperties(overview, recordedErrors ? QStringLiteral("warning") : QString{});
 }
 void MainWindow::renderRuntime() {
     renderLogs();
@@ -1812,7 +1823,8 @@ void MainWindow::renderRuntime() {
     if (connecting || connected) findChild<QLabel *>(QStringLiteral("instanceErrorBanner"))->hide();
     update(QStringLiteral("runStateSummary"), state_->connectionText() + tr(" · ") + state_->coreText() + tr("。新启动的 Core 在配置确认后运行；编辑或恢复冲突时保持暂停。"));
     const auto source = state_->sourceText();
-    for (int index = 0; index < 8; ++index) update(QStringLiteral("statusDetail%1").arg(index), state_->groupText(index));
+    for (int index = 0; index < 8; ++index) update(QStringLiteral("statusDetail%1").arg(index), index == 0
+        ? state_->connectionText() + tr(" · ") + state_->coreText() : state_->groupText(index));
     update(QStringLiteral("statusDataSource"), source);
     for (int index = 0; index < 4; ++index) {
         auto *value = statusCards_.at(index)->findChild<QLabel *>(QStringLiteral("metricValue"));
@@ -1826,6 +1838,14 @@ void MainWindow::renderRuntime() {
         .arg(state_->cardValue(0), state_->cardValue(1), state_->cardValue(2), state_->cardValue(3), source);
     if (compactSummary_->text() != compact) compactSummary_->setText(compact);
     if (instanceLocation_->text() != state_->instanceText()) instanceLocation_->setText(state_->instanceText());
+    instanceLocation_->setAccessibleDescription(instanceLocation_->text());
+    auto *identity = findChild<QLabel *>(QStringLiteral("diagnosticIdentity"));
+    const auto identityText = !context_ ? tr("运行身份：尚未加载")
+        : tr("应用：%1\nRuntime：%2\n发行：%3\n构建：%4\n数据域：%5")
+            .arg(QString::fromStdString(context_->app_version)).arg(QString::fromStdString(context_->runtime_id))
+            .arg(QString::fromStdString(context_->release_id)).arg(QString::fromStdString(context_->build_id))
+            .arg(QString::fromStdString(context_->namespace_id));
+    setStatusText(identity, identityText); identity->setAccessibleDescription(identity->text());
     updatePollingBudget();
     renderControls();
 }
@@ -1837,7 +1857,7 @@ void MainWindow::resizeEvent(QResizeEvent *event) {
 
 void MainWindow::setDataLocation(const QString &path) {
     dataLocation_->setText(tr("数据位置：%1").arg(path));
-    dataLocation_->setToolTip(path);
+    dataLocation_->setAccessibleDescription(dataLocation_->text());
 }
 
 void MainWindow::showEvent(QShowEvent *event) {
@@ -1892,6 +1912,5 @@ void MainWindow::updateSummary() {
     const auto direction = tracking->viewport()->width() - margins.left() - margins.right() < requiredWidth
         ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
     if (fileActions->direction() != direction) fileActions->setDirection(direction);
-    dataLocation_->setVisible(width() >= 950);
 }
 }
