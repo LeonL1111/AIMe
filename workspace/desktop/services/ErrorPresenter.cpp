@@ -47,7 +47,10 @@ PresentedError ErrorPresenter::describe(const QString &raw, const QString &stage
     result.action = tr("保留当前数据，核对状态后重试；必要时导出诊断供排查。");
     if (c == QStringLiteral("CORE_PROCESS_EXITED") && !result.nativeCode.isEmpty())
         result.nativeDomain = loaderStatus ? QStringLiteral("NTSTATUS") : QStringLiteral("ExitStatus");
-    if (c.contains(QStringLiteral("CREDENTIAL")) || c.contains(QStringLiteral("AUTHENTICATION")) || c.contains(QStringLiteral("AUTHORIZATION"))) {
+    if (c == QStringLiteral("CONTROL_AUTHENTICATION") || c == QStringLiteral("CTRL_AUTH_REJECTED")) {
+        result.reason = tr("控制请求的身份验证未通过。");
+        result.action = tr("在诊断页核对实例和版本，再连接对应版本的已验证实例；不要复制或手动编辑凭据。");
+    } else if (c.contains(QStringLiteral("CREDENTIAL")) || c.contains(QStringLiteral("AUTHENTICATION")) || c.contains(QStringLiteral("AUTHORIZATION"))) {
         result.reason = tr("当前实例的凭据不可用或授权校验失败。");
         result.action = tr("重新连接同一版本的已验证实例；不要复制或手动编辑凭据文件。");
     } else if (c.contains(QStringLiteral("HARDWARE_BUSY")) || c.contains(QStringLiteral("PORT")) || c.contains(QStringLiteral("ENDPOINT"))) {

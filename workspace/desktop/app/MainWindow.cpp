@@ -848,9 +848,10 @@ void MainWindow::presentError(const QString &code, const QString &stage, const Q
     setStatusText(label, tr("%1 · %2\n%3\n下一步：%4").arg(error.stage).arg(error.code).arg(error.reason).arg(error.action));
     statusProperties(label, QStringLiteral("error"));
     if (stage == QStringLiteral("core-startup") || code.startsWith(QStringLiteral("STATE_"))
+            || code == QStringLiteral("CONTROL_AUTHENTICATION")
             || code.startsWith(QStringLiteral("CTRL_AUTH")) || code.startsWith(QStringLiteral("CTRL_PROTOCOL"))) {
         auto *banner = findChild<QLabel *>(QStringLiteral("instanceErrorBanner"));
-        setStatusText(banner, tr("%1 · %2\n%3\n下一步：%4").arg(stage, error.code, error.reason, error.action));
+        setStatusText(banner, tr("%1 · %2\n%3 下一步：诊断（Ctrl+7）").arg(error.stage).arg(error.code).arg(error.reason));
         statusProperties(banner, QStringLiteral("error")); banner->show();
         findChild<QScrollArea *>(QStringLiteral("summaryArea"))->ensureWidgetVisible(banner);
     }

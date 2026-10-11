@@ -614,13 +614,20 @@ private slots:
     void connectionAndErrorStates() {
         aime::desktop::MainWindow window; window.resize(760, 460); window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
+        window.activateWindow(); QVERIFY(QTest::qWaitForWindowActive(&window));
         auto *busy = window.findChild<QProgressBar *>(QStringLiteral("connectingProgress")); QVERIFY(busy);
         window.runtimeState()->beginConnecting(QStringLiteral("self-test"));
         QVERIFY(busy->isVisible()); QCOMPARE(busy->maximum(), 0);
         QVERIFY(window.findChild<QLabel *>(QStringLiteral("connectionState"))->property("pending").toBool());
-        window.findChild<aime::desktop::AppController *>()->errorOccurred(QStringLiteral("CTRL_AUTH_REJECTED"), QStringLiteral("control-request"));
+        window.findChild<aime::desktop::AppController *>()->errorOccurred(QStringLiteral("CONTROL_AUTHENTICATION"), QStringLiteral("control-request"));
         auto *banner = window.findChild<QLabel *>(QStringLiteral("instanceErrorBanner")); QVERIFY(banner->isVisible());
         QVERIFY(banner->text().contains(QStringLiteral("下一步"))); QCOMPARE(banner->textFormat(), Qt::PlainText);
+        QVERIFY(banner->text().contains(QStringLiteral("身份验证未通过")));
+        QVERIFY(banner->text().contains(QStringLiteral("诊断（Ctrl+7）")));
+        QCOMPARE(banner->text().count(QLatin1Char('\n')), 1);
+        QTest::keyClick(&window, Qt::Key_7, Qt::ControlModifier);
+        QTRY_COMPARE(window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->currentWidget()->objectName(), QStringLiteral("diagnosticsPage"));
+        QVERIFY(window.findChild<QLabel *>(QStringLiteral("diagnosticState"))->text().contains(QStringLiteral("不要复制或手动编辑凭据")));
         QCOMPARE(banner->property("severity").toString(), QStringLiteral("error"));
         QCOMPARE(window.findChild<QLabel *>(QStringLiteral("diagnosticState"))->font().pointSizeF(), window.font().pointSizeF());
         window.runtimeState()->setConnection(aime::desktop::RuntimeStateModel::Connection::ConnectionLost);

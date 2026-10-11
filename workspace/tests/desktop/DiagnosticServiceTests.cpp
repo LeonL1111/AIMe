@@ -42,7 +42,8 @@ private slots:
         const QList<std::pair<QString, QString>> cases = {
             {"CTX_PATH_ESCAPE", "路径"}, {"CORE_DLL_LOAD", "运行库"}, {"CORE_CUDA_DEVICE", "GPU"},
             {"CORE_MODEL_SEMANTICS", "模型"}, {"CORE_HARDWARE_BUSY", "占用"}, {"CONTROL_CORE_IDENTITY", "身份"},
-            {"CONTROL_CREDENTIALS", "凭据"}, {"CONTROL_RESPONSE_ROUTE", "控制"}, {"PROFILE_REVISION_CHANGED", "配置"},
+            {"CONTROL_CREDENTIALS", "凭据"}, {"CONTROL_AUTHENTICATION", "身份验证"}, {"CTRL_AUTH_REJECTED", "身份验证"},
+            {"CONTROL_RESPONSE_ROUTE", "控制"}, {"PROFILE_REVISION_CHANGED", "配置"},
             {"STORE_WRITE:4", "文件"}, {"CONTROL_BENCHMARK_PROTECTED", "Benchmark"},
             {"PACKAGE_MEMBER_CRC", "结果包"}, {"BENCH_CORE_CAPABILITIES", "Benchmark"}, {"DIAGNOSTIC_SIZE", "诊断"},
             {"CORE_PROCESS_EXITED:3221225781", "运行库"}};
@@ -54,6 +55,9 @@ private slots:
             QVERIFY(!error.action.isEmpty()); QVERIFY(!error.eventId.isEmpty());
         }
         const auto native = dt::ErrorPresenter::describe("PROCESS_CREATE:5", "core-launch");
+        const auto authentication = dt::ErrorPresenter::describe("CONTROL_AUTHENTICATION", "control-request");
+        QVERIFY(authentication.action.contains(QStringLiteral("诊断页")));
+        QVERIFY(authentication.action.contains(QStringLiteral("不要复制或手动编辑凭据")));
         QCOMPARE(native.nativeCode, QStringLiteral("5")); QCOMPARE(native.nativeDomain, QStringLiteral("Win32"));
         const auto library = dt::ErrorPresenter::describe("STORE_WRITE:4", "settings-save");
         QCOMPARE(library.nativeDomain, QStringLiteral("QFileDevice"));
