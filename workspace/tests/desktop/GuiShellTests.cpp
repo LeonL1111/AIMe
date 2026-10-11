@@ -130,6 +130,10 @@ private slots:
         tabs->setCurrentIndex(4); QCoreApplication::processEvents();
         auto *body = window.findChild<QScrollArea *>(QStringLiteral("benchmarkTestScroll")); QVERIFY(body);
         auto *configuration = window.findChild<QGroupBox *>(QStringLiteral("benchmarkConfiguration")); QVERIFY(configuration);
+        auto *session = window.findChild<QGroupBox *>(QStringLiteral("benchmarkSession")); QVERIFY(session);
+        QTRY_VERIFY(configuration->y() < session->y());
+        QVERIFY(session->findChild<QProgressBar *>()->isHidden());
+        QVERIFY(window.findChild<QPushButton *>(QStringLiteral("benchmarkCurrentReportButton"))->isHidden());
         QLabel *hint = nullptr;
         for (auto *label : configuration->findChildren<QLabel *>())
             if (label->text().startsWith(QStringLiteral("测试前确认"))) hint = label;

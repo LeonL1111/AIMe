@@ -36,6 +36,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QSpinBox>
 #include <QTabWidget>
 #include <QPushButton>
+#include <QProgressBar>
 #include <QTcpServer>
 #include <QTemporaryDir>
 #include <QScopeGuard>
@@ -1691,6 +1692,11 @@ private slots:
         QVERIFY(client.attach(context_)); QTRY_VERIFY(client.canWrite()); QVERIFY(client.refreshParameters());
         auto *coordinator = window.findChild<dt::BenchmarkCoordinator *>(); QVERIFY(coordinator);
         QTRY_VERIFY(coordinator->protectedSession() && !coordinator->sessionJson().isEmpty());
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentIndex(4);
+        auto *sessionView = window.findChild<QGroupBox *>(QStringLiteral("benchmarkSession")); QVERIFY(sessionView);
+        auto *configurationView = window.findChild<QGroupBox *>(QStringLiteral("benchmarkConfiguration")); QVERIFY(configurationView);
+        QTRY_VERIFY(sessionView->y() < configurationView->y());
+        QVERIFY(!sessionView->findChild<QProgressBar *>()->isHidden());
         QTRY_VERIFY(coordinator->canStop() == (!external && phase != QStringLiteral("complete")));
         auto *protection = window.findChild<QLabel *>(QStringLiteral("benchmarkProtection")); QVERIFY(protection);
         locked_ = false; QVERIFY(client.refreshParameters());

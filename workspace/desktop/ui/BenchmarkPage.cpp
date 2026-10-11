@@ -296,6 +296,14 @@ void BenchmarkPage::render() {
                 : tr("会话操作保护已启用，等待 worker 的 Core 租约确认。") + closeText
         : tr("没有活动 Benchmark 保护。开始测试前会核对四族版本与 Core 采集能力。"));
     const auto output = coordinator_ ? coordinator_->outputPath() : QString{};
+    const bool hasSession = coordinator_ && (protectedSession || coordinator_->preparing()
+        || !coordinator_->sessionJson().isEmpty() || !output.isEmpty());
+    auto *sessionGroup = qobject_cast<QGroupBox *>(state_->parentWidget());
+    auto *bodyLayout = qobject_cast<QBoxLayout *>(sessionGroup->parentWidget()->layout());
+    const int sessionIndex = hasSession ? 0 : 1;
+    if (bodyLayout->indexOf(sessionGroup) != sessionIndex) bodyLayout->insertWidget(sessionIndex, sessionGroup);
+    for (auto *widget : QList<QWidget *>{protection_, progress_, details_, report_, directory_})
+        widget->setVisible(hasSession);
     report_->setEnabled(!output.isEmpty() && !protectedSession); directory_->setEnabled(!output.isEmpty());
     progress_->setRange(0, protectedSession ? 0 : 1000);
     progress_->setValue(0); details_->setText(output);
