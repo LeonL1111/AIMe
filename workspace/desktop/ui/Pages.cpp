@@ -154,7 +154,10 @@ QWidget *createRunPage(QWidget *parent) {
     auto *target = new QComboBox(settingsBox);
     target->setObjectName(QStringLiteral("targetEditor"));
     target->setAccessibleName(QObject::tr("目标"));
-    target->addItems({QStringLiteral("ct"), QStringLiteral("ct_head"), QStringLiteral("t"), QStringLiteral("t_head")});
+    target->addItem(QObject::tr("CT 身体"), QStringLiteral("ct"));
+    target->addItem(QObject::tr("CT 头部"), QStringLiteral("ct_head"));
+    target->addItem(QObject::tr("T 身体"), QStringLiteral("t"));
+    target->addItem(QObject::tr("T 头部"), QStringLiteral("t_head"));
     target->setCurrentIndex(-1);
     target->setEnabled(false);
     target->setProperty("requiresCore", true);

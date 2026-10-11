@@ -516,7 +516,7 @@ void MainWindow::connectActions() {
     });
     connect(findChild<QPushButton *>(QStringLiteral("connectCoreButton")), &QPushButton::clicked, this, &MainWindow::pollRuntime);
     connect(findChild<QComboBox *>(QStringLiteral("targetEditor")), &QComboBox::activated, this, [this] {
-        changePreference("target", findChild<QComboBox *>(QStringLiteral("targetEditor"))->currentText());
+        changePreference("target", findChild<QComboBox *>(QStringLiteral("targetEditor"))->currentData());
     });
     const auto numeric = [this](const char *name, const char *key) {
         auto *editor = findChild<QLineEdit *>(QString::fromLatin1(name));
@@ -712,7 +712,7 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
                 if (!editor->hasFocus() && !editor->property("draftDirty").toBool())
                     editor->setText(QString::number(values.at("tracking_strength").get<double>(), 'g', 17));
                 auto *target = findChild<QComboBox *>(QStringLiteral("targetEditor"));
-                if (!target->hasFocus()) target->setCurrentIndex(target->findText(QString::fromStdString(values.at("target").get<std::string>())));
+                if (!target->hasFocus()) target->setCurrentIndex(target->findData(QString::fromStdString(values.at("target").get<std::string>())));
                 for (const auto &option : hotkeyOptions) {
                     auto *hotkey = findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"));
                     if (!hotkey->hasFocus() && !hotkey->isCapturing() && !hotkey->property("draftDirty").toBool())
@@ -1450,7 +1450,7 @@ void MainWindow::renderControls() {
     auto *target = findChild<QComboBox *>(QStringLiteral("targetEditor"));
     if (!target->hasFocus() && !controller_->hasPending(QStringLiteral("set_target")) && status->contains("target") && status->at("target").is_string()) {
         const QSignalBlocker blocker(target);
-        target->setCurrentIndex(target->findText(QString::fromStdString(status->at("target").get<std::string>())));
+        target->setCurrentIndex(target->findData(QString::fromStdString(status->at("target").get<std::string>())));
     }
     for (const auto &[name, key, command] : {std::tuple{"gameSensitivityEditor", "game_sensitivity", "set_game_sensitivity"},
                                            std::tuple{"trackingStrengthEditor", "tracking_strength", "set_tracking_strength"}}) {

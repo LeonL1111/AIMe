@@ -57,7 +57,10 @@ BenchmarkPage::BenchmarkPage(QWidget *parent) : QWidget(parent) {
         QWidget *editor;
         if (name == QStringLiteral("target") || name == QStringLiteral("msaa") || name == QStringLiteral("fsr_profile")) {
             auto *choice = new QComboBox(configuration);
-            if (name == QStringLiteral("target")) choice->addItems({QStringLiteral("CT Head"), QStringLiteral("T Head")});
+            if (name == QStringLiteral("target")) {
+                choice->addItem(tr("CT 头部"), QStringLiteral("CT Head"));
+                choice->addItem(tr("T 头部"), QStringLiteral("T Head"));
+            }
             else if (name == QStringLiteral("msaa")) choice->addItems({tr("关闭"), QStringLiteral("2x"), QStringLiteral("4x"), QStringLiteral("8x")});
             else choice->addItems({tr("关闭"), tr("超高质量"), tr("质量"), tr("平衡"), tr("性能")});
             connect(choice, &QComboBox::currentIndexChanged, this, [this] { if (!loading_) { dirty_ = true; render(); } });
@@ -128,7 +131,8 @@ BenchmarkPage::BenchmarkPage(QWidget *parent) : QWidget(parent) {
     const auto defaults = Json::parse(SettingsStore::defaultValues()).at("benchmark_draft");
     for (const auto &[key, editor] : editors_) {
         const auto value = QString::fromStdString(defaults.at(key).get<std::string>());
-        if (auto *choice = qobject_cast<QComboBox *>(editor)) choice->setCurrentIndex(choice->findText(value));
+        if (auto *choice = qobject_cast<QComboBox *>(editor))
+            choice->setCurrentIndex(key == "target" ? choice->findData(value) : choice->findText(value));
         else qobject_cast<QLineEdit *>(editor)->setText(value);
     }
     loading_ = false; render();
@@ -168,8 +172,9 @@ void BenchmarkPage::reflow() {
 QByteArray BenchmarkPage::draft() const {
     Json result = Json::object();
     for (const auto &[key, editor] : editors_)
-        result[key] = (qobject_cast<QComboBox *>(editor) ? qobject_cast<QComboBox *>(editor)->currentText()
-            : qobject_cast<QLineEdit *>(editor)->text()).toStdString();
+        if (auto *choice = qobject_cast<QComboBox *>(editor))
+            result[key] = (key == "target" ? choice->currentData().toString() : choice->currentText()).toStdString();
+        else result[key] = qobject_cast<QLineEdit *>(editor)->text().toStdString();
     return QByteArray::fromStdString(result.dump());
 }
 bool BenchmarkPage::hasUnsavedDraft() const noexcept { return dirty_; }
@@ -180,8 +185,13 @@ void BenchmarkPage::loadDraft() {
     for (const auto &[key, editor] : editors_) {
         const auto value = QString::fromStdString(values.at(key).get<std::string>());
         if (auto *choice = qobject_cast<QComboBox *>(editor)) {
-            const int index = choice->findText(value);
-            if (index < 0) { choice->addItem(value); choice->setCurrentIndex(choice->count() - 1); }
+            const int index = key == "target" ? choice->findData(value) : choice->findText(value);
+            if (index < 0) {
+                if (key == "target" && (value == QStringLiteral("ct_head") || value == QStringLiteral("t_head")))
+                    choice->addItem(value == QStringLiteral("ct_head") ? tr("CT 头部") : tr("T 头部"), value);
+                else choice->addItem(value, key == "target" ? QVariant(value) : QVariant{});
+                choice->setCurrentIndex(choice->count() - 1);
+            }
             else choice->setCurrentIndex(index);
         } else qobject_cast<QLineEdit *>(editor)->setText(value);
     }

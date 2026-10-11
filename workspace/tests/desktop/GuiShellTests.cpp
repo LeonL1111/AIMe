@@ -89,6 +89,9 @@ private slots:
     void secondaryActionsKeepIntrinsicWidthsAndTechnicalDetails() {
         aime::desktop::MainWindow window; window.resize(1120, 800); window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *target = window.findChild<QComboBox *>(QStringLiteral("benchmark_target")); QVERIFY(target);
+        QCOMPARE(target->currentText(), QStringLiteral("CT 头部"));
+        QCOMPARE(target->currentData().toString(), QStringLiteral("CT Head"));
         auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs"));
         tabs->setCurrentIndex(5); QCoreApplication::processEvents();
         for (const auto &option : aime::desktop::hotkeyOptions)

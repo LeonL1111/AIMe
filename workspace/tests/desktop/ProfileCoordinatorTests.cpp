@@ -706,6 +706,55 @@ private slots:
         QTRY_VERIFY(apply->isEnabled()); apply->click(); QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
         QCOMPARE(preferences_.at("hotkey_head_body_adaptive").get<std::string>(), std::string("none"));
     }
+    void targetDisplayNamesKeepProtocolAndSavedValues() {
+        aimer::TrackingConfig config; saved(config, config.defaultValues(), preferences_);
+        dt::MainWindow window; dt::ControlClient client; window.show(); window.bindRuntime(client, context_);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        auto *target = window.findChild<QComboBox *>(QStringLiteral("targetEditor")); QVERIFY(target);
+        QTRY_VERIFY(target->isEnabled() && operation->canApply());
+        QTRY_COMPARE(target->currentData().toString(), QStringLiteral("ct_head"));
+        QCOMPARE(target->currentText(), QStringLiteral("CT 头部"));
+        for (const auto &[value, label] : {std::pair{"ct", "CT 身体"}, std::pair{"t", "T 身体"},
+                std::pair{"t_head", "T 头部"}, std::pair{"ct_head", "CT 头部"}}) {
+            QTRY_VERIFY(target->isEnabled() && operation->canApply());
+            const int index = target->findData(QString::fromLatin1(value)); QVERIFY(index >= 0);
+            target->setCurrentIndex(index);
+            QVERIFY(QMetaObject::invokeMethod(target, "activated", Qt::DirectConnection, Q_ARG(int, index)));
+            QTRY_VERIFY2(preferences_.at("target") == value && operation->state() == dt::ProfileCoordinator::State::Idle,
+                         qPrintable(operation->stateText() + QString::fromStdString(preferences_.at("target").get<std::string>())));
+            QCOMPARE(target->currentText(), QString::fromUtf8(label));
+            const auto stored = dt::SettingsStore(context_, config).inspect().current; QVERIFY(stored);
+            QCOMPARE(Json::parse(stored->settings.values_json).at("target").get<std::string>(), std::string(value));
+        }
+    }
+    void benchmarkTargetDisplayPreservesLegacyDraft_data() {
+        QTest::addColumn<QString>("storedValue"); QTest::addColumn<QString>("label");
+        QTest::newRow("legacy-ct-label") << QStringLiteral("CT Head") << QStringLiteral("CT 头部");
+        QTest::newRow("legacy-t-label") << QStringLiteral("T Head") << QStringLiteral("T 头部");
+        QTest::newRow("legacy-ct-id") << QStringLiteral("ct_head") << QStringLiteral("CT 头部");
+        QTest::newRow("legacy-t-id") << QStringLiteral("t_head") << QStringLiteral("T 头部");
+    }
+    void benchmarkTargetDisplayPreservesLegacyDraft() {
+        QFETCH(QString, storedValue); QFETCH(QString, label);
+        preferences_["benchmark_draft"]["target"] = storedValue.toStdString();
+        aimer::TrackingConfig config; saved(config, config.defaultValues(), preferences_);
+        dt::MainWindow window; dt::ControlClient client; window.show(); window.bindRuntime(client, context_);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        QTRY_VERIFY(operation->isLoaded());
+        auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs")); tabs->setCurrentIndex(4);
+        auto *target = window.findChild<QComboBox *>(QStringLiteral("benchmark_target")); QVERIFY(target);
+        QTRY_COMPARE(target->currentText(), label);
+        QCOMPARE(target->currentData().toString(), storedValue);
+        auto *scenario = window.findChild<QLineEdit *>(QStringLiteral("benchmark_scenario")); QVERIFY(scenario);
+        QTRY_VERIFY(scenario->isEnabled()); scenario->setFocus(); QTest::keyClicks(scenario, " saved");
+        QVERIFY(window.findChild<dt::BenchmarkPage *>()->saveDraft());
+        QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+        const auto stored = dt::SettingsStore(context_, config).inspect().current; QVERIFY(stored);
+        const auto draft = Json::parse(stored->settings.values_json).at("benchmark_draft");
+        QCOMPARE(draft.at("target").get<std::string>(), storedValue.toStdString());
+        QCOMPARE(dt::BenchmarkCoordinator::configuration(frame(draft)).arguments.at(3),
+                 storedValue.startsWith(QLatin1Char('T')) || storedValue.startsWith(QLatin1Char('t')) ? QStringLiteral("t_head") : QStringLiteral("ct_head"));
+    }
     void basicPreferencePreservesCurrentAdaptiveHotkey() {
         aimer::TrackingConfig config; saved(config, config.snapshot()->values(), preferences_);
         dt::MainWindow window; dt::ControlClient client; window.show(); window.bindRuntime(client, context_);
