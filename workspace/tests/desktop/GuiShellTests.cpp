@@ -387,17 +387,17 @@ private slots:
         QSignalSpy clicked(check, &QCheckBox::clicked);
         check->setFocus(Qt::TabFocusReason);
         QTest::keyClick(check, Qt::Key_Space);
-        QVERIFY(check->isChecked()); QCOMPARE(clicked.count(), 1);
+        QVERIFY(check->isChecked()); QCOMPARE(clicked.size(), 1);
         const QRect physicalIndicator(qRound(indicator.x() * dpr), qRound(indicator.y() * dpr),
                                       qRound(indicator.width() * dpr), qRound(indicator.height() * dpr));
         QVERIFY(check->grab().toImage().copy(physicalIndicator) != image.copy(physicalIndicator));
         auto *accessible = QAccessible::queryAccessibleInterface(check);
         QVERIFY(accessible); QVERIFY(accessible->state().checked);
         QTest::keyClick(check, Qt::Key_Space);
-        QVERIFY(!check->isChecked()); QCOMPARE(clicked.count(), 2);
+        QVERIFY(!check->isChecked()); QCOMPARE(clicked.size(), 2);
         check->setEnabled(false);
         QTest::keyClick(check, Qt::Key_Space);
-        QVERIFY(!check->isChecked()); QCOMPARE(clicked.count(), 2);
+        QVERIFY(!check->isChecked()); QCOMPARE(clicked.size(), 2);
         QVERIFY(accessible->state().disabled);
         QVERIFY(check->grab().toImage() != image);
         QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) +
