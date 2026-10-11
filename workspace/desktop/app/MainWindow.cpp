@@ -8,6 +8,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "../ui/Pages.hpp"
 #include "../ui/Theme.hpp"
 #include "../ui/HotkeyEditor.hpp"
+#include "../models/ParameterTableModel.hpp"
 #include "../services/HotkeyCodec.hpp"
 #include "../services/ControlClient.hpp"
 #include "../services/ProfileCoordinator.hpp"
@@ -60,6 +61,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QShowEvent>
 #include <QStatusBar>
 #include <QTabWidget>
+#include <QTableView>
 #include <QTabBar>
 #include <QVBoxLayout>
 #include <QTimer>
@@ -202,6 +204,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     auto *runPage = qobject_cast<QScrollArea *>(tabs->widget(0));
     runPage->viewport()->installEventFilter(this);
     findChild<QScrollArea *>(QStringLiteral("previewPage"))->viewport()->installEventFilter(this);
+    findChild<QScrollArea *>(QStringLiteral("trackingContentScroll"))->viewport()->installEventFilter(this);
     auto *runLayout = qobject_cast<QVBoxLayout *>(runPage->widget()->layout());
     runLayout->insertWidget(runLayout->count() - 1, cards_);
     runLayout->insertWidget(runLayout->count() - 1, compactSummary_);
@@ -1908,7 +1911,7 @@ void MainWindow::renderRuntime() {
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
     if (event->type() == QEvent::Resize) {
-        for (const auto *name : {"runPage", "previewPage"}) {
+        for (const auto *name : {"runPage", "previewPage", "trackingContentScroll"}) {
             auto *page = findChild<QScrollArea *>(QString::fromLatin1(name));
             if (page && watched == page->viewport()) {
                 QTimer::singleShot(0, this, &MainWindow::updateSummary);
@@ -2064,6 +2067,17 @@ void MainWindow::updateSummary() {
     trackingLayout->setContentsMargins(compactTracking ? 8 : 16, compactTracking ? 8 : 16,
         compactTracking ? 8 : 16, compactTracking ? 8 : 16);
     trackingLayout->setSpacing(compactTracking ? 8 : 16);
+    auto *table = findChild<QTableView *>(QStringLiteral("parameterTable"));
+    const int tableWidth = table->viewport()->width();
+    if (tableWidth > 0 && table->property("layoutWidth").toInt() != tableWidth) {
+        const bool narrowTable = tableWidth < 720;
+        const int nameWidth = narrowTable ? tableWidth * 32 / 100 : 360;
+        const int valueWidth = narrowTable ? (tableWidth - nameWidth) / 2 : 180;
+        table->setColumnWidth(ParameterTableModel::NameColumn, nameWidth);
+        table->setColumnWidth(ParameterTableModel::CurrentColumn, valueWidth);
+        table->setColumnWidth(ParameterTableModel::DraftColumn, valueWidth);
+        table->setProperty("layoutWidth", tableWidth);
+    }
     auto *fileActions = findChild<QBoxLayout *>(QStringLiteral("trackingFileActionsLayout"));
     int requiredWidth = fileActions->spacing() * 2;
     for (const auto *name : {"importTrackingProfileButton", "exportSavedProfileButton", "restoreTrackingDefaultsButton"})

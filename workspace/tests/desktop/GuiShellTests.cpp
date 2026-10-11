@@ -74,6 +74,52 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 class GuiShellTests final : public QObject {
     Q_OBJECT
 private slots:
+    void densePagesKeepContentWithinViewport() {
+        aime::desktop::MainWindow window; window.resize(760, 460); window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs"));
+        tabs->setCurrentIndex(4); QCoreApplication::processEvents();
+        auto *body = window.findChild<QScrollArea *>(QStringLiteral("benchmarkTestScroll")); QVERIFY(body);
+        auto *configuration = window.findChild<QGroupBox *>(QStringLiteral("benchmarkConfiguration")); QVERIFY(configuration);
+        QLabel *hint = nullptr;
+        for (auto *label : configuration->findChildren<QLabel *>())
+            if (label->text().startsWith(QStringLiteral("测试前确认"))) hint = label;
+        QVERIFY(hint);
+        QTRY_VERIFY2(hint->mapTo(body->viewport(), QPoint{}).x() + hint->width() <= body->viewport()->width(),
+            qPrintable(QStringLiteral("hint right=%1, viewport=%2, body=%3, horizontal=%4")
+                .arg(hint->mapTo(body->viewport(), QPoint{}).x() + hint->width()).arg(body->viewport()->width())
+                .arg(body->widget()->width()).arg(body->horizontalScrollBar()->maximum())));
+        QCOMPARE(body->horizontalScrollBar()->maximum(), 0);
+        body->ensureVisible(hint->mapTo(body->widget(), hint->rect().center()).x(),
+            hint->mapTo(body->widget(), hint->rect().center()).y(), hint->width() / 2, hint->height() / 2);
+        QTRY_VERIFY(body->viewport()->rect().contains(QRect(hint->mapTo(body->viewport(), QPoint{}), hint->size())));
+        tabs->setCurrentIndex(2); QCoreApplication::processEvents();
+        aimer::TrackingConfig config;
+        QVERIFY(window.parameterEditModel()->updateRuntimeSnapshot(QStringLiteral("dense-ui-fixture"), 1, config.defaultValues()));
+        QCoreApplication::processEvents();
+        auto *table = window.findChild<QTableView *>(QStringLiteral("parameterTable")); QVERIFY(table);
+        auto *scroll = window.findChild<QScrollArea *>(QStringLiteral("trackingContentScroll")); QVERIFY(scroll);
+        scroll->verticalScrollBar()->setValue(0);
+        QTRY_VERIFY(scroll->viewport()->rect().contains(QRect(table->mapTo(scroll->viewport(), QPoint{}), table->size())));
+        for (const int column : {0, 1, 2})
+            QTRY_VERIFY(table->columnViewportPosition(column) + table->columnWidth(column) <= table->viewport()->width());
+        QVERIFY(table->horizontalScrollBar()->maximum() > 0);
+        QCOMPARE(table->model()->columnCount(), 5);
+        auto *proxy = qobject_cast<QSortFilterProxyModel *>(table->model()); QVERIFY(proxy);
+        QModelIndex grid;
+        for (int row = 0; row < proxy->rowCount(); ++row) {
+            const auto index = proxy->index(row, aime::desktop::ParameterTableModel::DraftColumn);
+            if (index.data(aime::desktop::ParameterTableModel::ParameterNameRole).toString() == QStringLiteral("gmc.grid_size")) grid = index;
+        }
+        QVERIFY(grid.isValid()); table->setCurrentIndex(grid); table->scrollTo(grid); table->setFocus();
+        QTest::keyClick(table, Qt::Key_F2); QTRY_VERIFY(table->findChild<QLineEdit *>());
+        auto *editor = table->findChild<QLineEdit *>();
+        QVERIFY(table->viewport()->rect().contains(QRect(editor->mapTo(table->viewport(), QPoint{}), editor->size())));
+        editor->selectAll(); QTest::keyClicks(editor, "5"); QTest::keyClick(editor, Qt::Key_Return);
+        QTRY_COMPARE(std::get<std::int64_t>(*window.parameterEditModel()->draftValue("gmc.grid_size")), std::int64_t{5});
+        window.resize(1120, 800); QCoreApplication::processEvents();
+        QTRY_COMPARE(table->columnWidth(0), 360);
+    }
     void runPrimaryActionUsesOnlyFreshConfirmedState() {
         aime::desktop::MainWindow window;
         const auto fixture = aime::runtime::detail::objectFromFile(aime::runtime::pathFromUtf8(AIME_STATE_FIXTURE_FILE));

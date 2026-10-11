@@ -320,7 +320,8 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     table->setAlternatingRowColors(true);
     table->verticalHeader()->setDefaultSectionSize((std::max)(32, table->fontMetrics().height() + 12));
     table->verticalHeader()->hide();
-    table->setMinimumHeight(280);
+    table->setMinimumHeight(table->fontMetrics().height() * 3 + table->horizontalHeader()->sizeHint().height() + 24);
+    table->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
     auto *sourceModel = new ParameterTableModel(*model, table);
     for (const auto &module : model->modules()) {
         const auto id = QString::fromStdString(module.id);
@@ -458,12 +459,13 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
         discard->setEnabled(model->hasDraft());
         refresh->setEnabled(model->runtimeConnected());
         if (model->hasRuntimeSnapshot()) {
-            runtimeStatus->setText((model->runtimeConnected()
-                ? QObject::tr("Core 实例 %1 · 当前运行值已载入 · 草稿不会随刷新被覆盖。")
-                : QObject::tr("Core 实例 %1 · 连接已中断，表内运行值为历史快照。"))
-                .arg(model->currentInstanceId()));
+            runtimeStatus->setText(model->runtimeConnected()
+                ? QObject::tr("当前运行值已载入 · 刷新保留草稿。")
+                : QObject::tr("连接已中断 · 运行值为历史快照。"));
+            runtimeStatus->setToolTip(QObject::tr("Core 实例：%1").arg(model->currentInstanceId()));
         } else {
             runtimeStatus->setText(QObject::tr("当前运行值尚未从 Core 参数快照读取；草稿仅保存在本窗口会话中。"));
+            runtimeStatus->setToolTip(QString{});
         }
     };
     QObject::connect(model, &ParameterEditModel::changed, content, renderSummary);
@@ -534,7 +536,7 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
         }
         auto *text = dialog->findChild<QPlainTextEdit *>(QStringLiteral("parameterDetailsText"));
         text->setPlainText(QObject::tr("打开时快照；修改或刷新后请重新打开详情。\n%1\n状态：%2\n\n%3")
-            .arg(runtimeStatus->text(),
+            .arg(runtimeStatus->text() + QLatin1Char('\n') + runtimeStatus->toolTip(),
                  current.siblingAtColumn(ParameterTableModel::StateColumn).data().toString(),
                  current.data(Qt::ToolTipRole).toString()));
         dialog->show(); dialog->raise(); dialog->activateWindow(); text->setFocus();
