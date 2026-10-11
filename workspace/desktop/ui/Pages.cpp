@@ -128,22 +128,24 @@ QWidget *createRunPage(QWidget *parent) {
     QVBoxLayout *controls;
     auto *controlBox = group(QObject::tr("运行控制"), content, controls);
     controlBox->setObjectName(QStringLiteral("runControls"));
-    auto *controlRow = new QHBoxLayout;
+    auto *controlRow = new QGridLayout;
+    controlRow->setObjectName(QStringLiteral("runSecondaryActionsLayout"));
+    controlRow->setHorizontalSpacing(8); controlRow->setVerticalSpacing(8);
     const auto addControl = [controlRow, controlBox](const QString &name, const QString &objectName) {
         auto *button = unavailableAction(name, controlBox);
         button->setObjectName(objectName);
-        controlRow->addWidget(button);
+        controlRow->addWidget(button, controlRow->count(), 0);
         return button;
     };
     addControl(QObject::tr("重启"), QStringLiteral("restartCoreButton"));
     addControl(QObject::tr("刷新"), QStringLiteral("refreshStatusButton"));
     addControl(QObject::tr("恢复基础设置默认值"), QStringLiteral("restoreDefaultsButton"));
     addControl(QObject::tr("后台继续并关闭窗口"), QStringLiteral("closeBackgroundButton"));
-    controlRow->addStretch();
     controls->addLayout(controlRow);
     layout->addWidget(controlBox);
     QVBoxLayout *settings;
     auto *settingsBox = group(QObject::tr("基础设置"), content, settings);
+    settingsBox->setObjectName(QStringLiteral("runBasicSettings"));
     auto *form = new QFormLayout;
     form->setRowWrapPolicy(QFormLayout::WrapLongRows);
     auto *target = new QComboBox(settingsBox);

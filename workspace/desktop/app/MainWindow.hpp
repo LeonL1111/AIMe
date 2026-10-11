@@ -49,6 +49,7 @@ public:
     std::chrono::milliseconds pollingInterval() const;
     std::chrono::milliseconds parameterPollingInterval() const;
 protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void showEvent(QShowEvent *event) override;

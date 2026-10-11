@@ -154,7 +154,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     auto *errorBanner = textLabel({}, root, "errorBanner");
     errorBanner->setObjectName(QStringLiteral("instanceErrorBanner"));
     errorBanner->setAccessibleName(tr("实例错误")); errorBanner->hide(); summaryLayout->addWidget(errorBanner);
-    auto *actions = new QHBoxLayout;
+    auto *actions = new QGridLayout;
+    actions->setObjectName(QStringLiteral("runPrimaryActionsLayout"));
+    actions->setHorizontalSpacing(8); actions->setVerticalSpacing(8);
     const QList<std::pair<QString, QString>> topActions = {
         {tr("连接"), QStringLiteral("connectCoreButton")},
         {tr("启动"), QStringLiteral("startCoreButton")},
@@ -164,9 +166,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     for (const auto &[name, objectName] : topActions) {
         auto *button = unavailableAction(name, root);
         button->setObjectName(objectName);
-        actions->addWidget(button);
+        actions->addWidget(button, actions->count(), 0);
     }
-    actions->addStretch();
     auto *operation = textLabel(tr("等待连接 Core；启动保持暂停"), root, "secondary");
     operation->setObjectName(QStringLiteral("operationState"));
     summaryLayout->addWidget(operation);
@@ -197,6 +198,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     auto *runControls = findChild<QWidget *>(QStringLiteral("runControls"));
     qobject_cast<QVBoxLayout *>(runControls->layout())->insertLayout(0, actions);
     auto *runPage = qobject_cast<QScrollArea *>(tabs->widget(0));
+    runPage->viewport()->installEventFilter(this);
     auto *runLayout = qobject_cast<QVBoxLayout *>(runPage->widget()->layout());
     runLayout->insertWidget(runLayout->count() - 1, cards_);
     runLayout->insertWidget(runLayout->count() - 1, compactSummary_);
@@ -1877,6 +1879,14 @@ void MainWindow::renderRuntime() {
     renderControls();
 }
 
+bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
+    if (event->type() == QEvent::Resize) {
+        auto *runPage = findChild<QScrollArea *>(QStringLiteral("runPage"));
+        if (runPage && watched == runPage->viewport())
+            QTimer::singleShot(0, this, &MainWindow::updateSummary);
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
 void MainWindow::resizeEvent(QResizeEvent *event) {
     QMainWindow::resizeEvent(event);
     updateSummary();
@@ -1906,6 +1916,38 @@ void MainWindow::updateSummary() {
     if (!cards_ || !compactSummary_ || !dataLocation_)
         return;
     auto *runPage = findChild<QScrollArea *>(QStringLiteral("runPage"));
+    const auto runMargins = runPage->widget()->layout()->contentsMargins();
+    const auto *runControls = findChild<QWidget *>(QStringLiteral("runControls"));
+    const auto controlMargins = runControls->layout()->contentsMargins();
+    const int availableRunWidth = runPage->viewport()->width() - runMargins.left() - runMargins.right()
+        - controlMargins.left() - controlMargins.right() - runControls->contentsMargins().left()
+        - runControls->contentsMargins().right();
+    for (const auto &[name, buttons] : {
+            std::pair{QStringLiteral("runPrimaryActionsLayout"), QStringList{QStringLiteral("connectCoreButton"),
+                QStringLiteral("startCoreButton"), QStringLiteral("stopCoreButton"), QStringLiteral("pauseCoreButton"), QStringLiteral("resumeCoreButton")}},
+            std::pair{QStringLiteral("runSecondaryActionsLayout"), QStringList{QStringLiteral("restartCoreButton"),
+                QStringLiteral("refreshStatusButton"), QStringLiteral("restoreDefaultsButton"), QStringLiteral("closeBackgroundButton")}}}) {
+        auto *grid = findChild<QGridLayout *>(name);
+        int actionColumns = 1;
+        for (const int candidate : {static_cast<int>(buttons.size()), 2, 1}) {
+            QList<int> widths(candidate, 0);
+            for (int index = 0; index < buttons.size(); ++index)
+                widths[index % candidate] = (std::max)(widths[index % candidate], findChild<QPushButton *>(buttons.at(index))->sizeHint().width());
+            int required = (candidate - 1) * grid->horizontalSpacing();
+            for (const int width : widths) required += width;
+            if (required <= availableRunWidth) { actionColumns = candidate; break; }
+        }
+        for (int index = 0; index < buttons.size(); ++index) {
+            auto *button = findChild<QPushButton *>(buttons.at(index));
+            grid->removeWidget(button); grid->addWidget(button, index / actionColumns, index % actionColumns);
+        }
+        for (int column = 0; column <= buttons.size(); ++column)
+            grid->setColumnStretch(column, column == actionColumns ? 1 : 0);
+    }
+    for (const auto *name : {"targetEditor", "gameSensitivityEditor", "trackingStrengthEditor"}) {
+        auto *editor = findChild<QWidget *>(QString::fromLatin1(name));
+        editor->setMaximumWidth(editor->fontMetrics().horizontalAdvance(QStringLiteral("-1.2345678901234567e+308")) + 32);
+    }
     const int columns = runPage->viewport()->width() < 960 ? 2 : 4;
     if (columns != columns_) {
         for (auto *card : statusCards_)

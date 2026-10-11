@@ -15,6 +15,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QDialogButtonBox>
 #include <QPlainTextEdit>
 #include <QHeaderView>
+#include <QGridLayout>
 #include "../../desktop/ui/Theme.hpp"
 #include "../../desktop/services/PathService.hpp"
 #include "../../desktop/services/WindowsChildProcess.hpp"
@@ -836,6 +837,78 @@ private slots:
         button->setFocus(); QTest::keyClick(button, Qt::Key_Space); QTRY_VERIFY(details->isVisible());
         QCOMPARE(window.findChild<QLabel *>(QStringLiteral("statusDataSource"))->text(), state->sourceText());
         QVERIFY(state->sourceText().contains(QStringLiteral("已过期")));
+    }
+    void runActionsReflowAndBasicFieldsStayCompact() {
+        aime::desktop::MainWindow window; window.show(); QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const auto fixture = aime::runtime::detail::objectFromFile(aime::runtime::pathFromUtf8(AIME_STATE_FIXTURE_FILE));
+        auto *state = window.runtimeState(); state->beginConnecting(QStringLiteral("state-fixture"));
+        QVERIFY(state->acceptIdentity(QByteArray::fromStdString(fixture.at("identity").dump())));
+        QVERIFY(state->acceptStatus(QByteArray::fromStdString(fixture.at("status").dump())));
+        auto *page = window.findChild<QScrollArea *>(QStringLiteral("runPage")); QVERIFY(page);
+        const auto artifacts = QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR);
+        const auto normal = window.font();
+        for (const auto &[size, enlarged, name] : {
+                std::tuple{QSize(1120, 800), false, QStringLiteral("wide")},
+                std::tuple{QSize(760, 460), false, QStringLiteral("small")},
+                std::tuple{QSize(760, 460), true, QStringLiteral("font")}}) {
+            auto font = normal; if (enlarged) font.setPointSizeF(font.pointSizeF() * 1.5);
+            window.setFont(font);
+            window.resize(size.boundedTo(window.screen()->availableGeometry().size()
+                - (window.frameGeometry().size() - window.size())));
+            QCoreApplication::processEvents();
+            auto *details = window.findChild<QPushButton *>(QStringLiteral("runDetailsButton")); QVERIFY(details);
+            details->setChecked(true);
+            QTRY_COMPARE(page->horizontalScrollBar()->maximum(), 0);
+            for (const auto *id : {"connectCoreButton", "startCoreButton", "stopCoreButton", "pauseCoreButton", "resumeCoreButton",
+                    "restartCoreButton", "refreshStatusButton", "restoreDefaultsButton", "closeBackgroundButton"}) {
+                auto *button = window.findChild<QPushButton *>(QString::fromLatin1(id)); QVERIFY(button);
+                QVERIFY(button->height() >= button->fontMetrics().height() + 8);
+                page->ensureWidgetVisible(button);
+                QTRY_VERIFY(page->viewport()->rect().contains(QRect(button->mapTo(page->viewport(), QPoint{}), button->size())));
+                QVERIFY(!button->isEnabled());
+            }
+            for (const auto *id : {"targetEditor", "gameSensitivityEditor", "trackingStrengthEditor"}) {
+                auto *editor = window.findChild<QWidget *>(QString::fromLatin1(id)); QVERIFY(editor);
+                const auto maximum = editor->fontMetrics().horizontalAdvance(QStringLiteral("-1.2345678901234567e+308")) + 32;
+                QCOMPARE(editor->maximumWidth(), maximum); QVERIFY(editor->width() <= maximum);
+                page->ensureWidgetVisible(editor);
+                QTRY_VERIFY(page->viewport()->rect().contains(QRect(editor->mapTo(page->viewport(), QPoint{}), editor->size())));
+            }
+            auto *primary = window.findChild<QGridLayout *>(QStringLiteral("runPrimaryActionsLayout")); QVERIFY(primary);
+            auto *secondary = window.findChild<QGridLayout *>(QStringLiteral("runSecondaryActionsLayout")); QVERIFY(secondary);
+            QCOMPARE(primary->count(), 5); QCOMPARE(secondary->count(), 4);
+            page->verticalScrollBar()->setValue(0); QTest::qWait(30);
+            QVERIFY(window.grab().save(artifacts + QStringLiteral("/U1b-run-%1-dpr%2.png").arg(name).arg(window.devicePixelRatioF())));
+            details->setChecked(false);
+        }
+    }
+    void runActionsFollowViewportOnlyResize() {
+        aime::desktop::MainWindow window; window.show(); QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *page = window.findChild<QScrollArea *>(QStringLiteral("runPage")); QVERIFY(page);
+        auto *controls = window.findChild<QWidget *>(QStringLiteral("runControls")); QVERIFY(controls);
+        auto *grid = window.findChild<QGridLayout *>(QStringLiteral("runPrimaryActionsLayout")); QVERIFY(grid);
+        page->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff); QCoreApplication::processEvents();
+        int required = grid->horizontalSpacing() * 4;
+        for (const auto *name : {"connectCoreButton", "startCoreButton", "stopCoreButton", "pauseCoreButton", "resumeCoreButton"})
+            required += window.findChild<QPushButton *>(QString::fromLatin1(name))->sizeHint().width();
+        const auto outer = page->widget()->layout()->contentsMargins();
+        const auto inner = controls->layout()->contentsMargins();
+        const auto frame = controls->contentsMargins();
+        window.resize(window.width() - page->viewport()->width() + required + outer.left() + outer.right()
+            + inner.left() + inner.right() + frame.left() + frame.right() + 6, window.height());
+        auto *stop = window.findChild<QPushButton *>(QStringLiteral("stopCoreButton")); QVERIFY(stop);
+        const auto stopRow = [grid, stop] {
+            int row = -1, column = -1, rowSpan = -1, columnSpan = -1;
+            grid->getItemPosition(grid->indexOf(stop), &row, &column, &rowSpan, &columnSpan);
+            return row;
+        };
+        QTRY_COMPARE(stopRow(), 0); const auto mainSize = window.size();
+        page->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+        QTRY_COMPARE(stopRow(), 1); QCOMPARE(window.size(), mainSize);
+        QTRY_COMPARE(page->horizontalScrollBar()->maximum(), 0);
+        page->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        QTRY_COMPARE(stopRow(), 0); QCOMPARE(window.size(), mainSize);
+        page->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     }
     void pollingBudgetsAndRenderingFeedback() {
         using Json = aime::runtime::detail::Json;
