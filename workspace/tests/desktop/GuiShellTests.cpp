@@ -778,6 +778,65 @@ private slots:
         QVERIFY(!operation->text().contains(QStringLiteral("无法暂停")));
         QVERIFY(operation->text().contains(QStringLiteral("尚未确认")));
     }
+    void runIssuesAndEnvironmentDetailsFollowFreshTelemetry() {
+        using Json = aime::runtime::detail::Json;
+        const auto fixture = aime::runtime::detail::objectFromFile(aime::runtime::pathFromUtf8(AIME_STATE_FIXTURE_FILE));
+        const auto encode = [](const Json &value) { return QByteArray::fromStdString(value.dump()); };
+        aime::desktop::MainWindow window; window.resize(1120, 800); window.show(); window.activateWindow();
+        QVERIFY(QTest::qWaitForWindowExposed(&window)); QVERIFY(QTest::qWaitForWindowActive(&window));
+        auto *details = window.findChild<QWidget *>(QStringLiteral("runDetails")); QVERIFY(details && details->isHidden());
+        auto *button = window.findChild<QPushButton *>(QStringLiteral("runDetailsButton")); QVERIFY(button);
+        QVERIFY(button->isEnabled()); QVERIFY(!button->property("requiresCore").toBool());
+        QVERIFY(!button->accessibleName().isEmpty()); QVERIFY(!button->accessibleDescription().isEmpty());
+        auto *issue = window.findChild<QLabel *>(QStringLiteral("runIssueSummary")); QVERIFY(issue && issue->isHidden());
+        auto *state = window.runtimeState(); state->beginConnecting(QStringLiteral("state-fixture"));
+        QVERIFY(state->acceptIdentity(encode(fixture.at("identity"))));
+        auto status = fixture.at("status"); QVERIFY(state->acceptStatus(encode(status)));
+        QVERIFY(issue->isVisible()); QCOMPARE(issue->textFormat(), Qt::PlainText);
+        QVERIFY(issue->text().contains(QStringLiteral("捕获配置无效")));
+        QVERIFY(issue->text().contains(QStringLiteral("捕获已回退")));
+        QCOMPARE(issue->property("severity").toString(), QStringLiteral("warning"));
+        QVERIFY(details->isHidden());
+        const auto artifact = QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR);
+        QVERIFY(window.grab().save(artifact + QStringLiteral("/U1a-run-warning-dpr%1.png").arg(window.devicePixelRatioF())));
+        auto *page = window.findChild<QScrollArea *>(QStringLiteral("runPage")); QVERIFY(page);
+        page->ensureWidgetVisible(button); button->setFocus(); QTest::keyClick(button, Qt::Key_Space);
+        QTRY_VERIFY(details->isVisible());
+        auto *capture = window.findChild<QLabel *>(QStringLiteral("statusDetail5")); QVERIFY(capture);
+        QVERIFY(capture->text().contains(QStringLiteral("cs2_window_not_found_or_invalid")));
+        QCOMPARE(window.findChild<QLabel *>(QStringLiteral("statusDataSource"))->text(), state->sourceText());
+        window.resize(760, 460); page->ensureWidgetVisible(button);
+        QTRY_VERIFY(page->viewport()->rect().contains(QRect(button->mapTo(page->viewport(), QPoint{}), button->size())));
+        QVERIFY(window.grab().save(artifact + QStringLiteral("/U1a-run-details-dpr%1.png").arg(window.devicePixelRatioF())));
+        QTest::keyClick(button, Qt::Key_Space); QTRY_VERIFY(details->isHidden());
+        status["capture_config_valid"] = true; status["capture_effective_mode"] = status["capture_requested_mode"];
+        status["capture_fallback_reason"] = "none"; QVERIFY(state->acceptStatus(encode(status)));
+        QVERIFY(issue->isHidden()); QVERIFY(issue->text().isEmpty());
+        status["capture_fallback_reason"] = ""; QVERIFY(state->acceptStatus(encode(status))); QVERIFY(issue->isHidden());
+        status["capture_fallback_reason"] = "none"; status["capture_effective_mode"] = "primary-center";
+        QVERIFY(state->acceptStatus(encode(status))); QVERIFY(issue->text().contains(QStringLiteral("捕获已回退")));
+        status["capture_effective_mode"] = status["capture_requested_mode"];
+        status["last_error"] = "<b>test-error</b>"; QVERIFY(state->acceptStatus(encode(status)));
+        QVERIFY(issue->text().contains(QStringLiteral("<b>test-error</b>")));
+        QCOMPARE(issue->property("severity").toString(), QStringLiteral("error"));
+        QTest::qWait(3100); state->refreshFreshness();
+        QVERIFY(issue->isHidden()); QVERIFY(issue->text().isEmpty());
+        QVERIFY(window.findChild<QLabel *>(QStringLiteral("coreState"))->text().contains(QStringLiteral("未知")));
+        status["last_error"] = ""; status["capture_config_valid"] = "invalid-bool";
+        status["capture_requested_mode"] = 7; status["capture_effective_mode"] = false;
+        status["capture_fallback_reason"] = false;
+        QVERIFY(state->acceptStatus(encode(status)));
+        QVERIFY(issue->text().contains(QStringLiteral("捕获状态尚未确认")));
+        QVERIFY(!issue->text().contains(QStringLiteral("已回退")));
+        status.erase("capture_config_valid"); status["last_error"] = nullptr;
+        QVERIFY(state->acceptStatus(encode(status)));
+        QVERIFY(issue->text().contains(QStringLiteral("捕获状态尚未确认")));
+        state->setConnection(aime::desktop::RuntimeStateModel::Connection::Disconnected);
+        QVERIFY(issue->isHidden()); QVERIFY(issue->text().isEmpty());
+        button->setFocus(); QTest::keyClick(button, Qt::Key_Space); QTRY_VERIFY(details->isVisible());
+        QCOMPARE(window.findChild<QLabel *>(QStringLiteral("statusDataSource"))->text(), state->sourceText());
+        QVERIFY(state->sourceText().contains(QStringLiteral("已过期")));
+    }
     void pollingBudgetsAndRenderingFeedback() {
         using Json = aime::runtime::detail::Json;
         const auto fixture = aime::runtime::detail::objectFromFile(aime::runtime::pathFromUtf8(AIME_STATE_FIXTURE_FILE));
@@ -976,6 +1035,7 @@ private slots:
             if (button->objectName() == QStringLiteral("bodyParameterButton")
                     || button->objectName() == QStringLiteral("headBodyParameterButton")
                     || button->objectName() == QStringLiteral("previewDetailsButton")
+                    || button->objectName() == QStringLiteral("runDetailsButton")
                     || button->objectName() == QStringLiteral("diagnosticTechnicalButton")) {
                 QVERIFY(button->isEnabled()); QVERIFY(!button->property("requiresCore").toBool());
                 QVERIFY(!button->accessibleName().isEmpty()); QVERIFY(!button->accessibleDescription().isEmpty());

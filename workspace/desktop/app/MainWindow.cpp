@@ -1825,6 +1825,30 @@ void MainWindow::renderRuntime() {
     findChild<QProgressBar *>(QStringLiteral("connectingProgress"))->setVisible(connecting);
     if (connecting || connected) findChild<QLabel *>(QStringLiteral("instanceErrorBanner"))->hide();
     update(QStringLiteral("runStateSummary"), state_->connectionText() + tr(" · ") + state_->coreText() + tr("。新启动的 Core 在配置确认后运行；编辑或恢复冲突时保持暂停。"));
+    QStringList runIssues;
+    bool runError = false;
+    if (state_->isFresh() && snapshot) {
+        if (!snapshot->contains("capture_config_valid") || !snapshot->at("capture_config_valid").is_boolean())
+            runIssues.push_back(tr("捕获状态尚未确认；等待 Core 返回有效状态。"));
+        else if (!snapshot->at("capture_config_valid").get<bool>())
+            runIssues.push_back(tr("捕获配置无效；请核对目标窗口和捕获输出。"));
+        const auto textField = [&snapshot](const char *key) {
+            return snapshot->contains(key) && snapshot->at(key).is_string()
+                ? QString::fromStdString(snapshot->at(key).get<std::string>()) : QString{};
+        };
+        const auto requested = textField("capture_requested_mode"), effective = textField("capture_effective_mode");
+        const auto fallback = textField("capture_fallback_reason");
+        if ((!requested.isEmpty() && !effective.isEmpty() && requested != effective)
+                || (!fallback.isEmpty() && fallback != QStringLiteral("none")))
+            runIssues.push_back(tr("捕获已回退；请核对目标窗口和输出，在运行环境详情查看原因。"));
+        const auto error = textField("last_error");
+        if (!error.isEmpty()) { runError = true; runIssues.push_back(tr("Core 报告错误：%1；请查看诊断。").arg(error.left(512))); }
+    }
+    const auto issueText = runIssues.join(QLatin1Char('\n'));
+    update(QStringLiteral("runIssueSummary"), issueText);
+    auto *runIssue = findChild<QLabel *>(QStringLiteral("runIssueSummary"));
+    runIssue->setVisible(!issueText.isEmpty());
+    statusProperties(runIssue, runError ? QStringLiteral("error") : issueText.isEmpty() ? QString{} : QStringLiteral("warning"));
     const auto source = state_->sourceText();
     for (int index = 0; index < 8; ++index) update(QStringLiteral("statusDetail%1").arg(index), index == 0
         ? state_->connectionText() + tr(" · ") + state_->coreText() : state_->groupText(index));
