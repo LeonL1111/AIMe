@@ -1687,6 +1687,35 @@ private slots:
         QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
             + QStringLiteral("/U4c-fixed-font-dpr%1.png").arg(window.devicePixelRatioF())));
     }
+    void parameterDetailsButtonFollowsSelectionAndKeepsDraft() {
+        aime::desktop::MainWindow window; window.resize(760, 460); window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentIndex(2);
+        auto *button = window.findChild<QPushButton *>(QStringLiteral("parameterDetailsButton")); QVERIFY(button);
+        auto *table = window.findChild<QTableView *>(QStringLiteral("parameterTable")); QVERIFY(table);
+        auto *search = window.findChild<QLineEdit *>(QStringLiteral("parameterSearch")); QVERIFY(search);
+        table->selectionModel()->clearCurrentIndex(); QVERIFY(!button->isEnabled());
+        search->setText(QStringLiteral("association.low_max_cost"));
+        QCOMPARE(table->model()->rowCount(), 1);
+        table->setCurrentIndex(table->model()->index(0, 0));
+        QVERIFY(button->isEnabled()); QVERIFY(button->isVisible());
+        QVERIFY(button->width() <= button->sizeHint().width() + 2);
+        aimer::TrackingConfig config; auto *edits = window.parameterEditModel();
+        QVERIFY(edits->updateRuntimeSnapshot("details-button", 1, config.defaultValues()));
+        const auto exact = std::nextafter(0.55, 1.0);
+        QVERIFY(edits->setDraftValue("association.low_max_cost", exact));
+        const auto before = config.profileSha256(edits->draftValues());
+        button->setFocus(Qt::TabFocusReason); QTest::keyClick(button, Qt::Key_Space);
+        auto *dialog = table->findChild<QDialog *>(QStringLiteral("parameterDetailsDialog")); QVERIFY(dialog);
+        QTRY_VERIFY(dialog->isVisible());
+        auto *text = dialog->findChild<QPlainTextEdit *>(QStringLiteral("parameterDetailsText")); QVERIFY(text);
+        QVERIFY(text->isReadOnly());
+        QVERIFY(text->toPlainText().contains(edits->valueText("association.low_max_cost", exact)));
+        QCOMPARE(config.profileSha256(edits->draftValues()), before);
+        dialog->reject(); search->setText(QStringLiteral("no-matching-parameter"));
+        QCOMPARE(table->model()->rowCount(), 0); QVERIFY(!button->isEnabled());
+        QCOMPARE(config.profileSha256(edits->draftValues()), before);
+    }
     void selectedParameterDetailsAreExactReadOnlyAndBounded() {
         using Table = aime::desktop::ParameterTableModel;
         aimer::TrackingConfig config;

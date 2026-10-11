@@ -528,6 +528,16 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     details->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     details->setEnabled(false);
     table->addAction(details);
+    auto *detailsButton = new QPushButton(QObject::tr("详情 F1"), content);
+    detailsButton->setObjectName(QStringLiteral("parameterDetailsButton"));
+    detailsButton->setAccessibleName(QObject::tr("查看选中参数详情"));
+    detailsButton->setAccessibleDescription(QObject::tr("查看选中参数的精确值、单位、约束与状态；不修改草稿。"));
+    detailsButton->setToolTip(detailsButton->accessibleDescription());
+    detailsButton->setEnabled(false); filters->addWidget(detailsButton, 0, Qt::AlignLeft);
+    QObject::connect(detailsButton, &QPushButton::clicked, details, &QAction::trigger);
+    QObject::connect(details, &QAction::changed, detailsButton, [details, detailsButton] {
+        detailsButton->setEnabled(details->isEnabled());
+    });
     table->setAccessibleDescription(table->accessibleDescription()
         + QObject::tr(" 选中参数后按 F1 或使用右键菜单查看精确值和完整说明。"));
     QObject::connect(table->selectionModel(), &QItemSelectionModel::currentChanged, details,
