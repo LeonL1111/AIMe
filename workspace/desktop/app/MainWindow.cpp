@@ -61,6 +61,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QShowEvent>
 #include <QStatusBar>
 #include <QAbstractScrollArea>
+#include <QHeaderView>
+#include <QScrollBar>
 #include <QTabWidget>
 #include <QTableView>
 #include <QTabBar>
@@ -91,13 +93,13 @@ QFrame *statusCard(const QString &name, const QString &value, const QString &rea
     layout->addWidget(textLabel(name, card, "secondary"));
     auto *metric = textLabel(value, card);
     metric->setObjectName(QStringLiteral("metricValue"));
-    auto font = metric->font();
-    font.setPointSizeF(font.pointSizeF() * 20.0 / 12.0);
-    font.setWeight(QFont::DemiBold);
-    metric->setFont(font);
+    metric->setProperty("metricUnavailable", true);
+    metric->setToolTip(value + QLatin1Char('\n') + reason);
+    metric->setAccessibleDescription(metric->toolTip());
     layout->addWidget(metric);
     auto *source = textLabel(reason, card, "secondary");
     source->setObjectName(QStringLiteral("metricSource"));
+    source->hide();
     layout->addWidget(source);
     return card;
 }
@@ -209,6 +211,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     findChild<QTableView *>(QStringLiteral("parameterTable"))->viewport()->installEventFilter(this);
     auto *runLayout = qobject_cast<QVBoxLayout *>(runPage->widget()->layout());
     runLayout->insertWidget(runLayout->count() - 1, cards_);
+    auto *cardsSource = textLabel(tr("暂无 Core 遥测"), runPage->widget(), "secondary");
+    cardsSource->setObjectName(QStringLiteral("statusCardsSource"));
+    runLayout->insertWidget(runLayout->count() - 1, cardsSource);
     runLayout->insertWidget(runLayout->count() - 1, compactSummary_);
     tabs->tabBar()->hide();
     tabs->tabBar()->setFocusPolicy(Qt::NoFocus);
@@ -1891,6 +1896,8 @@ void MainWindow::renderRuntime() {
     for (int index = 0; index < 8; ++index) update(QStringLiteral("statusDetail%1").arg(index), index == 0
         ? state_->connectionText() + tr(" · ") + state_->coreText() : state_->groupText(index));
     update(QStringLiteral("statusDataSource"), source);
+    update(QStringLiteral("statusCardsSource"), source);
+    bool typographyChanged = false;
     for (int index = 0; index < 4; ++index) {
         auto *value = statusCards_.at(index)->findChild<QLabel *>(QStringLiteral("metricValue"));
         auto *origin = statusCards_.at(index)->findChild<QLabel *>(QStringLiteral("metricSource"));
@@ -1898,7 +1905,16 @@ void MainWindow::renderRuntime() {
         const auto text = state_->cardValue(index);
         if (value->text() != text) value->setText(text);
         if (origin->text() != source) origin->setText(source);
+        origin->hide();
+        value->setToolTip(text + QLatin1Char('\n') + source);
+        value->setAccessibleDescription(value->toolTip());
+        const bool unavailable = !state_->isFresh() || text.contains(tr("未获取"));
+        if (value->property("metricUnavailable").toBool() != unavailable) {
+            value->setProperty("metricUnavailable", unavailable);
+            typographyChanged = true;
+        }
     }
+    if (typographyChanged) applyTypography(*cards_);
     const auto compact = tr("性能 %1 · 延迟 %2 · GPU/Runtime %3 · 捕获/跟踪 %4 · %5")
         .arg(state_->cardValue(0), state_->cardValue(1), state_->cardValue(2), state_->cardValue(3), source);
     if (compactSummary_->text() != compact) compactSummary_->setText(compact);
@@ -2002,7 +2018,8 @@ void MainWindow::updateSummary() {
     const bool compact = height() < 600;
     auto *summary = findChild<QScrollArea *>(QStringLiteral("summaryArea"));
     auto *operation = findChild<QLabel *>(QStringLiteral("operationState"));
-    operation->setVisible(!operation->text().isEmpty() && operation->text() != tr("等待连接 Core；启动保持暂停"));
+    operation->setVisible(!operation->text().isEmpty() && operation->text() != tr("等待连接 Core；启动保持暂停")
+        && operation->text() != tr("运行状态已确认，可在运行页操作"));
     auto *header = findChild<QGridLayout *>(QStringLiteral("summaryHeaderLayout"));
     const QStringList headerNames = {QStringLiteral("windowTitleLabel"), QStringLiteral("connectionState"),
         QStringLiteral("coreState"), QStringLiteral("saveState")};
@@ -2018,13 +2035,16 @@ void MainWindow::updateSummary() {
         header->setColumnStretch(3, wrapHeader ? 0 : 1);
         header->setProperty("wrapped", wrapHeader);
     }
-    const auto wanted = summary->widget()->layout()->sizeHint().height() + 4;
+    auto *summaryLayout = summary->widget()->layout();
+    const auto wanted = (std::max)(summaryLayout->sizeHint().height(), summaryLayout->hasHeightForWidth()
+        ? summaryLayout->heightForWidth(summary->viewport()->width()) : 0) + 4;
     summary->setFixedHeight((std::min)(wanted, (std::max)(fontMetrics().height() * 3, height() / 3)));
     auto *layout = centralWidget()->layout();
     layout->setContentsMargins(12, compact ? 8 : 12, 12, compact ? 8 : 12);
     layout->setSpacing(compact ? 8 : 12);
     cards_->setVisible(!compact);
     compactSummary_->setVisible(compact);
+    findChild<QLabel *>(QStringLiteral("statusCardsSource"))->setVisible(!compact);
     auto *navigation = findChild<QListWidget *>(QStringLiteral("pageNavigation"));
     navigation->setFixedWidth((std::max)(136, navigation->fontMetrics().horizontalAdvance(tr("实时预览")) + 32));
     for (int row = 0; row < navigation->count(); ++row)
@@ -2037,7 +2057,7 @@ void MainWindow::updateSummary() {
         page->widget()->layout()->setContentsMargins(small ? 8 : 12, small ? 8 : 12, small ? 8 : 12, small ? 8 : 12);
         page->widget()->layout()->setSpacing(small ? 8 : 10);
     }
-    findChild<QLabel *>(QStringLiteral("runStateSummary"))->setVisible(!compact);
+    findChild<QLabel *>(QStringLiteral("runStateSummary"))->setVisible(!compact && !state_->isFresh());
     auto *previewGrid = findChild<QGridLayout *>(QStringLiteral("previewOptionsLayout"));
     int optionWidth = 0;
     for (const auto &option : previewOptions)
@@ -2073,7 +2093,13 @@ void MainWindow::updateSummary() {
     trackingLayout->setContentsMargins(compactTracking ? 8 : 16, compactTracking ? 8 : 16,
         compactTracking ? 8 : 16, compactTracking ? 8 : 16);
     trackingLayout->setSpacing(compactTracking ? 8 : 16);
+    auto *filesButton = findChild<QPushButton *>(QStringLiteral("trackingFilesButton"));
+    filesButton->setVisible(compactTracking);
+    findChild<QWidget *>(QStringLiteral("trackingFiles"))->setVisible(!compactTracking || filesButton->isChecked());
+    findChild<QScrollArea *>(QStringLiteral("trackingContentScroll"))->widget()->layout()->setSpacing(compactTracking ? 4 : 12);
     auto *table = findChild<QTableView *>(QStringLiteral("parameterTable"));
+    table->setMinimumHeight(table->verticalHeader()->defaultSectionSize() * 4
+        + table->horizontalHeader()->height() + table->horizontalScrollBar()->sizeHint().height() + table->frameWidth() * 2);
     const int tableWidth = table->viewport()->width();
     if (tableWidth > 0 && table->property("layoutWidth").toInt() != tableWidth) {
         const bool narrowTable = tableWidth < 720;

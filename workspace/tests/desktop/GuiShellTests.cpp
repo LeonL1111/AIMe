@@ -168,6 +168,46 @@ private slots:
         for (const int column : {0, 1, 2})
             QTRY_VERIFY(table->columnViewportPosition(column) + table->columnWidth(column) <= table->viewport()->width());
     }
+    void workingAreaKeepsFourParameterRowsAndKeyboardTools() {
+        aime::desktop::MainWindow window; window.resize(760, 460); window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const auto metricValues = window.findChildren<QLabel *>(QStringLiteral("metricValue"));
+        QCOMPARE(metricValues.size(), 4);
+        for (auto *value : metricValues) {
+            QVERIFY(value->property("metricUnavailable").toBool());
+            QCOMPARE(value->font().pointSizeF(), window.font().pointSizeF());
+            QVERIFY(!value->accessibleDescription().isEmpty());
+        }
+        auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs")); QVERIFY(tabs);
+        tabs->setCurrentIndex(2);
+        aimer::TrackingConfig config;
+        QVERIFY(window.parameterEditModel()->updateRuntimeSnapshot(QStringLiteral("working-area-fixture"), 1, config.defaultValues()));
+        auto *body = window.findChild<QScrollArea *>(QStringLiteral("trackingContentScroll"));
+        auto *table = window.findChild<QTableView *>(QStringLiteral("parameterTable"));
+        auto *tools = window.findChild<QPushButton *>(QStringLiteral("trackingFilesButton"));
+        auto *files = window.findChild<QWidget *>(QStringLiteral("trackingFiles"));
+        QVERIFY(body && table && tools && files);
+        QTRY_VERIFY(tools->isVisible() && files->isHidden());
+        QTRY_VERIFY2(table->viewport()->height() >= table->verticalHeader()->defaultSectionSize() * 4,
+            qPrintable(QStringLiteral("viewport %1; row %2; table %3; header %4; body %5")
+                .arg(table->viewport()->height()).arg(table->verticalHeader()->defaultSectionSize())
+                .arg(table->height()).arg(table->horizontalHeader()->height()).arg(body->viewport()->height())));
+        QTRY_VERIFY(body->viewport()->rect().contains(QRect(table->mapTo(body->viewport(), QPoint{}), table->size())));
+        tools->setFocus(); QTest::keyClick(tools, Qt::Key_Space);
+        QTRY_VERIFY(files->isVisible());
+        auto *importButton = window.findChild<QPushButton *>(QStringLiteral("importTrackingProfileButton")); QVERIFY(importButton);
+        body->ensureWidgetVisible(importButton);
+        QTRY_VERIFY(body->viewport()->rect().contains(QRect(importButton->mapTo(body->viewport(), QPoint{}), importButton->size())));
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
+            + QStringLiteral("/UI-tracking-files-dpr%1.png").arg(window.devicePixelRatioF())));
+        body->verticalScrollBar()->setValue(body->verticalScrollBar()->maximum());
+        QCoreApplication::processEvents();
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
+            + QStringLiteral("/UI-tracking-files-bottom-dpr%1.png").arg(window.devicePixelRatioF())));
+        QTest::keyClick(tools, Qt::Key_Space); QTRY_VERIFY(files->isHidden());
+        window.resize(1120, 800);
+        QTRY_VERIFY(files->isVisible() && tools->isHidden());
+    }
     void runPrimaryActionUsesOnlyFreshConfirmedState() {
         aime::desktop::MainWindow window;
         const auto fixture = aime::runtime::detail::objectFromFile(aime::runtime::pathFromUtf8(AIME_STATE_FIXTURE_FILE));
@@ -384,6 +424,8 @@ private slots:
                 QCOMPARE(heading->text(), tabs->tabText(page));
                 if (scroll->objectName() == QStringLiteral("trackingPage")) {
                     auto *bodyScroll = scroll->findChild<QScrollArea *>(QStringLiteral("trackingContentScroll")); QVERIFY(bodyScroll);
+                    auto *filesButton = scroll->findChild<QPushButton *>(QStringLiteral("trackingFilesButton")); QVERIFY(filesButton);
+                    if (filesButton->isVisible()) filesButton->setChecked(true);
                     for (const auto *name : {"importTrackingProfileButton", "exportSavedProfileButton",
                             "restoreTrackingDefaultsButton", "importV1SettingsButton"}) {
                         auto *button = scroll->findChild<QPushButton *>(QString::fromLatin1(name)); QVERIFY(button);
@@ -402,6 +444,7 @@ private slots:
                         QVERIFY(button->height() >= button->fontMetrics().height() + 8);
                         QVERIFY(!button->accessibleName().isEmpty()); QVERIFY(!button->accessibleDescription().isEmpty());
                     }
+                    if (filesButton->isVisible()) filesButton->setChecked(false);
                 }
                 if (scroll->objectName() == QStringLiteral("otherFeaturesPage")) {
                     for (const auto *name : {"axisXEnabled", "axisYEnabled"}) {
@@ -1398,7 +1441,8 @@ private slots:
                     || button->objectName() == QStringLiteral("headBodyParameterButton")
                     || button->objectName() == QStringLiteral("previewDetailsButton")
                     || button->objectName() == QStringLiteral("runDetailsButton")
-                    || button->objectName() == QStringLiteral("diagnosticTechnicalButton")) {
+                    || button->objectName() == QStringLiteral("diagnosticTechnicalButton")
+                    || button->objectName() == QStringLiteral("trackingFilesButton")) {
                 QVERIFY(button->isEnabled()); QVERIFY(!button->property("requiresCore").toBool());
                 QVERIFY(!button->accessibleName().isEmpty()); QVERIFY(!button->accessibleDescription().isEmpty());
                 continue;

@@ -323,7 +323,7 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     table->setAlternatingRowColors(true);
     table->verticalHeader()->setDefaultSectionSize((std::max)(32, table->fontMetrics().height() + 12));
     table->verticalHeader()->hide();
-    table->setMinimumHeight(table->fontMetrics().height() * 3 + table->horizontalHeader()->sizeHint().height() + 24);
+    table->setMinimumHeight(table->verticalHeader()->defaultSectionSize() * 4 + table->horizontalHeader()->sizeHint().height() + 24);
     table->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
     auto *sourceModel = new ParameterTableModel(*model, table);
     for (const auto &module : model->modules()) {
@@ -390,6 +390,19 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     adoptDefaults->setProperty("requiresCore", true);
     adoptDefaults->setMinimumHeight(36); adoptDefaults->setEnabled(false); adoptDefaults->setVisible(false);
     layout->addWidget(adoptDefaults, 0, Qt::AlignLeft);
+    auto *filesButton = new QPushButton(QObject::tr("配置文件与维护"), content);
+    filesButton->setObjectName(QStringLiteral("trackingFilesButton"));
+    filesButton->setAccessibleName(filesButton->text());
+    filesButton->setAccessibleDescription(QObject::tr("展开导入、导出、默认恢复与运行值刷新；不应用或保存草稿。"));
+    filesButton->setProperty("requiresCore", false);
+    filesButton->setCheckable(true); filesButton->setMinimumHeight(36);
+    filters->addWidget(filesButton);
+    auto *files = new QWidget(content);
+    files->setObjectName(QStringLiteral("trackingFiles"));
+    auto *filesLayout = new QVBoxLayout(files);
+    filesLayout->setContentsMargins(0, 0, 0, 0); filesLayout->setSpacing(8);
+    layout->addWidget(files);
+    QObject::connect(filesButton, &QPushButton::toggled, files, &QWidget::setVisible);
     auto *trackingActions = new QHBoxLayout;
     trackingActions->setObjectName(QStringLiteral("trackingFileActionsLayout"));
     QPushButton *cancelImport = nullptr;
@@ -402,15 +415,15 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
                 QObject::tr("将跟踪参数清单默认值载入草稿；不改变基础设置、热键或性能测试草稿，应用后才影响 Core。")},
             std::tuple{"cancelTrackingImportButton", QObject::tr("取消导入"),
                 QObject::tr("取消正在校验的文件；等待读取结束，保留已有草稿和原文件。")}}) {
-        auto *button = new QPushButton(text, content);
+        auto *button = new QPushButton(text, files);
         button->setObjectName(QString::fromLatin1(name));
         button->setAccessibleName(text); button->setAccessibleDescription(help); button->setToolTip(help);
         button->setMinimumHeight(36); button->setEnabled(false);
-        if (std::string_view(name) == "cancelTrackingImportButton") { button->hide(); cancelImport = button; }
+        if (std::string_view(name) == "cancelTrackingImportButton") { button->setParent(content); button->hide(); cancelImport = button; }
         else trackingActions->addWidget(button, 0, Qt::AlignLeft);
     }
     trackingActions->addStretch();
-    layout->addLayout(trackingActions);
+    filesLayout->addLayout(trackingActions);
     auto *fileStatus = description({}, content);
     fileStatus->setObjectName(QStringLiteral("trackingFileStatus"));
     fileStatus->setAccessibleName(QObject::tr("跟踪配置文件操作结果"));
@@ -419,14 +432,14 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     fileFeedback->addWidget(fileStatus, 1); fileFeedback->addWidget(cancelImport);
     layout->addLayout(fileFeedback);
     auto *otherActions = new QHBoxLayout;
-    auto *importV1 = new QPushButton(QObject::tr("导入旧版基础配置"), content);
+    auto *importV1 = new QPushButton(QObject::tr("导入旧版基础配置"), files);
     importV1->setObjectName(QStringLiteral("importV1SettingsButton"));
     importV1->setAccessibleName(importV1->text());
     importV1->setAccessibleDescription(QObject::tr("选择旧版 settings.json；校验 Profile，等待 Core 确认后保存到当前配置。请先完成或取消草稿。"));
     importV1->setProperty("requiresCore", true);
     importV1->setMinimumHeight(36); importV1->setEnabled(false);
     otherActions->addWidget(importV1);
-    auto *refresh = new QPushButton(QObject::tr("刷新运行值"), content);
+    auto *refresh = new QPushButton(QObject::tr("刷新运行值"), files);
     refresh->setObjectName(QStringLiteral("refreshParametersButton"));
     refresh->setAccessibleName(refresh->text());
     refresh->setAccessibleDescription(QObject::tr("读取 Core 参数快照，保留当前草稿。"));
@@ -434,7 +447,7 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     refresh->setEnabled(model->runtimeConnected());
     otherActions->addWidget(refresh);
     otherActions->addStretch();
-    layout->addLayout(otherActions);
+    filesLayout->addLayout(otherActions);
 
     QObject::connect(search, &QLineEdit::textChanged, proxy, &ParameterFilterProxyModel::setSearchText);
     QObject::connect(moduleFilter, qOverload<int>(&QComboBox::currentIndexChanged), proxy,
@@ -475,17 +488,21 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     auto *errorLabel = description({}, content);
     errorLabel->setObjectName(QStringLiteral("parameterEditError"));
     errorLabel->setTextFormat(Qt::PlainText);
+    errorLabel->hide();
     layout->addWidget(errorLabel);
     QObject::connect(model, &ParameterEditModel::editRejected, errorLabel,
         [errorLabel](const QString &name, const QString &reason) {
             setStatusText(errorLabel, name.isEmpty() ? reason : name + QStringLiteral("：") + reason);
+            errorLabel->show();
             statusProperties(errorLabel, QStringLiteral("error"));
         });
     QObject::connect(sourceModel, &ParameterTableModel::editRejected, errorLabel,
         [errorLabel](const QString &name, const QString &reason) {
-            setStatusText(errorLabel, name + QStringLiteral("：") + reason); statusProperties(errorLabel, QStringLiteral("error"));
+            setStatusText(errorLabel, name + QStringLiteral("：") + reason); errorLabel->show(); statusProperties(errorLabel, QStringLiteral("error"));
         });
-    QObject::connect(model, &ParameterEditModel::editAccepted, errorLabel, [errorLabel] { errorLabel->clear(); statusProperties(errorLabel, QString{}); });
+    QObject::connect(model, &ParameterEditModel::editAccepted, errorLabel, [errorLabel] {
+        errorLabel->clear(); errorLabel->hide(); statusProperties(errorLabel, QString{});
+    });
     QObject::connect(proxy, &QAbstractItemModel::rowsInserted, content, renderSummary);
     QObject::connect(proxy, &QAbstractItemModel::rowsRemoved, content, renderSummary);
     QObject::connect(proxy, &QAbstractItemModel::modelReset, content, renderSummary);

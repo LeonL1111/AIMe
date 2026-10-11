@@ -243,6 +243,7 @@ private slots:
             window.resize(size.boundedTo(limit));
             for (int index = 0; index < tabs->count(); ++index) {
                 tabs->setCurrentIndex(index); QCoreApplication::processEvents();
+                QTRY_COMPARE(window.findChild<QScrollArea *>(QStringLiteral("summaryArea"))->verticalScrollBar()->maximum(), 0);
                 auto *page = qobject_cast<QScrollArea *>(tabs->widget(index)); QVERIFY(page);
                 page->verticalScrollBar()->setValue(0); page->horizontalScrollBar()->setValue(0);
                 QCoreApplication::processEvents();

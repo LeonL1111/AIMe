@@ -326,6 +326,7 @@ if(BUILD_TESTING)
         add_test(NAME "UIAcceptanceDpi${scale}" COMMAND AIMeDesktopTests -platform windows
             uiAcceptanceMatrix mixedScreens connectionAndErrorStates themeRestoreAndIdempotence benchmarkHistoricalOverviewLayoutAndKeyboard
             densePagesKeepContentWithinViewport secondaryActionsKeepIntrinsicWidthsAndTechnicalDetails narrowParameterColumnsFollowFilterViewport
+            workingAreaKeepsFourParameterRowsAndKeyboardTools
             -o "${CMAKE_BINARY_DIR}/tests/A28-Dpi${scale}.xml,xunitxml")
         set_tests_properties("UIAcceptanceDpi${scale}" PROPERTIES
             ENVIRONMENT "AIME_EXPECT_DPR=${scale};AIME_UI_MATRIX_LABEL=dpi${scale}"
