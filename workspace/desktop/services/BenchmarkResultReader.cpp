@@ -185,6 +185,8 @@ BenchmarkResult BenchmarkResultReader::read(std::string_view run, std::string_vi
         if (document.contains("status") && document["status"].is_string()) result.state = document["status"].get<std::string>();
         result.read_state = document.value("version", Json{}) == "v1.23" ? BenchmarkReadState::Legacy : BenchmarkReadState::Unversioned;
         result.definition_identity = "definition_unverified";
+        if (document.contains("verdicts") && document["verdicts"].is_object())
+            result.verdicts_document = document["verdicts"].dump();
         if (document.contains("metrics") && document["metrics"].is_object()) legacyMetrics(document["metrics"], {}, result.metrics);
         if (performanceDocument) legacyMetrics(document, "performance", result.metrics);
         if (performanceDocument && runtime::sha256Text(run) == legacyPerformanceHash) {

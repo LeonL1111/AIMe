@@ -33,10 +33,12 @@ signals:
 private:
     void cancelRead();
     void setLoading(bool loading);
+    QString summaryText(const BenchmarkResult &result) const;
     BenchmarkMetricModel *model_;
     QSortFilterProxyModel *proxy_;
     QTableView *table_;
     QLabel *state_;
+    QLabel *summary_;
     QLabel *versions_;
     QLabel *path_;
     QPlainTextEdit *source_;

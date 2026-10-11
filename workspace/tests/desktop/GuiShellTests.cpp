@@ -729,6 +729,14 @@ private slots:
         aime::desktop::BenchmarkResult result;
         result.metrics = {{"future_metric", 22.5, "available", "ms", std::uint64_t{10}, "Imported definition"}};
         view->displayResult(result, QStringLiteral("历史报告.zip"));
+        auto *details = view->findChild<QTabWidget *>(QStringLiteral("benchmarkReportDetails")); QVERIFY(details);
+        QCOMPARE(details->currentIndex(), 0);
+        auto *summary = view->findChild<QLabel *>(QStringLiteral("benchmarkResultSummary")); QVERIFY(summary);
+        QVERIFY(summary->text().contains(QStringLiteral("不推断轴配置")));
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
+            + QStringLiteral("/U10b-overview-dpr%1.png").arg(window.devicePixelRatioF())));
+        details->tabBar()->setFocus(); QTest::keyClick(details->tabBar(), Qt::Key_Right);
+        QTRY_COMPARE(details->currentIndex(), 1);
         auto *open = view->findChild<QPushButton *>(QStringLiteral("benchmarkOpenReportButton"));
         auto *table = view->findChild<QTableView *>(QStringLiteral("benchmarkMetricTable"));
         QVERIFY(open->isEnabled()); QVERIFY(QAccessible::queryAccessibleInterface(table));
@@ -741,6 +749,55 @@ private slots:
         filter->setFocus(); QTest::keyClicks(filter, "future_metric");
         QCOMPARE(table->model()->rowCount(), 1);
         QCOMPARE(table->model()->data(table->model()->index(0, 0)).toString(), QStringLiteral("future_metric"));
+    }
+    void benchmarkHistoricalOverviewLayoutAndKeyboard() {
+        aime::desktop::MainWindow window; window.resize(1120, 860); window.show();
+        auto *pages = window.findChild<QTabWidget *>(QStringLiteral("pageTabs")); QVERIFY(pages);
+        pages->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("benchmarkPage")));
+        auto *views = window.findChild<QTabWidget *>(QStringLiteral("benchmarkViews")); QVERIFY(views); views->setCurrentIndex(1);
+        auto *report = window.findChild<aime::desktop::BenchmarkResultsView *>(); QVERIFY(report);
+        QSignalSpy loaded(report, &aime::desktop::BenchmarkResultsView::reportLoaded);
+        report->loadPath(QString::fromUtf8(AIME_ARCHIVE_FIXTURES) + QStringLiteral("/b03-legacy-129.zip"));
+        QTRY_COMPARE_WITH_TIMEOUT(loaded.size(), 1, 10000);
+        auto *details = report->findChild<QTabWidget *>(QStringLiteral("benchmarkReportDetails")); QVERIFY(details);
+        auto *summary = report->findChild<QLabel *>(QStringLiteral("benchmarkResultSummary")); QVERIFY(summary);
+        auto *path = report->findChild<QLabel *>(QStringLiteral("benchmarkResultPath")); QVERIFY(path);
+        auto *versions = report->findChild<QLabel *>(QStringLiteral("benchmarkResultVersions")); QVERIFY(versions);
+        auto *source = report->findChild<QPlainTextEdit *>(QStringLiteral("benchmarkResultSource")); QVERIFY(source);
+        auto *open = report->findChild<QPushButton *>(QStringLiteral("benchmarkOpenReportButton")); QVERIFY(open);
+        auto *scroll = window.findChild<QScrollArea *>(QStringLiteral("benchmarkReportScroll")); QVERIFY(scroll);
+        QCOMPARE(details->currentIndex(), 0); QVERIFY(summary->text().contains(QStringLiteral("129 项")));
+        const auto artifacts = QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR);
+        for (const auto *size : {"wide", "narrow", "font"}) {
+            if (QString::fromLatin1(size) == QStringLiteral("narrow")) window.resize(760, 460);
+            if (QString::fromLatin1(size) == QStringLiteral("font")) {
+                auto font = window.font(); font.setPointSizeF(font.pointSizeF() * 1.5); window.setFont(font);
+            }
+            scroll->verticalScrollBar()->setValue(0); QCoreApplication::processEvents();
+            QCOMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+            QVERIFY(scroll->viewport()->rect().contains(QRect(open->mapTo(scroll->viewport(), QPoint{}), open->size())));
+            QVERIFY(summary->isVisibleTo(&window));
+            for (const auto *label : {path, summary}) {
+                QVERIFY(label->heightForWidth(label->width()) >= 0);
+                QVERIFY(label->height() >= label->heightForWidth(label->width()));
+            }
+            QVERIFY(window.grab().save(artifacts + QStringLiteral("/U10b-legacy-%1-dpr%2.png")
+                .arg(QString::fromLatin1(size)).arg(window.devicePixelRatioF())));
+            details->setCurrentIndex(2); QCoreApplication::processEvents();
+            QVERIFY(versions->height() >= versions->heightForWidth(versions->width()));
+            QVERIFY(source->viewport()->height() >= source->fontMetrics().height());
+            QCOMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+            QVERIFY(window.grab().save(artifacts + QStringLiteral("/U10b-source-%1-dpr%2.png")
+                .arg(QString::fromLatin1(size)).arg(window.devicePixelRatioF())));
+            details->setCurrentIndex(0); QCoreApplication::processEvents();
+        }
+        scroll->ensureWidgetVisible(details->tabBar()); details->tabBar()->setFocus();
+        QTest::keyClick(details->tabBar(), Qt::Key_Right); QTRY_COMPARE(details->currentIndex(), 1);
+        QTest::keyClick(details->tabBar(), Qt::Key_Right); QTRY_COMPARE(details->currentIndex(), 2);
+        source->setFocus(); QTRY_VERIFY(source->hasFocus());
+        QVERIFY(source->toPlainText().contains(QStringLiteral("包内身份已校验")));
+        if (qEnvironmentVariableIsSet("AIME_UI_CAPTURE_MS"))
+            QTest::qWait((std::min)(30000, (std::max)(0, qEnvironmentVariableIntValue("AIME_UI_CAPTURE_MS"))));
     }
     void logFiltersPauseCopyAndLayout() {
         aime::desktop::MainWindow window; window.resize(1120, 860); window.show();

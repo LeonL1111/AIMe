@@ -4,7 +4,7 @@
 
 `aime::desktop::BenchmarkResultsView` is the QWidget report viewer embedded in the Benchmark page. It uses Qt Widgets/Core, BenchmarkMetricModel, BenchmarkResultReader and the native minizip-backed AnalysisPackageReader. Opening a report is available independently of a live Core connection.
 
-The viewer provides an open action, read cancellation/progress, version/definition/terminal-state labels, generic metric filtering, source/original-verdict text and an original-data preview. Native widgets retain keyboard navigation and accessible names/descriptions; file paths and imported text use plain-text rendering.
+The empty viewer shows only its purpose and open action; cancellation and progress appear during a read. Loaded content initially presents an overview, followed by metric filtering, source/original-verdict details and original data. The overview retains recorded verdicts and shows independently recorded X/Y policy from the identity-verified original package Profile. Missing legacy axis fields are not reconstructed from application defaults. Full Profile bytes and version definitions remain in the details; definition digests use display-only 16-character groups with continuous original values retained in raw data. Native widgets retain keyboard navigation and accessible names/descriptions; file paths and imported text use plain-text rendering.
 
 ## Public methods and signals
 
@@ -17,7 +17,7 @@ The viewer provides an open action, read cancellation/progress, version/definiti
 | `loading() const noexcept` | Reports whether an owned read is active. |
 | `metricModel() const noexcept` | Borrows the owned model for GUI-thread access. |
 | `reportLoaded()` | Emitted after a successful GUI delivery; observers may update dependent display state or destroy the view. |
-| `reportFailed(const QString &error)` | Emitted with the explicit read error; prior content/path remain displayed. |
+| `reportFailed(const QString &error)` | Emitted with the explicit read error; prior content/path remain displayed, or a first-read failure retains the empty state. |
 
 ## File handling and compatibility
 

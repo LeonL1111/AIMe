@@ -304,7 +304,8 @@ if(BUILD_TESTING)
     target_link_libraries(AIMeDesktopTests PRIVATE Qt6::Widgets Qt6::Network Qt6::Test aime_runtime aime_config MINIZIP::minizip)
     target_include_directories(AIMeDesktopTests PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     target_compile_definitions(AIMeDesktopTests PRIVATE
-        "AIME_GUI_TEST_ARTIFACT_DIR=\"${CMAKE_BINARY_DIR}/tests\"")
+        "AIME_GUI_TEST_ARTIFACT_DIR=\"${CMAKE_BINARY_DIR}/tests\""
+        "AIME_ARCHIVE_FIXTURES=\"${CMAKE_BINARY_DIR}/archive-fixtures\"")
     add_dependencies(AIMeDesktopTests ProcessTestChild)
     target_compile_definitions(AIMeDesktopTests PRIVATE
         "AIME_PROCESS_TEST_CHILD=\"${CMAKE_BINARY_DIR}/tests/ProcessTestChild.exe\"")
@@ -320,13 +321,14 @@ if(BUILD_TESTING)
     qt_finalize_executable(AIMeDesktopTests)
     add_test(NAME AIMeDesktopTests COMMAND AIMeDesktopTests -platform windows
         -o "${CMAKE_BINARY_DIR}/tests/AIMeDesktopTests-results.xml,xunitxml")
-    set_tests_properties(AIMeDesktopTests PROPERTIES FIXTURES_REQUIRED RuntimeContextFixtures)
+    set_tests_properties(AIMeDesktopTests PROPERTIES FIXTURES_REQUIRED "RuntimeContextFixtures;AnalysisPackageFixtures")
     foreach(scale IN ITEMS 1 1.5 2)
         add_test(NAME "UIAcceptanceDpi${scale}" COMMAND AIMeDesktopTests -platform windows
-            uiAcceptanceMatrix mixedScreens connectionAndErrorStates themeRestoreAndIdempotence
+            uiAcceptanceMatrix mixedScreens connectionAndErrorStates themeRestoreAndIdempotence benchmarkHistoricalOverviewLayoutAndKeyboard
             -o "${CMAKE_BINARY_DIR}/tests/A28-Dpi${scale}.xml,xunitxml")
         set_tests_properties("UIAcceptanceDpi${scale}" PROPERTIES
-            ENVIRONMENT "AIME_EXPECT_DPR=${scale};AIME_UI_MATRIX_LABEL=dpi${scale}")
+            ENVIRONMENT "AIME_EXPECT_DPR=${scale};AIME_UI_MATRIX_LABEL=dpi${scale}"
+            FIXTURES_REQUIRED AnalysisPackageFixtures)
     endforeach()
     add_test(NAME UIAcceptanceMixedDpi COMMAND AIMeDesktopTests -platform windows mixedScreens
         -o "${CMAKE_BINARY_DIR}/tests/A28-MixedDpi.xml,xunitxml")
