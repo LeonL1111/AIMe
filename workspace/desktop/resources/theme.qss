@@ -18,20 +18,21 @@ QMainWindow#mainWindow QFrame[role="statusCard"] {
     border-radius: 8px;
 }
 QMainWindow#mainWindow QGroupBox {
-    background: #181B1F;
-    border: 1px solid #424854;
-    border-radius: 8px;
+    background: transparent;
+    border: none;
     margin-top: 12px;
 }
-QMainWindow#mainWindow QGroupBox::title { subcontrol-origin: margin; left: 16px; padding: 0 4px; }
+QMainWindow#mainWindow QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 4px; }
 QMainWindow#mainWindow QPushButton {
     background: #20242A;
     color: #F2F4F7;
-    border: 2px solid #697789;
+    border: 1px solid #697789;
     border-radius: 6px;
     padding: 4px 10px;
 }
 QMainWindow#mainWindow QPushButton:hover { background: #252B33; }
+QMainWindow#mainWindow QPushButton[primaryAction="true"]:enabled { background: #91B5FF; color: #101214; border-color: #91B5FF; }
+QMainWindow#mainWindow QPushButton[primaryAction="true"]:enabled:hover { background: #A9C5FF; }
 QMainWindow#mainWindow QPushButton:focus,
 QMainWindow#mainWindow QLineEdit:focus,
 QMainWindow#mainWindow QComboBox:focus,
@@ -59,7 +60,7 @@ QMainWindow#mainWindow QSlider { border: 2px solid transparent; border-radius: 6
 QMainWindow#mainWindow QCheckBox:focus,
 QMainWindow#mainWindow QRadioButton:focus,
 QMainWindow#mainWindow QSlider:focus { border-color: #91B5FF; }
-QMainWindow#mainWindow QTabWidget::pane { border: 1px solid #424854; background: #181B1F; }
+QMainWindow#mainWindow QTabWidget::pane { border: none; background: #101214; }
 QMainWindow#mainWindow QTabBar::tab {
     background: #20242A;
     color: #ABB3BF;
@@ -69,6 +70,6 @@ QMainWindow#mainWindow QTabBar::tab {
 QMainWindow#mainWindow QTabBar::tab:selected { color: #F2F4F7; border-bottom-color: #91B5FF; }
 QMainWindow#mainWindow QTabBar::tab:hover { background: #252B33; }
 QMainWindow#mainWindow QTabBar::tab:focus { border-color: #91B5FF; }
-QMainWindow#mainWindow QListWidget#pageNavigation { background: #181B1F; border: 1px solid #424854; padding: 6px; }
+QMainWindow#mainWindow QListWidget#pageNavigation { background: transparent; border: none; padding: 4px; }
 QMainWindow#mainWindow QListWidget#pageNavigation::item { padding: 6px 12px; border: 2px solid transparent; border-radius: 6px; }
 QMainWindow#mainWindow QListWidget#pageNavigation::item:selected { background: #91B5FF; color: #101214; }

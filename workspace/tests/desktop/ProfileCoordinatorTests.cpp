@@ -30,6 +30,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QTimer>
 #include <QScreen>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSlider>
 #include <QSpinBox>
 #include <QTabWidget>
@@ -221,6 +222,48 @@ private slots:
     }
     void init() { scenario_.clear(); protection_.clear(); commands_.clear(); createCore(); }
     void cleanup() { server_.close(); core_.reset(); }
+    void representativeConnectedPages() {
+        aimer::TrackingConfig config; saved(config, config.defaultValues(), preferences_);
+        const auto settingsSha = rt::sha256File(context_.data_root / "settings.json");
+        preview_["capture_config_valid"] = true;
+        preview_["capture_requested_mode"] = "primary-center";
+        preview_["capture_effective_mode"] = "primary-center";
+        preview_["capture_fallback_reason"] = "none";
+        dt::ControlClient client; dt::MainWindow window;
+        window.bindRuntime(client, context_); window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        QTRY_VERIFY(operation->isLoaded() && window.parameterEditModel()->hasRuntimeSnapshot());
+        QTRY_VERIFY(window.findChild<QPushButton *>(QStringLiteral("resumeCoreButton"))->isEnabled());
+        auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs")); QVERIFY(tabs);
+        const auto limit = window.screen()->availableGeometry().size() - (window.frameGeometry().size() - window.size());
+        for (const auto &[size, name] : {std::pair{QSize(1200, 1000), QStringLiteral("wide")},
+                std::pair{QSize(760, 460), QStringLiteral("narrow")}}) {
+            window.resize(size.boundedTo(limit));
+            for (int index = 0; index < tabs->count(); ++index) {
+                tabs->setCurrentIndex(index); QCoreApplication::processEvents();
+                auto *page = qobject_cast<QScrollArea *>(tabs->widget(index)); QVERIFY(page);
+                page->verticalScrollBar()->setValue(0); page->horizontalScrollBar()->setValue(0);
+                QCoreApplication::processEvents();
+                QVERIFY(window.grab().save(QCoreApplication::applicationDirPath()
+                    + QStringLiteral("/UI-connected-%1-page%2-dpr%3.png").arg(name).arg(index).arg(window.devicePixelRatioF())));
+                if (index == 3 || index == 4) {
+                    auto *body = index == 4 ? window.findChild<QScrollArea *>(QStringLiteral("benchmarkTestScroll")) : page;
+                    QVERIFY(body);
+                    body->verticalScrollBar()->setValue(body->verticalScrollBar()->maximum());
+                    QCoreApplication::processEvents();
+                    QVERIFY(window.grab().save(QCoreApplication::applicationDirPath()
+                        + QStringLiteral("/UI-connected-%1-page%2-bottom-dpr%3.png").arg(name).arg(index).arg(window.devicePixelRatioF())));
+                }
+            }
+            qInfo() << "UI connected" << name << "DPR" << window.devicePixelRatioF()
+                    << "client" << window.size() << "work area" << window.screen()->availableGeometry()
+                    << "body pt" << window.font().pointSizeF() << "paused" << paused_;
+        }
+        QVERIFY(paused_); QCOMPARE(commands_.count("resume"), 0);
+        QCOMPARE(commands_.count("apply_tracking_parameters"), 0);
+        QCOMPARE(rt::sha256File(context_.data_root / "settings.json"), settingsSha);
+    }
     void trackingImportStagesCompleteDraftWithoutApplying_data() {
         QTest::addColumn<QString>("kind");
         QTest::addColumn<bool>("offline");

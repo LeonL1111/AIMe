@@ -128,3 +128,5 @@ Benchmark 配置草稿保持原十字段，可独立保存；启动需要已保�
 错误由 ErrorPresenter 统一显示实际操作阶段、稳定代码、原生状态、原因和下一动作。启动、协议请求、Profile 确认/保存、Benchmark/报告与日志读取失败进入最近 64 条有界记录；协议错误保留请求 UUID，会话错误保留 operation ID。Core 失败状态保留完整机器码或当前初始化阶段的固定回退码，供应商异常正文留在脱敏日志中。
 
 底栏“诊断”导出版本、组件/依赖 SHA 和错误，默认日志集合为空。“热键与日志”页面的“导出诊断与所选日志”只包含主动选中的当前记录。异步服务写入当前数据目录 `diagnostics/<event_uuid>/diagnostic.json`，再次移除活动凭据、个人绝对路径和私钥；写入/提交/readback 失败明确反馈。无自动上传、截图、内存 dump 或第三方软件文件采集。API 见 [ErrorPresenter](../workspace/desktop/services/doc/ErrorPresenter.md) 和 [DiagnosticService](../workspace/desktop/services/doc/DiagnosticService.md)。
+
+七页共享布局按实际字体度量调整顶部状态行；正常内容高度完整呈现，长错误仍保留有界滚动。低视口收起重复页标题及副标题，侧栏保留页面名称，操作和错误入口保持原有状态来源及权限。运行页根据新鲜的 Core 暂停状态突出继续或暂停，未确认时突出连接；视觉角色不改变按钮启用条件。分组采用标题和间距，输入、焦点与状态仍保留明确边界。预览叠加项根据可用宽度采用两列或单列，热键输入宽度随字体计算；文本值、参数精度和读屏信息不受布局限宽影响。

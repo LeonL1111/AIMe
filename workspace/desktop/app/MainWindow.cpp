@@ -119,6 +119,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     summaryScroll->setObjectName(QStringLiteral("summaryArea"));
     summaryScroll->setAccessibleName(tr("连接、运行与配置状态"));
     summaryScroll->setFrameShape(QFrame::NoFrame); summaryScroll->setWidgetResizable(true);
+    summaryScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     summaryScroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
     auto *summaryContent = new QWidget(summaryScroll);
     auto *summaryLayout = new QVBoxLayout(summaryContent);
@@ -126,6 +127,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     summaryLayout->setContentsMargins(0, 0, 0, 0); summaryLayout->setSpacing(8);
     summaryScroll->setWidget(summaryContent);
     auto *header = new QGridLayout;
+    header->setObjectName(QStringLiteral("summaryHeaderLayout"));
     auto *title = textLabel(QStringLiteral("AIMe v2.1"), root);
     title->setObjectName(QStringLiteral("windowTitleLabel"));
     auto titleFont = title->font();
@@ -199,6 +201,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     qobject_cast<QVBoxLayout *>(runControls->layout())->insertLayout(0, actions);
     auto *runPage = qobject_cast<QScrollArea *>(tabs->widget(0));
     runPage->viewport()->installEventFilter(this);
+    findChild<QScrollArea *>(QStringLiteral("previewPage"))->viewport()->installEventFilter(this);
     auto *runLayout = qobject_cast<QVBoxLayout *>(runPage->widget()->layout());
     runLayout->insertWidget(runLayout->count() - 1, cards_);
     runLayout->insertWidget(runLayout->count() - 1, compactSummary_);
@@ -210,12 +213,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     navigation->setObjectName(QStringLiteral("pageNavigation"));
     navigation->setAccessibleName(tr("页面导航"));
     navigation->setAccessibleDescription(tr("方向键切换七个页面；Ctrl+1至Ctrl+7可直接选择。"));
-    navigation->setFixedWidth((std::max)(176, navigation->fontMetrics().horizontalAdvance(tr("实时预览")) + 48));
+    navigation->setFixedWidth((std::max)(136, navigation->fontMetrics().horizontalAdvance(tr("实时预览")) + 32));
     navigation->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     for (int index = 0; index < tabs->count(); ++index) {
         auto *item = new QListWidgetItem(tabs->tabText(index), navigation);
         item->setData(Qt::UserRole, tabs->widget(index)->objectName());
-        item->setSizeHint(QSize(0, (std::max)(44, navigation->fontMetrics().height() + 20)));
+        item->setSizeHint(QSize(0, (std::max)(36, navigation->fontMetrics().height() + 12)));
     }
     connect(navigation, &QListWidget::currentRowChanged, tabs, [tabs, navigation](int row) {
         if (row < 0) return;
@@ -234,7 +237,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     });
     navigation->setCurrentRow(0);
     auto *body = new QHBoxLayout;
-    body->setSpacing(16);
+    body->setSpacing(12);
     body->addWidget(navigation);
     body->addWidget(tabs, 1);
     layout->addLayout(body, 1);
@@ -243,6 +246,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
         connect(shortcut, &QShortcut::activated, tabs, [tabs, index] { tabs->setCurrentIndex(index); });
     }
     setCentralWidget(root);
+    for (const auto *name : {"openPreviewButton", "applyParameterDraftButton", "applyBodyHeightButton",
+            "applyHotkeysButton", "startBenchmarkButton"})
+        findChild<QPushButton *>(QString::fromLatin1(name))->setProperty("primaryAction", true);
     statusBar()->setSizeGripEnabled(true);
     instanceLocation_ = findChild<QLabel *>(QStringLiteral("diagnosticInstance"));
     setStatusText(instanceLocation_, tr("实例：未连接"));
@@ -1824,6 +1830,16 @@ void MainWindow::renderRuntime() {
     const auto snapshot = state_->snapshot();
     const bool running = state_->isFresh() && snapshot && snapshot->at("running").get<bool>() && !snapshot->at("paused").get<bool>();
     statusProperties(findChild<QLabel *>(QStringLiteral("coreState")), running ? QStringLiteral("success") : QString{});
+    const auto primaryAction = !state_->isFresh() || !snapshot ? QStringLiteral("connectCoreButton")
+        : snapshot->at("paused").get<bool>() ? QStringLiteral("resumeCoreButton") : QStringLiteral("pauseCoreButton");
+    for (const auto *name : {"connectCoreButton", "startCoreButton", "stopCoreButton", "pauseCoreButton", "resumeCoreButton"}) {
+        auto *button = findChild<QPushButton *>(QString::fromLatin1(name));
+        const bool primary = button->objectName() == primaryAction;
+        if (button->property("primaryAction").toBool() != primary) {
+            button->setProperty("primaryAction", primary);
+            button->style()->unpolish(button); button->style()->polish(button);
+        }
+    }
     findChild<QProgressBar *>(QStringLiteral("connectingProgress"))->setVisible(connecting);
     if (connecting || connected) findChild<QLabel *>(QStringLiteral("instanceErrorBanner"))->hide();
     update(QStringLiteral("runStateSummary"), state_->connectionText() + tr(" · ") + state_->coreText() + tr("。新启动的 Core 在配置确认后运行；编辑或恢复冲突时保持暂停。"));
@@ -1881,9 +1897,13 @@ void MainWindow::renderRuntime() {
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
     if (event->type() == QEvent::Resize) {
-        auto *runPage = findChild<QScrollArea *>(QStringLiteral("runPage"));
-        if (runPage && watched == runPage->viewport())
-            QTimer::singleShot(0, this, &MainWindow::updateSummary);
+        for (const auto *name : {"runPage", "previewPage"}) {
+            auto *page = findChild<QScrollArea *>(QString::fromLatin1(name));
+            if (page && watched == page->viewport()) {
+                QTimer::singleShot(0, this, &MainWindow::updateSummary);
+                break;
+            }
+        }
     }
     return QMainWindow::eventFilter(watched, event);
 }
@@ -1961,26 +1981,72 @@ void MainWindow::updateSummary() {
     }
     const bool compact = height() < 600;
     auto *summary = findChild<QScrollArea *>(QStringLiteral("summaryArea"));
-    const auto wanted = (std::max)(fontMetrics().height() * 3, summary->widget()->sizeHint().height());
-    summary->setMaximumHeight((std::min)(wanted, (std::max)(fontMetrics().height() * 3, height() / 3)));
+    auto *operation = findChild<QLabel *>(QStringLiteral("operationState"));
+    operation->setVisible(!operation->text().isEmpty() && operation->text() != tr("等待连接 Core；启动保持暂停"));
+    auto *header = findChild<QGridLayout *>(QStringLiteral("summaryHeaderLayout"));
+    const QStringList headerNames = {QStringLiteral("windowTitleLabel"), QStringLiteral("connectionState"),
+        QStringLiteral("coreState"), QStringLiteral("saveState")};
+    int headerWidth = header->horizontalSpacing() * 3;
+    for (const auto &name : headerNames) headerWidth += findChild<QLabel *>(name)->sizeHint().width();
+    const bool wrapHeader = headerWidth > width() - 24;
+    if (!header->property("wrapped").isValid() || header->property("wrapped").toBool() != wrapHeader) {
+        for (int index = 0; index < headerNames.size(); ++index) {
+            auto *label = findChild<QLabel *>(headerNames[index]);
+            header->removeWidget(label); header->addWidget(label, wrapHeader ? index / 2 : 0, wrapHeader ? index % 2 : index);
+        }
+        header->setColumnStretch(1, 1);
+        header->setColumnStretch(3, wrapHeader ? 0 : 1);
+        header->setProperty("wrapped", wrapHeader);
+    }
+    const auto wanted = summary->widget()->layout()->sizeHint().height() + 4;
+    summary->setFixedHeight((std::min)(wanted, (std::max)(fontMetrics().height() * 3, height() / 3)));
     auto *layout = centralWidget()->layout();
     layout->setContentsMargins(12, compact ? 8 : 12, 12, compact ? 8 : 12);
     layout->setSpacing(compact ? 8 : 12);
     cards_->setVisible(!compact);
     compactSummary_->setVisible(compact);
     auto *navigation = findChild<QListWidget *>(QStringLiteral("pageNavigation"));
-    navigation->setFixedWidth((std::max)(160, navigation->fontMetrics().horizontalAdvance(tr("实时预览")) + 48));
+    navigation->setFixedWidth((std::max)(136, navigation->fontMetrics().horizontalAdvance(tr("实时预览")) + 32));
     for (int row = 0; row < navigation->count(); ++row)
-        navigation->item(row)->setSizeHint(QSize(0, (std::max)(44, navigation->fontMetrics().height() + 20)));
+        navigation->item(row)->setSizeHint(QSize(0, (std::max)(36, navigation->fontMetrics().height() + 12)));
+    for (const auto *name : {"runPage", "previewPage", "otherFeaturesPage", "hotkeysPage", "diagnosticsPage"}) {
+        auto *page = findChild<QScrollArea *>(QString::fromLatin1(name));
+        const bool small = compact || page->viewport()->height() < page->fontMetrics().height() * 16;
+        for (const auto *suffix : {"Title", "Subtitle"})
+            findChild<QLabel *>(page->objectName() + QString::fromLatin1(suffix))->setVisible(!small);
+        page->widget()->layout()->setContentsMargins(small ? 8 : 12, small ? 8 : 12, small ? 8 : 12, small ? 8 : 12);
+        page->widget()->layout()->setSpacing(small ? 8 : 10);
+    }
+    findChild<QLabel *>(QStringLiteral("runStateSummary"))->setVisible(!compact);
+    auto *previewGrid = findChild<QGridLayout *>(QStringLiteral("previewOptionsLayout"));
+    int optionWidth = 0;
+    for (const auto &option : previewOptions)
+        if (std::string_view(option.field) != "preview_enabled")
+            optionWidth = (std::max)(optionWidth, findChild<QCheckBox *>(QString::fromLatin1(option.field))->sizeHint().width());
+    auto *previewPage = findChild<QScrollArea *>(QStringLiteral("previewPage"));
+    const int previewColumns = previewPage->viewport()->width() - 48 >= optionWidth * 2 + previewGrid->horizontalSpacing() ? 2 : 1;
+    if (previewGrid->property("columns").toInt() != previewColumns) {
+        int index = 0;
+        for (const auto &option : previewOptions) {
+            if (std::string_view(option.field) == "preview_enabled") continue;
+            auto *check = findChild<QCheckBox *>(QString::fromLatin1(option.field));
+            previewGrid->removeWidget(check); previewGrid->addWidget(check, index / previewColumns, index % previewColumns); ++index;
+        }
+        previewGrid->setProperty("columns", previewColumns);
+    }
+    for (const auto &option : hotkeyOptions) {
+        auto *editor = findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"));
+        editor->setMaximumWidth(editor->fontMetrics().horizontalAdvance(QStringLiteral("Ctrl+Shift+NumPadEnter")) + 32);
+    }
     auto *benchmarkPage = findChild<QScrollArea *>(QStringLiteral("benchmarkPage"));
-    const bool compactBenchmark = benchmarkPage->viewport()->height() < benchmarkPage->fontMetrics().height() * 16;
+    const bool compactBenchmark = compact || benchmarkPage->viewport()->height() < benchmarkPage->fontMetrics().height() * 16;
     for (const auto *name : {"benchmarkPageTitle", "benchmarkPageSubtitle"})
         findChild<QLabel *>(QString::fromLatin1(name))->setVisible(!compactBenchmark);
     benchmarkPage->widget()->layout()->setContentsMargins(compactBenchmark ? 8 : 16, compactBenchmark ? 8 : 16,
         compactBenchmark ? 8 : 16, compactBenchmark ? 8 : 16);
     benchmarkPage->widget()->layout()->setSpacing(compactBenchmark ? 8 : 16);
     auto *tracking = findChild<QScrollArea *>(QStringLiteral("trackingPage"));
-    const bool compactTracking = tracking->viewport()->height() < tracking->fontMetrics().height() * 16;
+    const bool compactTracking = compact || tracking->viewport()->height() < tracking->fontMetrics().height() * 16;
     for (const auto *name : {"trackingPageTitle", "trackingPageSubtitle"})
         findChild<QLabel *>(QString::fromLatin1(name))->setVisible(!compactTracking);
     auto *trackingLayout = tracking->widget()->layout();

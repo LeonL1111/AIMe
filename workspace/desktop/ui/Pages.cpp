@@ -68,12 +68,12 @@ QScrollArea *page(const QString &name, const QString &title, const QString &subt
     scroll->setWidgetResizable(true);
     content = new QWidget(scroll);
     layout = new QVBoxLayout(content);
-    layout->setContentsMargins(16, 16, 16, 16);
-    layout->setSpacing(16);
+    layout->setContentsMargins(12, 12, 12, 12);
+    layout->setSpacing(10);
     auto *heading = description(title, content);
     heading->setObjectName(name + QStringLiteral("Title"));
     heading->setProperty("role", "pageTitle");
-    auto font = heading->font(); font.setPointSizeF(font.pointSizeF() * 1.65); font.setWeight(QFont::DemiBold);
+    auto font = heading->font(); font.setPointSizeF(font.pointSizeF() * 1.25); font.setWeight(QFont::DemiBold);
     heading->setFont(font);
     layout->addWidget(heading);
     auto *caption = description(subtitle, content);
@@ -86,8 +86,8 @@ QScrollArea *page(const QString &name, const QString &title, const QString &subt
 QGroupBox *group(const QString &title, QWidget *parent, QVBoxLayout *&layout) {
     auto *box = new QGroupBox(title, parent);
     layout = new QVBoxLayout(box);
-    layout->setSpacing(12);
-    layout->setContentsMargins(16, 24, 16, 16);
+    layout->setSpacing(8);
+    layout->setContentsMargins(12, 20, 12, 12);
     return box;
 }
 
@@ -228,6 +228,10 @@ QWidget *createPreviewPage(QWidget *parent) {
     layout->addWidget(box);
     QVBoxLayout *display;
     auto *displayBox = group(QObject::tr("显示选项"), content, display);
+    auto *displayGrid = new QGridLayout;
+    displayGrid->setObjectName(QStringLiteral("previewOptionsLayout"));
+    displayGrid->setHorizontalSpacing(12); displayGrid->setVerticalSpacing(4);
+    display->addLayout(displayGrid);
     for (const auto &option : previewOptions) {
         const bool enabled = std::string_view(option.field) == "preview_enabled";
         auto *check = new QCheckBox(QObject::tr(option.label), enabled ? box : displayBox);
@@ -236,7 +240,8 @@ QWidget *createPreviewPage(QWidget *parent) {
         check->setAccessibleName(check->text());
         check->setAccessibleDescription(QObject::tr("Core 未连接，状态未知。"));
         check->setProperty("requiresCore", true); check->setEnabled(false); check->setMinimumHeight(32);
-        (enabled ? options : display)->addWidget(check);
+        if (enabled) options->addWidget(check);
+        else displayGrid->addWidget(check, displayGrid->count(), 0);
     }
     layout->addWidget(displayBox);
     auto *showDetails = new QPushButton(QObject::tr("捕获与帧详情"), content);

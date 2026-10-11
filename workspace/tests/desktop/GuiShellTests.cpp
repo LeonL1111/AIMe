@@ -74,6 +74,45 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 class GuiShellTests final : public QObject {
     Q_OBJECT
 private slots:
+    void runPrimaryActionUsesOnlyFreshConfirmedState() {
+        aime::desktop::MainWindow window;
+        const auto fixture = aime::runtime::detail::objectFromFile(aime::runtime::pathFromUtf8(AIME_STATE_FIXTURE_FILE));
+        auto *state = window.runtimeState(); state->beginConnecting(QStringLiteral("state-fixture"));
+        QVERIFY(state->acceptIdentity(QByteArray::fromStdString(fixture.at("identity").dump())));
+        auto status = fixture.at("status"); status["running"] = true; status["paused"] = true;
+        QVERIFY(state->acceptStatus(QByteArray::fromStdString(status.dump())));
+        QVERIFY(window.findChild<QPushButton *>(QStringLiteral("resumeCoreButton"))->property("primaryAction").toBool());
+        status["paused"] = false;
+        QVERIFY(state->acceptStatus(QByteArray::fromStdString(status.dump())));
+        QVERIFY(window.findChild<QPushButton *>(QStringLiteral("pauseCoreButton"))->property("primaryAction").toBool());
+        QVERIFY(!window.findChild<QPushButton *>(QStringLiteral("resumeCoreButton"))->property("primaryAction").toBool());
+        state->setConnection(aime::desktop::RuntimeStateModel::Connection::Disconnected);
+        QVERIFY(window.findChild<QPushButton *>(QStringLiteral("connectCoreButton"))->property("primaryAction").toBool());
+        QVERIFY(!window.findChild<QPushButton *>(QStringLiteral("pauseCoreButton"))->property("primaryAction").toBool());
+        QVERIFY(!window.findChild<QPushButton *>(QStringLiteral("resumeCoreButton"))->isEnabled());
+    }
+    void compactPagesExposeActionsAndHeaderWithoutScrolling() {
+        aime::desktop::MainWindow window; window.resize(760, 460); window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs")); QVERIFY(tabs);
+        auto *summary = window.findChild<QScrollArea *>(QStringLiteral("summaryArea")); QVERIFY(summary);
+        QTRY_COMPARE(summary->verticalScrollBar()->maximum(), 0);
+        QCOMPARE(summary->horizontalScrollBar()->maximum(), 0);
+        for (int index = 0; index < tabs->count(); ++index) {
+            tabs->setCurrentIndex(index); QCoreApplication::processEvents();
+            auto *page = qobject_cast<QScrollArea *>(tabs->widget(index)); QVERIFY(page);
+            auto *heading = page->findChild<QLabel *>(page->objectName() + QStringLiteral("Title")); QVERIFY(heading);
+            QVERIFY(!heading->isVisible());
+            QVERIFY(page->viewport()->height() >= page->fontMetrics().height() * 8);
+        }
+        tabs->setCurrentIndex(0); QCoreApplication::processEvents();
+        auto *run = window.findChild<QScrollArea *>(QStringLiteral("runPage"));
+        run->verticalScrollBar()->setValue(0); QCoreApplication::processEvents();
+        auto *connect = window.findChild<QPushButton *>(QStringLiteral("connectCoreButton")); QVERIFY(connect);
+        QVERIFY(run->viewport()->rect().contains(QRect(connect->mapTo(run->viewport(), QPoint{}), connect->size())));
+        window.resize(1120, 800); tabs->setCurrentIndex(1); QCoreApplication::processEvents();
+        QCOMPARE(window.findChild<QGridLayout *>(QStringLiteral("previewOptionsLayout"))->property("columns").toInt(), 2);
+    }
     void completeTrackingDraftRemainsVisibleAndKeyboardCancellable() {
         aime::desktop::MainWindow window; window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
@@ -902,10 +941,12 @@ private slots:
         QVERIFY(summary->height() < window.height() / 3);
         QVERIFY(tabs->height() > window.height() / 2);
         auto *operation = window.findChild<QLabel *>(QStringLiteral("operationState"));
+        QVERIFY(operation->isHidden());
         operation->setText(QStringLiteral("无法暂停：尚未确认的旧操作"));
         window.runtimeState()->setConnection(aime::desktop::RuntimeStateModel::Connection::ConnectionLost, QStringLiteral("CONTROL_TIMEOUT"));
         QVERIFY(!operation->text().contains(QStringLiteral("无法暂停")));
         QVERIFY(operation->text().contains(QStringLiteral("尚未确认")));
+        QVERIFY(operation->isVisible());
     }
     void runIssuesAndEnvironmentDetailsFollowFreshTelemetry() {
         using Json = aime::runtime::detail::Json;
@@ -999,8 +1040,15 @@ private slots:
                 auto *editor = window.findChild<QWidget *>(QString::fromLatin1(id)); QVERIFY(editor);
                 const auto maximum = editor->fontMetrics().horizontalAdvance(QStringLiteral("-1.2345678901234567e+308")) + 32;
                 QCOMPARE(editor->maximumWidth(), maximum); QVERIFY(editor->width() <= maximum);
-                page->ensureWidgetVisible(editor);
-                QTRY_VERIFY(page->viewport()->rect().contains(QRect(editor->mapTo(page->viewport(), QPoint{}), editor->size())));
+                // QLineEdit's input-method cursor rectangle is smaller than the field being checked.
+                const auto center = editor->mapTo(page->widget(), editor->rect().center());
+                page->ensureVisible(center.x(), center.y(), editor->width() / 2 + 8, editor->height() / 2 + 8);
+                QTRY_VERIFY2(page->viewport()->rect().contains(QRect(editor->mapTo(page->viewport(), QPoint{}), editor->size())),
+                    qPrintable(QStringLiteral("%1 %2: field [%3,%4 %5x%6], viewport %7x%8, scroll %9/%10")
+                        .arg(name, QString::fromLatin1(id)).arg(editor->mapTo(page->viewport(), QPoint{}).x())
+                        .arg(editor->mapTo(page->viewport(), QPoint{}).y()).arg(editor->width()).arg(editor->height())
+                        .arg(page->viewport()->width()).arg(page->viewport()->height())
+                        .arg(page->verticalScrollBar()->value()).arg(page->verticalScrollBar()->maximum())));
             }
             auto *primary = window.findChild<QGridLayout *>(QStringLiteral("runPrimaryActionsLayout")); QVERIFY(primary);
             auto *secondary = window.findChild<QGridLayout *>(QStringLiteral("runSecondaryActionsLayout")); QVERIFY(secondary);
@@ -1037,6 +1085,25 @@ private slots:
         page->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         QTRY_COMPARE(stopRow(), 0); QCOMPARE(window.size(), mainSize);
         page->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    }
+    void previewOptionsFollowViewportOnlyResize() {
+        aime::desktop::MainWindow window; window.show(); QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *page = window.findChild<QScrollArea *>(QStringLiteral("previewPage")); QVERIFY(page);
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(page);
+        page->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff); QCoreApplication::processEvents();
+        auto *grid = window.findChild<QGridLayout *>(QStringLiteral("previewOptionsLayout")); QVERIFY(grid);
+        int optionWidth = 0;
+        for (const auto &option : aime::desktop::previewOptions)
+            if (std::string_view(option.field) != "preview_enabled")
+                optionWidth = (std::max)(optionWidth, window.findChild<QCheckBox *>(QString::fromLatin1(option.field))->sizeHint().width());
+        window.resize(window.width() - page->viewport()->width() + optionWidth * 2 + grid->horizontalSpacing() + 48 + 6,
+            window.height());
+        QTRY_COMPARE(grid->property("columns").toInt(), 2); const auto mainSize = window.size();
+        page->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+        QTRY_COMPARE(grid->property("columns").toInt(), 1); QCOMPARE(window.size(), mainSize);
+        QTRY_COMPARE(page->horizontalScrollBar()->maximum(), 0);
+        page->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        QTRY_COMPARE(grid->property("columns").toInt(), 2); QCOMPARE(window.size(), mainSize);
     }
     void pollingBudgetsAndRenderingFeedback() {
         using Json = aime::runtime::detail::Json;

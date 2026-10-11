@@ -14,6 +14,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QGroupBox>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLayout>
 #include <QPalette>
 #include <QStyle>
 #include <QStyleHints>
@@ -119,12 +120,17 @@ void applyTypography(QWidget &root) {
         return font;
     };
     for (auto *group : root.findChildren<QGroupBox *>()) {
-        group->setFont(scaled(14.0 / 12.0, QFont::DemiBold));
+        group->setFont(scaled(13.0 / 12.0, QFont::DemiBold));
         for (auto *child : group->findChildren<QWidget *>(QString{}, Qt::FindDirectChildrenOnly)) child->setFont(body);
+        if (auto *layout = group->layout()) {
+            const auto margins = layout->contentsMargins();
+            layout->setContentsMargins(margins.left(), (std::max)(20, group->fontMetrics().height() + 6),
+                margins.right(), margins.bottom());
+        }
     }
     for (auto *label : root.findChildren<QLabel *>()) {
         if (label->objectName() == QStringLiteral("metricValue")) label->setFont(scaled(20.0 / 12.0, QFont::DemiBold));
-        else if (label->property("role").toString() == QStringLiteral("pageTitle")) label->setFont(scaled(1.65, QFont::DemiBold));
+        else if (label->property("role").toString() == QStringLiteral("pageTitle")) label->setFont(scaled(1.25, QFont::DemiBold));
         else if (label->objectName() == QStringLiteral("windowTitleLabel")) label->setFont(scaled(1.25, QFont::DemiBold));
         else label->setFont(label->property("role").toString() == QStringLiteral("secondary")
             && label->property("severity").toString() != QStringLiteral("error") ? scaled(10.5 / 12.0) : body);
