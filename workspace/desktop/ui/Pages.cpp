@@ -533,6 +533,7 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     detailsButton->setAccessibleName(QObject::tr("查看选中参数详情"));
     detailsButton->setAccessibleDescription(QObject::tr("查看选中参数的精确值、单位、约束与状态；不修改草稿。"));
     detailsButton->setToolTip(detailsButton->accessibleDescription());
+    detailsButton->setProperty("requiresCore", false);
     detailsButton->setEnabled(false); filters->addWidget(detailsButton, 0, Qt::AlignLeft);
     QObject::connect(detailsButton, &QPushButton::clicked, details, &QAction::trigger);
     QObject::connect(details, &QAction::changed, detailsButton, [details, detailsButton] {

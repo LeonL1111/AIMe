@@ -1494,6 +1494,12 @@ private slots:
         const auto buttons = window.findChildren<QPushButton *>();
         QVERIFY(buttons.size() >= 20);
         for (const auto *button : buttons) {
+            if (button->objectName() == QStringLiteral("parameterDetailsButton")) {
+                QVERIFY(!button->property("requiresCore").toBool());
+                QVERIFY(!button->isEnabled());
+                QVERIFY(!button->accessibleName().isEmpty()); QVERIFY(!button->accessibleDescription().isEmpty());
+                continue;
+            }
             if (button->objectName() == QStringLiteral("bodyParameterButton")
                     || button->objectName() == QStringLiteral("headBodyParameterButton")
                     || button->objectName() == QStringLiteral("previewDetailsButton")
@@ -1910,9 +1916,14 @@ private slots:
         QVERIFY(importButton && page);
         QVERIFY(!importButton->isEnabled());
         QVERIFY(!importButton->accessibleName().isEmpty());
-        page->ensureWidgetVisible(importButton);
-        QCoreApplication::processEvents();
-        QVERIFY(page->viewport()->rect().contains(QRect(importButton->mapTo(page->viewport(), QPoint{}), importButton->size())));
+        auto *files = window.findChild<QPushButton *>(QStringLiteral("trackingFilesButton")); QVERIFY(files);
+        files->setChecked(true); QCoreApplication::processEvents();
+        QVERIFY(importButton->isVisibleTo(&window));
+        QTRY_VERIFY2((page->ensureWidgetVisible(importButton),
+                      page->viewport()->rect().contains(QRect(importButton->mapTo(page->viewport(), QPoint{}), importButton->size()))),
+                     qPrintable(QStringLiteral("import %1,%2 %3x%4 viewport %5x%6")
+                         .arg(importButton->mapTo(page->viewport(), QPoint{}).x()).arg(importButton->mapTo(page->viewport(), QPoint{}).y())
+                         .arg(importButton->width()).arg(importButton->height()).arg(page->viewport()->width()).arg(page->viewport()->height())));
         QVERIFY(save(QStringLiteral("A19-import-actions")));
         if (qEnvironmentVariableIsSet("AIME_UI_CAPTURE_MS")) {
             window.setWindowTitle(QStringLiteral("AIMe v2.1 A19 UI 验证"));
