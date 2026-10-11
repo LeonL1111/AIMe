@@ -12,6 +12,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "../../desktop/ui/HotkeyEditor.hpp"
 #include "../../desktop/ui/BenchmarkPage.hpp"
 #include "../../desktop/ui/BenchmarkResultsView.hpp"
+#include "../../desktop/ui/Theme.hpp"
 #include "../../desktop/app/MainWindow.hpp"
 #include "../../desktop/app/AppController.hpp"
 #include "CoreInstance.hpp"
@@ -1236,6 +1237,8 @@ private slots:
         window.bindRuntime(client, context_); window.show();
         auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
         QTRY_VERIFY(operation->isLoaded());
+        // Initial parameter delivery is independent of the saved-configuration load.
+        QTRY_VERIFY(window.parameterEditModel()->hasRuntimeSnapshot());
         window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(window.findChild<QWidget *>("benchmarkPage"));
         auto *scenario = window.findChild<QLineEdit *>(QStringLiteral("benchmark_scenario"));
         QVERIFY(scenario); scenario->setFocus(); QTest::keyClicks(scenario, " local draft");
@@ -2543,6 +2546,7 @@ int main(int argc, char **argv) {
         qputenv("QT_SCALE_FACTOR", QByteArray::number(target * 96.0 / dpi, 'g', 17));
     }
     QApplication app(argc, argv);
+    dt::applyTheme(app, dt::systemHighContrast());
     ProfileCoordinatorTests tests;
     return QTest::qExec(&tests, argc, argv);
 }
