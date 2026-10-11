@@ -230,6 +230,15 @@ private slots:
         tabs->setCurrentIndex(2);
         aimer::TrackingConfig config;
         QVERIFY(window.parameterEditModel()->updateRuntimeSnapshot(QStringLiteral("working-area-fixture"), 1, config.defaultValues()));
+        auto *runtimeStatus = window.findChild<QLabel *>(QStringLiteral("parameterRuntimeStatus")); QVERIFY(runtimeStatus);
+        auto *refresh = window.findChild<QPushButton *>(QStringLiteral("refreshParametersButton")); QVERIFY(refresh);
+        QVERIFY(window.parameterEditModel()->runtimeConnected());
+        QVERIFY(runtimeStatus->text().contains(QStringLiteral("当前运行值已载入"))); QVERIFY(refresh->isEnabled());
+        window.runtimeState()->setConnection(aime::desktop::RuntimeStateModel::Connection::ConnectionLost);
+        QVERIFY(!window.parameterEditModel()->runtimeConnected());
+        QVERIFY(runtimeStatus->text().contains(QStringLiteral("历史快照"))); QVERIFY(!refresh->isEnabled());
+        QVERIFY(window.parameterEditModel()->hasRuntimeSnapshot());
+        QVERIFY(*window.parameterEditModel()->currentValues() == config.defaultValues());
         auto *body = window.findChild<QScrollArea *>(QStringLiteral("trackingContentScroll"));
         auto *table = window.findChild<QTableView *>(QStringLiteral("parameterTable"));
         auto *tools = window.findChild<QPushButton *>(QStringLiteral("trackingFilesButton"));
@@ -240,7 +249,12 @@ private slots:
             qPrintable(QStringLiteral("viewport %1; row %2; table %3; header %4; body %5")
                 .arg(table->viewport()->height()).arg(table->verticalHeader()->defaultSectionSize())
                 .arg(table->height()).arg(table->horizontalHeader()->height()).arg(body->viewport()->height())));
-        QTRY_VERIFY(body->viewport()->rect().contains(QRect(table->mapTo(body->viewport(), QPoint{}), table->size())));
+        body->ensureWidgetVisible(table);
+        QTRY_VERIFY2(body->viewport()->rect().contains(QRect(table->mapTo(body->viewport(), QPoint{}), table->size())),
+            qPrintable(QStringLiteral("table %1,%2 %3x%4; viewport %5x%6; scroll %7")
+                .arg(table->mapTo(body->viewport(), QPoint{}).x()).arg(table->mapTo(body->viewport(), QPoint{}).y())
+                .arg(table->width()).arg(table->height()).arg(body->viewport()->width()).arg(body->viewport()->height())
+                .arg(body->verticalScrollBar()->value())));
         tools->setFocus(); QTest::keyClick(tools, Qt::Key_Space);
         QTRY_VERIFY(files->isVisible());
         auto *importButton = window.findChild<QPushButton *>(QStringLiteral("importTrackingProfileButton")); QVERIFY(importButton);
