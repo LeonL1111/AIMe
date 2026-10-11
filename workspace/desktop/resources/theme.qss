@@ -23,6 +23,10 @@ QMainWindow#mainWindow QGroupBox {
     margin-top: 12px;
 }
 QMainWindow#mainWindow QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 4px; }
+QMainWindow#mainWindow QScrollArea#otherFeaturesPage QGroupBox {
+    border: 1px solid #697789;
+    border-radius: 6px;
+}
 QMainWindow#mainWindow QPushButton {
     background: #20242A;
     color: #F2F4F7;

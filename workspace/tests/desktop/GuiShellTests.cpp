@@ -101,6 +101,22 @@ private slots:
                 QVERIFY(button->height() >= button->fontMetrics().height() + 8);
             }
         tabs->setCurrentIndex(3); QCoreApplication::processEvents();
+        const auto sections = tabs->widget(3)->findChildren<QGroupBox *>();
+        QCOMPARE(sections.size(), 2);
+        QCOMPARE(sections[0]->title(), QStringLiteral("头身自适应"));
+        QCOMPARE(sections[1]->title(), QStringLiteral("水平 / 垂直辅助"));
+        QVERIFY(sections[0]->isAncestorOf(window.findChild<QSlider *>(QStringLiteral("bodyHeightSlider"))));
+        for (const auto *name : {"axisXEnabled", "axisYEnabled"})
+            QVERIFY(sections[1]->isAncestorOf(window.findChild<QCheckBox *>(QString::fromLatin1(name))));
+        if (!aime::desktop::systemHighContrast()) for (auto *section : sections) {
+            const auto image = section->grab().toImage();
+            const auto background = image.pixelColor(image.width() / 2, image.height() - 10);
+            double boundaryContrast = 1.0;
+            for (int offset = 1; offset <= 3; ++offset)
+                boundaryContrast = (std::max)(boundaryContrast,
+                    contrastRatio(image.pixelColor(image.width() / 2, image.height() - offset), background));
+            QVERIFY(boundaryContrast >= 3.0);
+        }
         for (const auto *name : {"bodyParameterButton", "headBodyParameterButton"}) {
             auto *button = window.findChild<QPushButton *>(QString::fromLatin1(name)); QVERIFY(button);
             QVERIFY(button->isHidden());
