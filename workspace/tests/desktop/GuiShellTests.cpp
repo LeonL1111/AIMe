@@ -74,6 +74,31 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 class GuiShellTests final : public QObject {
     Q_OBJECT
 private slots:
+    void secondaryActionsKeepIntrinsicWidthsAndTechnicalDetails() {
+        aime::desktop::MainWindow window; window.resize(1120, 800); window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs"));
+        tabs->setCurrentIndex(5); QCoreApplication::processEvents();
+        for (const auto &option : aime::desktop::hotkeyOptions)
+            for (const auto *suffix : {"RecordButton", "ClearButton"}) {
+                auto *button = window.findChild<QPushButton *>(QString::fromLatin1(option.field) + QString::fromLatin1(suffix));
+                QVERIFY(button); QVERIFY(button->width() <= button->sizeHint().width() + 2);
+                QVERIFY(button->height() >= button->fontMetrics().height() + 8);
+            }
+        tabs->setCurrentIndex(3); QCoreApplication::processEvents();
+        for (const auto *name : {"bodyParameterButton", "headBodyParameterButton"}) {
+            auto *button = window.findChild<QPushButton *>(QString::fromLatin1(name)); QVERIFY(button);
+            QVERIFY(button->width() <= button->sizeHint().width() + 2);
+        }
+        QVERIFY(window.findChild<QLabel *>(QStringLiteral("runMaintenanceLabel")));
+        const auto fixture = aime::runtime::detail::objectFromFile(aime::runtime::pathFromUtf8(AIME_STATE_FIXTURE_FILE));
+        auto *state = window.runtimeState(); state->beginConnecting(QStringLiteral("state-fixture"));
+        QVERIFY(state->acceptIdentity(QByteArray::fromStdString(fixture.at("identity").dump())));
+        auto status = fixture.at("status"); status["capture_effective_mode"] = "primary-center";
+        QVERIFY(state->acceptStatus(QByteArray::fromStdString(status.dump())));
+        QVERIFY(state->cardValue(3).contains(QStringLiteral("主屏中心")));
+        QVERIFY(state->groupText(5).contains(QStringLiteral("primary-center")));
+    }
     void densePagesKeepContentWithinViewport() {
         aime::desktop::MainWindow window; window.resize(760, 460); window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
@@ -119,6 +144,29 @@ private slots:
         QTRY_COMPARE(std::get<std::int64_t>(*window.parameterEditModel()->draftValue("gmc.grid_size")), std::int64_t{5});
         window.resize(1120, 800); QCoreApplication::processEvents();
         QTRY_COMPARE(table->columnWidth(0), 360);
+        table->setColumnWidth(0, 400); window.resize(1160, 800); QCoreApplication::processEvents();
+        QTRY_COMPARE(table->columnWidth(0), 400);
+    }
+    void narrowParameterColumnsFollowFilterViewport() {
+        aime::desktop::MainWindow window; window.resize(760, 460); window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs"));
+        QVERIFY(tabs);
+        tabs->setCurrentIndex(2);
+        aimer::TrackingConfig config;
+        QVERIFY(window.parameterEditModel()->updateRuntimeSnapshot(QStringLiteral("filter-ui-fixture"), 1, config.defaultValues()));
+        auto *table = window.findChild<QTableView *>(QStringLiteral("parameterTable"));
+        auto *search = window.findChild<QLineEdit *>(QStringLiteral("parameterSearch"));
+        QVERIFY(table && search);
+        search->setText(QStringLiteral("模型输入宽度"));
+        QTRY_COMPARE(table->model()->rowCount(), 1);
+        QTRY_VERIFY(!table->verticalScrollBar()->isVisible());
+        window.resize(780, 460); QCoreApplication::processEvents();
+        search->clear();
+        QTRY_COMPARE(table->model()->rowCount(), 133);
+        QTRY_VERIFY(table->verticalScrollBar()->isVisible());
+        for (const int column : {0, 1, 2})
+            QTRY_VERIFY(table->columnViewportPosition(column) + table->columnWidth(column) <= table->viewport()->width());
     }
     void runPrimaryActionUsesOnlyFreshConfirmedState() {
         aime::desktop::MainWindow window;

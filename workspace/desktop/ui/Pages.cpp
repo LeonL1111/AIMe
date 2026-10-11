@@ -141,6 +141,9 @@ QWidget *createRunPage(QWidget *parent) {
     addControl(QObject::tr("刷新"), QStringLiteral("refreshStatusButton"));
     addControl(QObject::tr("恢复基础设置默认值"), QStringLiteral("restoreDefaultsButton"));
     addControl(QObject::tr("后台继续并关闭窗口"), QStringLiteral("closeBackgroundButton"));
+    auto *maintenance = description(QObject::tr("维护与退出"), controlBox);
+    maintenance->setObjectName(QStringLiteral("runMaintenanceLabel"));
+    controls->addWidget(maintenance);
     controls->addLayout(controlRow);
     layout->addWidget(controlBox);
     QVBoxLayout *settings;
@@ -631,7 +634,7 @@ QWidget *createOtherFeaturesPage(QWidget *parent) {
         button->setAccessibleDescription(QObject::tr("查看跟踪参数中的当前值、草稿、范围与生效方式。"));
         button->setProperty("requiresCore", false);
         button->setMinimumHeight(36);
-        settings->addWidget(button);
+        settings->addWidget(button, 0, Qt::AlignLeft);
     }
     layout->addWidget(box);
     QVBoxLayout *axes;
@@ -717,6 +720,7 @@ QWidget *createHotkeysPage(QWidget *parent) {
             button->setEnabled(false);
             controls->addWidget(button);
         }
+        controls->addStretch();
         column->addLayout(controls);
         auto *current = description(QObject::tr("当前 Core：未知"), row);
         current->setObjectName(name + QStringLiteral("Runtime"));

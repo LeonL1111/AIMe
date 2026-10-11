@@ -60,6 +60,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QShortcut>
 #include <QShowEvent>
 #include <QStatusBar>
+#include <QAbstractScrollArea>
 #include <QTabWidget>
 #include <QTableView>
 #include <QTabBar>
@@ -205,6 +206,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     runPage->viewport()->installEventFilter(this);
     findChild<QScrollArea *>(QStringLiteral("previewPage"))->viewport()->installEventFilter(this);
     findChild<QScrollArea *>(QStringLiteral("trackingContentScroll"))->viewport()->installEventFilter(this);
+    findChild<QTableView *>(QStringLiteral("parameterTable"))->viewport()->installEventFilter(this);
     auto *runLayout = qobject_cast<QVBoxLayout *>(runPage->widget()->layout());
     runLayout->insertWidget(runLayout->count() - 1, cards_);
     runLayout->insertWidget(runLayout->count() - 1, compactSummary_);
@@ -551,7 +553,7 @@ void MainWindow::connectActions() {
         });
         connect(findChild<QPushButton *>(name + QStringLiteral("ClearButton")), &QPushButton::clicked, this, [this, editor] {
             if (!canEditHotkeys() || hotkeyCaptureActive()) return;
-            editor->setText(QStringLiteral("none")); editor->setProperty("draftDirty", true);
+            editor->setText(tr("未设置")); editor->setProperty("draftDirty", true);
             hotkey_message_.clear(); renderControls();
         });
     }
@@ -1015,10 +1017,12 @@ void MainWindow::renderHotkeys() {
         if (known) {
             editor->setProperty("confirmedHotkey", current);
             if (!editor->hasFocus() && !editor->isCapturing() && !editor->property("draftDirty").toBool())
-                editor->setText(current);
+                editor->setText(current == QStringLiteral("none") ? tr("未设置") : current);
         }
         auto *label = findChild<QLabel *>(QString::fromLatin1(option.field) + QStringLiteral("Runtime"));
-        label->setText(known ? tr("当前 Core：%1").arg(current) : tr("当前 Core：未知或状态已过期"));
+        label->setText(known ? tr("当前 Core：%1").arg(current == QStringLiteral("none") ? tr("未设置") : current)
+            : tr("当前 Core：未知或状态已过期"));
+        label->setToolTip(known ? current : QString{});
         label->setAccessibleDescription(label->text());
     }
     if (hotkey_apply_pending_ && savedMatches && submissionMatches && !profiles_->isBusy()) {
@@ -1027,7 +1031,8 @@ void MainWindow::renderHotkeys() {
         for (const auto &option : hotkeyOptions) {
             auto *editor = findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"));
             editor->setProperty("draftDirty", false);
-            editor->setText(QString::fromStdString(saved.at(option.field).get<std::string>()));
+            const auto binding = QString::fromStdString(saved.at(option.field).get<std::string>());
+            editor->setText(binding == QStringLiteral("none") ? tr("未设置") : binding);
         }
     }
     if (hotkey_apply_pending_ && profiles_ && (profiles_->state() == ProfileCoordinator::State::Conflict
@@ -1109,8 +1114,9 @@ void MainWindow::cancelHotkeyDraft() {
     for (const auto &option : hotkeyOptions) {
         auto *editor = findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"));
         editor->cancelCapture();
-        editor->setText(editor->property("confirmedHotkey").isValid() ? editor->property("confirmedHotkey").toString()
-            : saved.contains(option.field) ? QString::fromStdString(saved.at(option.field).get<std::string>()) : QString{});
+        const auto binding = editor->property("confirmedHotkey").isValid() ? editor->property("confirmedHotkey").toString()
+            : saved.contains(option.field) ? QString::fromStdString(saved.at(option.field).get<std::string>()) : QString{};
+        editor->setText(binding == QStringLiteral("none") ? tr("未设置") : binding);
         editor->setProperty("draftDirty", false);
     }
     hotkey_apply_pending_ = false; submitted_hotkeys_.reset();
@@ -1911,8 +1917,8 @@ void MainWindow::renderRuntime() {
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
     if (event->type() == QEvent::Resize) {
-        for (const auto *name : {"runPage", "previewPage", "trackingContentScroll"}) {
-            auto *page = findChild<QScrollArea *>(QString::fromLatin1(name));
+        for (const auto *name : {"runPage", "previewPage", "trackingContentScroll", "parameterTable"}) {
+            auto *page = findChild<QAbstractScrollArea *>(QString::fromLatin1(name));
             if (page && watched == page->viewport()) {
                 QTimer::singleShot(0, this, &MainWindow::updateSummary);
                 break;
@@ -2071,11 +2077,15 @@ void MainWindow::updateSummary() {
     const int tableWidth = table->viewport()->width();
     if (tableWidth > 0 && table->property("layoutWidth").toInt() != tableWidth) {
         const bool narrowTable = tableWidth < 720;
-        const int nameWidth = narrowTable ? tableWidth * 32 / 100 : 360;
-        const int valueWidth = narrowTable ? (tableWidth - nameWidth) / 2 : 180;
-        table->setColumnWidth(ParameterTableModel::NameColumn, nameWidth);
-        table->setColumnWidth(ParameterTableModel::CurrentColumn, valueWidth);
-        table->setColumnWidth(ParameterTableModel::DraftColumn, valueWidth);
+        if (narrowTable || !table->property("narrowTable").isValid()
+                || table->property("narrowTable").toBool() != narrowTable) {
+            const int nameWidth = narrowTable ? tableWidth * 32 / 100 : 360;
+            const int valueWidth = narrowTable ? (tableWidth - nameWidth) / 2 : 180;
+            table->setColumnWidth(ParameterTableModel::NameColumn, nameWidth);
+            table->setColumnWidth(ParameterTableModel::CurrentColumn, valueWidth);
+            table->setColumnWidth(ParameterTableModel::DraftColumn, valueWidth);
+        }
+        table->setProperty("narrowTable", narrowTable);
         table->setProperty("layoutWidth", tableWidth);
     }
     auto *fileActions = findChild<QBoxLayout *>(QStringLiteral("trackingFileActionsLayout"));

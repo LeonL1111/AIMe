@@ -31,6 +31,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QGroupBox>
 #include <QSlider>
 #include <QSpinBox>
 #include <QTabWidget>
@@ -247,6 +248,23 @@ private slots:
                 QCoreApplication::processEvents();
                 QVERIFY(window.grab().save(QCoreApplication::applicationDirPath()
                     + QStringLiteral("/UI-connected-%1-page%2-dpr%3.png").arg(name).arg(index).arg(window.devicePixelRatioF())));
+                if (index == 4) {
+                    auto *body = window.findChild<QScrollArea *>(QStringLiteral("benchmarkTestScroll")); QVERIFY(body);
+                    QLabel *hint = nullptr;
+                    for (auto *label : window.findChild<QGroupBox *>(QStringLiteral("benchmarkConfiguration"))->findChildren<QLabel *>())
+                        if (label->text().startsWith(QStringLiteral("测试前确认"))) hint = label;
+                    QVERIFY(hint);
+                    const auto center = hint->mapTo(body->widget(), hint->rect().center());
+                    body->ensureVisible(center.x(), center.y(), hint->width() / 2 + 4, hint->height() / 2 + 4);
+                    QCoreApplication::processEvents();
+                    QTRY_VERIFY2(body->viewport()->rect().contains(QRect(hint->mapTo(body->viewport(), QPoint{}), hint->size())),
+                        qPrintable(QStringLiteral("hint [%1,%2 %3x%4] viewport %5x%6 horizontal %7")
+                            .arg(hint->mapTo(body->viewport(), QPoint{}).x()).arg(hint->mapTo(body->viewport(), QPoint{}).y())
+                            .arg(hint->width()).arg(hint->height()).arg(body->viewport()->width()).arg(body->viewport()->height())
+                            .arg(body->horizontalScrollBar()->maximum())));
+                    QVERIFY(window.grab().save(QCoreApplication::applicationDirPath()
+                        + QStringLiteral("/UI-connected-%1-page4-config-dpr%2.png").arg(name).arg(window.devicePixelRatioF())));
+                }
                 if (index == 3 || index == 4) {
                     auto *body = index == 4 ? window.findChild<QScrollArea *>(QStringLiteral("benchmarkTestScroll")) : page;
                     QVERIFY(body);
@@ -656,14 +674,14 @@ private slots:
         QTRY_VERIFY(editor->isEnabled()); QTRY_VERIFY(window.isActiveWindow());
         auto *record = window.findChild<QPushButton *>("hotkey_pauseRecordButton"); QVERIFY(record);
         const auto before = commands_.size(); record->click(); QVERIFY(editor->isCapturing());
-        QTest::keyClick(editor, Qt::Key_Escape); QVERIFY(!editor->isCapturing()); QCOMPARE(editor->text(), QStringLiteral("none"));
+        QTest::keyClick(editor, Qt::Key_Escape); QVERIFY(!editor->isCapturing()); QCOMPARE(editor->text(), QStringLiteral("未设置"));
         record->click(); QVERIFY(editor->isCapturing()); window.close(); QVERIFY(window.isVisible()); QVERIFY(!editor->isCapturing());
         QVERIFY(!commands_.mid(before).contains("shutdown")); QVERIFY(!commands_.mid(before).contains("resume"));
         record->click(); QVERIFY(editor->isCapturing()); QTest::keyClick(editor, Qt::Key_F9, Qt::ControlModifier);
         QCOMPARE(editor->text(), QStringLiteral("Ctrl+F9")); QVERIFY(editor->property("draftDirty").toBool());
         QCOMPARE(commands_.count("set_hotkey_pause"), 0);
         window.findChild<QPushButton *>("cancelHotkeysButton")->click();
-        QVERIFY(!editor->property("draftDirty").toBool()); QCOMPARE(editor->text(), QStringLiteral("none"));
+        QVERIFY(!editor->property("draftDirty").toBool()); QCOMPARE(editor->text(), QStringLiteral("未设置"));
     }
     void headBodyHotkeyCaptureApplyAndReload() {
         aimer::TrackingConfig config; saved(config, config.snapshot()->values(), preferences_);

@@ -121,12 +121,14 @@ Benchmark页可独立“打开报告”，接受版本化/历史ZIP、JSON、CSV
 
 Benchmark 配置草稿保持原十字段，可独立保存；启动需要已保存 Profile、已确认运行状态、倍率 1.000 和 Trace 空闲。启动前核对 Core 五条采集流、四族定义/版本以及 producer/Qt reader 能力，冻结 dev 小型源码后使用私有 Python worker。暖机、采集、收尾和失败由权威会话驱动；活动期间保护运行、Profile、基础设置和热键，停止请求由 worker 完成收尾和解锁。
 
-关闭 GUI 后活动 worker 和 Core 继续运行；重开检查 namespace、实例、producer、PID/创建时间和路径，只恢复同身份会话。外部会话保持只读。完成后读取实际 run 目录的 analysis_package.zip，可查看报告或打开目录。草稿保存失败保留编辑并取消本次关闭，等待显式重试。API 见 [BenchmarkCoordinator](../workspace/desktop/services/doc/BenchmarkCoordinator.md) 与 [BenchmarkPage](../workspace/desktop/ui/doc/BenchmarkPage.md)。
+活动测试期间退出会明确提供结束测试并退出、后台继续或取消。结束并退出等待测试收尾和结果写入，再停止此面板管理的 Core；只有明确选择后台继续，关闭 GUI 后活动测试和 Core 才继续运行。重开检查 namespace、实例、producer、PID/创建时间和路径，只恢复同身份会话。外部会话保持只读，外部 Core 不由面板停止。完成后读取实际 run 目录的 analysis_package.zip，可查看报告或打开目录。草稿保存失败保留编辑并取消本次关闭，等待显式重试。API 见 [BenchmarkCoordinator](../workspace/desktop/services/doc/BenchmarkCoordinator.md) 与 [BenchmarkPage](../workspace/desktop/ui/doc/BenchmarkPage.md)。
 
 真实流程验证命令：`shared/runtime/r2/python/python.exe -I -B -X utf8 workspace/tests/desktop/BenchmarkWorkflowIntegrationChecks.py`。工具在独立 dev channel 中验证正常/停止、关闭重开、原 79 指标与四族/source、租约释放及 Settings SHA 保持；使用自有 Core 并在结束后认证停止。该受控场景不代表实际游戏性能结论。
 
 错误由 ErrorPresenter 统一显示实际操作阶段、稳定代码、原生状态、原因和下一动作。启动、协议请求、Profile 确认/保存、Benchmark/报告与日志读取失败进入最近 64 条有界记录；协议错误保留请求 UUID，会话错误保留 operation ID。Core 失败状态保留完整机器码或当前初始化阶段的固定回退码，供应商异常正文留在脱敏日志中。
 
-底栏“诊断”导出版本、组件/依赖 SHA 和错误，默认日志集合为空。“热键与日志”页面的“导出诊断与所选日志”只包含主动选中的当前记录。异步服务写入当前数据目录 `diagnostics/<event_uuid>/diagnostic.json`，再次移除活动凭据、个人绝对路径和私钥；写入/提交/readback 失败明确反馈。无自动上传、截图、内存 dump 或第三方软件文件采集。API 见 [ErrorPresenter](../workspace/desktop/services/doc/ErrorPresenter.md) 和 [DiagnosticService](../workspace/desktop/services/doc/DiagnosticService.md)。
+底栏“诊断”导出版本、组件/依赖 SHA 和错误，默认日志集合为空。“诊断”页面的“导出诊断与所选日志”只包含主动选中的当前记录。异步服务写入当前数据目录 `diagnostics/<event_uuid>/diagnostic.json`，再次移除活动凭据、个人绝对路径和私钥；写入/提交/readback 失败明确反馈。无自动上传、截图、内存 dump 或第三方软件文件采集。API 见 [ErrorPresenter](../workspace/desktop/services/doc/ErrorPresenter.md) 和 [DiagnosticService](../workspace/desktop/services/doc/DiagnosticService.md)。
 
 七页共享布局按实际字体度量调整顶部状态行；正常内容高度完整呈现，长错误仍保留有界滚动。低视口收起重复页标题及副标题，侧栏保留页面名称，操作和错误入口保持原有状态来源及权限。运行页根据新鲜的 Core 暂停状态突出继续或暂停，未确认时突出连接；视觉角色不改变按钮启用条件。分组采用标题和间距，输入、焦点与状态仍保留明确边界。预览叠加项根据可用宽度采用两列或单列，热键输入宽度随字体计算；文本值、参数精度和读屏信息不受布局限宽影响。
+
+窄窗参数表优先同屏比较名称、当前运行值与本地草稿，其余列保留横向滚动及精确详情；宽窗的用户列宽在同一布局档位内保留。Core 实例标识可通过状态提示及参数详情复制查看。运行维护与退出单独标注，热键录制/清除及参数入口保持内容宽度。热键“未设置”在协议和持久化中仍规范化为 `none`；采集卡片“主屏中心”的原始模式标识保留在状态详情中。
