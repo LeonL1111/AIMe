@@ -29,6 +29,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QListWidget>
 #include <QItemSelectionModel>
 #include <QComboBox>
+#include <QMap>
+#include <QVariant>
 #include <QLineEdit>
 #include <QSignalBlocker>
 #include <QCloseEvent>
@@ -335,6 +337,22 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
         QStringList text; for (const auto &row : std::as_const(rows)) text.append(row.data().toString());
         if (!text.isEmpty()) QApplication::clipboard()->setText(text.join(QLatin1Char('\n')));
     });
+    auto *errorHistory = findChild<QComboBox *>(QStringLiteral("diagnosticErrorHistory"));
+    auto *copyError = findChild<QPushButton *>(QStringLiteral("copyErrorCodeButton"));
+    auto *errorDetails = findChild<QPushButton *>(QStringLiteral("errorDetailsButton"));
+    auto *detailText = findChild<QLabel *>(QStringLiteral("diagnosticErrorDetails"));
+    const auto errorSelection = [errorHistory, copyError, errorDetails, detailText] {
+        const auto selected = errorHistory->currentData().toMap();
+        copyError->setEnabled(!selected.isEmpty()); errorDetails->setEnabled(!selected.isEmpty());
+        setStatusText(detailText, selected.value(QStringLiteral("details")).toString());
+        detailText->setAccessibleDescription(detailText->text());
+    };
+    connect(errorHistory, &QComboBox::currentIndexChanged, this, errorSelection);
+    connect(errorDetails, &QPushButton::toggled, detailText, &QWidget::setVisible);
+    connect(copyError, &QPushButton::clicked, this, [errorHistory] {
+        const auto code = errorHistory->currentData().toMap().value(QStringLiteral("code")).toString();
+        if (!code.isEmpty()) QApplication::clipboard()->setText(code);
+    });
     applyTypography(*this);
     renderBodyHeight();
     renderAxisControls();
@@ -597,8 +615,9 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
             if (value.contains("last_error") && value.at("last_error").is_string()) {
                 const auto raw = value.at("last_error").get<std::string>();
                 const auto code = raw.empty() ? QString{} : QString::fromStdString(runtime::stableErrorCode(raw, "CORE_RUNTIME_FAILED"));
-                if (!code.isEmpty() && code != last_core_error_) presentError(code, QStringLiteral("core-runtime"));
+                const bool changed = code != last_core_error_;
                 last_core_error_ = code;
+                if (!code.isEmpty() && changed) presentError(code, QStringLiteral("core-runtime"));
             }
         } catch (const std::exception &) { presentError(QStringLiteral("STATE_STATUS_INVALID"), QStringLiteral("core-status")); }
     });
@@ -794,8 +813,12 @@ void MainWindow::presentError(const QString &code, const QString &stage, const Q
     if (errors_.size() == 64) errors_.removeFirst();
     errors_.append(error);
     const auto text = ErrorPresenter::text(error);
+    auto detail = text + tr("\n事件：%1").arg(error.eventId);
+    if (!error.instanceId.isEmpty()) detail += tr("\n实例：%1").arg(error.instanceId);
+    if (!error.requestId.isEmpty()) detail += tr("\n请求：%1").arg(error.requestId);
+    if (!error.operationId.isEmpty()) detail += tr("\n操作：%1").arg(error.operationId);
     auto *label = findChild<QLabel *>(QStringLiteral("diagnosticState"));
-    setStatusText(label, text);
+    setStatusText(label, tr("%1 · %2\n%3\n下一步：%4").arg(error.stage).arg(error.code).arg(error.reason).arg(error.action));
     statusProperties(label, QStringLiteral("error"));
     if (stage == QStringLiteral("core-startup") || code.startsWith(QStringLiteral("STATE_"))
             || code.startsWith(QStringLiteral("CTRL_AUTH")) || code.startsWith(QStringLiteral("CTRL_PROTOCOL"))) {
@@ -805,6 +828,16 @@ void MainWindow::presentError(const QString &code, const QString &stage, const Q
         findChild<QScrollArea *>(QStringLiteral("summaryArea"))->ensureWidgetVisible(banner);
     }
     if (log_writer_) (void)log_writer_->write(runtime::LogLevel::Error, "desktop.error", (error.stage + QLatin1Char(':') + error.code).toStdString());
+    QPointer<MainWindow> guard(this);
+    QPointer<QComboBox> history(findChild<QComboBox *>(QStringLiteral("diagnosticErrorHistory")));
+    const bool follow = history->currentIndex() == history->count() - 1;
+    if (history->count() == 64) history->removeItem(0);
+    if (!guard || !history) return;
+    history->addItem(tr("%1 · %2").arg(error.code).arg(error.reason),
+        QVariantMap{{QStringLiteral("code"), error.code}, {QStringLiteral("details"), detail}});
+    if (!guard || !history) return;
+    if (follow) history->setCurrentIndex(history->count() - 1);
+    if (guard) findChild<QWidget *>(QStringLiteral("diagnosticErrorsGroup"))->show();
 }
 void MainWindow::exportDiagnostics(bool includeSelectedLogs) {
     if (!context_ || diagnostics_->busy()) return;

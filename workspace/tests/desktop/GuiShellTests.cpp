@@ -48,6 +48,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QPixmap>
 #include <QScreen>
 #include <QScopeGuard>
+#include <QPointer>
 #include <QWindow>
 #include <QGroupBox>
 #include <QProgressBar>
@@ -56,6 +57,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QTabWidget>
 #include <QTableView>
 #include <QtTest>
+#include <memory>
 #include <stdexcept>
 #include <fstream>
 #include <array>
@@ -409,6 +411,92 @@ private slots:
             QVERIFY(!button->accessibleName().isEmpty()); QVERIFY(!button->accessibleDescription().isEmpty());
             QVERIFY(!button->property("requiresCore").toBool()); QVERIFY(!button->isEnabled());
         }
+    }
+    void recentDiagnosticErrorsKeepSelectionCopyAndDetails() {
+        aime::desktop::MainWindow window;
+        auto *controller = window.findChild<aime::desktop::AppController *>(); QVERIFY(controller);
+        auto *history = window.findChild<QComboBox *>(QStringLiteral("diagnosticErrorHistory")); QVERIFY(history);
+        auto *group = window.findChild<QWidget *>(QStringLiteral("diagnosticErrorsGroup")); QVERIFY(group->isHidden());
+        auto *copy = window.findChild<QPushButton *>(QStringLiteral("copyErrorCodeButton")); QVERIFY(!copy->isEnabled());
+        auto *expand = window.findChild<QPushButton *>(QStringLiteral("errorDetailsButton")); QVERIFY(!expand->isEnabled());
+        QVERIFY(!copy->property("requiresCore").toBool()); QVERIFY(!expand->property("requiresCore").toBool());
+        auto *details = window.findChild<QLabel *>(QStringLiteral("diagnosticErrorDetails")); QVERIFY(details->isHidden());
+        controller->errorOccurred(QStringLiteral("CORE_CUDA_DEVICE"), QStringLiteral("core-startup"));
+        QCOMPARE(history->count(), 1); QVERIFY(!group->isHidden()); QVERIFY(copy->isEnabled()); QVERIFY(expand->isEnabled());
+        const auto firstDetails = history->currentData().toMap().value(QStringLiteral("details")).toString();
+        QVERIFY(firstDetails.contains(QStringLiteral("事件：")));
+        QTRY_VERIFY_WITH_TIMEOUT((copy->click(), QApplication::clipboard()->text() == QStringLiteral("CORE_CUDA_DEVICE")), 3000);
+        controller->errorOccurred(QStringLiteral("STORE_WRITE"), QStringLiteral("settings-save"));
+        QCOMPARE(history->currentIndex(), 1);
+        history->setCurrentIndex(0);
+        controller->errorOccurred(QStringLiteral("CONTROL_TIMEOUT"), QStringLiteral("control-test"));
+        QCOMPARE(history->currentIndex(), 0);
+        auto *summary = window.findChild<QLabel *>(QStringLiteral("diagnosticState"));
+        QVERIFY(summary->text().contains(QStringLiteral("control-test")));
+        QVERIFY(!summary->text().contains(QStringLiteral("事件")));
+        window.resize(760, 460); window.show(); QVERIFY(QTest::qWaitForWindowExposed(&window));
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(
+            window.findChild<QWidget *>(QStringLiteral("diagnosticsPage")));
+        auto *page = window.findChild<QScrollArea *>(QStringLiteral("diagnosticsPage")); QVERIFY(page);
+        page->ensureWidgetVisible(expand); QCoreApplication::processEvents();
+        const QRect visible(expand->mapTo(page->viewport(), QPoint{}), expand->size());
+        QVERIFY(page->viewport()->rect().contains(visible));
+        expand->setFocus(); QTest::keyClick(expand, Qt::Key_Space);
+        QVERIFY(expand->isChecked()); QVERIFY(!details->isHidden());
+        QVERIFY(details->text().contains(QStringLiteral("core-startup")));
+        QCOMPARE(details->textFormat(), Qt::PlainText);
+        QCOMPARE(details->accessibleDescription(), details->text());
+        QCOMPARE(details->text(), firstDetails);
+        QVERIFY(QAccessible::queryAccessibleInterface(history)); QVERIFY(QAccessible::queryAccessibleInterface(details));
+        history->setFocus(); QTest::keyClick(history, Qt::Key_End);
+        QTRY_VERIFY_WITH_TIMEOUT((copy->click(), QApplication::clipboard()->text() == QStringLiteral("CONTROL_TIMEOUT")), 3000);
+        QVERIFY(details->text() != firstDetails); QVERIFY(details->text().contains(QStringLiteral("事件：")));
+        page->ensureWidgetVisible(details); QCoreApplication::processEvents();
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
+            + QStringLiteral("/U8c-errors-dpr%1.png").arg(window.devicePixelRatioF())));
+        if (qEnvironmentVariableIsSet("AIME_UI_CAPTURE_MS")) {
+            window.setWindowTitle(QStringLiteral("AIMe v2.1 U8c UI 验证"));
+            QTest::qWait((std::min)(30000, (std::max)(0, qEnvironmentVariableIntValue("AIME_UI_CAPTURE_MS"))));
+        }
+        expand->click(); QVERIFY(details->isHidden());
+        for (int i = 0; i < 65; ++i)
+            controller->errorOccurred(QStringLiteral("TEST_%1").arg(i), QStringLiteral("fixture"));
+        QCOMPARE(history->count(), 64); QCOMPARE(history->currentIndex(), 63);
+        QCOMPARE(history->itemData(0).toMap().value(QStringLiteral("code")).toString(), QStringLiteral("TEST_1"));
+        history->setCurrentIndex(0);
+        QTRY_VERIFY_WITH_TIMEOUT((copy->click(), QApplication::clipboard()->text() == QStringLiteral("TEST_1")), 3000);
+    }
+    void diagnosticDetailsAssociateRequestsAndStatusReentry() {
+        aime::runtime::RuntimeContext context;
+        context.instance_id = "10000000-0000-4000-8000-000000000001";
+        auto owner = std::make_unique<aime::desktop::MainWindow>();
+        auto *window = owner.get();
+        QPointer<aime::desktop::MainWindow> guard(window);
+        aime::desktop::ControlClient client;
+        window->bindRuntime(client, context, false, {}, {}, false);
+        client.requestFailed(QStringLiteral("CONTROL_TIMEOUT"), QStringLiteral("request-one"), QStringLiteral("operation-one"));
+        auto *history = window->findChild<QComboBox *>(QStringLiteral("diagnosticErrorHistory")); QVERIFY(history);
+        const auto first = history->currentData().toMap().value(QStringLiteral("details")).toString();
+        QVERIFY(first.contains(QString::fromStdString(context.instance_id)));
+        QVERIFY(first.contains(QStringLiteral("请求：request-one"))); QVERIFY(first.contains(QStringLiteral("操作：operation-one")));
+        client.requestFailed(QStringLiteral("CONTROL_TIMEOUT"), QStringLiteral("request-two"), QStringLiteral("operation-two"));
+        const auto second = history->currentData().toMap().value(QStringLiteral("details")).toString();
+        QVERIFY(second.contains(QStringLiteral("请求：request-two"))); QVERIFY(!second.contains(QStringLiteral("request-one")));
+        history->setCurrentIndex(0);
+        QCOMPARE(history->currentData().toMap().value(QStringLiteral("details")).toString(), first);
+        history->setCurrentIndex(1);
+        const auto status = QByteArrayLiteral("{\"last_error\":\"CORE_CUDA_DEVICE\"}");
+        bool reentered = false;
+        connect(history, &QComboBox::currentIndexChanged, &client, [&] {
+            if (reentered) return;
+            reentered = true;
+            client.statusReady(status);
+            owner.release()->deleteLater();
+        });
+        client.statusReady(status);
+        QVERIFY(reentered); QVERIFY(!guard.isNull()); QCOMPARE(history->count(), 3);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(guard.isNull());
     }
     void startupValidationKeepsActualStage() {
         QTemporaryDir directory(QApplication::applicationDirPath() + QStringLiteral("/a27-start-XXXXXX"));
@@ -808,6 +896,8 @@ private slots:
             if (button->objectName() != QStringLiteral("cancelDraftButton")
                     && button->objectName() != QStringLiteral("cancelHotkeysButton")
                     && button->objectName() != QStringLiteral("copyLogButton")
+                    && button->objectName() != QStringLiteral("copyErrorCodeButton")
+                    && button->objectName() != QStringLiteral("errorDetailsButton")
                     && button->objectName() != QStringLiteral("exportDiagnosticsButton")
                     && button->objectName() != QStringLiteral("exportSelectedDiagnosticsButton"))
                 QVERIFY(button->property("requiresCore").toBool());

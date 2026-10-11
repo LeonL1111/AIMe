@@ -87,6 +87,8 @@ ctest --preset test-release -R '^AIMeDesktopTests$' --output-on-failure
 
 GUI/Core 生产者默认 8192 项异步队列、10 MiB×5 文件（含活动文件），关键错误同步写入并保留健康摘要。Worker 沿用原有独立同步轮转日志（10 MiB×5 文件），读取器保留原本地时间与来源并再次脱敏；它不扫描其它会话日志。GUI 与 Core 的 stdout 管道不存在持续排空依赖。Core 首次认证后开始读取其独立日志，开发模式采用该 Core 实际 Build 身份。API 见 [RuntimeLog](../workspace/common/doc/RuntimeLog.md)、[LogService](../workspace/desktop/services/doc/LogService.md) 和 [LogModel](../workspace/desktop/models/doc/LogModel.md)。
 
+出现错误后，诊断页提供本窗口最近 64 个错误的浏览入口。默认跟随最新；明确选择旧错误时保持选择，最旧记录淘汰后选中仍保留的记录。“复制错误代码”只复制当前选中的代码；“错误详情”按需展开原阶段、原因、下一步和实例/请求/事件标识，支持键盘选择文本。最新错误摘要仍保留阶段、代码、原因和下一步，关键启动或连接错误仍在公共动作附近提示。浏览、复制和展开不依赖 Core，也不改变错误导出或运行状态。
+
 真实窗口关闭后 Core 持续写入验证复用控制器集成工具：
 
 ```powershell
