@@ -1529,8 +1529,10 @@ void MainWindow::promptBenchmarkClose() {
         end->setEnabled(benchmark_ && benchmark_->panelOwnedSession());
         background->setEnabled(client_ && client_->isConnected() && !controller_->isBusy()
             && (!controller_->hasPending() || (benchmark_ && benchmark_->preparing())));
-        dialog->setInformativeText(benchmark_ && !benchmark_->panelOwnedSession()
-            ? tr("此测试由外部会话管理；关闭面板后测试继续。") : tr("结束测试将等待结果、worker 退出与保护释放。"));
+        dialog->setInformativeText((benchmark_ && !benchmark_->panelOwnedSession()
+            ? tr("此测试由外部会话管理，面板不能结束它。\n")
+            : tr("结束并退出：等待测试停止、结果写入及保护释放，再停止受管 Core；失败时保留窗口。\n"))
+            + tr("后台继续：关闭面板，测试与 Core 继续运行；结果自动写入。重新打开同一实例的面板可查看结果；仅面板启动的测试可由面板停止。"));
     };
     update(); connect(benchmark_, &BenchmarkCoordinator::changed, dialog, update);
     connect(controller_, &AppController::changed, dialog, update);
@@ -1587,7 +1589,16 @@ void MainWindow::promptUnsavedClose() {
             : pendingState == ProfileCoordinator::State::AppliedUnsaved ? profiles_->canRetrySave()
             : pendingState == ProfileCoordinator::State::DraftUnsaved && page->hasUnsavedDraft();
         save->setEnabled(allowed);
-        dialog->setInformativeText(trackingDraft && !allowed ? tr("请先处理输入、其它草稿或参数冲突。") : QString{});
+        auto text = trackingDraft ? tr("保存：应用有效配置草稿并写入磁盘。")
+            : pendingState == ProfileCoordinator::State::AppliedUnsaved ? tr("保存：将当前已应用的配置写入磁盘。")
+            : tr("保存：将性能测试设置写入磁盘。");
+        text += tr("\n放弃保存：本次未保存的参数、热键或测试设置不会写入磁盘，原已保存配置保持不变。");
+        text += background_requested_ ? tr("\n已选择后台运行，退出后 Core 继续运行；重新打开面板可连接。")
+            : benchmark_ && (benchmark_->protectedSession() || benchmark_->preparing())
+            ? tr("\n性能测试的退出方式将在下一步选择。")
+            : tr("\n退出会停止此面板启动的 Core；外部 Core 不会被停止。");
+        if (trackingDraft && !allowed) text += tr("\n保存暂不可用：请先处理输入、其它草稿或参数冲突。");
+        dialog->setInformativeText(text);
     };
     updateSave();
     connect(profiles_, &ProfileCoordinator::changed, dialog, updateSave);

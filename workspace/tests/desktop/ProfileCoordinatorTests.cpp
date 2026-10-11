@@ -1582,10 +1582,21 @@ private slots:
         auto *dialog = window.findChild<QMessageBox *>(QStringLiteral("benchmarkCloseDialog")); QVERIFY(dialog);
         QTRY_VERIFY(dialog->isVisible());
         QCOMPARE(dialog->defaultButton()->objectName(), QStringLiteral("cancelBenchmarkCloseButton"));
+        QCOMPARE(dialog->escapeButton()->objectName(), QStringLiteral("cancelBenchmarkCloseButton"));
+        QVERIFY(dialog->informativeText().contains(QStringLiteral("测试与 Core 继续运行")));
+        QVERIFY(dialog->informativeText().contains(QStringLiteral("重新打开同一实例")));
+        QVERIFY(!dialog->informativeText().contains(QStringLiteral("worker")));
         QCOMPARE(dialog->findChild<QPushButton *>(QStringLiteral("endBenchmarkBeforeCloseButton"))->isEnabled(), !external);
         QVERIFY(dialog->grab().save(QCoreApplication::applicationDirPath()
             + QStringLiteral("/L2b3-benchmark-close-%1-%2-%3-dpr%4.png").arg(phase, choice, external ? QStringLiteral("external") : QStringLiteral("panel")).arg(dialog->devicePixelRatioF())));
         if (choice == QStringLiteral("cancel")) {
+            QTest::keyClick(dialog, Qt::Key_Return);
+            QTRY_VERIFY(!window.findChild<QMessageBox *>(QStringLiteral("benchmarkCloseDialog")));
+            QVERIFY(window.isVisible()); QVERIFY(!worker.exitCode());
+            QVERIFY(!rt::fs::exists(root / "benchmark-command.json"));
+            QVERIFY(!window.close());
+            dialog = window.findChild<QMessageBox *>(QStringLiteral("benchmarkCloseDialog")); QVERIFY(dialog);
+            QTRY_VERIFY(dialog->isVisible());
             QTest::keyClick(dialog, Qt::Key_Escape); QTRY_VERIFY(!window.findChild<QMessageBox *>(QStringLiteral("benchmarkCloseDialog")));
             QVERIFY(window.isVisible()); QVERIFY(!worker.exitCode()); QVERIFY(!rt::fs::exists(root / "benchmark-command.json"));
         } else if (choice == QStringLiteral("background")) {
@@ -2247,8 +2258,17 @@ private slots:
             + QStringLiteral("/L2b1-unsaved-close-%1-dpr%2.png").arg(choice).arg(dialog->devicePixelRatioF())));
         auto *save = dialog->findChild<QPushButton *>(QStringLiteral("saveBeforeCloseButton")); QVERIFY(save);
         QCOMPARE(dialog->defaultButton()->objectName(), QStringLiteral("cancelCloseButton"));
+        QCOMPARE(dialog->escapeButton()->objectName(), QStringLiteral("cancelCloseButton"));
+        QVERIFY(dialog->informativeText().contains(QStringLiteral("原已保存配置保持不变")));
+        QVERIFY(dialog->informativeText().contains(QStringLiteral("外部 Core 不会被停止")));
         QVERIFY(save->isEnabled());
         if (choice == QStringLiteral("cancel")) {
+            QTest::keyClick(dialog, Qt::Key_Return);
+            QTRY_VERIFY(!window.findChild<QMessageBox *>(QStringLiteral("unsavedCloseDialog")));
+            QVERIFY(window.isVisible()); QCOMPARE(operation->state(), dt::ProfileCoordinator::State::AppliedUnsaved);
+            QVERIFY(!window.close());
+            dialog = window.findChild<QMessageBox *>(QStringLiteral("unsavedCloseDialog")); QVERIFY(dialog);
+            QTRY_VERIFY(dialog->isVisible());
             QTest::keyClick(dialog, Qt::Key_Escape);
             QTRY_VERIFY(!window.findChild<QMessageBox *>(QStringLiteral("unsavedCloseDialog")));
             QVERIFY(window.isVisible()); QCOMPARE(operation->state(), dt::ProfileCoordinator::State::AppliedUnsaved);
