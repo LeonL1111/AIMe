@@ -684,7 +684,16 @@ private slots:
         QVERIFY(window.grab().save(artifacts + QStringLiteral("/U9b-test-dpr%1.png").arg(window.devicePixelRatioF())));
         views->tabBar()->setFocus(); QTest::keyClick(views->tabBar(), Qt::Key_Right); QTRY_COMPARE(views->currentIndex(), 1);
         auto *report = window.findChild<aime::desktop::BenchmarkResultsView *>(); QVERIFY(report && report->isVisibleTo(&window));
-        QVERIFY(report->findChild<QPushButton *>(QStringLiteral("benchmarkOpenReportButton"))->isEnabled());
+        QVERIFY(report->findChild<QWidget *>(QStringLiteral("benchmarkReportContent"))->isHidden());
+        auto *reportState = report->findChild<QLabel *>(QStringLiteral("benchmarkResultState")); QVERIFY(reportState);
+        QVERIFY(reportState->text().contains(QStringLiteral("无需连接 Core")));
+        auto *openReport = report->findChild<QPushButton *>(QStringLiteral("benchmarkOpenReportButton")); QVERIFY(openReport);
+        QVERIFY(openReport->isEnabled());
+        QCoreApplication::processEvents();
+        QVERIFY(reportState->mapTo(report, QPoint{}).y() <= openReport->mapTo(report, QPoint{}).y()
+            + openReport->height() + reportState->fontMetrics().height() * 2);
+        auto *reportScroll = window.findChild<QScrollArea *>(QStringLiteral("benchmarkReportScroll")); QVERIFY(reportScroll);
+        QCOMPARE(reportScroll->horizontalScrollBar()->maximum(), 0);
         QVERIFY(window.grab().save(artifacts + QStringLiteral("/U9b-report-dpr%1.png").arg(window.devicePixelRatioF())));
         QTest::keyClick(views->tabBar(), Qt::Key_Left); QTRY_COMPARE(views->currentIndex(), 0); QCOMPARE(scenario->text(), draft);
         auto font = window.font(); font.setPointSizeF(font.pointSizeF() * 1.5); window.setFont(font);
@@ -701,6 +710,13 @@ private slots:
             QTRY_VERIFY(firstLabel->mapTo(box, QPoint{}).y() >= box->fontMetrics().height() + 8);
         }
         QVERIFY(window.grab().save(artifacts + QStringLiteral("/U9b-font-dpr%1.png").arg(window.devicePixelRatioF())));
+        views->setCurrentIndex(1); QCoreApplication::processEvents();
+        QCOMPARE(reportScroll->horizontalScrollBar()->maximum(), 0);
+        QVERIFY(reportState->mapTo(report, QPoint{}).y() <= openReport->mapTo(report, QPoint{}).y()
+            + openReport->height() + reportState->fontMetrics().height() * 2);
+        openReport->setFocus(); QTRY_VERIFY(openReport->hasFocus());
+        QVERIFY(reportScroll->viewport()->rect().contains(QRect(openReport->mapTo(reportScroll->viewport(), QPoint{}), openReport->size())));
+        QVERIFY(window.grab().save(artifacts + QStringLiteral("/U10a-empty-font-dpr%1.png").arg(window.devicePixelRatioF())));
     }
     void benchmarkResultsPageLayout() {
         aime::desktop::MainWindow window;

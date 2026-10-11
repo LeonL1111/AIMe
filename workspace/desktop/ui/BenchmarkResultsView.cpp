@@ -96,6 +96,7 @@ BenchmarkResultsView::BenchmarkResultsView(QWidget *parent) : QWidget(parent),
     open_->setAccessibleDescription(tr("只读校验选中的报告；可以在未连接 Core 时使用。"));
     cancel_ = new QPushButton(tr("取消读取"), this);
     cancel_->setEnabled(false);
+    cancel_->hide();
     cancel_->setObjectName(QStringLiteral("benchmarkCancelReadButton"));
     cancel_->setAccessibleName(tr("取消报告读取"));
     cancel_->setAccessibleDescription(tr("停止当前报告校验，保留上次打开的内容。"));
@@ -105,18 +106,23 @@ BenchmarkResultsView::BenchmarkResultsView(QWidget *parent) : QWidget(parent),
     path_->setTextFormat(Qt::PlainText); path_->setWordWrap(true);
     path_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
     path_->setObjectName(QStringLiteral("benchmarkResultPath"));
+    path_->hide();
     layout->addWidget(path_);
-    state_ = new QLabel(tr("报告查看独立于当前 Core 会话。"), this);
+    state_ = new QLabel(tr("打开当前或历史报告，查看结果、原判定与配置。\n无需连接 Core。"), this);
     state_->setTextFormat(Qt::PlainText); state_->setWordWrap(true);
     state_->setObjectName(QStringLiteral("benchmarkResultState"));
     layout->addWidget(state_);
-    versions_ = new QLabel(tr("指标版本：未确认。"), this);
+    content_ = new QWidget(this); content_->setObjectName(QStringLiteral("benchmarkReportContent"));
+    auto *contentLayout = new QVBoxLayout(content_); contentLayout->setContentsMargins(0, 0, 0, 0);
+    content_->hide();
+    versions_ = new QLabel(tr("指标版本：未确认。"), content_);
     versions_->setTextFormat(Qt::PlainText); versions_->setWordWrap(true);
     versions_->setObjectName(QStringLiteral("benchmarkResultVersions"));
-    layout->addWidget(versions_);
+    contentLayout->addWidget(versions_);
     progress_ = new QProgressBar(this); progress_->setRange(0, 0); progress_->hide();
     progress_->setAccessibleName(tr("报告校验进度")); layout->addWidget(progress_);
-    auto *tabs = new QTabWidget(this);
+    auto *tabs = new QTabWidget(content_);
+    tabs->setObjectName(QStringLiteral("benchmarkReportDetails"));
     auto *metrics = new QWidget(tabs); auto *metricsLayout = new QVBoxLayout(metrics);
     auto *filter = new QLineEdit(metrics); filter->setClearButtonEnabled(true);
     filter->setPlaceholderText(tr("按 metric_id、单位或状态筛选")); filter->setAccessibleName(tr("筛选报告指标"));
@@ -133,7 +139,8 @@ BenchmarkResultsView::BenchmarkResultsView(QWidget *parent) : QWidget(parent),
     source_ = new QPlainTextEdit(tabs); source_->setReadOnly(true); source_->setAccessibleName(tr("报告来源与原判定"));
     source_->setObjectName(QStringLiteral("benchmarkResultSource")); tabs->addTab(source_, tr("来源与原判定"));
     raw_ = new QPlainTextEdit(tabs); raw_->setReadOnly(true); raw_->setAccessibleName(tr("原始结果 JSON 或历史内容预览"));
-    raw_->setObjectName(QStringLiteral("benchmarkResultRaw")); tabs->addTab(raw_, tr("原始数据")); layout->addWidget(tabs);
+    raw_->setObjectName(QStringLiteral("benchmarkResultRaw")); tabs->addTab(raw_, tr("原始数据")); contentLayout->addWidget(tabs);
+    layout->addWidget(content_, 1); layout->addStretch();
     connect(open_, &QPushButton::clicked, this, [this] {
         const auto name = QFileDialog::getOpenFileName(this, tr("打开 Benchmark 报告"), {},
             tr("Benchmark 报告 (*.zip *.json *.csv *.md)"));
@@ -148,7 +155,9 @@ BenchmarkResultsView::~BenchmarkResultsView() {
 bool BenchmarkResultsView::loading() const noexcept { return worker_ != nullptr; }
 BenchmarkMetricModel *BenchmarkResultsView::metricModel() const noexcept { return model_; }
 void BenchmarkResultsView::cancelRead() { pending_path_.clear(); if (cancellation_) cancellation_->store(true); }
-void BenchmarkResultsView::setLoading(bool loading) { open_->setEnabled(!loading); cancel_->setEnabled(loading); progress_->setVisible(loading); }
+void BenchmarkResultsView::setLoading(bool loading) {
+    open_->setEnabled(!loading); cancel_->setEnabled(loading); cancel_->setVisible(loading); progress_->setVisible(loading);
+}
 void BenchmarkResultsView::loadPath(const QString &path) {
     if (loading()) { cancelRead(); pending_path_ = path; return; }
     cancellation_ = std::make_shared<std::atomic_bool>(false);
@@ -173,13 +182,14 @@ void BenchmarkResultsView::loadPath(const QString &path) {
         }
         else {
             state_->setText(ErrorPresenter::text(ErrorPresenter::describe(job->error, QStringLiteral("benchmark-report")))
-                + tr("\n当前内容来自上次打开的报告。"));
+                + (content_->isHidden() ? tr("\n尚未打开报告，请重新选择。") : tr("\n当前内容来自上次打开的报告。")));
             emit reportFailed(job->error);
         }
     });
     worker->start();
 }
 void BenchmarkResultsView::displayResult(BenchmarkResult result, const QString &path, const QString &preview) {
+    content_->show(); path_->show();
     path_->setText(path.isEmpty() ? tr("报告结果") : path);
     QString format;
     switch (result.read_state) {

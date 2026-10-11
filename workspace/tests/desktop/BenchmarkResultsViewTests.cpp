@@ -23,6 +23,29 @@ namespace dt = aime::desktop;
 class BenchmarkResultsViewTests final : public QObject {
     Q_OBJECT
 private slots:
+    void emptyReportIsShortAndFailedFirstReadStaysEmpty() {
+        dt::BenchmarkResultsView view; view.show(); QVERIFY(QTest::qWaitForWindowExposed(&view));
+        auto *content = view.findChild<QWidget *>(QStringLiteral("benchmarkReportContent")); QVERIFY(content);
+        auto *open = view.findChild<QPushButton *>(QStringLiteral("benchmarkOpenReportButton")); QVERIFY(open && open->isEnabled());
+        auto *cancel = view.findChild<QPushButton *>(QStringLiteral("benchmarkCancelReadButton")); QVERIFY(cancel && cancel->isHidden());
+        auto *state = view.findChild<QLabel *>(QStringLiteral("benchmarkResultState")); QVERIFY(state);
+        QVERIFY(state->text().contains(QStringLiteral("无需连接 Core"))); QVERIFY(content->isHidden());
+        QVERIFY(view.findChild<QLabel *>(QStringLiteral("benchmarkResultPath"))->isHidden());
+        QVERIFY(!view.findChild<QTableView *>(QStringLiteral("benchmarkMetricTable"))->isVisibleTo(&view));
+        QVERIFY(QAccessible::queryAccessibleInterface(open));
+        QSignalSpy errors(&view, &dt::BenchmarkResultsView::reportFailed);
+        view.loadPath(QString::fromUtf8(AIME_ARCHIVE_FIXTURES) + QStringLiteral("/b03-version-hash.zip"));
+        QVERIFY(cancel->isVisible()); QVERIFY(!open->isEnabled()); QVERIFY(content->isHidden());
+        QTRY_COMPARE_WITH_TIMEOUT(errors.size(), 1, 10000);
+        QVERIFY(content->isHidden()); QVERIFY(cancel->isHidden()); QVERIFY(open->isEnabled());
+        QVERIFY(state->text().contains(QStringLiteral("尚未打开报告")));
+        QVERIFY(!state->text().contains(QStringLiteral("上次打开")));
+        QSignalSpy loaded(&view, &dt::BenchmarkResultsView::reportLoaded);
+        view.loadPath(QString::fromUtf8(AIME_ARCHIVE_FIXTURES) + QStringLiteral("/b03-current.zip"));
+        QTRY_COMPARE_WITH_TIMEOUT(loaded.size(), 1, 10000);
+        QVERIFY(content->isVisible()); QVERIFY(view.findChild<QLabel *>(QStringLiteral("benchmarkResultPath"))->isVisible());
+        QVERIFY(cancel->isHidden()); QCOMPARE(view.metricModel()->rowCount(), 79);
+    }
     void newestReportWaitsForCurrentRead_data() {
         QTest::addColumn<QString>("name"); QTest::addColumn<bool>("valid");
         QTest::newRow("new-current-report") << QStringLiteral("b03-minor.zip") << true;
