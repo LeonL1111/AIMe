@@ -174,9 +174,12 @@ void BenchmarkPage::render() {
     bool lease = false;
     try { if (client_ && !client_->parametersJson().isEmpty()) lease = runtime::detail::objectFromJson(client_->parametersJson().toStdString()).at("locked").get<bool>(); }
     catch (const std::exception &) { lease = false; }
+    const auto closeText = !protectedSession ? QString{} : coordinator_->panelOwnedSession()
+        ? tr("退出时需选择结束测试或明确后台继续。")
+        : tr("此测试不由面板结束；关闭面板后原会话继续管理。");
     setStatusText(protection_, protectedSession
-        ? lease ? tr("Core 参数租约已确认。运行、基础设置、Profile 与热键受保护；停止测试由 worker 收尾。关闭 GUI 后测试继续，重开将校验并恢复当前会话。")
-                : tr("会话操作保护已启用，等待 worker 的 Core 租约确认。关闭 GUI 后 worker 和 Core 继续运行。")
+        ? lease ? tr("Core 参数租约已确认。运行、基础设置、Profile 与热键受保护；停止测试由 worker 收尾。") + closeText
+                : tr("会话操作保护已启用，等待 worker 的 Core 租约确认。") + closeText
         : tr("没有活动 Benchmark 保护。开始测试前会核对四族版本与 Core 采集能力。"));
     const auto output = coordinator_ ? coordinator_->outputPath() : QString{};
     report_->setEnabled(!output.isEmpty() && !protectedSession); directory_->setEnabled(!output.isEmpty());

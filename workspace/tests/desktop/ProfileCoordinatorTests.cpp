@@ -1523,6 +1523,15 @@ private slots:
         auto *coordinator = window.findChild<dt::BenchmarkCoordinator *>(); QVERIFY(coordinator);
         QTRY_VERIFY(coordinator->protectedSession() && !coordinator->sessionJson().isEmpty());
         QTRY_VERIFY(coordinator->canStop() == (!external && phase != QStringLiteral("complete")));
+        auto *protection = window.findChild<QLabel *>(QStringLiteral("benchmarkProtection")); QVERIFY(protection);
+        locked_ = false; QVERIFY(client.refreshParameters());
+        QTRY_VERIFY(protection->text().contains(QStringLiteral("等待 worker 的 Core 租约确认")));
+        QTRY_VERIFY(protection->text().contains(external
+            ? QStringLiteral("此测试不由面板结束") : QStringLiteral("退出时需选择结束测试或明确后台继续")));
+        locked_ = true; QVERIFY(client.refreshParameters());
+        QTRY_VERIFY(protection->text().contains(QStringLiteral("Core 参数租约已确认")));
+        QVERIFY(protection->text().contains(external
+            ? QStringLiteral("此测试不由面板结束") : QStringLiteral("退出时需选择结束测试或明确后台继续")));
         QVERIFY(!window.close());
         auto *dialog = window.findChild<QMessageBox *>(QStringLiteral("benchmarkCloseDialog")); QVERIFY(dialog);
         QTRY_VERIFY(dialog->isVisible());
