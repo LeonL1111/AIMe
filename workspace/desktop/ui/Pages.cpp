@@ -668,6 +668,7 @@ QWidget *createOtherFeaturesPage(QWidget *parent) {
         button->setProperty("requiresCore", false);
         button->setMinimumHeight(36);
         settings->addWidget(button, 0, Qt::AlignLeft);
+        button->hide();
     }
     layout->addWidget(box);
     QVBoxLayout *axes;

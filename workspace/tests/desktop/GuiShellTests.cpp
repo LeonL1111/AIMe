@@ -101,7 +101,11 @@ private slots:
                 QVERIFY(button->height() >= button->fontMetrics().height() + 8);
             }
         tabs->setCurrentIndex(3); QCoreApplication::processEvents();
-        for (const auto *name : {"bodyParameterButton", "headBodyParameterButton", "applyBodyHeightButton", "discardBodyHeightButton"}) {
+        for (const auto *name : {"bodyParameterButton", "headBodyParameterButton"}) {
+            auto *button = window.findChild<QPushButton *>(QString::fromLatin1(name)); QVERIFY(button);
+            QVERIFY(button->isHidden());
+        }
+        for (const auto *name : {"applyBodyHeightButton", "discardBodyHeightButton"}) {
             auto *button = window.findChild<QPushButton *>(QString::fromLatin1(name)); QVERIFY(button);
             QVERIFY(button->width() <= button->sizeHint().width() + 2);
         }
