@@ -230,6 +230,7 @@ QWidget *createPreviewPage(QWidget *parent) {
         button->setProperty("requiresCore", true); button->setEnabled(false); button->setMinimumHeight(36);
         buttons->addWidget(button);
     }
+    buttons->addStretch();
     options->addLayout(buttons);
     layout->addWidget(box);
     QVBoxLayout *display;
@@ -645,6 +646,7 @@ QWidget *createOtherFeaturesPage(QWidget *parent) {
         auto *button = unavailableAction(QObject::tr(text), box);
         button->setObjectName(QString::fromLatin1(name)); buttons->addWidget(button);
     }
+    buttons->addStretch();
     settings->addLayout(buttons);
     for (const auto &[name, text] : {std::pair{"bodyParameterButton", "身体瞄点高度参数"},
                                     std::pair{"headBodyParameterButton", "头身自适应参数"}}) {
@@ -698,7 +700,7 @@ QWidget *createOtherFeaturesPage(QWidget *parent) {
     auto *axisFeedback = description(QObject::tr("请先连接并确认当前运行配置。"), axisBox);
     axisFeedback->setObjectName(QStringLiteral("axisControlFeedback")); axes->addWidget(axisFeedback);
     auto *axisRetry = unavailableAction(QObject::tr("重试保存"), axisBox);
-    axisRetry->setObjectName(QStringLiteral("retryAxisSaveButton")); axisRetry->hide(); axes->addWidget(axisRetry);
+    axisRetry->setObjectName(QStringLiteral("retryAxisSaveButton")); axisRetry->hide(); axes->addWidget(axisRetry, 0, Qt::AlignLeft);
     layout->addWidget(axisBox);
     layout->addStretch();
     return scroll;
@@ -763,7 +765,7 @@ QWidget *createHotkeysPage(QWidget *parent) {
         button->setEnabled(false);
         buttons->addWidget(button);
     }
-    hotkeys->addLayout(buttons);
+    buttons->addStretch(); hotkeys->addLayout(buttons);
     layout->addWidget(hotkeyBox);
     layout->addStretch();
     return scroll;
@@ -853,7 +855,7 @@ QWidget *createDiagnosticsPage(QWidget *parent) {
     exportSelected->setAccessibleName(exportSelected->text());
     exportSelected->setAccessibleDescription(QObject::tr("只导出当前主动选中的日志记录，并再次脱敏凭据和个人路径；保存到数据目录 diagnostics。"));
     exportSelected->setProperty("requiresCore", false); exportSelected->setMinimumHeight(36); exportSelected->setEnabled(false);
-    logs->addWidget(exportSelected);
+    logs->addWidget(exportSelected, 0, Qt::AlignLeft);
     auto *list = new QListView(logBox);
     list->setObjectName(QStringLiteral("logView"));
     list->setAccessibleName(QObject::tr("运行日志"));
@@ -867,7 +869,7 @@ QWidget *createDiagnosticsPage(QWidget *parent) {
     technicalToggle->setAccessibleName(technicalToggle->text());
     technicalToggle->setAccessibleDescription(QObject::tr("展开或收起当前实例、数据位置、版本身份与日志健康计数。"));
     technicalToggle->setProperty("requiresCore", false); technicalToggle->setCheckable(true); technicalToggle->setMinimumHeight(36);
-    layout->addWidget(technicalToggle);
+    layout->addWidget(technicalToggle, 0, Qt::AlignLeft);
     auto *technical = new QWidget(content);
     technical->setObjectName(QStringLiteral("diagnosticTechnicalContent"));
     auto *technicalLayout = new QVBoxLayout(technical);

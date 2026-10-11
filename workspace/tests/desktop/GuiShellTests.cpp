@@ -101,9 +101,18 @@ private slots:
                 QVERIFY(button->height() >= button->fontMetrics().height() + 8);
             }
         tabs->setCurrentIndex(3); QCoreApplication::processEvents();
-        for (const auto *name : {"bodyParameterButton", "headBodyParameterButton"}) {
+        for (const auto *name : {"bodyParameterButton", "headBodyParameterButton", "applyBodyHeightButton", "discardBodyHeightButton"}) {
             auto *button = window.findChild<QPushButton *>(QString::fromLatin1(name)); QVERIFY(button);
             QVERIFY(button->width() <= button->sizeHint().width() + 2);
+        }
+        for (const auto &[page, names] : {std::pair{1, QStringList{QStringLiteral("openPreviewButton"), QStringLiteral("closePreviewButton")}},
+                std::pair{5, QStringList{QStringLiteral("applyHotkeysButton"), QStringLiteral("cancelHotkeysButton")}},
+                std::pair{6, QStringList{QStringLiteral("exportSelectedDiagnosticsButton"), QStringLiteral("diagnosticTechnicalButton")}}}) {
+            tabs->setCurrentIndex(page); QCoreApplication::processEvents();
+            for (const auto &name : names) {
+                auto *button = window.findChild<QPushButton *>(name); QVERIFY(button);
+                QVERIFY(button->width() <= button->sizeHint().width() + 2);
+            }
         }
         QVERIFY(window.findChild<QLabel *>(QStringLiteral("runMaintenanceLabel")));
         const auto fixture = aime::runtime::detail::objectFromFile(aime::runtime::pathFromUtf8(AIME_STATE_FIXTURE_FILE));
