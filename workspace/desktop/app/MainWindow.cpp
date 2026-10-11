@@ -227,6 +227,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
         for (int row = 0; row < navigation->count(); ++row)
             if (navigation->item(row)->data(Qt::UserRole).toString() == id) navigation->setCurrentRow(row);
     });
+    connect(tabs, &QTabWidget::currentChanged, this, [this] {
+        QTimer::singleShot(0, this, &MainWindow::updateSummary);
+    });
     navigation->setCurrentRow(0);
     auto *body = new QHBoxLayout;
     body->setSpacing(16);
@@ -1904,11 +1907,31 @@ void MainWindow::updateSummary() {
     for (int row = 0; row < navigation->count(); ++row)
         navigation->item(row)->setSizeHint(QSize(0, (std::max)(44, navigation->fontMetrics().height() + 20)));
     auto *tracking = findChild<QScrollArea *>(QStringLiteral("trackingPage"));
+    const bool compactTracking = tracking->viewport()->height() < tracking->fontMetrics().height() * 16;
+    for (const auto *name : {"trackingPageTitle", "trackingPageSubtitle"})
+        findChild<QLabel *>(QString::fromLatin1(name))->setVisible(!compactTracking);
+    auto *trackingLayout = tracking->widget()->layout();
+    trackingLayout->setContentsMargins(compactTracking ? 8 : 16, compactTracking ? 8 : 16,
+        compactTracking ? 8 : 16, compactTracking ? 8 : 16);
+    trackingLayout->setSpacing(compactTracking ? 8 : 16);
     auto *fileActions = findChild<QBoxLayout *>(QStringLiteral("trackingFileActionsLayout"));
     int requiredWidth = fileActions->spacing() * 2;
     for (const auto *name : {"importTrackingProfileButton", "exportSavedProfileButton", "restoreTrackingDefaultsButton"})
         requiredWidth += findChild<QPushButton *>(QString::fromLatin1(name))->sizeHint().width();
-    const auto margins = tracking->widget()->layout()->contentsMargins();
+    const auto margins = trackingLayout->contentsMargins();
+    auto *primary = findChild<QGridLayout *>(QStringLiteral("trackingPrimaryActionsLayout"));
+    primary->setVerticalSpacing(compactTracking ? 4 : 8);
+    const auto primaryNames = {"applyParameterDraftButton", "retrySettingsButton", "restoreSavedSettingsButton", "cancelDraftButton"};
+    int primaryWidth = primary->horizontalSpacing() * 3;
+    for (const auto *name : primaryNames) primaryWidth += findChild<QPushButton *>(QString::fromLatin1(name))->sizeHint().width();
+    const int primaryColumns = tracking->viewport()->width() - margins.left() - margins.right() < primaryWidth ? 2 : 4;
+    int primaryIndex = 0;
+    for (const auto *name : primaryNames) {
+        auto *button = findChild<QPushButton *>(QString::fromLatin1(name));
+        primary->removeWidget(button); primary->addWidget(button, primaryIndex / primaryColumns, primaryIndex % primaryColumns);
+        ++primaryIndex;
+    }
+    for (int column = 0; column < 5; ++column) primary->setColumnStretch(column, column == primaryColumns ? 1 : 0);
     const auto direction = tracking->viewport()->width() - margins.left() - margins.right() < requiredWidth
         ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight;
     if (fileActions->direction() != direction) fileActions->setDirection(direction);

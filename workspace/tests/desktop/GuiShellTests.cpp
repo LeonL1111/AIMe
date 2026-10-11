@@ -36,6 +36,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QFile>
 #include <QSaveFile>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -241,16 +242,22 @@ private slots:
             auto *heading = scroll->findChild<QLabel *>(scroll->objectName() + QStringLiteral("Title")); QVERIFY(heading);
             QCOMPARE(heading->text(), tabs->tabText(page));
             if (scroll->objectName() == QStringLiteral("trackingPage")) {
+                auto *bodyScroll = scroll->findChild<QScrollArea *>(QStringLiteral("trackingContentScroll")); QVERIFY(bodyScroll);
                 for (const auto *name : {"importTrackingProfileButton", "exportSavedProfileButton",
                         "restoreTrackingDefaultsButton", "importV1SettingsButton"}) {
                     auto *button = scroll->findChild<QPushButton *>(QString::fromLatin1(name)); QVERIFY(button);
-                    scroll->ensureWidgetVisible(button); QCoreApplication::processEvents();
-                    const QRect rect(button->mapTo(scroll->viewport(), QPoint{}), button->size());
-                    QVERIFY2(scroll->viewport()->rect().contains(rect),
+                    QTRY_VERIFY2_WITH_TIMEOUT((bodyScroll->ensureWidgetVisible(button),
+                        bodyScroll->viewport()->rect().contains(QRect(button->mapTo(bodyScroll->viewport(), QPoint{}), button->size()))),
+                        qPrintable(QStringLiteral("%1: button %2x%3 at %4,%5; inner viewport %6x%7")
+                            .arg(QString::fromLatin1(name)).arg(button->width()).arg(button->height())
+                            .arg(button->mapTo(bodyScroll->viewport(), QPoint{}).x()).arg(button->mapTo(bodyScroll->viewport(), QPoint{}).y())
+                            .arg(bodyScroll->viewport()->width()).arg(bodyScroll->viewport()->height())), 3000);
+                    const QRect rect(button->mapTo(bodyScroll->viewport(), QPoint{}), button->size());
+                    QVERIFY2(bodyScroll->viewport()->rect().contains(rect),
                         qPrintable(QStringLiteral("%1: button [%2,%3 %4x%5], viewport %6x%7")
                             .arg(QString::fromLatin1(name)).arg(rect.x()).arg(rect.y())
-                            .arg(rect.width()).arg(rect.height()).arg(scroll->viewport()->width())
-                            .arg(scroll->viewport()->height())));
+                            .arg(rect.width()).arg(rect.height()).arg(bodyScroll->viewport()->width())
+                            .arg(bodyScroll->viewport()->height())));
                     QVERIFY(button->height() >= button->fontMetrics().height() + 8);
                     QVERIFY(!button->accessibleName().isEmpty()); QVERIFY(!button->accessibleDescription().isEmpty());
                 }
@@ -286,9 +293,12 @@ private slots:
             for (auto *widget : scroll->widget()->findChildren<QWidget *>()) {
                 if (!widget->isVisibleTo(scroll->widget()) || !widget->isEnabled() || !(widget->focusPolicy() & Qt::TabFocus)) continue;
                 if (qobject_cast<QLabel *>(widget) || qobject_cast<QAbstractScrollArea *>(widget->parentWidget())) continue;
-                scroll->ensureWidgetVisible(widget); QCoreApplication::processEvents();
-                const QRect rect(widget->mapTo(scroll->viewport(), QPoint{}), widget->size());
-                QVERIFY2(scroll->viewport()->rect().intersects(rect), qPrintable(widget->objectName()));
+                auto *target = scroll;
+                auto *bodyScroll = scroll->findChild<QScrollArea *>(QStringLiteral("trackingContentScroll"));
+                if (bodyScroll && bodyScroll->widget()->isAncestorOf(widget)) target = bodyScroll;
+                target->ensureWidgetVisible(widget); QCoreApplication::processEvents();
+                const QRect rect(widget->mapTo(target->viewport(), QPoint{}), widget->size());
+                QVERIFY2(target->viewport()->rect().intersects(rect), qPrintable(widget->objectName()));
                 auto *accessible = QAccessible::queryAccessibleInterface(widget); QVERIFY(accessible);
                 visited.append(widget);
             }
@@ -1107,6 +1117,50 @@ private slots:
         QCOMPARE(std::get<std::int64_t>(*edits->draftValue("gmc.max_features")), std::int64_t{160});
     }
 
+    void trackingPrimaryActionsStayFixedWhileBrowsing() {
+        aime::desktop::MainWindow window; window.resize(760, 460); window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("trackingPage")));
+        auto *page = window.findChild<QScrollArea *>(QStringLiteral("trackingPage")); QVERIFY(page);
+        auto *body = window.findChild<QScrollArea *>(QStringLiteral("trackingContentScroll")); QVERIFY(body);
+        auto *table = window.findChild<QTableView *>(QStringLiteral("parameterTable")); QVERIFY(table);
+        aimer::TrackingConfig config;
+        auto *edits = window.parameterEditModel(); QVERIFY(edits->loadSavedDraft(config.defaultValues(), true));
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest); QCoreApplication::processEvents();
+        QList<QRect> before;
+        for (const auto *name : {"applyParameterDraftButton", "retrySettingsButton", "restoreSavedSettingsButton", "cancelDraftButton"}) {
+            auto *button = window.findChild<QPushButton *>(QString::fromLatin1(name)); QVERIFY(button);
+            QTRY_VERIFY(page->viewport()->rect().contains(QRect(button->mapTo(page->viewport(), QPoint{}), button->size())));
+            before.append(QRect(button->mapTo(page->viewport(), QPoint{}), button->size()));
+            QVERIFY(QAccessible::queryAccessibleInterface(button));
+        }
+        table->scrollToBottom(); QVERIFY(table->verticalScrollBar()->value() > 0);
+        body->verticalScrollBar()->setValue(body->verticalScrollBar()->maximum()); QCoreApplication::processEvents();
+        int index = 0;
+        for (const auto *name : {"applyParameterDraftButton", "retrySettingsButton", "restoreSavedSettingsButton", "cancelDraftButton"}) {
+            auto *button = window.findChild<QPushButton *>(QString::fromLatin1(name));
+            QCOMPARE(QRect(button->mapTo(page->viewport(), QPoint{}), button->size()), before.at(index++));
+        }
+        auto *cancel = window.findChild<QPushButton *>(QStringLiteral("cancelDraftButton")); QVERIFY(cancel->isEnabled());
+        cancel->setFocus(); QTest::keyClick(cancel, Qt::Key_Space); QVERIFY(!edits->hasDraft());
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
+            + QStringLiteral("/U4c-fixed-small-dpr%1.png").arg(window.devicePixelRatioF())));
+        window.resize(1120, 800); body->verticalScrollBar()->setValue(0); QCoreApplication::processEvents();
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
+            + QStringLiteral("/U4c-fixed-wide-dpr%1.png").arg(window.devicePixelRatioF())));
+        window.resize(760, 460);
+        auto larger = window.font(); larger.setPointSizeF(larger.pointSizeF() * 1.5); window.setFont(larger);
+        for (const auto *name : {"applyParameterDraftButton", "retrySettingsButton", "restoreSavedSettingsButton", "cancelDraftButton"}) {
+            auto *button = window.findChild<QPushButton *>(QString::fromLatin1(name));
+            QTRY_VERIFY(page->viewport()->rect().contains(QRect(button->mapTo(page->viewport(), QPoint{}), button->size())));
+            QVERIFY(button->height() >= button->fontMetrics().height() + 8);
+        }
+        if (window.findChild<QLabel *>(QStringLiteral("trackingPageTitle"))->isHidden())
+            QTRY_VERIFY(window.findChild<QPushButton *>(QStringLiteral("applyParameterDraftButton"))->mapTo(page->viewport(), QPoint{}).y()
+                <= page->widget()->layout()->contentsMargins().top() + page->fontMetrics().height());
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
+            + QStringLiteral("/U4c-fixed-font-dpr%1.png").arg(window.devicePixelRatioF())));
+    }
     void parameterCopyKeepsCanonicalUnderFilteringAndSorting() {
         using Table = aime::desktop::ParameterTableModel;
         aimer::TrackingConfig config;
@@ -1215,7 +1269,7 @@ private slots:
         QVERIFY(table->rowHeight(0) >= table->fontMetrics().height());
         QVERIFY(save(QStringLiteral("A16-parameters-font")));
         auto *importButton = window.findChild<QPushButton *>(QStringLiteral("importV1SettingsButton"));
-        auto *page = qobject_cast<QScrollArea *>(tabs->widget(2));
+        auto *page = window.findChild<QScrollArea *>(QStringLiteral("trackingContentScroll"));
         QVERIFY(importButton && page);
         QVERIFY(!importButton->isEnabled());
         QVERIFY(!importButton->accessibleName().isEmpty());

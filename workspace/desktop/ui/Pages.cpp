@@ -30,6 +30,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <limits>
 #include <QGroupBox>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QHeaderView>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -38,6 +39,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSlider>
+#include <QSizePolicy>
 #include <QSpinBox>
 #include <QTableView>
 #include <QVBoxLayout>
@@ -241,6 +243,21 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     QWidget *content;
     QVBoxLayout *layout;
     auto *scroll = page(QStringLiteral("trackingPage"), QObject::tr("跟踪参数"), QObject::tr("核对当前运行值，编辑并应用参数草稿"), parent, content, layout);
+    auto *fixedContent = content;
+    auto *fixedLayout = layout;
+    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *bodyScroll = new QScrollArea(fixedContent);
+    bodyScroll->setObjectName(QStringLiteral("trackingContentScroll"));
+    bodyScroll->setFrameShape(QFrame::NoFrame); bodyScroll->setWidgetResizable(true);
+    bodyScroll->setFocusPolicy(Qt::NoFocus);
+    bodyScroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
+    content = new QWidget(bodyScroll);
+    layout = new QVBoxLayout(content);
+    layout->setContentsMargins(0, 0, 0, 0); layout->setSpacing(12);
+    layout->setSizeConstraint(QLayout::SetMinAndMaxSize);
+    bodyScroll->setWidget(content);
+    fixedLayout->addWidget(bodyScroll, 1);
     auto *runtimeStatus = description(
         QObject::tr("当前运行值尚未从 Core 参数快照读取；草稿仅保存在本窗口会话中。"), content);
     runtimeStatus->setObjectName(QStringLiteral("parameterRuntimeStatus"));
@@ -304,35 +321,37 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     auto *draftStatus = description({}, content);
     draftStatus->setObjectName(QStringLiteral("parameterDraftStatus"));
     layout->addWidget(draftStatus);
-    auto *actionRow = new QHBoxLayout;
-    auto *apply = new QPushButton(QObject::tr("应用并保存"), content);
+    auto *actionRow = new QGridLayout;
+    actionRow->setObjectName(QStringLiteral("trackingPrimaryActionsLayout"));
+    actionRow->setHorizontalSpacing(8); actionRow->setVerticalSpacing(8);
+    auto *apply = new QPushButton(QObject::tr("应用并保存"), fixedContent);
     apply->setObjectName(QStringLiteral("applyParameterDraftButton"));
     apply->setAccessibleName(apply->text());
     apply->setProperty("requiresCore", true);
     apply->setAccessibleDescription(QObject::tr("校验完整草稿，等待 Core 确认后保存。"));
     apply->setMinimumHeight(36); apply->setEnabled(false);
-    auto *retry = new QPushButton(QObject::tr("重试保存"), content);
+    auto *retry = new QPushButton(QObject::tr("重试保存"), fixedContent);
     retry->setObjectName(QStringLiteral("retrySettingsButton"));
     retry->setProperty("requiresCore", true);
     retry->setAccessibleDescription(QObject::tr("重新核对当前运行配置，仅重试保存。"));
     retry->setAccessibleName(retry->text()); retry->setEnabled(false); retry->setMinimumHeight(36);
-    auto *restore = new QPushButton(QObject::tr("恢复已保存配置"), content);
+    auto *restore = new QPushButton(QObject::tr("恢复已保存配置"), fixedContent);
     restore->setObjectName(QStringLiteral("restoreSavedSettingsButton"));
     restore->setProperty("requiresCore", true);
     restore->setAccessibleDescription(QObject::tr("将已保存的完整配置应用到当前 Core。"));
     restore->setAccessibleName(restore->text()); restore->setEnabled(false); restore->setMinimumHeight(36);
-    auto *discard = new QPushButton(QObject::tr("取消草稿"), content);
+    auto *discard = new QPushButton(QObject::tr("取消草稿"), fixedContent);
     discard->setObjectName(QStringLiteral("cancelDraftButton"));
     discard->setAccessibleName(discard->text());
     discard->setAccessibleDescription(QObject::tr("丢弃本窗口中的参数草稿并恢复当前基线。"));
     discard->setMinimumHeight(36);
     discard->setEnabled(false);
-    actionRow->addWidget(apply);
-    actionRow->addWidget(retry);
-    actionRow->addWidget(restore);
-    actionRow->addWidget(discard);
-    actionRow->addStretch();
-    layout->addLayout(actionRow);
+    actionRow->addWidget(apply, 0, 0);
+    actionRow->addWidget(retry, 0, 1);
+    actionRow->addWidget(restore, 0, 2);
+    actionRow->addWidget(discard, 0, 3);
+    actionRow->setColumnStretch(4, 1);
+    fixedLayout->insertLayout(2, actionRow);
     auto *adoptDefaults = new QPushButton(QObject::tr("明确采用默认配置"), content);
     adoptDefaults->setObjectName(QStringLiteral("adoptDefaultConfigurationButton"));
     adoptDefaults->setAccessibleName(adoptDefaults->text());

@@ -1134,7 +1134,7 @@ private slots:
             .arg(window.findChild<QLineEdit *>(QStringLiteral("trackingStrengthEditor"))->hasAcceptableInput())
             .arg(window.findChild<QLineEdit *>(QStringLiteral("trackingStrengthEditor"))->property("draftDirty").toBool())));
         QVERIFY(!button->accessibleDescription().isEmpty());
-        auto *page = window.findChild<QScrollArea *>(QStringLiteral("trackingPage")); QVERIFY(page);
+        auto *page = window.findChild<QScrollArea *>(QStringLiteral("trackingContentScroll")); QVERIFY(page);
         const auto revealButton = [&] {
             const auto center = button->mapTo(page->widget(), button->rect().center());
             page->ensureVisible(center.x(), center.y(), button->width() / 2 + 4, button->height() / 2 + 4);
