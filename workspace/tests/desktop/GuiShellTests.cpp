@@ -11,6 +11,9 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QSortFilterProxyModel>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QPlainTextEdit>
 #include <QHeaderView>
 #include "../../desktop/ui/Theme.hpp"
 #include "../../desktop/services/PathService.hpp"
@@ -1160,6 +1163,88 @@ private slots:
                 <= page->widget()->layout()->contentsMargins().top() + page->fontMetrics().height());
         QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
             + QStringLiteral("/U4c-fixed-font-dpr%1.png").arg(window.devicePixelRatioF())));
+    }
+    void selectedParameterDetailsAreExactReadOnlyAndBounded() {
+        using Table = aime::desktop::ParameterTableModel;
+        aimer::TrackingConfig config;
+        auto window = std::make_unique<aime::desktop::MainWindow>();
+        window->resize(760, 460); window->show(); window->activateWindow();
+        QVERIFY(QTest::qWaitForWindowExposed(window.get()));
+        QVERIFY(QTest::qWaitForWindowActive(window.get()));
+        window->findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentIndex(2);
+        auto *table = window->findChild<QTableView *>(QStringLiteral("parameterTable")); QVERIFY(table);
+        auto *action = table->findChild<QAction *>(QStringLiteral("parameterDetailsAction")); QVERIFY(action);
+        table->selectionModel()->clearCurrentIndex(); QVERIFY(!action->isEnabled());
+        action->trigger(); QVERIFY(!table->findChild<QDialog *>());
+        auto *search = window->findChild<QLineEdit *>(QStringLiteral("parameterSearch")); QVERIFY(search);
+        search->setText(QStringLiteral("association.low_max_cost"));
+        QCOMPARE(table->model()->rowCount(), 1);
+        table->setCurrentIndex(table->model()->index(0, Table::DraftColumn));
+        table->setFocus(); QVERIFY(action->isEnabled());
+        QTest::keyClick(table, Qt::Key_F1);
+        QTRY_VERIFY(table->findChild<QDialog *>(QStringLiteral("parameterDetailsDialog")));
+        QPointer<QDialog> dialog = table->findChild<QDialog *>(QStringLiteral("parameterDetailsDialog"));
+        QTRY_VERIFY(dialog->isVisible()); QVERIFY(!dialog->isModal());
+        auto *text = dialog->findChild<QPlainTextEdit *>(QStringLiteral("parameterDetailsText")); QVERIFY(text);
+        QVERIFY(text->isReadOnly()); QVERIFY(!text->accessibleName().isEmpty());
+        QVERIFY(!text->accessibleDescription().isEmpty());
+        QVERIFY(QAccessible::queryAccessibleInterface(text));
+        QVERIFY(text->toPlainText().contains(QStringLiteral("当前精确值：—")));
+        QVERIFY(text->toPlainText().contains(QStringLiteral("尚未从 Core")));
+        QVERIFY(text->toPlainText().contains(table->currentIndex().data(Qt::ToolTipRole).toString()));
+        const auto unknown = text->toPlainText();
+        QTest::keyClick(text, Qt::Key_Tab);
+        auto *close = dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Close); QVERIFY(close);
+        QCOMPARE(close->text(), QStringLiteral("关闭"));
+        QVERIFY(!close->accessibleName().isEmpty()); QVERIFY(!close->accessibleDescription().isEmpty());
+        QTRY_VERIFY(close->hasFocus()); QTest::keyClick(close, Qt::Key_Space);
+        QTRY_VERIFY(!dialog->isVisible());
+        auto *edits = window->parameterEditModel();
+        QVERIFY(edits->updateRuntimeSnapshot("details-core", 1, config.defaultValues()));
+        const auto value = std::nextafter(0.55, 1.0);
+        QVERIFY(edits->setDraftValue("association.low_max_cost", value));
+        const auto hash = config.profileSha256(edits->draftValues());
+        table->sortByColumn(Table::DraftColumn, Qt::DescendingOrder);
+        action->trigger(); QTRY_VERIFY(dialog->isVisible());
+        QVERIFY(text->toPlainText() != unknown);
+        QVERIFY(text->toPlainText().contains(edits->valueText("association.low_max_cost", value)));
+        QVERIFY(text->toPlainText().contains(QStringLiteral("默认值：")));
+        QVERIFY(text->toPlainText().contains(QStringLiteral("打开时快照")));
+        QVERIFY(text->toPlainText().contains(QStringLiteral("本地草稿")));
+        edits->setRuntimeConnected(false);
+        action->trigger(); QVERIFY(text->toPlainText().contains(QStringLiteral("历史快照")));
+        const auto snapshot = text->toPlainText();
+        QVERIFY(!table->model()->setData(table->currentIndex(), QStringLiteral("invalid-value")));
+        QCOMPARE(text->toPlainText(), snapshot);
+        action->trigger(); QVERIFY(text->toPlainText().contains(QStringLiteral("草稿精确值：invalid-value")));
+        QVERIFY(text->toPlainText().contains(QStringLiteral("状态：输入错误")));
+        QCOMPARE(config.profileSha256(edits->draftValues()), hash);
+        const auto artifacts = QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR);
+        QVERIFY(dialog->grab().save(artifacts + QStringLiteral("/U4d-details-dpr%1.png").arg(dialog->devicePixelRatioF())));
+        QTest::keyClick(text, Qt::Key_Escape); QTRY_VERIFY(!dialog->isVisible());
+        search->setText(QStringLiteral("no-such-parameter"));
+        QCOMPARE(table->model()->rowCount(), 0); QVERIFY(!action->isEnabled());
+        action->trigger(); QVERIFY(!dialog->isVisible());
+        search->setText(QStringLiteral("gmc.max_features"));
+        QModelIndex derived;
+        for (int row = 0; row < table->model()->rowCount(); ++row) {
+            const auto index = table->model()->index(row, Table::NameColumn);
+            if (index.data(Table::ParameterNameRole).toString() == QStringLiteral("gmc.max_features")) derived = index;
+        }
+        QVERIFY(derived.isValid()); table->setCurrentIndex(derived);
+        for (int attempt = 0; attempt < 4; ++attempt) action->trigger();
+        QTRY_VERIFY(dialog->isVisible());
+        QCOMPARE(table->findChildren<QDialog *>(QStringLiteral("parameterDetailsDialog")).size(), 1);
+        QVERIFY(text->toPlainText().contains(QStringLiteral("技术 ID：gmc.max_features")));
+        QVERIFY(text->toPlainText().contains(QStringLiteral("派生，只读")));
+        text->selectAll(); QTest::keyClicks(text, "do-not-edit");
+        QVERIFY(!text->toPlainText().contains(QStringLiteral("do-not-edit")));
+        text->moveCursor(QTextCursor::Start);
+        QCOMPARE(config.profileSha256(edits->draftValues()), hash);
+        auto font = dialog->font(); font.setPointSizeF(font.pointSizeF() * 1.5); dialog->setFont(font);
+        QTRY_VERIFY(dialog->rect().contains(QRect(close->mapTo(dialog, QPoint{}), close->size())));
+        QVERIFY(dialog->grab().save(artifacts + QStringLiteral("/U4d-details-font-dpr%1.png").arg(dialog->devicePixelRatioF())));
+        window.reset(); QVERIFY(dialog.isNull());
     }
     void parameterCopyKeepsCanonicalUnderFilteringAndSorting() {
         using Table = aime::desktop::ParameterTableModel;

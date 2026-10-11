@@ -26,6 +26,11 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDoubleValidator>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QItemSelectionModel>
+#include <QPlainTextEdit>
+#include <QScreen>
 #include <QLocale>
 #include <limits>
 #include <QGroupBox>
@@ -470,6 +475,49 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     auto *copyId = new QAction(QObject::tr("复制参数技术 ID"), table);
     copyId->setObjectName(QStringLiteral("copyParameterIdAction"));
     table->addAction(copyId);
+    auto *details = new QAction(QObject::tr("查看参数详情"), table);
+    details->setObjectName(QStringLiteral("parameterDetailsAction"));
+    details->setShortcut(QKeySequence(Qt::Key_F1));
+    details->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    details->setEnabled(false);
+    table->addAction(details);
+    table->setAccessibleDescription(table->accessibleDescription()
+        + QObject::tr(" 选中参数后按 F1 或使用右键菜单查看精确值和完整说明。"));
+    QObject::connect(table->selectionModel(), &QItemSelectionModel::currentChanged, details,
+        [details](const QModelIndex &current) { details->setEnabled(current.isValid()); });
+    QObject::connect(details, &QAction::triggered, table, [table, runtimeStatus] {
+        const auto current = table->currentIndex();
+        if (!current.isValid()) return;
+        auto *dialog = table->findChild<QDialog *>(QStringLiteral("parameterDetailsDialog"));
+        if (!dialog) {
+            dialog = new QDialog(table);
+            dialog->setObjectName(QStringLiteral("parameterDetailsDialog"));
+            dialog->setWindowTitle(QObject::tr("参数详情"));
+            auto *detailLayout = new QVBoxLayout(dialog);
+            auto *text = new QPlainTextEdit(dialog);
+            text->setObjectName(QStringLiteral("parameterDetailsText"));
+            text->setReadOnly(true);
+            text->setAccessibleName(QObject::tr("参数精确值与完整说明"));
+            text->setAccessibleDescription(QObject::tr("只读打开时快照，可选择和复制；按 Tab 到关闭，或按 Esc 关闭。"));
+            detailLayout->addWidget(text);
+            auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+            auto *close = buttons->button(QDialogButtonBox::Close);
+            close->setText(QObject::tr("关闭"));
+            close->setAccessibleName(close->text());
+            close->setAccessibleDescription(QObject::tr("关闭参数详情，保留表格和草稿。"));
+            QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+            detailLayout->addWidget(buttons);
+            const auto available = table->screen()->availableGeometry().size();
+            dialog->resize((std::min)(560, available.width() * 4 / 5),
+                           (std::min)(420, available.height() * 4 / 5));
+        }
+        auto *text = dialog->findChild<QPlainTextEdit *>(QStringLiteral("parameterDetailsText"));
+        text->setPlainText(QObject::tr("打开时快照；修改或刷新后请重新打开详情。\n%1\n状态：%2\n\n%3")
+            .arg(runtimeStatus->text(),
+                 current.siblingAtColumn(ParameterTableModel::StateColumn).data().toString(),
+                 current.data(Qt::ToolTipRole).toString()));
+        dialog->show(); dialog->raise(); dialog->activateWindow(); text->setFocus();
+    });
     QObject::connect(copyId, &QAction::triggered, table, [table] {
         const auto current = table->currentIndex();
         if (current.isValid())
