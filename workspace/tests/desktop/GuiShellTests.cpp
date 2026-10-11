@@ -37,6 +37,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QAccessible>
 #include <QApplication>
 #include <QCheckBox>
+#include <QStyleOptionButton>
 #include <QFile>
 #include <QSaveFile>
 #include <QLabel>
@@ -70,6 +71,17 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <utility>
 #include <cmath>
 #include <windows.h>
+
+namespace {
+double contrastRatio(const QColor &first, const QColor &second) {
+    const auto luminance = [](const QColor &color) {
+        const auto linear = [](double value) { return value <= .04045 ? value / 12.92 : std::pow((value + .055) / 1.055, 2.4); };
+        return .2126 * linear(color.redF()) + .7152 * linear(color.greenF()) + .0722 * linear(color.blueF());
+    };
+    const auto a = luminance(first), b = luminance(second);
+    return ((std::max)(a, b) + .05) / ((std::min)(a, b) + .05);
+}
+}
 
 class GuiShellTests final : public QObject {
     Q_OBJECT
@@ -339,24 +351,57 @@ private slots:
         qInfo() << "A28 native contrast enabled and original flag restored";
     }
     void tokenContrast() {
-        const auto luminance = [](const QColor &color) {
-            const auto linear = [](double value) { return value <= .04045 ? value / 12.92 : std::pow((value + .055) / 1.055, 2.4); };
-            return .2126 * linear(color.redF()) + .7152 * linear(color.greenF()) + .0722 * linear(color.blueF());
-        };
-        const auto ratio = [&luminance](const QColor &first, const QColor &second) {
-            const auto a = luminance(first), b = luminance(second);
-            return ((std::max)(a, b) + .05) / ((std::min)(a, b) + .05);
-        };
         for (const auto *background : {"#101214", "#181B1F", "#20242A", "#252B33"}) {
             for (const auto *text : {"#F2F4F7", "#ABB3BF", "#69D39B", "#F5C16C", "#FF9B92"})
-                QVERIFY(ratio(QColor(QString::fromLatin1(text)), QColor(QString::fromLatin1(background))) >= 4.5);
+                QVERIFY(contrastRatio(QColor(QString::fromLatin1(text)), QColor(QString::fromLatin1(background))) >= 4.5);
             for (const auto *boundary : {"#697789", "#91B5FF"})
-                QVERIFY(ratio(QColor(QString::fromLatin1(boundary)), QColor(QString::fromLatin1(background))) >= 3.0);
+                QVERIFY(contrastRatio(QColor(QString::fromLatin1(boundary)), QColor(QString::fromLatin1(background))) >= 3.0);
         }
         QCOMPARE(qApp->palette().color(QPalette::Window), QColor(QStringLiteral("#101214")));
         QCOMPARE(qApp->palette().color(QPalette::Highlight), QColor(QStringLiteral("#91B5FF")));
         for (const auto *state : {"#69D39B", "#F5C16C", "#FF9B92", "#697789", "#91B5FF"})
             QVERIFY(qApp->styleSheet().contains(QString::fromLatin1(state)));
+    }
+    void checkBoxBoundaryAndKeyboard() {
+        QMainWindow window;
+        window.setObjectName(QStringLiteral("mainWindow"));
+        auto *check = new QCheckBox(QStringLiteral("跟随最新"), &window);
+        check->setAccessibleName(check->text());
+        window.setCentralWidget(check);
+        window.resize(240, 80); window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QStyleOptionButton option; option.initFrom(check);
+        const auto indicator = check->style()->subElementRect(QStyle::SE_CheckBoxIndicator, &option, check);
+        QVERIFY(indicator.isValid());
+        const auto image = check->grab().toImage();
+        const auto dpr = image.devicePixelRatio();
+        qInfo() << "checkbox indicator" << indicator << "DPR" << dpr;
+        QVERIFY(image.save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) +
+                           QStringLiteral("/checkbox-enabled-dpr%1.png").arg(dpr)));
+        const auto background = check->palette().color(QPalette::Button);
+        int boundaryPixels = 0;
+        for (int y = static_cast<int>(std::floor(indicator.top() * dpr)); y < static_cast<int>(std::ceil((indicator.top() + 2) * dpr)); ++y)
+            for (int x = static_cast<int>(std::floor(indicator.left() * dpr)); x < static_cast<int>(std::ceil((indicator.right() + 1) * dpr)); ++x)
+                if (contrastRatio(image.pixelColor(x, y), background) >= 3.0) ++boundaryPixels;
+        QVERIFY(boundaryPixels >= indicator.width() / 2);
+        QSignalSpy clicked(check, &QCheckBox::clicked);
+        check->setFocus(Qt::TabFocusReason);
+        QTest::keyClick(check, Qt::Key_Space);
+        QVERIFY(check->isChecked()); QCOMPARE(clicked.count(), 1);
+        const QRect physicalIndicator(qRound(indicator.x() * dpr), qRound(indicator.y() * dpr),
+                                      qRound(indicator.width() * dpr), qRound(indicator.height() * dpr));
+        QVERIFY(check->grab().toImage().copy(physicalIndicator) != image.copy(physicalIndicator));
+        auto *accessible = QAccessible::queryAccessibleInterface(check);
+        QVERIFY(accessible); QVERIFY(accessible->state().checked);
+        QTest::keyClick(check, Qt::Key_Space);
+        QVERIFY(!check->isChecked()); QCOMPARE(clicked.count(), 2);
+        check->setEnabled(false);
+        QTest::keyClick(check, Qt::Key_Space);
+        QVERIFY(!check->isChecked()); QCOMPARE(clicked.count(), 2);
+        QVERIFY(accessible->state().disabled);
+        QVERIFY(check->grab().toImage() != image);
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) +
+                                  QStringLiteral("/checkbox-boundary-dpr%1.png").arg(dpr)));
     }
     void themeRestoreAndIdempotence() {
         const auto darkFont = qApp->font();

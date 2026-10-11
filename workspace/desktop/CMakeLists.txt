@@ -324,7 +324,7 @@ if(BUILD_TESTING)
     set_tests_properties(AIMeDesktopTests PROPERTIES FIXTURES_REQUIRED "RuntimeContextFixtures;AnalysisPackageFixtures")
     foreach(scale IN ITEMS 1 1.5 2)
         add_test(NAME "UIAcceptanceDpi${scale}" COMMAND AIMeDesktopTests -platform windows
-            uiAcceptanceMatrix mixedScreens connectionAndErrorStates themeRestoreAndIdempotence benchmarkHistoricalOverviewLayoutAndKeyboard
+            uiAcceptanceMatrix mixedScreens connectionAndErrorStates themeRestoreAndIdempotence checkBoxBoundaryAndKeyboard benchmarkHistoricalOverviewLayoutAndKeyboard
             densePagesKeepContentWithinViewport secondaryActionsKeepIntrinsicWidthsAndTechnicalDetails narrowParameterColumnsFollowFilterViewport
             workingAreaKeepsFourParameterRowsAndKeyboardTools
             -o "${CMAKE_BINARY_DIR}/tests/A28-Dpi${scale}.xml,xunitxml")

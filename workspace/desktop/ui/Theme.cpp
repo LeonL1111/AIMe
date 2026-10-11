@@ -16,7 +16,10 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QLabel>
 #include <QLayout>
 #include <QPalette>
+#include <QPainter>
+#include <QProxyStyle>
 #include <QStyle>
+#include <QStyleOption>
 #include <QStyleHints>
 #include <QStyleFactory>
 #include <QTableView>
@@ -28,6 +31,21 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 
 namespace aime::desktop {
 namespace {
+class CheckBoxStyle final : public QProxyStyle {
+public:
+    explicit CheckBoxStyle(QStyle *base) : QProxyStyle(base) {}
+    void drawPrimitive(PrimitiveElement element, const QStyleOption *option,
+                       QPainter *painter, const QWidget *widget) const override {
+        QProxyStyle::drawPrimitive(element, option, painter, widget);
+        if (element != PE_IndicatorCheckBox) return;
+        painter->save();
+        const auto group = option->state.testFlag(State_Enabled) ? QPalette::Active : QPalette::Disabled;
+        painter->setPen(QPen(option->palette.color(group, QPalette::ButtonText), 1));
+        painter->setBrush(Qt::NoBrush);
+        painter->drawRect(option->rect.adjusted(0, 0, -1, -1));
+        painter->restore();
+    }
+};
 QString withoutStatusIcon(QString text) {
     for (const auto &icon : {QStringLiteral("✓ "), QStringLiteral("⚠ "), QStringLiteral("✕ "), QStringLiteral("⌛ ")})
         if (text.startsWith(icon)) { text.remove(0, icon.size()); break; }
@@ -85,7 +103,7 @@ void applyTheme(QApplication &app, bool systemTheme) {
     auto *style = QStyleFactory::create(QStringLiteral("Fusion"));
     if (!style)
         throw std::runtime_error("Qt Fusion style is unavailable");
-    app.setStyle(style);
+    app.setStyle(new CheckBoxStyle(style));
     QPalette palette;
     palette.setColor(QPalette::Window, QColor("#101214"));
     palette.setColor(QPalette::WindowText, QColor("#F2F4F7"));
