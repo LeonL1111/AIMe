@@ -19,13 +19,32 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QPushButton>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QGridLayout>
+#include <QScrollArea>
+#include <QTabWidget>
+#include <QEvent>
+#include <QTimer>
+#include <algorithm>
 
 namespace aime::desktop {
 namespace { using runtime::detail::Json; }
 BenchmarkPage::BenchmarkPage(QWidget *parent) : QWidget(parent) {
     setObjectName(QStringLiteral("benchmarkWorkflow"));
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
     auto *layout = new QVBoxLayout(this); layout->setContentsMargins(0, 0, 0, 0);
-    auto *configuration = new QGroupBox(tr("Benchmark 配置"), this);
+    views_ = new QTabWidget(this); views_->setObjectName(QStringLiteral("benchmarkViews"));
+    views_->setAccessibleName(tr("性能测试与报告"));
+    views_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored); layout->addWidget(views_);
+    auto *test = new QWidget(views_); test->setObjectName(QStringLiteral("benchmarkTestView"));
+    auto *testLayout = new QVBoxLayout(test); testLayout->setContentsMargins(0, 0, 0, 0);
+    auto *bodyScroll = new QScrollArea(test); bodyScroll->setObjectName(QStringLiteral("benchmarkTestScroll"));
+    bodyScroll->setFrameShape(QFrame::NoFrame); bodyScroll->setWidgetResizable(true);
+    bodyScroll->setFocusPolicy(Qt::NoFocus); bodyScroll->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
+    auto *body = new QWidget(bodyScroll); auto *bodyLayout = new QVBoxLayout(body);
+    bodyLayout->setContentsMargins(0, 0, 0, 0); bodyLayout->setSizeConstraint(QLayout::SetMinAndMaxSize);
+    bodyScroll->setWidget(body);
+    auto *configuration = new QGroupBox(tr("测试配置"), body);
+    configuration->setObjectName(QStringLiteral("benchmarkConfiguration"));
     auto *column = new QVBoxLayout(configuration);
     auto *hint = new QLabel(tr("测试前确认 Core 正在运行、灵敏度与跟踪强度均为 1.000，且 Profile 已确认保存。暖机 10 秒，采集 1–30 分钟。"), configuration);
     hint->setWordWrap(true); column->addWidget(hint);
@@ -51,13 +70,18 @@ BenchmarkPage::BenchmarkPage(QWidget *parent) : QWidget(parent) {
         editors_.emplace(key, editor); form->addRow(QString::fromUtf8(title), editor);
     }
     column->addLayout(form);
-    auto *actions = new QHBoxLayout;
-    start_ = new QPushButton(tr("开始测试"), this); start_->setObjectName(QStringLiteral("startBenchmarkButton"));
-    stop_ = new QPushButton(tr("停止测试"), this); stop_->setObjectName(QStringLiteral("stopBenchmarkButton"));
-    save_ = new QPushButton(tr("保存配置草稿"), this); save_->setObjectName(QStringLiteral("saveBenchmarkDraftButton"));
-    actions->addWidget(start_); actions->addWidget(stop_); actions->addWidget(save_); actions->addStretch(); layout->addLayout(actions);
-    message_ = new QLabel(this); message_->setWordWrap(true); message_->setObjectName(QStringLiteral("benchmarkMessage")); layout->addWidget(message_);
-    auto *session = new QGroupBox(tr("会话与结果"), this); auto *sessionLayout = new QVBoxLayout(session);
+    auto *actions = new QGridLayout; actions->setObjectName(QStringLiteral("benchmarkPrimaryActionsLayout"));
+    actions->setHorizontalSpacing(8); actions->setVerticalSpacing(4);
+    start_ = new QPushButton(tr("开始测试"), test); start_->setObjectName(QStringLiteral("startBenchmarkButton"));
+    stop_ = new QPushButton(tr("停止测试"), test); stop_->setObjectName(QStringLiteral("stopBenchmarkButton"));
+    save_ = new QPushButton(tr("保存配置草稿"), test); save_->setObjectName(QStringLiteral("saveBenchmarkDraftButton"));
+    actions->addWidget(start_, 0, 0); actions->addWidget(stop_, 1, 0); actions->addWidget(save_, 2, 0);
+    testLayout->addLayout(actions);
+    message_ = new QLabel(test); message_->setWordWrap(true); message_->setObjectName(QStringLiteral("benchmarkMessage")); testLayout->addWidget(message_);
+    testLayout->addWidget(bodyScroll, 1);
+    views_->addTab(test, tr("测试"));
+    auto *session = new QGroupBox(tr("会话与结果"), body); auto *sessionLayout = new QVBoxLayout(session);
+    session->setObjectName(QStringLiteral("benchmarkSession"));
     state_ = new QLabel(session); state_->setWordWrap(true); state_->setTextInteractionFlags(Qt::TextSelectableByMouse); state_->setObjectName(QStringLiteral("benchmarkState"));
     protection_ = new QLabel(session); protection_->setWordWrap(true); protection_->setObjectName(QStringLiteral("benchmarkProtection"));
     details_ = new QLabel(session); details_->setWordWrap(true); details_->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -67,9 +91,13 @@ BenchmarkPage::BenchmarkPage(QWidget *parent) : QWidget(parent) {
     sessionLayout->addWidget(state_); sessionLayout->addWidget(protection_); sessionLayout->addWidget(progress_); sessionLayout->addWidget(details_);
     auto *outputs = new QHBoxLayout; report_ = new QPushButton(tr("查看报告"), session); directory_ = new QPushButton(tr("打开输出目录"), session);
     report_->setObjectName(QStringLiteral("benchmarkCurrentReportButton")); directory_->setObjectName(QStringLiteral("benchmarkOutputDirectoryButton"));
-    outputs->addWidget(report_); outputs->addWidget(directory_); outputs->addStretch(); sessionLayout->addLayout(outputs); layout->addWidget(session);
-    layout->addWidget(configuration);
-    results_ = new BenchmarkResultsView(this); layout->addWidget(results_);
+    outputs->addWidget(report_); outputs->addWidget(directory_); outputs->addStretch(); sessionLayout->addLayout(outputs); bodyLayout->addWidget(session);
+    bodyLayout->addWidget(configuration); bodyLayout->addStretch();
+    auto *reportScroll = new QScrollArea(views_); reportScroll->setObjectName(QStringLiteral("benchmarkReportScroll"));
+    reportScroll->setFrameShape(QFrame::NoFrame); reportScroll->setWidgetResizable(true); reportScroll->setFocusPolicy(Qt::NoFocus);
+    results_ = new BenchmarkResultsView(reportScroll); reportScroll->setWidget(results_);
+    views_->addTab(reportScroll, tr("报告"));
+    test->installEventFilter(this);
     start_->setProperty("requiresCore", true); stop_->setProperty("requiresCore", true);
     start_->setAccessibleDescription(tr("确认已保存 Profile、运行状态与采集能力后开始测试。"));
     stop_->setAccessibleDescription(tr("仅可停止当前已验证的面板会话；等待 worker 收尾。"));
@@ -77,13 +105,17 @@ BenchmarkPage::BenchmarkPage(QWidget *parent) : QWidget(parent) {
     report_->setAccessibleDescription(tr("当前会话结束并存在输出目录后，校验并显示报告。"));
     directory_->setAccessibleDescription(tr("存在当前会话输出目录时，使用系统文件管理器打开。"));
     for (auto *button : {start_, stop_, save_, report_, directory_}) {
+        button->setMinimumHeight(36);
         button->setAccessibleName(button->text()); button->setToolTip(button->accessibleDescription());
     }
     connect(start_, &QPushButton::clicked, this, &BenchmarkPage::begin);
     connect(stop_, &QPushButton::clicked, this, [this] { if (coordinator_ && !coordinator_->stop()) message_->setText(tr("停止请求不可用，请等待当前会话确认。")); });
     connect(save_, &QPushButton::clicked, this, [this] { (void)saveDraft(); });
     connect(report_, &QPushButton::clicked, this, [this] {
-        if (coordinator_) results_->loadPath(QDir(coordinator_->outputPath()).filePath(QStringLiteral("analysis_package.zip")));
+        if (coordinator_) {
+            views_->setCurrentIndex(1);
+            results_->loadPath(QDir(coordinator_->outputPath()).filePath(QStringLiteral("analysis_package.zip")));
+        }
     });
     connect(directory_, &QPushButton::clicked, this, [this] {
         if (coordinator_ && !QDesktopServices::openUrl(QUrl::fromLocalFile(coordinator_->outputPath())))
@@ -97,6 +129,38 @@ BenchmarkPage::BenchmarkPage(QWidget *parent) : QWidget(parent) {
         else qobject_cast<QLineEdit *>(editor)->setText(value);
     }
     loading_ = false; render();
+}
+bool BenchmarkPage::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == views_->widget(0) && (event->type() == QEvent::Resize || event->type() == QEvent::FontChange))
+        QTimer::singleShot(0, this, &BenchmarkPage::reflow);
+    return QWidget::eventFilter(watched, event);
+}
+void BenchmarkPage::reflow() {
+    for (const auto *name : {"benchmarkConfiguration", "benchmarkSession"}) {
+        auto *box = findChild<QGroupBox *>(QString::fromLatin1(name));
+        box->layout()->setContentsMargins(12, box->fontMetrics().height() + 8, 12, 12);
+    }
+    auto *test = views_->widget(0);
+    auto *actions = test->findChild<QGridLayout *>(QStringLiteral("benchmarkPrimaryActionsLayout"));
+    const QList<QPushButton *> buttons{start_, stop_, save_};
+    int columns = 1;
+    for (const int candidate : {3, 2, 1}) {
+        QList<int> widths(candidate, 0);
+        for (int index = 0; index < buttons.size(); ++index)
+            widths[index % candidate] = (std::max)(widths[index % candidate], buttons.at(index)->sizeHint().width());
+        int required = (candidate - 1) * actions->horizontalSpacing();
+        for (const auto width : widths) required += width;
+        if (required <= test->width()) { columns = candidate; break; }
+    }
+    for (int index = 0; index < buttons.size(); ++index) {
+        actions->removeWidget(buttons.at(index)); actions->addWidget(buttons.at(index), index / columns, index % columns);
+    }
+    for (int column = 0; column < 4; ++column) actions->setColumnStretch(column, column == columns ? 1 : 0);
+    for (const auto &[key, editor] : editors_) {
+        const auto sample = key == "scenario" || key == "map_name" || key == "weapon"
+            ? QStringLiteral("MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM") : QStringLiteral("MMMMMMMMMMMMMMMMMMMM");
+        editor->setMaximumWidth(editor->fontMetrics().horizontalAdvance(sample) + 32);
+    }
 }
 QByteArray BenchmarkPage::draft() const {
     Json result = Json::object();
@@ -126,6 +190,7 @@ void BenchmarkPage::bind(BenchmarkCoordinator &coordinator, ProfileCoordinator *
     coordinator_ = &coordinator; profiles_ = profiles; client_ = &client; ready_ = std::move(ready);
     connect(&coordinator, &BenchmarkCoordinator::changed, this, &BenchmarkPage::render);
     connect(&coordinator, &BenchmarkCoordinator::reportReady, results_, [this](const QString &directory) {
+        views_->setCurrentIndex(1);
         results_->loadPath(QDir(directory).filePath(QStringLiteral("analysis_package.zip")));
     });
     connect(&client, &ControlClient::statusReady, this, &BenchmarkPage::render);
@@ -164,6 +229,7 @@ void BenchmarkPage::begin() {
     render();
 }
 void BenchmarkPage::render() {
+    reflow();
     const bool protectedSession = coordinator_ && coordinator_->protectedSession();
     const bool busy = !pending_draft_.isEmpty() || (profiles_ && profiles_->isBusy()) || (coordinator_ && coordinator_->preparing());
     for (const auto &[key, editor] : editors_) editor->setEnabled(!protectedSession && !busy);

@@ -569,8 +569,9 @@ QWidget *createBenchmarkPage(QWidget *parent) {
     QWidget *content;
     QVBoxLayout *layout;
     auto *scroll = page(QStringLiteral("benchmarkPage"), QObject::tr("性能测试"), QObject::tr("配置测试、管理会话并查看报告"), parent, content, layout);
-    layout->addWidget(new BenchmarkPage(content));
-    layout->addStretch();
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff); scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    layout->setSizeConstraint(QLayout::SetMinAndMaxSize);
+    layout->addWidget(new BenchmarkPage(content), 1);
     return scroll;
 }
 

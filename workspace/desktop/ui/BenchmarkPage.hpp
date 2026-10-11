@@ -13,6 +13,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 class QLabel;
 class QPushButton;
 class QProgressBar;
+class QTabWidget;
 namespace aime::desktop {
 class BenchmarkResultsView;
 class BenchmarkPage final : public QWidget {
@@ -25,7 +26,10 @@ public:
     bool hasUnsavedDraft() const noexcept;
     bool saveDraft();
     void render();
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
 private:
+    void reflow();
     QByteArray draft() const;
     void loadDraft();
     void begin();
@@ -46,6 +50,7 @@ private:
     QPushButton *report_;
     QPushButton *directory_;
     BenchmarkResultsView *results_;
+    QTabWidget *views_;
     bool dirty_ = false;
     bool loading_ = false;
 };

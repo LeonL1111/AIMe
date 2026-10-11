@@ -1972,6 +1972,13 @@ void MainWindow::updateSummary() {
     navigation->setFixedWidth((std::max)(160, navigation->fontMetrics().horizontalAdvance(tr("实时预览")) + 48));
     for (int row = 0; row < navigation->count(); ++row)
         navigation->item(row)->setSizeHint(QSize(0, (std::max)(44, navigation->fontMetrics().height() + 20)));
+    auto *benchmarkPage = findChild<QScrollArea *>(QStringLiteral("benchmarkPage"));
+    const bool compactBenchmark = benchmarkPage->viewport()->height() < benchmarkPage->fontMetrics().height() * 16;
+    for (const auto *name : {"benchmarkPageTitle", "benchmarkPageSubtitle"})
+        findChild<QLabel *>(QString::fromLatin1(name))->setVisible(!compactBenchmark);
+    benchmarkPage->widget()->layout()->setContentsMargins(compactBenchmark ? 8 : 16, compactBenchmark ? 8 : 16,
+        compactBenchmark ? 8 : 16, compactBenchmark ? 8 : 16);
+    benchmarkPage->widget()->layout()->setSpacing(compactBenchmark ? 8 : 16);
     auto *tracking = findChild<QScrollArea *>(QStringLiteral("trackingPage"));
     const bool compactTracking = tracking->viewport()->height() < tracking->fontMetrics().height() * 16;
     for (const auto *name : {"trackingPageTitle", "trackingPageSubtitle"})

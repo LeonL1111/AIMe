@@ -242,92 +242,99 @@ private slots:
         }
         for (int page = 0; page < tabs->count(); ++page) {
             tabs->setCurrentIndex(page); QCoreApplication::processEvents();
-            auto *scroll = qobject_cast<QScrollArea *>(tabs->widget(page)); QVERIFY(scroll);
-            auto *heading = scroll->findChild<QLabel *>(scroll->objectName() + QStringLiteral("Title")); QVERIFY(heading);
-            QCOMPARE(heading->text(), tabs->tabText(page));
-            if (scroll->objectName() == QStringLiteral("trackingPage")) {
-                auto *bodyScroll = scroll->findChild<QScrollArea *>(QStringLiteral("trackingContentScroll")); QVERIFY(bodyScroll);
-                for (const auto *name : {"importTrackingProfileButton", "exportSavedProfileButton",
-                        "restoreTrackingDefaultsButton", "importV1SettingsButton"}) {
-                    auto *button = scroll->findChild<QPushButton *>(QString::fromLatin1(name)); QVERIFY(button);
-                    QTRY_VERIFY2_WITH_TIMEOUT((bodyScroll->ensureWidgetVisible(button),
-                        bodyScroll->viewport()->rect().contains(QRect(button->mapTo(bodyScroll->viewport(), QPoint{}), button->size()))),
-                        qPrintable(QStringLiteral("%1: button %2x%3 at %4,%5; inner viewport %6x%7")
-                            .arg(QString::fromLatin1(name)).arg(button->width()).arg(button->height())
-                            .arg(button->mapTo(bodyScroll->viewport(), QPoint{}).x()).arg(button->mapTo(bodyScroll->viewport(), QPoint{}).y())
-                            .arg(bodyScroll->viewport()->width()).arg(bodyScroll->viewport()->height())), 3000);
-                    const QRect rect(button->mapTo(bodyScroll->viewport(), QPoint{}), button->size());
-                    QVERIFY2(bodyScroll->viewport()->rect().contains(rect),
-                        qPrintable(QStringLiteral("%1: button [%2,%3 %4x%5], viewport %6x%7")
-                            .arg(QString::fromLatin1(name)).arg(rect.x()).arg(rect.y())
-                            .arg(rect.width()).arg(rect.height()).arg(bodyScroll->viewport()->width())
-                            .arg(bodyScroll->viewport()->height())));
-                    QVERIFY(button->height() >= button->fontMetrics().height() + 8);
-                    QVERIFY(!button->accessibleName().isEmpty()); QVERIFY(!button->accessibleDescription().isEmpty());
-                }
-            }
-            if (scroll->objectName() == QStringLiteral("otherFeaturesPage")) {
-                for (const auto *name : {"axisXEnabled", "axisYEnabled"}) {
-                    auto *check = scroll->findChild<QCheckBox *>(QString::fromLatin1(name)); QVERIFY(check);
-                    scroll->ensureWidgetVisible(check); QCoreApplication::processEvents();
-                    QVERIFY(scroll->viewport()->rect().contains(QRect(check->mapTo(scroll->viewport(), QPoint{}), check->size())));
-                    QVERIFY(!check->accessibleName().isEmpty()); QVERIFY(!check->accessibleDescription().isEmpty());
-                }
-                for (const auto *axis : {"X", "Y"}) {
-                    const auto prefix = QStringLiteral("axis") + QString::fromLatin1(axis);
-                    for (const auto *suffix : {"RatioEditor", "ApplyButton", "DiscardButton"}) {
-                        auto *control = scroll->findChild<QWidget *>(prefix + QString::fromLatin1(suffix)); QVERIFY(control);
-                        // QLineEdit exposes a cursor rectangle; acceptance checks the entire control.
-                        const auto center = control->mapTo(scroll->widget(), control->rect().center());
-                        scroll->ensureVisible(center.x(), center.y(), (control->width() + 1) / 2 + 4, (control->height() + 1) / 2 + 4);
-                        QCoreApplication::processEvents();
-                        const QRect rect(control->mapTo(scroll->viewport(), QPoint{}), control->size());
-                        QVERIFY2(scroll->viewport()->rect().contains(rect),
-                            qPrintable(QStringLiteral("%1: [%2,%3 %4x%5], viewport %6x%7")
-                                .arg(control->objectName()).arg(rect.x()).arg(rect.y()).arg(rect.width()).arg(rect.height())
-                                .arg(scroll->viewport()->width()).arg(scroll->viewport()->height())));
-                        QVERIFY(!control->accessibleName().isEmpty()); QVERIFY(!control->accessibleDescription().isEmpty());
+            auto *benchmarkViews = page == 4 ? window.findChild<QTabWidget *>(QStringLiteral("benchmarkViews")) : nullptr;
+            const int viewCount = benchmarkViews ? benchmarkViews->count() : 1;
+            for (int viewIndex = 0; viewIndex < viewCount; ++viewIndex) {
+                if (benchmarkViews) { benchmarkViews->setCurrentIndex(viewIndex); QCoreApplication::processEvents(); }
+                auto *scroll = qobject_cast<QScrollArea *>(tabs->widget(page)); QVERIFY(scroll);
+                auto *heading = scroll->findChild<QLabel *>(scroll->objectName() + QStringLiteral("Title")); QVERIFY(heading);
+                QCOMPARE(heading->text(), tabs->tabText(page));
+                if (scroll->objectName() == QStringLiteral("trackingPage")) {
+                    auto *bodyScroll = scroll->findChild<QScrollArea *>(QStringLiteral("trackingContentScroll")); QVERIFY(bodyScroll);
+                    for (const auto *name : {"importTrackingProfileButton", "exportSavedProfileButton",
+                            "restoreTrackingDefaultsButton", "importV1SettingsButton"}) {
+                        auto *button = scroll->findChild<QPushButton *>(QString::fromLatin1(name)); QVERIFY(button);
+                        QTRY_VERIFY2_WITH_TIMEOUT((bodyScroll->ensureWidgetVisible(button),
+                            bodyScroll->viewport()->rect().contains(QRect(button->mapTo(bodyScroll->viewport(), QPoint{}), button->size()))),
+                            qPrintable(QStringLiteral("%1: button %2x%3 at %4,%5; inner viewport %6x%7")
+                                .arg(QString::fromLatin1(name)).arg(button->width()).arg(button->height())
+                                .arg(button->mapTo(bodyScroll->viewport(), QPoint{}).x()).arg(button->mapTo(bodyScroll->viewport(), QPoint{}).y())
+                                .arg(bodyScroll->viewport()->width()).arg(bodyScroll->viewport()->height())), 3000);
+                        const QRect rect(button->mapTo(bodyScroll->viewport(), QPoint{}), button->size());
+                        QVERIFY2(bodyScroll->viewport()->rect().contains(rect),
+                            qPrintable(QStringLiteral("%1: button [%2,%3 %4x%5], viewport %6x%7")
+                                .arg(QString::fromLatin1(name)).arg(rect.x()).arg(rect.y())
+                                .arg(rect.width()).arg(rect.height()).arg(bodyScroll->viewport()->width())
+                                .arg(bodyScroll->viewport()->height())));
+                        QVERIFY(button->height() >= button->fontMetrics().height() + 8);
+                        QVERIFY(!button->accessibleName().isEmpty()); QVERIFY(!button->accessibleDescription().isEmpty());
                     }
                 }
+                if (scroll->objectName() == QStringLiteral("otherFeaturesPage")) {
+                    for (const auto *name : {"axisXEnabled", "axisYEnabled"}) {
+                        auto *check = scroll->findChild<QCheckBox *>(QString::fromLatin1(name)); QVERIFY(check);
+                        scroll->ensureWidgetVisible(check); QCoreApplication::processEvents();
+                        QVERIFY(scroll->viewport()->rect().contains(QRect(check->mapTo(scroll->viewport(), QPoint{}), check->size())));
+                        QVERIFY(!check->accessibleName().isEmpty()); QVERIFY(!check->accessibleDescription().isEmpty());
+                    }
+                    for (const auto *axis : {"X", "Y"}) {
+                        const auto prefix = QStringLiteral("axis") + QString::fromLatin1(axis);
+                        for (const auto *suffix : {"RatioEditor", "ApplyButton", "DiscardButton"}) {
+                            auto *control = scroll->findChild<QWidget *>(prefix + QString::fromLatin1(suffix)); QVERIFY(control);
+                            // QLineEdit exposes a cursor rectangle; acceptance checks the entire control.
+                            const auto center = control->mapTo(scroll->widget(), control->rect().center());
+                            scroll->ensureVisible(center.x(), center.y(), (control->width() + 1) / 2 + 4, (control->height() + 1) / 2 + 4);
+                            QCoreApplication::processEvents();
+                            const QRect rect(control->mapTo(scroll->viewport(), QPoint{}), control->size());
+                            QVERIFY2(scroll->viewport()->rect().contains(rect),
+                                qPrintable(QStringLiteral("%1: [%2,%3 %4x%5], viewport %6x%7")
+                                    .arg(control->objectName()).arg(rect.x()).arg(rect.y()).arg(rect.width()).arg(rect.height())
+                                    .arg(scroll->viewport()->width()).arg(scroll->viewport()->height())));
+                            QVERIFY(!control->accessibleName().isEmpty()); QVERIFY(!control->accessibleDescription().isEmpty());
+                        }
+                    }
+                }
+                QVERIFY(heading->font().pointSizeF() > scroll->font().pointSizeF());
+                QVERIFY2(scroll->viewport()->height() >= scroll->fontMetrics().height() * 2,
+                    qPrintable(QStringLiteral("page%1 viewport%2 line%3").arg(page).arg(scroll->viewport()->height()).arg(scroll->fontMetrics().height())));
+                QList<QWidget *> visited;
+                for (auto *widget : scroll->widget()->findChildren<QWidget *>()) {
+                    if (!widget->isVisibleTo(scroll->widget()) || !widget->isEnabled() || !(widget->focusPolicy() & Qt::TabFocus)) continue;
+                    if (qobject_cast<QLabel *>(widget) || qobject_cast<QAbstractScrollArea *>(widget->parentWidget())) continue;
+                    auto *target = scroll;
+                    for (auto *parent = widget->parentWidget(); parent && parent != scroll; parent = parent->parentWidget()) {
+                        if (auto *inner = qobject_cast<QScrollArea *>(parent)) { target = inner; break; }
+                    }
+                    target->ensureWidgetVisible(widget); QCoreApplication::processEvents();
+                    const QRect rect(widget->mapTo(target->viewport(), QPoint{}), widget->size());
+                    QVERIFY2(target->viewport()->rect().intersects(rect), qPrintable(widget->objectName()));
+                    auto *accessible = QAccessible::queryAccessibleInterface(widget); QVERIFY(accessible);
+                    visited.append(widget);
+                }
+                auto *first = visited.isEmpty() ? static_cast<QWidget *>(scroll) : visited.first();
+                first->setFocus(Qt::TabFocusReason);
+                QSet<QWidget *> chain;
+                auto *current = first;
+                for (int step = 0; step < 512; ++step) {
+                    QTest::keyClick(current, Qt::Key_Tab); QCoreApplication::processEvents();
+                    current = window.focusWidget(); QVERIFY(current); QVERIFY(current->isEnabled());
+                    if (chain.contains(current)) break;
+                    chain.insert(current);
+                }
+                QVERIFY(chain.size() > 1);
+                for (auto *widget : visited) {
+                    if (widget->focusProxy()) widget = widget->focusProxy();
+                    QVERIFY2(chain.contains(widget), qPrintable(widget->objectName()));
+                }
+                QCOMPARE(tabs->currentIndex(), page);
+                scroll->verticalScrollBar()->setValue(0); scroll->horizontalScrollBar()->setValue(0);
+                QCoreApplication::processEvents();
+                const auto label = qEnvironmentVariable("AIME_UI_MATRIX_LABEL", QStringLiteral("native-dpi"));
+                const auto file = QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
+                    + QStringLiteral("/A28-%1-%2-page%3%4.png").arg(label, QString::fromLatin1(QTest::currentDataTag())).arg(page)
+                        .arg(benchmarkViews && viewIndex == 1 ? QStringLiteral("-report") : QString{});
+                QVERIFY(window.grab().save(file));
             }
-            QVERIFY(heading->font().pointSizeF() > scroll->font().pointSizeF());
-            QVERIFY2(scroll->viewport()->height() >= scroll->fontMetrics().height() * 2,
-                qPrintable(QStringLiteral("page%1 viewport%2 line%3").arg(page).arg(scroll->viewport()->height()).arg(scroll->fontMetrics().height())));
-            QList<QWidget *> visited;
-            for (auto *widget : scroll->widget()->findChildren<QWidget *>()) {
-                if (!widget->isVisibleTo(scroll->widget()) || !widget->isEnabled() || !(widget->focusPolicy() & Qt::TabFocus)) continue;
-                if (qobject_cast<QLabel *>(widget) || qobject_cast<QAbstractScrollArea *>(widget->parentWidget())) continue;
-                auto *target = scroll;
-                auto *bodyScroll = scroll->findChild<QScrollArea *>(QStringLiteral("trackingContentScroll"));
-                if (bodyScroll && bodyScroll->widget()->isAncestorOf(widget)) target = bodyScroll;
-                target->ensureWidgetVisible(widget); QCoreApplication::processEvents();
-                const QRect rect(widget->mapTo(target->viewport(), QPoint{}), widget->size());
-                QVERIFY2(target->viewport()->rect().intersects(rect), qPrintable(widget->objectName()));
-                auto *accessible = QAccessible::queryAccessibleInterface(widget); QVERIFY(accessible);
-                visited.append(widget);
-            }
-            auto *first = visited.isEmpty() ? static_cast<QWidget *>(scroll) : visited.first();
-            first->setFocus(Qt::TabFocusReason);
-            QSet<QWidget *> chain;
-            auto *current = first;
-            for (int step = 0; step < 512; ++step) {
-                QTest::keyClick(current, Qt::Key_Tab); QCoreApplication::processEvents();
-                current = window.focusWidget(); QVERIFY(current); QVERIFY(current->isEnabled());
-                if (chain.contains(current)) break;
-                chain.insert(current);
-            }
-            QVERIFY(chain.size() > 1);
-            for (auto *widget : visited) {
-                if (widget->focusProxy()) widget = widget->focusProxy();
-                QVERIFY2(chain.contains(widget), qPrintable(widget->objectName()));
-            }
-            QCOMPARE(tabs->currentIndex(), page);
-            scroll->verticalScrollBar()->setValue(0); scroll->horizontalScrollBar()->setValue(0);
-            QCoreApplication::processEvents();
-            const auto label = qEnvironmentVariable("AIME_UI_MATRIX_LABEL", QStringLiteral("native-dpi"));
-            const auto file = QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
-                + QStringLiteral("/A28-%1-%2-page%3.png").arg(label, QString::fromLatin1(QTest::currentDataTag())).arg(page);
-            QVERIFY(window.grab().save(file));
         }
         qInfo() << "A28 matrix" << QTest::currentDataTag() << "DPR" << dpr << "logical client" << window.size()
             << "body_pt" << enlarged.pointSizeF();
@@ -648,11 +655,59 @@ private slots:
             + QStringLiteral("/A26-BenchmarkSmallWindow.png")));
         if (qEnvironmentVariableIsSet("AIME_UI_CAPTURE_MS")) QTest::qWait(qEnvironmentVariableIntValue("AIME_UI_CAPTURE_MS"));
     }
+    void benchmarkSubViewsKeepActionsAndDraftWhileBrowsing() {
+        aime::desktop::MainWindow window; window.resize(760, 460); window.show(); window.activateWindow();
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentIndex(4);
+        QVERIFY(QTest::qWaitForWindowExposed(&window)); QVERIFY(QTest::qWaitForWindowActive(&window));
+        auto *views = window.findChild<QTabWidget *>(QStringLiteral("benchmarkViews")); QVERIFY(views);
+        QCOMPARE(views->count(), 2); QCOMPARE(views->tabText(0), QStringLiteral("测试")); QCOMPARE(views->tabText(1), QStringLiteral("报告"));
+        auto *body = window.findChild<QScrollArea *>(QStringLiteral("benchmarkTestScroll")); QVERIFY(body);
+        auto *scenario = window.findChild<QLineEdit *>(QStringLiteral("benchmark_scenario")); QVERIFY(scenario);
+        body->ensureWidgetVisible(scenario); scenario->setFocus(); QTest::keyClick(scenario, Qt::Key_A, Qt::ControlModifier);
+        QTest::keyClicks(scenario, "offline-synthetic"); const auto draft = scenario->text();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest); QCoreApplication::processEvents(); QTest::qWait(30);
+        const auto buttons = {"startBenchmarkButton", "stopBenchmarkButton", "saveBenchmarkDraftButton"};
+        QList<QRect> positions;
+        for (const auto *name : buttons) {
+            auto *button = window.findChild<QPushButton *>(QString::fromLatin1(name)); QVERIFY(button);
+            QTRY_VERIFY(views->widget(0)->rect().contains(QRect(button->mapTo(views->widget(0), QPoint{}), button->size())));
+            positions.append(QRect(button->mapTo(views->widget(0), QPoint{}), button->size()));
+            QVERIFY(!button->isEnabled()); QVERIFY(button->height() >= button->fontMetrics().height() + 8);
+        }
+        body->verticalScrollBar()->setValue(body->verticalScrollBar()->maximum()); QCoreApplication::processEvents();
+        int position = 0;
+        for (const auto *name : buttons) {
+            auto *button = window.findChild<QPushButton *>(QString::fromLatin1(name));
+            QCOMPARE(QRect(button->mapTo(views->widget(0), QPoint{}), button->size()), positions.at(position++));
+        }
+        const auto artifacts = QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR);
+        QVERIFY(window.grab().save(artifacts + QStringLiteral("/U9b-test-dpr%1.png").arg(window.devicePixelRatioF())));
+        views->tabBar()->setFocus(); QTest::keyClick(views->tabBar(), Qt::Key_Right); QTRY_COMPARE(views->currentIndex(), 1);
+        auto *report = window.findChild<aime::desktop::BenchmarkResultsView *>(); QVERIFY(report && report->isVisibleTo(&window));
+        QVERIFY(report->findChild<QPushButton *>(QStringLiteral("benchmarkOpenReportButton"))->isEnabled());
+        QVERIFY(window.grab().save(artifacts + QStringLiteral("/U9b-report-dpr%1.png").arg(window.devicePixelRatioF())));
+        QTest::keyClick(views->tabBar(), Qt::Key_Left); QTRY_COMPARE(views->currentIndex(), 0); QCOMPARE(scenario->text(), draft);
+        auto font = window.font(); font.setPointSizeF(font.pointSizeF() * 1.5); window.setFont(font);
+        for (const auto *name : buttons) {
+            auto *button = window.findChild<QPushButton *>(QString::fromLatin1(name));
+            QTRY_VERIFY(views->widget(0)->rect().contains(QRect(button->mapTo(views->widget(0), QPoint{}), button->size())));
+            QTRY_VERIFY(button->height() >= button->fontMetrics().height() + 8);
+        }
+        body->ensureWidgetVisible(scenario); QCoreApplication::processEvents();
+        QVERIFY(scenario->width() <= scenario->maximumWidth()); QCOMPARE(scenario->text(), draft);
+        for (const auto *name : {"benchmarkConfiguration", "benchmarkSession"}) {
+            auto *box = window.findChild<QGroupBox *>(QString::fromLatin1(name)); QVERIFY(box);
+            auto *firstLabel = box->findChild<QLabel *>(); QVERIFY(firstLabel);
+            QTRY_VERIFY(firstLabel->mapTo(box, QPoint{}).y() >= box->fontMetrics().height() + 8);
+        }
+        QVERIFY(window.grab().save(artifacts + QStringLiteral("/U9b-font-dpr%1.png").arg(window.devicePixelRatioF())));
+    }
     void benchmarkResultsPageLayout() {
         aime::desktop::MainWindow window;
         window.resize(1120, 860); window.show();
         auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs"));
         QVERIFY(tabs); tabs->setCurrentWidget(window.findChild<QWidget *>("benchmarkPage"));
+        auto *views = window.findChild<QTabWidget *>(QStringLiteral("benchmarkViews")); QVERIFY(views); views->setCurrentIndex(1);
         auto *view = window.findChild<aime::desktop::BenchmarkResultsView *>();
         QVERIFY(view); QVERIFY(view->isVisibleTo(&window));
         aime::desktop::BenchmarkResult result;
@@ -661,7 +716,7 @@ private slots:
         auto *open = view->findChild<QPushButton *>(QStringLiteral("benchmarkOpenReportButton"));
         auto *table = view->findChild<QTableView *>(QStringLiteral("benchmarkMetricTable"));
         QVERIFY(open->isEnabled()); QVERIFY(QAccessible::queryAccessibleInterface(table));
-        auto *scroll = window.findChild<QScrollArea *>(QStringLiteral("benchmarkPage"));
+        auto *scroll = window.findChild<QScrollArea *>(QStringLiteral("benchmarkReportScroll"));
         QVERIFY(scroll); scroll->ensureWidgetVisible(table);
         QCoreApplication::processEvents();
         QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + QStringLiteral("/B03-BenchmarkPage.png")));
