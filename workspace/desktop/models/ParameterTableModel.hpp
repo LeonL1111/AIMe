@@ -31,7 +31,8 @@ public:
         MinimumRole,
         MaximumRole,
         StepRole,
-        ValidationErrorRole
+        ValidationErrorRole,
+        ExactTextRole,
     };
 
     explicit ParameterTableModel(ParameterEditModel &editModel, QObject *parent = nullptr);

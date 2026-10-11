@@ -442,7 +442,8 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     renderSummary();
 
     auto *copy = new QAction(table);
-    copy->setText(QObject::tr("复制选中单元格"));
+    copy->setText(QObject::tr("复制精确值或选中文字"));
+    copy->setObjectName(QStringLiteral("copyParameterCellsAction"));
     copy->setShortcut(QKeySequence::Copy);
     copy->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     copy->setStatusTip(copy->text());
@@ -473,7 +474,7 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
                 row = index.row(); cells.clear(); previousColumn = firstColumn - 1;
             }
             while (previousColumn + 1 < index.column()) { cells.push_back(QString{}); ++previousColumn; }
-            cells.push_back(index.data(Qt::DisplayRole).toString()); previousColumn = index.column();
+            cells.push_back(index.data(ParameterTableModel::ExactTextRole).toString()); previousColumn = index.column();
         }
         lines.push_back(cells.join(QStringLiteral("\t")));
         QApplication::clipboard()->setText(lines.join(QStringLiteral("\n")));

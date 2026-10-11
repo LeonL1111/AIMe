@@ -1097,18 +1097,62 @@ private slots:
         for (auto *action : table->actions())
             if (action->shortcut() == QKeySequence::Copy) copyAction = action;
         QVERIFY(copyAction);
-        copyAction->trigger();
-        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("250"));
+        QTRY_VERIFY_WITH_TIMEOUT((copyAction->trigger(), QApplication::clipboard()->text() == QStringLiteral("250")), 3000);
         auto *copyId = table->findChild<QAction *>(QStringLiteral("copyParameterIdAction"));
         QVERIFY(copyId);
-        copyId->trigger();
-        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("gmc.max_features"));
+        QTRY_VERIFY_WITH_TIMEOUT((copyId->trigger(), QApplication::clipboard()->text() == QStringLiteral("gmc.max_features")), 3000);
 
         window.findChild<QPushButton *>(QStringLiteral("cancelDraftButton"))->click();
         QCOMPARE(edits->dirtyCount(), 0);
         QCOMPARE(std::get<std::int64_t>(*edits->draftValue("gmc.max_features")), std::int64_t{160});
     }
 
+    void parameterCopyKeepsCanonicalUnderFilteringAndSorting() {
+        using Table = aime::desktop::ParameterTableModel;
+        aimer::TrackingConfig config;
+        aime::desktop::MainWindow window; window.resize(1120, 800); window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("trackingPage")));
+        auto *edits = window.parameterEditModel(); QVERIFY(edits);
+        const auto current = config.defaultValues(); QVERIFY(edits->updateRuntimeSnapshot("copy-core", 1, current));
+        const auto value = std::nextafter(0.55, 1.0);
+        QVERIFY(edits->setDraftValue("association.low_max_cost", value));
+        const auto hash = config.profileSha256(edits->draftValues());
+        auto *search = window.findChild<QLineEdit *>(QStringLiteral("parameterSearch")); QVERIFY(search);
+        search->setText(QStringLiteral("association.low_max_cost"));
+        auto *table = window.findChild<QTableView *>(QStringLiteral("parameterTable")); QVERIFY(table);
+        QCOMPARE(table->model()->rowCount(), 1);
+        table->sortByColumn(Table::DraftColumn, Qt::DescendingOrder);
+        const auto draft = table->model()->index(0, Table::DraftColumn);
+        QCOMPARE(draft.data().toString(), QStringLiteral("0.55"));
+        const auto text = edits->valueText("association.low_max_cost", value);
+        auto *copy = table->findChild<QAction *>(QStringLiteral("copyParameterCellsAction")); QVERIFY(copy);
+        table->setCurrentIndex(draft); table->scrollTo(draft); table->setFocus();
+        QTRY_VERIFY_WITH_TIMEOUT((copy->trigger(), QApplication::clipboard()->text() == text), 3000);
+        QTest::keyClick(table, Qt::Key_F2); QTRY_VERIFY(table->findChild<QLineEdit *>());
+        auto *editor = table->findChild<QLineEdit *>(); QCOMPARE(editor->text(), text);
+        QTest::keyClick(editor, Qt::Key_Escape);
+        table->selectionModel()->clearSelection();
+        const auto runtime = table->model()->index(0, Table::CurrentColumn);
+        table->selectionModel()->select(runtime, QItemSelectionModel::Select);
+        table->selectionModel()->select(draft, QItemSelectionModel::Select);
+        const auto both = runtime.data(Table::ExactTextRole).toString() + QStringLiteral("\t") + text;
+        QTRY_VERIFY_WITH_TIMEOUT((copy->trigger(), QApplication::clipboard()->text() == both), 3000);
+        QCOMPARE(config.profileSha256(edits->draftValues()), hash);
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
+            + QStringLiteral("/U4b-precise-dpr%1.png").arg(window.devicePixelRatioF())));
+        QVERIFY(!table->model()->setData(draft, QStringLiteral("not-a-number")));
+        table->setCurrentIndex(draft);
+        QTRY_VERIFY_WITH_TIMEOUT((copy->trigger(), QApplication::clipboard()->text() == QStringLiteral("not-a-number")), 3000);
+        QCOMPARE(config.profileSha256(edits->draftValues()), hash);
+        search->setText(QStringLiteral("selection.body_first_head_fallback_enabled"));
+        QCOMPARE(table->model()->rowCount(), 1); const auto boolean = table->model()->index(0, Table::DraftColumn);
+        table->setCurrentIndex(boolean);
+        const auto booleanText = edits->valueText("selection.body_first_head_fallback_enabled", *edits->draftValue("selection.body_first_head_fallback_enabled"));
+        QTRY_VERIFY_WITH_TIMEOUT((copy->trigger(), QApplication::clipboard()->text() == booleanText), 3000);
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
+            + QStringLiteral("/U4b-copy-dpr%1.png").arg(window.devicePixelRatioF())));
+    }
     void parameterPageKeyboardAndLayout() {
         aimer::TrackingConfig config;
         aime::desktop::MainWindow window;
@@ -1137,8 +1181,8 @@ private slots:
         QTest::keyClicks(editor, "5"); QTest::keyClick(editor, Qt::Key_Return);
         QTRY_COMPARE(std::get<std::int64_t>(*edits->draftValue("gmc.grid_size")), std::int64_t{5});
         QCOMPARE(std::get<std::int64_t>(*edits->draftValue("gmc.max_features")), std::int64_t{250});
-        QTest::keyClick(table, Qt::Key_C, Qt::ControlModifier);
-        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("5"));
+        QTRY_VERIFY_WITH_TIMEOUT((QTest::keyClick(table, Qt::Key_C, Qt::ControlModifier),
+            QApplication::clipboard()->text() == QStringLiteral("5")), 3000);
         auto *gridEditor = table->findChild<QLineEdit *>();
         if (gridEditor) QTest::qWait(10);
         table->setCurrentIndex(grid); table->setFocus();

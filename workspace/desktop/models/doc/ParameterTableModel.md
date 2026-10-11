@@ -32,8 +32,9 @@
 | `CurrentValueRole` / `DraftValueRole` | bool、qlonglong或double；未读运行值为空 |
 | `MinimumRole` / `MaximumRole` / `StepRole` | 可选清单数值界限 |
 | `ValidationErrorRole` | 草稿约束/输入错误 |
+| `ExactTextRole` | 当前/草稿列返回原 canonical 文本；非法草稿保留原输入，其它列返回显示文本 |
 
-Qt Display/Edit/Font/ToolTip 和 AccessibleText/Description 角色描述同一参数；辅助技术也能读取失败原文和输入错误。默认文本与其他17位浮点由原生 canonical 格式提供，int64不经double。字符解析拒绝双符号、尾随字符、分组符、整数溢出和非有限浮点。
+Qt Display/Edit/Font/ToolTip 和 AccessibleText/Description 角色描述同一参数；辅助技术也能读取失败原文和输入错误。DisplayRole 实数采用 C locale 六位有效数字，整数和开关保持原显示；相同简洁文本不代表精确值相同，草稿状态仍按原数值判断。ToolTip/AccessibleDescription 保留当前、草稿和默认精确文本；编辑器、ExactTextRole 与 Ctrl+C 使用原 canonical 值，int64不经double。显示、复制和过滤不修改 Profile、原数值或哈希。字符解析仍拒绝双符号、尾随字符、分组符、整数溢出和非有限浮点。刷新同时通知精确文本与辅助说明角色。
 
 ## 代理接口
 

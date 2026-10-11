@@ -77,6 +77,8 @@ QString ParameterTableModel::formatValue(const std::string_view name, const Trac
     if (!value) return QStringLiteral("—");
     if (const auto *boolean = std::get_if<bool>(value))
         return *boolean ? tr("启用") : tr("关闭");
+    if (const auto *real = std::get_if<double>(value))
+        return QLocale::c().toString(*real, 'g', 6);
     return edit_model_.valueText(name, *value);
 }
 
@@ -104,7 +106,7 @@ QString ParameterTableModel::rowTooltip(const TrackingParameterDefinition &defin
                       tr("类型：%1").arg(definition.type == TrackingParameterType::Boolean ? tr("开关")
                           : definition.type == TrackingParameterType::Integer ? tr("整数") : tr("实数")),
                       tr("说明：%1").arg(presentationText(definition, "description")),
-                      tr("默认值：%1").arg(formatValue(definition.name, &definition.defaultValue))};
+                      tr("默认值：%1").arg(edit_model_.valueText(definition.name, definition.defaultValue))};
     if (!definition.unit.empty()) lines.push_back(tr("单位：%1（%2）").arg(unitLabel(definition.unit), fromUtf8(definition.unit)));
     if (definition.minimum && definition.maximum)
         lines.push_back(tr("范围：%1～%2").arg(QLocale::c().toString(*definition.minimum, 'g', QLocale::FloatingPointShortest),
@@ -130,6 +132,15 @@ QVariant ParameterTableModel::data(const QModelIndex &index, const int role) con
     const auto key = std::string_view(definition->name);
     const auto *current = edit_model_.currentValue(key);
     const auto *draft = edit_model_.draftValue(key);
+    const auto exact = [this, key](const TrackingParameterValue *value) {
+        return value ? edit_model_.valueText(key, *value) : QStringLiteral("—");
+    };
+    const auto draftText = [&] { return edit_model_.hasInvalidText(key) ? edit_model_.invalidText(key) : exact(draft); };
+    if (role == ExactTextRole) {
+        if (index.column() == CurrentColumn) return exact(current);
+        if (index.column() == DraftColumn) return draftText();
+        return data(index, Qt::DisplayRole);
+    }
     QString validationMessage;
     if (role == ValidationErrorRole ||
         (role == Qt::DisplayRole && index.column() == StateColumn)) {
@@ -158,7 +169,9 @@ QVariant ParameterTableModel::data(const QModelIndex &index, const int role) con
     if (role == MaximumRole) return definition->maximum ? QVariant(*definition->maximum) : QVariant{};
     if (role == StepRole) return definition->step ? QVariant(*definition->step) : QVariant{};
     if (role == ValidationErrorRole) return validationMessage;
-    if (role == Qt::ToolTipRole || role == Qt::AccessibleDescriptionRole) return rowTooltip(*definition);
+    if (role == Qt::ToolTipRole || role == Qt::AccessibleDescriptionRole)
+        return rowTooltip(*definition) + tr("\n当前精确值：%1\n草稿精确值：%2\n表格实数显示六位有效数字；编辑与复制保留精确文本。")
+            .arg(exact(current)).arg(draftText());
     if (role == Qt::AccessibleTextRole)
         return tr("%1，当前运行值 %2，草稿 %3，%4")
             .arg(presentationText(*definition, "name"), formatValue(key, current),
@@ -280,8 +293,8 @@ void ParameterTableModel::refreshAll() {
     validation_ = edit_model_.validateDraft();
     if (rowCount() == 0) return;
     emit dataChanged(index(0, 0), index(rowCount() - 1, ColumnCount - 1),
-        {Qt::DisplayRole, Qt::EditRole, Qt::FontRole, Qt::AccessibleTextRole,
-         DirtyRole, ConflictRole, CurrentValueRole, DraftValueRole, ValidationErrorRole});
+        {Qt::DisplayRole, Qt::EditRole, Qt::FontRole, Qt::AccessibleTextRole, Qt::ToolTipRole, Qt::AccessibleDescriptionRole,
+         DirtyRole, ConflictRole, CurrentValueRole, DraftValueRole, ValidationErrorRole, ExactTextRole});
 }
 
 ParameterFilterProxyModel::ParameterFilterProxyModel(QObject *parent) : QSortFilterProxyModel(parent) {

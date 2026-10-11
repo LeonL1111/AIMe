@@ -98,7 +98,8 @@ private slots:
             const auto &definition = config.definitions().at(static_cast<std::size_t>(row));
             QVERIFY(definition.defaultValue == *edits.draftValue(definition.name));
             if (definition.type != aimer::TrackingParameterType::Boolean)
-                QCOMPARE(table.index(row, aime::desktop::ParameterTableModel::DraftColumn).data().toString().toStdString(), definition.defaultText);
+                QCOMPARE(table.index(row, aime::desktop::ParameterTableModel::DraftColumn)
+                    .data(aime::desktop::ParameterTableModel::ExactTextRole).toString().toStdString(), definition.defaultText);
             modules.insert(index.data(aime::desktop::ParameterTableModel::ModuleRole).toString());
         }
         QCOMPARE(names.size(), std::size_t{133});
@@ -109,6 +110,50 @@ private slots:
         }
     }
 
+    void compactDisplayKeepsExactEditorAndHash() {
+        using Table = aime::desktop::ParameterTableModel;
+        aimer::TrackingConfig config;
+        aime::desktop::ParameterEditModel edits(config);
+        auto current = config.defaultValues();
+        const auto name = std::string("association.low_max_cost");
+        const auto first = std::nextafter(0.55, 1.0);
+        const auto second = std::nextafter(first, 1.0);
+        current[name] = first;
+        QVERIFY(edits.updateRuntimeSnapshot("precise-core", 1, current));
+        QVERIFY(edits.setDraftValue(name, second));
+        const auto currentHash = config.profileSha256(*edits.currentValues());
+        const auto draftHash = config.profileSha256(edits.draftValues());
+        Table table(edits);
+        QAbstractItemModelTester tester(&table, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        const auto row = static_cast<int>(rowFor(table, QString::fromStdString(name)));
+        const auto runtime = table.index(row, Table::CurrentColumn);
+        const auto draft = table.index(row, Table::DraftColumn);
+        QCOMPARE(runtime.data().toString(), QStringLiteral("0.55")); QCOMPARE(draft.data().toString(), QStringLiteral("0.55"));
+        const auto firstText = QString::fromStdString(config.parameterText(name, first));
+        const auto secondText = QString::fromStdString(config.parameterText(name, second));
+        QVERIFY(firstText != secondText);
+        QCOMPARE(runtime.data(Table::ExactTextRole).toString(), firstText);
+        QCOMPARE(draft.data(Table::ExactTextRole).toString(), secondText);
+        QCOMPARE(draft.data(Qt::EditRole).toDouble(), second);
+        QCOMPARE(runtime.data(Table::CurrentValueRole).toDouble(), first);
+        QVERIFY(draft.data(Qt::AccessibleDescriptionRole).toString().contains(secondText));
+        QVERIFY(draft.data(Table::DirtyRole).toBool());
+        for (int r = 0; r < table.rowCount(); ++r) for (int c = 0; c < Table::ColumnCount; ++c) {
+            (void)table.index(r, c).data(); (void)table.index(r, c).data(Table::ExactTextRole);
+            (void)table.index(r, c).data(Qt::AccessibleDescriptionRole);
+        }
+        QCOMPARE(config.profileSha256(*edits.currentValues()), currentHash);
+        QCOMPARE(config.profileSha256(edits.draftValues()), draftHash);
+        QSignalSpy changed(&table, &QAbstractItemModel::dataChanged);
+        QVERIFY(!table.setData(draft, QStringLiteral("not-a-number")));
+        QVERIFY(!changed.isEmpty());
+        const auto roles = qvariant_cast<QList<int>>(changed.last().at(2));
+        QVERIFY(roles.contains(Table::ExactTextRole)); QVERIFY(roles.contains(Qt::AccessibleDescriptionRole));
+        QCOMPARE(draft.data().toString(), QStringLiteral("not-a-number"));
+        QCOMPARE(draft.data(Table::ExactTextRole).toString(), QStringLiteral("not-a-number"));
+        QCOMPARE(draft.data(Qt::EditRole).toString(), QStringLiteral("not-a-number"));
+        QCOMPARE(config.profileSha256(edits.draftValues()), draftHash);
+    }
     void chineseSearchKeepsCanonicalValues() {
         aimer::TrackingConfig config;
         aime::desktop::ParameterEditModel edits(config);
