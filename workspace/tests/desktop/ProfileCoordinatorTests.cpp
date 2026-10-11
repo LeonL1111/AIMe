@@ -231,11 +231,12 @@ private slots:
         preview_["capture_effective_mode"] = "primary-center";
         preview_["capture_fallback_reason"] = "none";
         dt::ControlClient client; dt::MainWindow window;
-        window.bindRuntime(client, context_); window.show();
+        window.bindRuntime(client, context_, true, QString::fromStdWString((context_.state_root / "launch-context.json").wstring())); window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
         auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
         QTRY_VERIFY(operation->isLoaded() && window.parameterEditModel()->hasRuntimeSnapshot());
         QTRY_VERIFY(window.findChild<QPushButton *>(QStringLiteral("resumeCoreButton"))->isEnabled());
+        QTRY_VERIFY(window.findChild<QLabel *>(QStringLiteral("benchmarkStartReadiness"))->text().contains(QStringLiteral("Core 已暂停")));
         auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs")); QVERIFY(tabs);
         const auto limit = window.screen()->availableGeometry().size() - (window.frameGeometry().size() - window.size());
         for (const auto &[size, name] : {std::pair{QSize(1200, 1000), QStringLiteral("wide")},
@@ -282,6 +283,10 @@ private slots:
         QVERIFY(paused_); QCOMPARE(commands_.count("resume"), 0);
         QCOMPARE(commands_.count("apply_tracking_parameters"), 0);
         QCOMPARE(rt::sha256File(context_.data_root / "settings.json"), settingsSha);
+        if (qEnvironmentVariableIsSet("AIME_UI_CAPTURE_MS")) {
+            window.setWindowTitle(QStringLiteral("AIMe v2.1 UI 截图"));
+            QTest::qWait((std::min)(30000, (std::max)(0, qEnvironmentVariableIntValue("AIME_UI_CAPTURE_MS"))));
+        }
     }
     void trackingImportStagesCompleteDraftWithoutApplying_data() {
         QTest::addColumn<QString>("kind");
