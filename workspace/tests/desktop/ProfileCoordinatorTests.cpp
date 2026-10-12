@@ -29,6 +29,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QMessageBox>
 #include <QTimer>
 #include <QScreen>
+#include <QAbstractScrollArea>
+#include <QAbstractItemView>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QGroupBox>
@@ -251,6 +253,33 @@ private slots:
                 QCoreApplication::processEvents();
                 QVERIFY(window.grab().save(QCoreApplication::applicationDirPath()
                     + QStringLiteral("/UI-connected-%1-page%2-dpr%3.png").arg(name).arg(index).arg(window.devicePixelRatioF())));
+                if (qEnvironmentVariableIsSet("AIME_UI_FULL_CAPTURE")) {
+                    auto scrollers = page->findChildren<QAbstractScrollArea *>(); scrollers.prepend(page);
+                    for (auto *scroll : scrollers) {
+                        if (!scroll->isVisibleTo(&window)) continue;
+                        auto *vertical = scroll->verticalScrollBar(); auto *horizontal = scroll->horizontalScrollBar();
+                        if (vertical->maximum() == 0 && horizontal->maximum() == 0) continue;
+                        QVERIFY(!scroll->objectName().isEmpty());
+                        const auto oldVertical = vertical->value(); const auto oldHorizontal = horizontal->value();
+                        const auto restoreScroll = qScopeGuard([=] { vertical->setValue(oldVertical); horizontal->setValue(oldHorizontal); });
+                        const auto vMax = vertical->maximum(); const auto hMax = horizontal->maximum();
+                        const auto vStep = name == QStringLiteral("narrow") && qobject_cast<QAbstractItemView *>(scroll)
+                            ? (std::max)(1, vMax) : (std::max)(1, vertical->pageStep() * 9 / 10);
+                        const auto hStep = (std::max)(1, horizontal->pageStep() * 9 / 10);
+                        QVERIFY((vMax / vStep + 2) * (hMax / hStep + 2) <= 128);
+                        for (int y = 0;; y = (std::min)(vMax, y + vStep)) {
+                            for (int x = 0;; x = (std::min)(hMax, x + hStep)) {
+                                vertical->setValue(y); horizontal->setValue(x); QCoreApplication::processEvents();
+                                QVERIFY(window.grab().save(QCoreApplication::applicationDirPath()
+                                    + QStringLiteral("/UI-connected-%1-page%2-%3-v%4-h%5-dpr%6.png")
+                                        .arg(name).arg(index).arg(scroll->objectName()).arg(y).arg(x).arg(window.devicePixelRatioF())));
+                                if (x == hMax) break;
+                            }
+                            if (y == vMax) break;
+                        }
+                        qInfo() << "UI full scroll" << name << index << scroll->objectName() << "range" << vMax << hMax << "step" << vStep << hStep;
+                    }
+                }
                 if (index == 4) {
                     auto *body = window.findChild<QScrollArea *>(QStringLiteral("benchmarkTestScroll")); QVERIFY(body);
                     QLabel *hint = nullptr;
