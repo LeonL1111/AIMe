@@ -236,6 +236,11 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
         auto *page = tabs->findChild<QWidget *>(id);
         if (page) tabs->setCurrentWidget(page);
     });
+    connect(navigation, &QListWidget::itemSelectionChanged, navigation, [navigation] {
+        const auto selected = navigation->selectedItems();
+        if (selected.size() == 1 && navigation->currentItem() != selected.first())
+            navigation->setCurrentItem(selected.first());
+    });
     connect(tabs, &QTabWidget::currentChanged, navigation, [tabs, navigation](int index) {
         if (index < 0) return;
         const auto id = tabs->widget(index)->objectName();

@@ -1616,6 +1616,19 @@ private slots:
         auto *navigation = window.findChild<QListWidget *>(QStringLiteral("pageNavigation")); QVERIFY(navigation);
         auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs")); QVERIFY(tabs);
         QCOMPARE(navigation->count(), 7);
+        for (int row = 0; row < navigation->count(); ++row) {
+            navigation->selectionModel()->select(navigation->model()->index(row, 0),
+                QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+            QCOMPARE(tabs->currentWidget()->objectName(), navigation->item(row)->data(Qt::UserRole).toString());
+            QCOMPARE(navigation->currentRow(), row);
+        }
+        QTest::keyClick(navigation, Qt::Key_Up);
+        QCOMPARE(navigation->currentRow(), 5);
+        QCOMPARE(tabs->currentWidget()->objectName(), QStringLiteral("hotkeysPage"));
+        QTest::keyClick(navigation, Qt::Key_Down);
+        QCOMPARE(navigation->currentRow(), 6);
+        navigation->clearSelection();
+        QCOMPARE(tabs->currentWidget()->objectName(), QStringLiteral("diagnosticsPage"));
         navigation->setCurrentRow(3);
         QCOMPARE(tabs->currentWidget()->objectName(), QStringLiteral("otherFeaturesPage"));
         window.findChild<QPushButton *>(QStringLiteral("bodyParameterButton"))->click();
