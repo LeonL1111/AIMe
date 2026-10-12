@@ -88,6 +88,15 @@ target_compile_definitions(CorePathContractTests PRIVATE
 aime_compile_options(CorePathContractTests)
 set_target_properties(CorePathContractTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
 add_test(NAME CorePathContractTests COMMAND CorePathContractTests)
+add_executable(MouseControllerTests tests/MouseControllerTests.cpp src/MouseController.cpp)
+target_include_directories(MouseControllerTests PRIVATE "${PROJECT_SOURCE_DIR}/include"
+    "${PROJECT_SOURCE_DIR}/deps/IbInputSimulator")
+target_link_libraries(MouseControllerTests PRIVATE aime_runtime aime_config User32)
+target_compile_definitions(MouseControllerTests PRIVATE
+    "AIME_TEST_INPUT_LIBRARY=\"${AIME_RUNTIME_ROOT}/IbInputSimulator.dll\"")
+aime_compile_options(MouseControllerTests)
+set_target_properties(MouseControllerTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+add_test(NAME MouseControllerTests COMMAND MouseControllerTests)
 add_executable(CoreInferenceInputsTests tests/CoreInferenceInputsTests.cpp)
 target_link_libraries(CoreInferenceInputsTests PRIVATE aime_runtime aime_config)
 target_include_directories(CoreInferenceInputsTests PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
