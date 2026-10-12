@@ -200,23 +200,29 @@ public static class AIMeLabUiDpi {
     [DllImport("user32.dll", SetLastError=true)]
     static extern uint SendInput(uint count, Input[] inputs, int size);
 
-    public static void TypeUnicode(uint pid, string text) {
+    public static void TypeUnicode(uint pid, string text, bool replace = true) {
         if (pid == 0 || text == null || text.Length > 4096 || text.IndexOfAny(new[] {'\0', '\r', '\n', '\t'}) >= 0)
             throw new ArgumentException("LOCAL_UI_TEXT_INPUT");
         if (ForegroundOwner() != pid) throw new InvalidOperationException("LOCAL_UI_TEXT_FOCUS");
         foreach (int key in new[] {16, 17, 18, 91, 92})
             if ((GetAsyncKeyState(key) & 0x8000) != 0) throw new InvalidOperationException("LOCAL_UI_TEXT_MODIFIER");
         var inputs = new List<Input>();
-        inputs.Add(new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {key = 17}}});
-        inputs.Add(new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {key = 65}}});
-        inputs.Add(new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {key = 65, flags = 2}}});
-        inputs.Add(new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {key = 17, flags = 2}}});
-        // VK_PACKET carries literal UTF-16 units without keyboard-layout or IME punctuation mapping.
-        foreach (char value in text) {
-            inputs.Add(new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {scan = value, flags = 4}}});
-            inputs.Add(new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {scan = value, flags = 6}}});
+        if (replace) {
+            inputs.Add(new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {key = 17}}});
+            inputs.Add(new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {key = 65}}});
+            inputs.Add(new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {key = 65, flags = 2}}});
+            inputs.Add(new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {key = 17, flags = 2}}});
         }
-        if (text.Length == 0) {
+        // Keep supplementary-character surrogate units together before their key-up events.
+        for (int index = 0; index < text.Length;) {
+            int units = char.IsSurrogatePair(text, index) ? 2 : 1;
+            if (units == 1 && char.IsSurrogate(text[index])) throw new ArgumentException("LOCAL_UI_TEXT_INPUT");
+            for (uint flags = 4; flags <= 6; flags += 2)
+                for (int unit = 0; unit < units; ++unit)
+                    inputs.Add(new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {scan = text[index + unit], flags = flags}}});
+            index += units;
+        }
+        if (replace && text.Length == 0) {
             inputs.Add(new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {key = 8}}});
             inputs.Add(new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {key = 8, flags = 2}}});
         }
@@ -224,7 +230,7 @@ public static class AIMeLabUiDpi {
         uint sent = SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf(typeof(Input)));
         if (sent != inputs.Count) {
             int error = Marshal.GetLastWin32Error();
-            if (sent > 0 && sent < 4) {
+            if (replace && sent > 0 && sent < 4) {
                 SendInput(2, new[] {
                     new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {key = 65, flags = 2}}},
                     new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {key = 17, flags = 2}}}
@@ -361,12 +367,24 @@ switch($spec.action){
   $focused=[Windows.Automation.AutomationElement]::FocusedElement
   if([AIMeLabUiDpi]::ForegroundOwner() -ne $owned.Id -or $focused.Current.ProcessId -ne $owned.Id -or
      $focused.Current.AutomationId -cne $target.Current.AutomationId){throw 'LOCAL_UI_TEXT_FOCUS'}
-  [AIMeLabUiDpi]::TypeUnicode($owned.Id,$text)
   $pattern=[Windows.Automation.ValuePattern]$target.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
-  $deadline=[DateTime]::UtcNow.AddSeconds(2)
-  while($pattern.Current.Value -cne $text -and [DateTime]::UtcNow -lt $deadline){
-   if([AIMeLabUiDpi]::ForegroundOwner() -ne $owned.Id){throw 'LOCAL_UI_TEXT_FOCUS'}
-   Start-Sleep -Milliseconds 20
+  # Supplementary commits must not overtake Qt's queued key events from a preceding segment.
+  $segments=@([regex]::Matches($text,'[^\uD800-\uDFFF]+|[\uD800-\uDBFF][\uDC00-\uDFFF]')|ForEach-Object {$_.Value})
+  if(($segments -join '') -cne $text){throw 'LOCAL_UI_TEXT_INPUT'}
+  if($text.Length -eq 0){$segments=@('')}
+  $expected='';$replace=$true;$inputDeadline=[DateTime]::UtcNow.AddSeconds(5)
+  foreach($segment in $segments){
+   if([DateTime]::UtcNow -ge $inputDeadline){throw 'LOCAL_UI_TEXT_TIMEOUT'}
+   $focused=[Windows.Automation.AutomationElement]::FocusedElement
+   if($focused.Current.ProcessId -ne $owned.Id -or $focused.Current.AutomationId -cne $target.Current.AutomationId){throw 'LOCAL_UI_TEXT_FOCUS'}
+   [AIMeLabUiDpi]::TypeUnicode($owned.Id,$segment,$replace)
+   $expected+=$segment;$replace=$false
+   $deadline=[DateTime]::UtcNow.AddSeconds(2)
+   while($pattern.Current.Value -cne $expected -and [DateTime]::UtcNow -lt $deadline){
+    if([AIMeLabUiDpi]::ForegroundOwner() -ne $owned.Id){throw 'LOCAL_UI_TEXT_FOCUS'}
+    Start-Sleep -Milliseconds 20
+   }
+   if([AIMeLabUiDpi]::ForegroundOwner() -ne $owned.Id -or $pattern.Current.Value -cne $expected){throw 'LOCAL_UI_TEXT_READBACK'}
   }
   if([AIMeLabUiDpi]::ForegroundOwner() -ne $owned.Id -or $pattern.Current.Value -cne $text){throw 'LOCAL_UI_TEXT_READBACK'}
   $r.value=$pattern.Current.Value

@@ -224,14 +224,14 @@ if(-not $rejected){throw 'pending unsafe restoration accepted'}
         script = next(value for value in checks.ui_action.__code__.co_consts
                       if isinstance(value, str) and 'public static class AIMeLabUiDpi' in value)
         native = re.search(r"Add-Type -TypeDefinition @'\n(.*?)\n'@", script, re.S).group(1)
-        action = re.search(r"  (\[AIMeLabUiDpi\]::TypeUnicode\(\$owned.Id,\$text\))", script).group(1)
+        action = '[AIMeLabUiDpi]::TypeUnicode($owned.Id,$text)'
         probe = r"""
 $ErrorActionPreference='Stop'
 Add-Type -TypeDefinition @'
 NATIVE_DEFINITION
 '@
 Add-Type -AssemblyName System.Windows.Forms
-$form=[Windows.Forms.Form]::new();$form.Text='AIMe keyboard entry check';$form.ShowInTaskbar=$false
+$form=[Windows.Forms.Form]::new();$form.Text='AIMe keyboard entry check';$form.ShowInTaskbar=$true
 $edit=[Windows.Forms.TextBox]::new();$edit.Name='benchmark_scenario';$edit.Text='previous';$form.Controls.Add($edit)
 # The legacy .NET Framework single-line Edit fixture needs the Qt Ctrl+A behavior explicitly.
 $edit.add_KeyDown({if($_.Control -and $_.KeyCode -eq [Windows.Forms.Keys]::A){$edit.SelectAll();$_.SuppressKeyPress=$true}})
@@ -243,7 +243,7 @@ try {
  }
  if([AIMeLabUiDpi]::ForegroundOwner() -ne $PID){throw 'editor did not receive foreground'}
  $owned=@{Id=$PID}
- foreach($bad in @("bad`ntext",("x"*4097))){
+ foreach($bad in @("bad`ntext",("x"*4097),([string][char]0xd83d),([string][char]0xde00))){
   $rejected=$false;try{[AIMeLabUiDpi]::TypeUnicode($PID,$bad)}catch{if($_.Exception.InnerException.Message -ceq 'LOCAL_UI_TEXT_INPUT'){$rejected=$true}else{throw}}
   if(-not $rejected -or $edit.Text -cne 'previous'){throw 'invalid keyboard input was accepted'}
  }
@@ -266,6 +266,9 @@ try {
   throw 'Unicode input did not roundtrip'
  }
  }
+ [AIMeLabUiDpi]::TypeUnicode($PID,'末尾😀',$false)
+ [Windows.Forms.Application]::DoEvents()
+ if($edit.Text -cne (('x'*4096)+'末尾😀')){throw 'Unicode append did not roundtrip'}
 } finally {$form.Close();$form.Dispose()}
 'passed'
 """.replace('NATIVE_DEFINITION', native).replace('ACTION_DEFINITION', action)
