@@ -60,7 +60,8 @@ class SettingsStoreTests final : public QObject {
 private slots:
     void hashesAndImmutableBytes();
     void strictSettingsAndDefaultCompatibility();
-    void priorDefinitionKeepsBytesAndAddsUnboundAdaptiveKey();
+    void priorDefinitionsKeepBytesAndAddDefaults_data();
+    void priorDefinitionsKeepBytesAndAddDefaults();
     void committedHistoryAndOrphans();
     void corruptionAndExplicitRestore();
     void optimisticConflictAndOwnership();
@@ -106,6 +107,10 @@ void SettingsStoreTests::strictSettingsAndDefaultCompatibility() {
     QFile file(QString::fromUtf8(AIME_SETTINGS_TEMPLATE));
     if (!file.open(QIODevice::ReadOnly)) QFAIL("Settings template open failed");
     QCOMPARE(Json::parse(dt::SettingsStore::defaultValues()), Json::parse(file.readAll().toStdString()).at("values"));
+    const auto defaults = Json::parse(saved.settings.values_json);
+    QCOMPARE(defaults.at("hotkey_voice_enabled"), Json(false));
+    QCOMPARE(defaults.at("key_tracking_enabled"), Json(false));
+    QCOMPARE(defaults.at("hotkey_tracking_trigger"), Json("none"));
     auto json = Json::parse(document);
     const auto invalid = [&](const Json &value, std::string_view code) {
         rejects([&] { (void)store.decode(value.dump()); }, code);
@@ -118,6 +123,24 @@ void SettingsStoreTests::strictSettingsAndDefaultCompatibility() {
     changed = json; changed["values"]["hotkey_pause"] = "Alt+F4"; invalid(changed, "SETTINGS_HOTKEY");
     changed = json; changed["values"]["hotkey_pause"] = "Ctrl+A";
     changed["values"]["hotkey_resume"] = "Shift+A"; invalid(changed, "SETTINGS_HOTKEY_CONFLICT");
+    for (const auto *key : {"hotkey_voice_enabled", "key_tracking_enabled", "hotkey_tracking_trigger"}) {
+        changed = json; changed["values"].erase(key); invalid(changed, "DATA_FIELDS");
+        for (const auto &wrong : {Json(nullptr), Json(1), Json::array(), Json::object()}) {
+            changed = json; changed["values"][key] = wrong; invalid(changed, "SETTINGS_TYPE");
+        }
+    }
+    for (const auto *key : {"hotkey_voice_enabled", "key_tracking_enabled"}) {
+        changed = json; changed["values"][key] = "false"; invalid(changed, "SETTINGS_TYPE");
+    }
+    changed = json; changed["values"]["hotkey_tracking_trigger"] = false; invalid(changed, "SETTINGS_TYPE");
+    changed = json; changed["values"]["hotkey_tracking_trigger"] = "A"; invalid(changed, "SETTINGS_HOTKEY");
+    changed = json; changed["values"]["hotkey_tracking_trigger"] = "Ctrl+Alt+Delete"; invalid(changed, "SETTINGS_HOTKEY");
+    changed = json; changed["values"]["hotkey_head_body_adaptive"] = "Alt+C";
+    changed["values"]["hotkey_tracking_trigger"] = "Ctrl+C"; invalid(changed, "SETTINGS_HOTKEY_CONFLICT");
+    changed = json; changed["values"]["key_tracking_enabled"] = true; invalid(changed, "SETTINGS_HOTKEY");
+    changed = json; changed["values"]["hotkey_voice_enabled"] = true;
+    changed["values"]["key_tracking_enabled"] = true; changed["values"]["hotkey_tracking_trigger"] = "Ctrl+Mouse5";
+    QCOMPARE(store.decode(changed.dump()).values_json, changed["values"].dump());
     changed = json; changed["commit_sequence"] = -1; invalid(changed, "SETTINGS_SEQUENCE");
     changed = json; changed["data_contract"]["settings_definition_sha256"] = std::string(64, 'a');
     invalid(changed, "SETTINGS_CONTRACT");
@@ -135,29 +158,68 @@ void SettingsStoreTests::strictSettingsAndDefaultCompatibility() {
     changed = json; changed["commit_sequence"] = (std::numeric_limits<std::uint64_t>::max)();
     QCOMPARE(store.decode(changed.dump()).commit_sequence, (std::numeric_limits<std::uint64_t>::max)());
 }
-void SettingsStoreTests::priorDefinitionKeepsBytesAndAddsUnboundAdaptiveKey() {
+void SettingsStoreTests::priorDefinitionsKeepBytesAndAddDefaults_data() {
+    QTest::addColumn<QString>("definition");
+    QTest::newRow("four-hotkey") << QStringLiteral("cc2f6e78197d8e0e0e1ebf9bb7de485f5c862eb3bcb52524fe2538947ce7c805");
+    QTest::newRow("five-hotkey") << QStringLiteral("30f7ba7480163880a47dfbfa5a226b0a82b225225af8c6fd6787e80fbb99fb4e");
+}
+void SettingsStoreTests::priorDefinitionsKeepBytesAndAddDefaults() {
+    QFETCH(QString, definition);
     QTemporaryDir temporary(tempPattern()); QVERIFY(temporary.isValid());
     const auto ctx = context(temporary.path()); aimer::TrackingConfig config; dt::SettingsStore store(ctx, config);
     const auto saved = initial(ctx, config);
     auto old = Json::parse(store.encode(saved.settings));
-    old["data_contract"]["settings_definition_sha256"] = "cc2f6e78197d8e0e0e1ebf9bb7de485f5c862eb3bcb52524fe2538947ce7c805";
-    old["values"].erase("hotkey_head_body_adaptive");
+    old["data_contract"]["settings_definition_sha256"] = definition.toStdString();
+    const bool fourHotkey = definition.startsWith("cc2f6e");
+    if (fourHotkey) old["values"].erase("hotkey_head_body_adaptive");
+    else old["values"]["hotkey_head_body_adaptive"] = "Alt+C";
+    for (const auto *key : {"hotkey_voice_enabled", "key_tracking_enabled", "hotkey_tracking_trigger"}) old["values"].erase(key);
+    QVERIFY(dt::SettingsStore::canReadContracts(old["data_contract"].dump(), config));
     const auto bytes = QByteArray::fromStdString(old.dump(2) + "\n");
     const auto file = ctx.data_root / "settings.json";
     dt::storage::atomicWrite(ctx, file, bytes, "fixture");
     const auto before = rt::sha256File(file); const auto loaded = store.inspect();
     QVERIFY(loaded.current); QCOMPARE(loaded.current->document_sha256, before);
     auto values = Json::parse(loaded.current->settings.values_json);
-    QCOMPARE(values.at("hotkey_head_body_adaptive").get<std::string>(), std::string("none"));
+    auto expected = old["values"];
+    if (fourHotkey) expected["hotkey_head_body_adaptive"] = "none";
+    expected["hotkey_voice_enabled"] = false; expected["key_tracking_enabled"] = false;
+    expected["hotkey_tracking_trigger"] = "none";
+    QCOMPARE(values, expected);
     QCOMPARE(dt::storage::read(ctx, file), bytes);
-    auto malformed = old; malformed["values"]["hotkey_head_body_adaptive"] = "F12";
-    rejects([&] { (void)store.decode(malformed.dump()); }, "SETTINGS_CONTRACT");
+    auto malformed = old;
+    if (fourHotkey) {
+        malformed["values"]["hotkey_head_body_adaptive"] = "F12";
+        rejects([&] { (void)store.decode(malformed.dump()); }, "SETTINGS_CONTRACT");
+    }
+    for (const auto *key : {"hotkey_voice_enabled", "key_tracking_enabled", "hotkey_tracking_trigger"}) {
+        malformed = old; malformed["values"][key] = expected[key];
+        rejects([&] { (void)store.decode(malformed.dump()); }, "SETTINGS_CONTRACT");
+    }
+    malformed = old; malformed["values"]["unexpected"] = false;
+    rejects([&] { (void)store.decode(malformed.dump()); }, "DATA_FIELDS");
+    malformed = old; malformed["values"]["game_sensitivity"] = "1";
+    rejects([&] { (void)store.decode(malformed.dump()); }, "SETTINGS_TYPE");
+    malformed = old; malformed["values"] = Json::array();
+    rejects([&] { (void)store.decode(malformed.dump()); }, "SETTINGS_JSON_OBJECT");
     malformed = old; malformed["data_contract"]["settings_definition_sha256"] = std::string(64, 'a');
+    QVERIFY(!dt::SettingsStore::canReadContracts(malformed["data_contract"].dump(), config));
     rejects([&] { (void)store.decode(malformed.dump()); }, "SETTINGS_CONTRACT");
     values["hotkey_head_body_adaptive"] = "F12";
+    values["hotkey_voice_enabled"] = true; values["key_tracking_enabled"] = true;
+    values["hotkey_tracking_trigger"] = "Ctrl+Mouse5";
     const auto next = store.commit(loaded.current->settings.profile, values.dump(), before);
-    QCOMPARE(Json::parse(next.settings.values_json).at("hotkey_head_body_adaptive").get<std::string>(), std::string("F12"));
+    QCOMPARE(Json::parse(next.settings.values_json), values);
     QCOMPARE(dt::storage::read(ctx, ctx.data_root / "history" / (before + ".settings.json")), bytes);
+    rejects([&] { (void)store.commit(next.settings.profile, expected.dump(), before); }, "STORE_SETTINGS_CHANGED");
+    const auto restored = store.restore(before, next.document_sha256);
+    QCOMPARE(restored.document_sha256, before);
+    QCOMPARE(Json::parse(restored.settings.values_json), expected);
+    QCOMPARE(dt::storage::read(ctx, file), bytes);
+    QCOMPARE(store.inspect().current->settings.values_json, restored.settings.values_json);
+    const auto restoredNew = store.restore(next.document_sha256, before);
+    QCOMPARE(restoredNew.settings.values_json, next.settings.values_json);
+    QCOMPARE(store.inspect().current->settings.values_json, next.settings.values_json);
 }
 void SettingsStoreTests::committedHistoryAndOrphans() {
     QTemporaryDir temporary(tempPattern()); const auto ctx = context(temporary.path()); aimer::TrackingConfig config;

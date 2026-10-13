@@ -14,6 +14,9 @@
     "hotkey_ct_head": "none",
     "hotkey_t_head": "none",
     "hotkey_head_body_adaptive": "none",
+    "hotkey_voice_enabled": false,
+    "key_tracking_enabled": false,
+    "hotkey_tracking_trigger": "none",
     "tracking_profile_name": "默认参数",
     "benchmark_draft": {
       "scenario": "实战观察",
