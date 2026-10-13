@@ -26,7 +26,7 @@ template<class F> void rejects(F operation, const char *code) {
 rt::RuntimeContext fixture(const rt::fs::path &root) {
     rt::RuntimeContext ctx;
     ctx.mode = "dev"; ctx.artifact_origin = "dev"; ctx.application_id = "AIMe2";
-    ctx.app_version = "v2.1"; ctx.runtime_id = "r2"; ctx.workspace_id = "synthetic-workspace";
+    ctx.app_version = "v2.1.1"; ctx.runtime_id = "r2"; ctx.workspace_id = "synthetic-workspace";
     ctx.dev_channel = "instance-contract-tests"; ctx.namespace_id = "dev:synthetic-workspace:instance-contract-tests";
     ctx.instance_id = "synthetic-instance"; ctx.build_id = rt::sha256Text("synthetic build");
     ctx.settings_schema = "aime.v2.desktop-settings.v1";
@@ -146,7 +146,7 @@ int wmain(int argc, wchar_t **argv) {
         auto frozen = fixture(ctx.data_root / "frozen-candidate");
         frozen.mode = "test"; frozen.artifact_origin = "candidate"; frozen.dev_channel.clear();
         frozen.test_run_id = "synthetic-candidate"; frozen.namespace_id = "test:synthetic:candidate";
-        frozen.release_id = "v2.1-b" + frozen.build_id.substr(0, 16);
+        frozen.release_id = "v2.1.1-b" + frozen.build_id.substr(0, 16);
         frozen.components["desktop"] = {rt::sha256Text("frozen GUI"), rt::sha256Text("GUI bytes"), {}};
         frozen.components["benchmark"] = {rt::sha256Text("frozen worker"), rt::sha256Text("worker bytes"), {}};
         {

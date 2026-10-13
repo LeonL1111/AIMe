@@ -5,6 +5,7 @@ Complete license text located at workspace/LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "MainWindow.hpp"
+#include "BuildInfo.hpp"
 #include "../ui/Pages.hpp"
 #include "../ui/Theme.hpp"
 #include "../ui/HotkeyEditor.hpp"
@@ -113,7 +114,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     setObjectName(QStringLiteral("mainWindow"));
     connect(QGuiApplication::styleHints()->accessibility(), &QAccessibilityHints::contrastPreferenceChanged,
         this, [this] { refreshTheme(); }, Qt::QueuedConnection);
-    setWindowTitle(QStringLiteral("AIMe v2.1"));
+    const auto version = aime::build::version();
+    setWindowTitle(QStringLiteral("AIMe ") + QString::fromUtf8(version.data(), version.size()));
     auto *root = new QWidget(this);
     root->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     auto *layout = new QVBoxLayout(root);
@@ -133,7 +135,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     summaryScroll->setWidget(summaryContent);
     auto *header = new QGridLayout;
     header->setObjectName(QStringLiteral("summaryHeaderLayout"));
-    auto *title = textLabel(QStringLiteral("AIMe v2.1"), root);
+    auto *title = textLabel(windowTitle(), root);
     title->setObjectName(QStringLiteral("windowTitleLabel"));
     auto titleFont = title->font();
     titleFont.setPointSizeF(titleFont.pointSizeF() * 1.25);

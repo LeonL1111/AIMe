@@ -86,6 +86,13 @@ double contrastRatio(const QColor &first, const QColor &second) {
 class GuiShellTests final : public QObject {
     Q_OBJECT
 private slots:
+    void windowVersionMatchesBuildIdentity() {
+        aime::desktop::MainWindow window;
+        QCOMPARE(window.windowTitle(), QStringLiteral("AIMe v2.1.1"));
+        auto *title = window.findChild<QLabel *>(QStringLiteral("windowTitleLabel"));
+        QVERIFY(title);
+        QCOMPARE(title->text(), window.windowTitle());
+    }
     void secondaryActionsKeepIntrinsicWidthsAndTechnicalDetails() {
         aime::desktop::MainWindow window; window.resize(1120, 800); window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));

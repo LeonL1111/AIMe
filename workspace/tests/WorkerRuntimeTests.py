@@ -237,7 +237,7 @@ class WorkerRuntimeTests(unittest.TestCase):
         model.write_bytes(b'synthetic loader fixture model')
         manifest['build_snapshot']['model_sha256'] = aime.sha(model)
         manifest['build_id'] = hashlib.sha256(aime.canonical(manifest['build_snapshot'])).hexdigest()
-        manifest['release_id'] = 'v2.1-b' + manifest['build_id'][:16]
+        manifest['release_id'] = manifest['app_version'] + '-b' + manifest['build_id'][:16]
         manifest.pop('schema')
         manifest['layout_schema'] = 'aime.v2.package.v1'
         manifest['paths'] = {'core_exe': 'core/AIMeCore.exe', 'runtime_root': 'core',

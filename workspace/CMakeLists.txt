@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28...3.31)
-project(AIMe VERSION 2.1 LANGUAGES C CXX RC)
+project(AIMe VERSION 2.1.1 LANGUAGES C CXX RC)
 if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "AIMe v2 requires Windows x64 and the locked MSVC toolchain")
 endif()
@@ -46,9 +46,9 @@ file(READ "${AIME_PROJECT_ROOT}/AIMe.json" AIME_PROJECT_JSON)
 string(JSON AIME_VERSION GET "${AIME_PROJECT_JSON}" version)
 string(JSON AIME_RUNTIME_ID GET "${AIME_PROJECT_JSON}" runtime)
 string(JSON AIME_APPLICATION_ID GET "${AIME_PROJECT_JSON}" application_id)
-if(NOT AIME_VERSION STREQUAL "v2.1" OR NOT AIME_RUNTIME_ID STREQUAL "r2"
+if(NOT AIME_VERSION STREQUAL "v${PROJECT_VERSION}" OR NOT AIME_RUNTIME_ID STREQUAL "r2"
         OR NOT AIME_APPLICATION_ID STREQUAL "AIMe2")
-    message(FATAL_ERROR "This source graph requires the v2.1/r2 project identity")
+    message(FATAL_ERROR "This source graph requires the v${PROJECT_VERSION}/r2 project identity")
 endif()
 if(DEFINED AIME_RELEASE_WORKSPACE_ROOT)
     foreach(field IN ITEMS application_id version runtime workspace_id)
