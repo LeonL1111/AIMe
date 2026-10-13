@@ -19,6 +19,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <condition_variable>
 #include <ctime>
 #include <iostream>
+#include <limits>
 #include <mutex>
 #include <stdexcept>
 #include <utility>
@@ -207,6 +208,51 @@ private:
     bool overflowed_ = false;
 };
 }
+std::string serializeErrorEvent(const ErrorEvent &event) {
+    validateErrorEvent(event);
+    const Json value{{"event_id", event.event_id}, {"module", errorName(event.module)}, {"stage", errorName(event.stage)},
+        {"code", event.code}, {"native_domain", errorName(event.native_domain)},
+        {"native_value", event.native_value ? Json(std::to_string(*event.native_value)) : Json(nullptr)},
+        {"state", errorName(event.state)}, {"result", errorName(event.result)}, {"backend", errorName(event.backend)},
+        {"parent_event_id", event.parent_event_id}, {"operation_id", event.operation_id}, {"request_id", event.request_id},
+        {"occurrence_count", event.occurrence_count}};
+    return value.dump();
+}
+ErrorEvent parseErrorEvent(std::string_view bytes) {
+    if (bytes.size() > 2048) throw std::invalid_argument("ERROR_EVENT_SIZE");
+    const auto value = detail::objectFromJson(bytes, "ERROR_EVENT");
+    detail::keysExactly(value, {"event_id", "module", "stage", "code", "native_domain", "native_value", "state", "result",
+        "backend", "parent_event_id", "operation_id", "request_id", "occurrence_count"});
+    const auto text = [&value](const char *key) {
+        if (!value.at(key).is_string()) throw std::invalid_argument("ERROR_EVENT_TYPE");
+        return value.at(key).get<std::string>();
+    };
+    const auto enumeration = [&text]<class Enum, std::size_t N>(const char *key, const std::array<const char *, N> &names, Enum) {
+        const auto name = text(key);
+        for (std::size_t index = 0; index < names.size(); ++index)
+            if (name == names[index]) return static_cast<Enum>(index);
+        throw std::invalid_argument("ERROR_EVENT_ENUM");
+    };
+    ErrorEvent event;
+    event.event_id = text("event_id"); event.code = text("code");
+    event.module = enumeration("module", errorModuleNames, ErrorModule{});
+    event.stage = enumeration("stage", errorStageNames, ErrorStage{});
+    event.native_domain = enumeration("native_domain", nativeErrorDomainNames, NativeErrorDomain{});
+    event.state = enumeration("state", errorStateNames, ErrorState{});
+    event.result = enumeration("result", errorResultNames, ErrorResult{});
+    event.backend = enumeration("backend", inputBackendNames, InputBackend{});
+    event.parent_event_id = text("parent_event_id"); event.operation_id = text("operation_id"); event.request_id = text("request_id");
+    if (!value.at("native_value").is_null()) {
+        const auto native = text("native_value"); std::int64_t number = 0;
+        const auto parsed = std::from_chars(native.data(), native.data() + native.size(), number);
+        if (parsed.ec != std::errc{} || parsed.ptr != native.data() + native.size() || std::to_string(number) != native)
+            throw std::invalid_argument("ERROR_EVENT_NATIVE_VALUE");
+        event.native_value = number;
+    }
+    if (!value.at("occurrence_count").is_number_unsigned()) throw std::invalid_argument("ERROR_EVENT_COUNT");
+    event.occurrence_count = value.at("occurrence_count").get<std::uint64_t>();
+    validateErrorEvent(event); return event;
+}
 std::string redactLogText(std::string_view source, const std::vector<std::string> &secrets) {
     if (secrets.size() > maximumSecrets) throw std::invalid_argument("LOG_SECRET_LIMIT");
     if (source.size() > 65536) return "LOG_MESSAGE_TRUNCATED";
@@ -278,6 +324,11 @@ struct RuntimeLog::Impl {
     std::shared_ptr<spdlog::logger> critical;
     mutable std::mutex submission;
     std::uint64_t flush_ticket = 0;
+    struct RepeatedEvent {
+        ErrorEvent event;
+        std::chrono::steady_clock::time_point written;
+    };
+    std::vector<RepeatedEvent> repeated;
 
     Impl(const RuntimeContext &value, const std::string &producer, LogOptions config) : context(value), options(std::move(config)) {
         if (!slug(producer, 32) || producer == flushLoggerName || !slug(context.instance_id, 128) || context.namespace_id.size() > 256
@@ -296,7 +347,7 @@ struct RuntimeLog::Impl {
         checkedAbsolutePath(context.logs_root);
         const auto suffix = producer == "desktop" ? "-" + std::to_string(GetCurrentProcessId()) : "";
         path = checkedAbsolutePath(context.logs_root / (producer + "-" + context.instance_id + suffix + ".log"));
-        metadata = {{"schema", "aime.v2.log.v1"}, {"producer", producer}, {"instance_id", context.instance_id},
+        metadata = {{"schema", "aime.v2.log.v2"}, {"producer", producer}, {"instance_id", context.instance_id},
                     {"namespace_id", context.namespace_id}, {"release_id", context.release_id}, {"build_id", context.build_id}};
         if (metadata.dump().size() > 1024) throw std::invalid_argument("LOG_METADATA_SIZE");
         auto sink = std::make_shared<CheckedRotatingSink>(context, path, options, state);
@@ -344,8 +395,49 @@ bool RuntimeLog::refreshSecrets(const RuntimeContext &source) {
     } catch (const std::exception &) { impl_->state->failure("LOG_CREDENTIAL_READ_FAILED"); return false; }
 }
 bool RuntimeLog::write(LogLevel level, std::string_view module, std::string_view message, bool source_truncated) {
-    if (module.empty() || module.size() > 64) { impl_->state->failure("LOG_MODULE_SIZE"); return false; }
     std::lock_guard lock(impl_->submission);
+    return writeRecord(level, module, message, source_truncated, nullptr);
+}
+bool RuntimeLog::writeEvent(ErrorEvent &source) {
+    std::lock_guard lock(impl_->submission);
+    try {
+        auto event = source;
+        validateErrorEvent(event);
+        // Identifiers are machine references: reject credentials rather than corrupting their linkage by redaction.
+        for (const auto *field : {&event.event_id, &event.parent_event_id, &event.operation_id, &event.request_id, &event.code})
+            if (redact(*field) != *field) throw std::invalid_argument("ERROR_EVENT_SECRET");
+        const auto now = impl_->options.event_clock ? impl_->options.event_clock() : std::chrono::steady_clock::now();
+        const auto same = [&event](const Impl::RepeatedEvent &record) {
+            const auto &old = record.event;
+            return old.code == event.code && old.module == event.module && old.stage == event.stage && old.backend == event.backend
+                && old.native_domain == event.native_domain && old.native_value == event.native_value;
+        };
+        auto found = std::find_if(impl_->repeated.begin(), impl_->repeated.end(), same);
+        const bool unchanged = found != impl_->repeated.end() && found->event.state == event.state && found->event.result == event.result
+            && found->event.operation_id == event.operation_id && found->event.request_id == event.request_id
+            && found->event.parent_event_id == event.parent_event_id;
+        if (unchanged) {
+            if (found->event.occurrence_count != (std::numeric_limits<std::uint64_t>::max)()) ++found->event.occurrence_count;
+            if (now - found->written < std::chrono::seconds(5)) { source = found->event; return true; }
+            event = found->event;
+        } else event.occurrence_count = 1;
+        const auto level = event.result == ErrorResult::Succeeded || event.result == ErrorResult::Cancelled ? LogLevel::Info : LogLevel::Error;
+        if (!writeRecord(level, errorName(event.module), event.code, false, &event)) return false;
+        if (found != impl_->repeated.end()) *found = {event, now};
+        else {
+            if (impl_->repeated.size() == 128) {
+                const auto oldest = std::min_element(impl_->repeated.begin(), impl_->repeated.end(),
+                    [](const auto &left, const auto &right) { return left.written < right.written; });
+                impl_->repeated.erase(oldest);
+            }
+            impl_->repeated.push_back({event, now});
+        }
+        source = event; return true;
+    } catch (const std::exception &) { impl_->state->failure("LOG_EVENT_INVALID"); return false; }
+}
+bool RuntimeLog::writeRecord(LogLevel level, std::string_view module, std::string_view message,
+        bool source_truncated, const ErrorEvent *event) {
+    if (module.empty() || module.size() > 64) { impl_->state->failure("LOG_MODULE_SIZE"); return false; }
     try {
         const auto before = impl_->state->errors.load();
         auto text = redact(message);
@@ -357,6 +449,7 @@ bool RuntimeLog::write(LogLevel level, std::string_view module, std::string_view
         value["time"] = timestamp(); value["level"] = levelName(level); value["module"] = redact(module);
         value["message"] = std::move(text); value["truncated"] = truncated; value["encoding_replaced"] = invalidUtf8;
         value["overrun_count"] = impl_->pool->overrun_counter();
+        value["event"] = event ? Json::parse(serializeErrorEvent(*event)) : Json(nullptr);
         const auto record = value.dump(-1, ' ', false, Json::error_handler_t::replace);
         if (record.size() + 2 > impl_->options.file_bytes) { impl_->state->failure("LOG_RECORD_SIZE"); return false; }
         if (level == LogLevel::Error) {

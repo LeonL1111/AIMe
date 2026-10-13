@@ -9,17 +9,21 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QSortFilterProxyModel>
 #include <QList>
 #include <QString>
+#include "ErrorCode.hpp"
 
 namespace aime::desktop {
 struct LogEntry {
     QString time, level, module, producer, instance, message;
     bool truncated = false, encodingReplaced = false;
+    std::optional<runtime::ErrorEvent> event;
+    QString sourceSchema;
 };
 class LogModel final : public QAbstractListModel {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(LogModel)
 public:
-    enum Role : int { TimeRole = Qt::UserRole + 1, LevelRole, ModuleRole, ProducerRole, InstanceRole, MessageRole };
+    enum Role : int { TimeRole = Qt::UserRole + 1, LevelRole, ModuleRole, ProducerRole, InstanceRole, MessageRole,
+        EventIdRole, ErrorCodeRole, EntryRole };
     explicit LogModel(QObject *parent = nullptr);
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;

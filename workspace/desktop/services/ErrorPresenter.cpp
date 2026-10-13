@@ -14,6 +14,31 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 namespace aime::desktop {
 namespace {
 QString tr(const char *source) { return QCoreApplication::translate("ErrorPresenter", source); }
+struct Explanation { const char *code, *reason, *action; };
+constexpr Explanation eventExplanations[] = {
+    {"CORE_INPUT_LIBRARY_SHA256", "输入库完整性校验失败，输入输出已关闭。", "使用完整且匹配的当前版本载荷，核对输入库完整性后重试。"},
+    {"INPUT_LIBRARY_LOAD_FAILED", "输入库加载失败，输入输出已关闭。", "检查输入库、依赖和原生加载错误，再重新检查输入后端。"},
+    {"INPUT_EXPORT_MISSING", "输入库缺少所需导出接口。", "使用当前版本匹配的完整输入库，不要从其他版本复制 DLL。"},
+    {"INPUT_DEVICE_NOT_FOUND", "未找到所请求后端的输入设备。", "检查设备和驱动后重新检测；如需切换 Windows 后端，请明确确认。"},
+    {"INPUT_DEVICE_OPEN_FAILED", "输入设备打开失败。", "检查驱动状态、访问权限和设备占用，再重新检查输入后端。"},
+    {"INPUT_BACKEND_INIT_FAILED", "所请求的输入后端初始化失败。", "核对原生错误与驱动状态后重试；切换后端需要明确确认。"},
+    {"INPUT_BACKEND_SWITCH_REJECTED", "输入后端切换请求被拒绝，输出保持关闭。", "核对当前操作状态与用户确认结果后重新发起切换。"},
+    {"INPUT_BACKEND_SWITCH_FAILED", "输入后端切换失败，输出保持关闭。", "检查原生错误，重新检测设备后再发起切换。"},
+    {"INPUT_DISPATCH_FAILED", "输入驱动拒绝本次派发，当前控制需求已停止。", "重新检查输入后端；确认可用后再恢复输出。"},
+    {"INPUT_EFFECT_NOT_OBSERVED", "受控输入验证未观察到预期效果。", "检查驱动和目标窗口，再在受控诊断窗口中重新验证。"},
+    {"INPUT_EFFECT_INCONCLUSIVE", "输入验证条件不足，尚不能确认实际效果。", "完成受控诊断窗口的验证条件后重试。"},
+    {"CAPTURE_WINDOW_UNAVAILABLE", "捕获窗口当前不可用。", "恢复目标窗口并核对捕获对象，确认可用后再恢复输出。"},
+    {"CAPTURE_OUTPUT_MISMATCH", "捕获对象与当前输出对象不匹配，输出已关闭。", "重新选择并核对捕获与输出对象后再恢复输出。"},
+    {"OUTPUT_CAPTURE_OVERLAP", "预览窗口与捕获区域重叠，输出已关闭。", "将预览窗口移出捕获区域，确认捕获安全后再恢复输出。"},
+    {"HOTKEY_TRIGGER_REQUIRED", "启用按键跟踪需要有效触发键。", "设置触发键并确认应用成功后再启用按键跟踪。"},
+    {"HOTKEY_CONFLICT", "热键设置存在冲突，本次设置未应用。", "修改冲突的热键并重新确认应用。"},
+    {"INPUT_TRIGGER_MONITOR_UNAVAILABLE", "触发键监视不可用，按键跟踪输出已关闭。", "检查输入设备和监视状态，重新检查后再恢复输出。"},
+    {"CONFIG_APPLY_REJECTED", "Core 拒绝本次配置应用。", "核对参数和运行状态，刷新后重新应用；保留未保存草稿。"},
+    {"CONFIG_STATE_MISMATCH", "已保存配置与 Core 已确认状态不一致。", "刷新并核对运行值与草稿，重新应用并确认后再保存。"},
+    {"VOICE_INITIALIZATION_FAILED", "语音提示初始化失败。", "检查系统语音组件和音频设备后重试；其它控制功能可继续使用。"},
+    {"VOICE_ZH_CN_UNAVAILABLE", "系统没有可用的中文语音。", "安装或启用系统中文语音后重试；已保存的语音选择会保留。"},
+    {"VOICE_PLAYBACK_FAILED", "语音提示播放失败。", "检查音频设备和原生错误后重试；其它控制功能可继续使用。"}
+};
 }
 QString ErrorPresenter::identifier(const QString &value) {
     static const QRegularExpression pattern(QStringLiteral("\\A[A-Za-z0-9_.-]{1,128}\\z"));
@@ -105,7 +130,20 @@ PresentedError ErrorPresenter::describe(const QString &raw, const QString &stage
         result.action = tr("检查当前阶段对应的载荷与运行环境，查看所选日志后重新启动。");
     }
     if (!result.nativeCode.isEmpty() && result.nativeDomain.isEmpty()) result.nativeDomain = QStringLiteral("Win32");
+    for (const auto &explanation : eventExplanations) {
+        if (c != QString::fromLatin1(explanation.code)) continue;
+        result.reason = tr(explanation.reason); result.action = tr(explanation.action); break;
+    }
     return result;
+}
+PresentedError ErrorPresenter::describe(const runtime::ErrorEvent &event, const QString &instance) {
+    runtime::validateErrorEvent(event);
+    auto result = describe(QString::fromStdString(event.code), QString::fromLatin1(runtime::errorName(event.stage)),
+        instance, QString::fromStdString(event.request_id), QString::fromStdString(event.operation_id));
+    result.eventId = QString::fromStdString(event.event_id);
+    result.nativeDomain = event.native_domain == runtime::NativeErrorDomain::None ? QString{} : QString::fromLatin1(runtime::errorName(event.native_domain));
+    result.nativeCode = event.native_value ? QString::fromStdString(std::to_string(*event.native_value)) : QString{};
+    result.event = event; return result;
 }
 QString ErrorPresenter::text(const PresentedError &error) {
     return tr("阶段：%1 · %2%3\n%4\n下一步：%5").arg(error.stage, error.code,

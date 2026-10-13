@@ -65,9 +65,15 @@ std::string stringField(const Json &record, const char *name, std::size_t limit)
 LogEntry decode(const QByteArray &line, const runtime::RuntimeContext &context,
         const std::string &producer, const std::vector<std::string> &secrets) {
     const auto record = runtime::detail::objectFromJson(std::string_view(line.constData(), static_cast<std::size_t>(line.size())), "LOG_READ");
-    runtime::detail::keysExactly(record, {"schema", "producer", "instance_id", "namespace_id", "release_id", "build_id", "time",
-        "level", "module", "message", "truncated", "encoding_replaced", "overrun_count"});
-    if (stringField(record, "schema", 32) != "aime.v2.log.v1" || stringField(record, "producer", 32) != producer
+    const auto schema = stringField(record, "schema", 32);
+    if (schema == "aime.v2.log.v1")
+        runtime::detail::keysExactly(record, {"schema", "producer", "instance_id", "namespace_id", "release_id", "build_id", "time",
+            "level", "module", "message", "truncated", "encoding_replaced", "overrun_count"});
+    else if (schema == "aime.v2.log.v2")
+        runtime::detail::keysExactly(record, {"schema", "producer", "instance_id", "namespace_id", "release_id", "build_id", "time",
+            "level", "module", "message", "truncated", "encoding_replaced", "overrun_count", "event"});
+    else throw std::runtime_error("LOG_READ_SCHEMA");
+    if (stringField(record, "producer", 32) != producer
             || stringField(record, "instance_id", 128) != context.instance_id
             || stringField(record, "namespace_id", 256) != context.namespace_id
             || stringField(record, "release_id", 128) != context.release_id
@@ -82,10 +88,19 @@ LogEntry decode(const QByteArray &line, const runtime::RuntimeContext &context,
     const auto module = QString::fromStdString(runtime::redactLogText(stringField(record, "module", 64), secrets));
     const auto message = QString::fromStdString(runtime::redactLogText(stringField(record, "message", 65536), secrets));
     if (module.size() > 64 || message.size() > 65536) throw std::runtime_error("LOG_READ_REDACTED_SIZE");
-    return {time, QString::fromStdString(level), module,
+    LogEntry entry{time, QString::fromStdString(level), module,
         QString::fromStdString(producer), QString::fromStdString(context.instance_id),
         message,
         record.at("truncated").get<bool>(), record.at("encoding_replaced").get<bool>()};
+    entry.sourceSchema = QString::fromStdString(schema);
+    if (schema == "aime.v2.log.v2" && !record.at("event").is_null()) {
+        entry.event = runtime::parseErrorEvent(record.at("event").dump());
+        if (module != QString::fromLatin1(runtime::errorName(entry.event->module))) throw std::runtime_error("LOG_READ_EVENT_MODULE");
+        for (const auto *field : {&entry.event->event_id, &entry.event->parent_event_id, &entry.event->operation_id,
+                &entry.event->request_id, &entry.event->code})
+            if (runtime::redactLogText(*field, secrets) != *field) throw std::runtime_error("LOG_READ_EVENT_SECRET");
+    }
+    return entry;
 }
 LogEntry decodeWorker(const QByteArray &line, const runtime::RuntimeContext &context,
         const std::vector<std::string> &secrets) {
@@ -106,8 +121,9 @@ LogEntry decodeWorker(const QByteArray &line, const runtime::RuntimeContext &con
         throw std::runtime_error("LOG_READ_WORKER_LEVEL");
     const auto message = QString::fromStdString(runtime::redactLogText(text.sliced(separator + 1).toStdString(), secrets));
     if (message.size() > 65536) throw std::runtime_error("LOG_READ_REDACTED_SIZE");
-    return {time, level, QStringLiteral("benchmark.process"), QStringLiteral("benchmark"),
+    LogEntry entry{time, level, QStringLiteral("benchmark.process"), QStringLiteral("benchmark"),
         QString::fromStdString(context.instance_id), message};
+    entry.sourceSchema = QStringLiteral("benchmark.process.v1"); return entry;
 }
 void addCredentials(const runtime::RuntimeContext &context, std::vector<std::string> &secrets) {
     if (context.credentials_file.empty() || !runtime::fs::exists(context.credentials_file)) return;

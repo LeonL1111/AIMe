@@ -672,7 +672,14 @@ private slots:
         aime::desktop::ControlClient client(&window);
         window.bindRuntime(client, context, false, {}, {}, false);
         auto *model = window.findChild<aime::desktop::LogModel *>(); QVERIFY(model);
-        model->appendBatch({{{}, QStringLiteral("error"), QStringLiteral("selected"), QStringLiteral("core"), {}, QStringLiteral("selected message password=private-secret")},
+        aime::runtime::ErrorEvent event; event.event_id = "selected-source-event"; event.code = "VOICE_PLAYBACK_FAILED";
+        event.module = aime::runtime::ErrorModule::Voice; event.stage = aime::runtime::ErrorStage::Playback;
+        event.native_domain = aime::runtime::NativeErrorDomain::HRESULT; event.native_value = -2147467259LL;
+        event.request_id = "source-request"; event.parent_event_id = "source-first-cause";
+        aime::desktop::LogEntry selected{{}, QStringLiteral("error"), QStringLiteral("voice"), QStringLiteral("core"), {},
+            QStringLiteral("selected message password=private-secret"), true, true};
+        selected.event = event; selected.sourceSchema = "aime.v2.log.v2";
+        model->appendBatch({selected,
             {{}, QStringLiteral("error"), QStringLiteral("unselected"), QStringLiteral("desktop"), {}, QStringLiteral("unselected private text")}});
         auto *producer = window.findChild<QComboBox *>(QStringLiteral("logProducerFilter")); QVERIFY(producer);
         producer->setCurrentIndex(producer->findData(QStringLiteral("core")));
@@ -689,6 +696,11 @@ private slots:
         const auto result = aime::runtime::detail::Json::parse(bytes.toStdString());
         QCOMPARE(result.at("selected_logs").size(), std::size_t{1}); QCOMPARE(result.at("errors").size(), std::size_t{1});
         QCOMPARE(result.at("selected_logs").at(0).at("producer").get<std::string>(), std::string("core"));
+        const auto &exported = result.at("selected_logs").at(0);
+        QCOMPARE(exported.at("event").at("event_id").get<std::string>(), event.event_id);
+        QCOMPARE(exported.at("event").at("native_domain").get<std::string>(), std::string("HRESULT"));
+        QCOMPARE(exported.at("event").at("native_value").get<std::string>(), std::string("-2147467259"));
+        QVERIFY(exported.at("truncated") == true && exported.at("encoding_replaced") == true);
         QVERIFY(!bytes.contains("private-secret")); QVERIFY(!bytes.contains("unselected private text"));
         QVERIFY(bytes.contains("selected message"));
         QVERIFY(!files.hasNext());

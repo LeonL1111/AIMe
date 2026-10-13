@@ -29,6 +29,13 @@ bool validHash(const QString &value) {
     static const QRegularExpression pattern(QStringLiteral("\\A[0-9a-f]{64}\\z"));
     return pattern.match(value).hasMatch();
 }
+Json eventValue(const std::optional<runtime::ErrorEvent> &event, const std::vector<std::string> &secrets) {
+    if (!event) return nullptr;
+    const auto bytes = runtime::serializeErrorEvent(*event);
+    for (const auto *field : {&event->event_id, &event->parent_event_id, &event->operation_id, &event->request_id, &event->code})
+        if (clean(QString::fromStdString(*field), secrets) != *field) throw std::runtime_error("DIAGNOSTIC_EVENT_SECRET");
+    return Json::parse(bytes);
+}
 }
 DiagnosticService::DiagnosticService(QObject *parent) : QObject(parent), pool_(new QThreadPool(this)) {
     pool_->setMaxThreadCount(1);
@@ -76,7 +83,7 @@ QString DiagnosticService::write(const runtime::RuntimeContext &context, const Q
     }
     const auto event = QUuid::createUuid().toString(QUuid::WithoutBraces);
     const auto field = [&secrets](const std::string &value) { return id(QString::fromStdString(value), secrets); };
-    Json document = {{"schema", "aime.v2.diagnostic.v1"}, {"event_id", event.toStdString()},
+    Json document = {{"schema", "aime.v2.diagnostic.v2"}, {"event_id", event.toStdString()},
         {"created_at", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs).toStdString()},
         {"identity", {{"app_version", field(context.app_version)}, {"runtime_id", field(context.runtime_id)},
             {"qt_version", qVersion()}, {"msvc_version", _MSC_FULL_VER},
@@ -96,19 +103,32 @@ QString DiagnosticService::write(const runtime::RuntimeContext &context, const Q
     }
     for (const auto &error : errors) {
         // Reconstruct static prose; callers cannot insert arbitrary fields or exception text.
-        auto normalized = ErrorPresenter::describe(error.code + (error.nativeCode.isEmpty() ? QString{} : QLatin1Char(':') + error.nativeCode),
-            error.stage, error.instanceId, error.requestId, error.operationId);
-        document["errors"].push_back({{"event_id", id(error.eventId, secrets)}, {"code", clean(normalized.code, secrets)},
+        auto normalized = error.event ? ErrorPresenter::describe(*error.event, error.instanceId)
+            : ErrorPresenter::describe(error.code + (error.nativeCode.isEmpty() ? QString{} : QLatin1Char(':') + error.nativeCode),
+                error.stage, error.instanceId, error.requestId, error.operationId);
+        if (!error.event && !normalized.nativeCode.isEmpty()) {
+            for (const auto *domain : runtime::nativeErrorDomainNames)
+                if (error.nativeDomain == QString::fromLatin1(domain) && error.nativeDomain != QStringLiteral("none"))
+                    normalized.nativeDomain = error.nativeDomain;
+        }
+        document["errors"].push_back({{"event_id", id(error.event ? normalized.eventId : error.eventId, secrets)}, {"code", clean(normalized.code, secrets)},
             {"stage", id(normalized.stage, secrets)}, {"instance_id", id(normalized.instanceId, secrets)},
             {"request_id", id(normalized.requestId, secrets)}, {"operation_id", id(normalized.operationId, secrets)},
             {"native_domain", id(normalized.nativeDomain, secrets)}, {"native_code", id(normalized.nativeCode, secrets)},
-            {"reason", clean(normalized.reason, secrets)}, {"action", clean(normalized.action, secrets)}});
+            {"reason", clean(normalized.reason, secrets)}, {"action", clean(normalized.action, secrets)}, {"event", eventValue(error.event, secrets)}});
     }
     for (const auto &entry : selected) {
+        auto schema = entry.sourceSchema;
+        if (schema.isEmpty()) schema = entry.producer == QStringLiteral("benchmark") ? QStringLiteral("benchmark.process.v1") : QStringLiteral("aime.v2.log.v1");
+        if (schema != QStringLiteral("aime.v2.log.v1") && schema != QStringLiteral("aime.v2.log.v2") && schema != QStringLiteral("benchmark.process.v1"))
+            throw std::runtime_error("DIAGNOSTIC_LOG_SCHEMA");
+        if (entry.event && (schema != QStringLiteral("aime.v2.log.v2")
+                || entry.module != QString::fromLatin1(runtime::errorName(entry.event->module)))) throw std::runtime_error("DIAGNOSTIC_LOG_EVENT");
         document["selected_logs"].push_back({{"time", clean(entry.time, secrets)}, {"level", id(entry.level, secrets)},
             {"module", id(entry.module, secrets)}, {"producer", id(entry.producer, secrets)},
             {"instance_id", id(entry.instance, secrets)}, {"message", clean(entry.message, secrets)},
-            {"truncated", entry.truncated || entry.message.size() > 2048}, {"encoding_replaced", entry.encodingReplaced}});
+            {"truncated", entry.truncated || entry.message.size() > 2048}, {"encoding_replaced", entry.encodingReplaced},
+            {"source_schema", schema.toStdString()}, {"event", eventValue(entry.event, secrets)}});
     }
     const auto bytes = QByteArray::fromStdString(document.dump(2, ' ', false, Json::error_handler_t::replace) + '\n');
     if (bytes.size() > 1024 * 1024) throw std::runtime_error("DIAGNOSTIC_SIZE");

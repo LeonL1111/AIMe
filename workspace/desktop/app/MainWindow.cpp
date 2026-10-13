@@ -881,12 +881,9 @@ void MainWindow::exportDiagnostics(bool includeSelectedLogs) {
         const auto *view = findChild<QListView *>(QStringLiteral("logView"));
         const auto rows = view->selectionModel()->selectedRows();
         for (const auto &row : rows) {
-            const auto value = [&row, this](int role) {
-                const auto text = row.data(role).toString();
-                return log_writer_ ? QString::fromStdString(log_writer_->redact(text.toUtf8().toStdString())) : ErrorPresenter::redact(text);
-            };
-            selected.append({value(LogModel::TimeRole), value(LogModel::LevelRole), value(LogModel::ModuleRole),
-                value(LogModel::ProducerRole), value(LogModel::InstanceRole), value(LogModel::MessageRole)});
+            auto entry = row.data(LogModel::EntryRole).value<LogEntry>();
+            if (log_writer_) entry.message = QString::fromStdString(log_writer_->redact(entry.message.toUtf8().toStdString()));
+            selected.append(std::move(entry));
         }
     }
     (void)diagnostics_->exportSelected(controller_->context(), errors_, selected);

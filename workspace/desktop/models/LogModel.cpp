@@ -32,6 +32,9 @@ QVariant LogModel::data(const QModelIndex &index, int role) const {
     case ProducerRole: return entry.producer;
     case InstanceRole: return entry.instance;
     case MessageRole: return entry.message;
+    case EventIdRole: return entry.event ? QString::fromStdString(entry.event->event_id) : QString{};
+    case ErrorCodeRole: return entry.event ? QString::fromStdString(entry.event->code) : QString{};
+    case EntryRole: return QVariant::fromValue(entry);
     case Qt::DisplayRole: case Qt::AccessibleTextRole:
         return QStringLiteral("%1 · %2 · %3/%4").arg(entry.time).arg(entry.level).arg(entry.producer).arg(entry.module)
             + QLatin1Char('\n') + entry.message + (entry.truncated ? tr(" [内容截断]") : QString{})
@@ -42,15 +45,25 @@ QVariant LogModel::data(const QModelIndex &index, int role) const {
 }
 QHash<int, QByteArray> LogModel::roleNames() const {
     static const QHash<int, QByteArray> names = {{TimeRole, "time"}, {LevelRole, "level"}, {ModuleRole, "module"},
-        {ProducerRole, "producer"}, {InstanceRole, "instance"}, {MessageRole, "message"}};
+        {ProducerRole, "producer"}, {InstanceRole, "instance"}, {MessageRole, "message"},
+        {EventIdRole, "eventId"}, {ErrorCodeRole, "errorCode"}, {EntryRole, "entry"}};
     return names;
 }
 void LogModel::appendBatch(QList<LogEntry> entries) {
     if (QThread::currentThread() != thread()) throw std::runtime_error("LOG_MODEL_THREAD");
     if (entries.isEmpty()) return;
-    for (const auto &entry : std::as_const(entries))
+    for (const auto &entry : std::as_const(entries)) {
         if (severity(entry.level) < 0 || entry.message.size() > 65536 || entry.time.size() > 64 || entry.module.size() > 64
-                || entry.producer.size() > 32 || entry.instance.size() > 128) throw std::invalid_argument("LOG_MODEL_ENTRY");
+                || entry.producer.size() > 32 || entry.instance.size() > 128
+                || (!entry.sourceSchema.isEmpty() && entry.sourceSchema != QStringLiteral("aime.v2.log.v1")
+                    && entry.sourceSchema != QStringLiteral("aime.v2.log.v2") && entry.sourceSchema != QStringLiteral("benchmark.process.v1")))
+            throw std::invalid_argument("LOG_MODEL_ENTRY");
+        if (entry.event) {
+            runtime::validateErrorEvent(*entry.event);
+            if (entry.module != QString::fromLatin1(runtime::errorName(entry.event->module))
+                    || entry.sourceSchema != QStringLiteral("aime.v2.log.v2")) throw std::invalid_argument("LOG_MODEL_EVENT");
+        }
+    }
     if (entries.size() > maximumEntries) {
         evicted_ += entries.size() - maximumEntries;
         entries = entries.sliced(entries.size() - maximumEntries);
