@@ -729,7 +729,7 @@ void RuntimeState::synchronizeKeyTrackingLocked() {
     if (!m_outputPermission.keyTrackingEnabled) return;
     if (!m_trackingChord.enabled() || !m_keyTrackingQueries.keyDown || !m_keyTrackingQueries.focus ||
         !isRawInputMonitorRegistered() || !isTriggerInputMonitorReady() || isPaused() || isShutdownRequested() ||
-        isHotkeyRecording() || !m_outputPermission.inputBackendAvailable) {
+        isHotkeyRecording() || m_outputPermission.configurationApplying || !m_outputPermission.inputBackendAvailable) {
         invalidateKeyTrackingLocked();
         return;
     }
@@ -837,6 +837,22 @@ void RuntimeState::expireHotkeyRecording(const std::chrono::steady_clock::time_p
     }
 }
 
+bool RuntimeState::setConfigurationApplying(const bool applying) {
+    std::scoped_lock actionLock(m_hotkeyActionMutex);
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
+    if (applying) {
+        std::scoped_lock stateLock(m_mutex);
+        expireTrackingParametersLockLocked(std::chrono::steady_clock::now());
+        if (m_trackingParametersLock || isShutdownRequested()) return false;
+    }
+    if (m_outputPermission.configurationApplying != applying) {
+        m_outputPermission.configurationApplying = applying;
+        invalidateKeyTrackingLocked();
+        ++m_outputPermission.revision;
+    }
+    return true;
+}
+
 bool RuntimeState::isHotkeyRecording() const noexcept {
     return m_hotkeyRecording.load(std::memory_order_acquire);
 }
@@ -844,6 +860,10 @@ bool RuntimeState::isHotkeyRecording() const noexcept {
 bool RuntimeState::performHotkeyAction(const std::function<void()> &action) {
     std::scoped_lock lock(m_hotkeyActionMutex);
     if (isHotkeyRecording() || !action) return false;
+    {
+        std::scoped_lock dispatchLock(m_trackingParametersMutex);
+        if (m_outputPermission.configurationApplying) return false;
+    }
     action();
     return true;
 }
@@ -864,6 +884,7 @@ TrackingDispatchResult RuntimeState::dispatchTrackingMovement(
     if (!m_outputPermission.inputBackendAvailable) return {TrackingDispatchStatus::Blocked, "input_backend_unavailable", {}};
     if (!m_outputPermission.previewSafe) return {TrackingDispatchStatus::Blocked, "preview_output_unsafe", {}};
     if (isHotkeyRecording()) return {TrackingDispatchStatus::Blocked, "hotkey_recording", {}};
+    if (m_outputPermission.configurationApplying) return {TrackingDispatchStatus::Blocked, "configuration_applying", {}};
     if (m_outputPermission.keyTrackingEnabled) {
         const bool wasHeld = m_outputPermission.triggerHeld;
         synchronizeKeyTrackingLocked();
@@ -1291,7 +1312,7 @@ std::string RuntimeState::queueInputBackendOperation(InputBackendOperation opera
     expireTrackingParametersLockLocked(std::chrono::steady_clock::now());
     if (m_trackingParametersLock) return "INPUT_BENCHMARK_LOCKED";
     if (operation.verification) {
-        if (!isPaused() || isHotkeyRecording() || m_inputBackend.stage != "ready" ||
+        if (!isPaused() || isHotkeyRecording() || m_outputPermission.configurationApplying || m_inputBackend.stage != "ready" ||
             !m_outputPermission.inputBackendAvailable || operation.backend != m_inputBackend.active ||
             !operation.diagnosticWindow || !operation.processId) return "INPUT_VERIFICATION_REJECTED";
         operation.trackingRevision = m_trackingConfig.snapshot()->revision();
@@ -1377,7 +1398,8 @@ TrackingDispatchResult RuntimeState::dispatchInputVerification(const std::string
         std::scoped_lock stateLock(m_mutex);
         if (!m_inputBackend.operation || !m_inputBackend.operation->verification ||
             m_inputBackend.operation->id != id || m_inputBackend.operation->state != "running" ||
-            isShutdownRequested() || !isPaused() || isHotkeyRecording()) return {TrackingDispatchStatus::Blocked, "verification_cancelled", {}};
+            isShutdownRequested() || !isPaused() || isHotkeyRecording() || m_outputPermission.configurationApplying)
+        return {TrackingDispatchStatus::Blocked, "verification_cancelled", {}};
         expireTrackingParametersLockLocked(std::chrono::steady_clock::now());
         if (m_trackingParametersLock || m_trackingConfig.snapshot()->revision() != m_inputBackend.operation->trackingRevision)
             return {TrackingDispatchStatus::Blocked, "verification_configuration_changed", {}};
@@ -2444,6 +2466,7 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
         << ",\"key_tracking_enabled\":" << (outputPermission.keyTrackingEnabled ? "true" : "false")
         << ",\"trigger_held\":" << (outputPermission.triggerHeld ? "true" : "false")
         << ",\"hotkey_recording\":" << (outputPermission.hotkeyRecording ? "true" : "false")
+        << ",\"configuration_applying\":" << (outputPermission.configurationApplying ? "true" : "false")
         << ",\"allowed\":" << (outputPermission.permitsTracking() && !m_runtimeState.isPaused()
             && !m_runtimeState.isShutdownRequested() ? "true" : "false") << "}"
         << ",\"hotkey_pause\":\"" << escapeJson(hotkeys.pause) << "\""
@@ -2452,6 +2475,7 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
         << ",\"hotkey_t_head\":\"" << escapeJson(hotkeys.tHead) << "\""
         << ",\"hotkey_head_body_adaptive\":\"" << escapeJson(hotkeys.headBodyAdaptive) << "\""
         << ",\"hotkey_tracking_trigger\":\"" << escapeJson(hotkeys.trackingTrigger) << "\""
+        << ",\"configuration_applying\":" << (outputPermission.configurationApplying ? "true" : "false")
         << ",\"key_tracking_revision\":" << outputPermission.keyTrackingRevision
         << ",\"key_tracking_enabled\":" << (outputPermission.keyTrackingEnabled ? "true" : "false")
         << ",\"hotkey_recording\":" << (outputPermission.hotkeyRecording ? "true" : "false")
@@ -3660,6 +3684,12 @@ std::string ControlServer::handleBusinessRequest(const std::string &request,
             }
             m_runtimeState.clearLastError();
             return buildStatusResponse(true, "target updated");
+        }
+        if (command == "set_configuration_applying") {
+            requireAllowedFields(parsed, {"command", "value"});
+            const bool applying = requireBooleanField(parsed, "value");
+            const bool accepted = m_runtimeState.setConfigurationApplying(applying);
+            return buildStatusResponse(accepted, accepted ? "configuration protection updated" : "configuration protected");
         }
         if (command == "set_hotkey_recording") {
             requireAllowedFields(parsed, {"command", "value"});

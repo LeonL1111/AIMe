@@ -48,7 +48,8 @@ bool allowedCommand(const QString &command) {
         || command == QStringLiteral("set_hotkey_pause") || command == QStringLiteral("set_hotkey_resume")
         || command == QStringLiteral("set_hotkey_ct_head") || command == QStringLiteral("set_hotkey_t_head")
         || command == QStringLiteral("set_hotkey_head_body_adaptive")
-        || command == QStringLiteral("set_hotkey_voice_enabled") || command == QStringLiteral("set_hotkey_recording");
+        || command == QStringLiteral("set_hotkey_voice_enabled") || command == QStringLiteral("set_hotkey_recording")
+        || command == QStringLiteral("set_configuration_applying");
 }
 bool urgentCommand(const QString &command) {
     return command == QStringLiteral("pause") || command == QStringLiteral("shutdown")
@@ -172,6 +173,9 @@ bool ControlClient::sendCommand(const QString &command, const QVariant &value) {
         if (value.metaType().id() != QMetaType::QString
                 || !QStringList({QStringLiteral("ct"), QStringLiteral("ct_head"),
                                  QStringLiteral("t"), QStringLiteral("t_head")}).contains(value.toString())) return false;
+    } else if (command == QStringLiteral("set_configuration_applying")) {
+        if (!supportsKeyTracking() || value.metaType().id() != QMetaType::Bool
+            || (value.toBool() && benchmarkProtected())) return false;
     } else if (command == QStringLiteral("set_hotkey_recording")) {
         if (!supportsKeyTracking() || value.metaType().id() != QMetaType::Bool
             || (value.toBool() && benchmarkProtected())) return false;
@@ -209,6 +213,7 @@ bool ControlClient::enqueueCommand(const QString &command, const QVariant &value
     if (benchmark_protected_ && command != QStringLiteral("get_benchmark_capabilities")
             && command != QStringLiteral("get_input_backend_operation") && command != QStringLiteral("cancel_input_verification")
             && !(command == QStringLiteral("set_hotkey_recording") && value.metaType().id() == QMetaType::Bool && !value.toBool())
+            && !(command == QStringLiteral("set_configuration_applying") && value.metaType().id() == QMetaType::Bool && !value.toBool())
             && !previewOption(command.toStdString())) return false;
     if (command == QStringLiteral("set_hotkey_recording")) {
         const auto first = std::remove_if(command_queue_.begin(), command_queue_.end(),
@@ -440,7 +445,7 @@ void ControlClient::completeResponse(const QByteArray &frame) {
             if ((kind == Request::Status && !accepted) || !reply.at("paused").is_boolean()
                     || !reply.at("running").is_boolean() || !reply.at("aim_anchor_revision").is_number_unsigned())
                 throw std::runtime_error("CONTROL_STATUS_FIELDS");
-            for (const auto *key : {"key_tracking_enabled", "hotkey_voice_enabled", "hotkey_voice_available", "hotkey_recording"})
+            for (const auto *key : {"key_tracking_enabled", "hotkey_voice_enabled", "hotkey_voice_available", "hotkey_recording", "configuration_applying"})
                 if (reply.contains(key) && !reply.at(key).is_boolean()) throw std::runtime_error("CONTROL_STATUS_FIELDS");
             if (kind == Request::Command && command_ == QStringLiteral("set_hotkey_recording") &&
                 (!reply.contains("hotkey_recording") || !reply.at("hotkey_recording").is_boolean()))

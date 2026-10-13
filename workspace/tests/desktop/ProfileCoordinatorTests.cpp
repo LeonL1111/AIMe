@@ -62,6 +62,7 @@ class ProfileCoordinatorTests final : public QObject {
     Json preferences_;
     bool recording_ = false;
     std::uint64_t key_revision_ = 1;
+    bool configuration_applying_ = false;
     Json preview_;
     QStringList commands_;
     QString scenario_;
@@ -87,6 +88,7 @@ class ProfileCoordinatorTests final : public QObject {
         result["aim_anchor_revision"] = std::uint64_t{1};
         result["hotkey_recording"] = recording_;
         result["key_tracking_revision"] = key_revision_;
+        result["configuration_applying"] = configuration_applying_;
         result.update(preview_);
         result["tracking_trace_recording"] = protection_ == "tracking";
         result["benchmark_session_active"] = protection_ == "benchmark";
@@ -100,6 +102,15 @@ class ProfileCoordinatorTests final : public QObject {
             commands_.append(QString::fromStdString(command));
             Json result;
             if (command == "get_identity") result = {{"ok", true}, {"identity", Json::parse(core_->identityJson())}};
+            else if (command == "set_configuration_applying") {
+                QVERIFY(payload.at("value").is_boolean());
+                configuration_applying_ = payload.at("value").get<bool>();
+                result = statusResult();
+                if (scenario_ == "guard-lost-ack" || scenario_ == "release-lost-ack") {
+                    if ((scenario_ == "guard-lost-ack" && configuration_applying_)
+                        || (scenario_ == "release-lost-ack" && !configuration_applying_)) return;
+                }
+            }
             else if (command == "set_hotkey_recording") {
                 QVERIFY(payload.at("value").is_boolean());
                 recording_ = payload.at("value").get<bool>();
@@ -193,7 +204,7 @@ class ProfileCoordinatorTests final : public QObject {
     void createCore() {
         QVERIFY(root_.isValid());
         runtime_ = std::make_unique<aimer::TrackingConfig>();
-        preferences_ = Json::parse(dt::SettingsStore::defaultValues()); paused_ = true; locked_ = false; recovery_status_count_ = 0; recording_ = false; key_revision_ = 1;
+        preferences_ = Json::parse(dt::SettingsStore::defaultValues()); paused_ = true; locked_ = false; recovery_status_count_ = 0; recording_ = false; key_revision_ = 1; configuration_applying_ = false;
         preview_ = {{"preview_state", "disabled"}, {"preview_error", ""}, {"preview_fps", 0.0},
             {"preview_publish_count", 0}, {"preview_overwrite_count", 0}, {"preview_clone_count", 0}};
         for (const auto &option : dt::previewOptions) preview_[option.field] = false;
@@ -2023,6 +2034,8 @@ private slots:
         QTest::addColumn<QString>("scenario"); QTest::addColumn<bool>("success");
         QTest::newRow("confirmed") << QString{} << true;
         QTest::newRow("lost trigger ack") << QStringLiteral("trigger-lost-ack") << true;
+        QTest::newRow("lost guard ack") << QStringLiteral("guard-lost-ack") << true;
+        QTest::newRow("lost release ack") << QStringLiteral("release-lost-ack") << true;
         QTest::newRow("rejected trigger") << QStringLiteral("trigger-reject") << false;
         QTest::newRow("mismatched trigger") << QStringLiteral("trigger-mismatch") << false;
     }
@@ -2044,10 +2057,24 @@ private slots:
             QCOMPARE(commands_.count("configure_key_tracking"), 1);
             QVERIFY(paused_);
             QCOMPARE(commands_.count("set_hotkey_voice_enabled"), 2);
+            QVERIFY(!configuration_applying_);
         } else {
             QVERIFY(!saved);
             QVERIFY(!operation.canResume());
+            QVERIFY(configuration_applying_);
+            QCOMPARE(preferences_, Json::parse(dt::SettingsStore::defaultValues()));
         }
+    }
+    void preferencesGuardDoesNotChangeActivePauseChoice() {
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client;
+        paused_ = false; attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        auto desired = preferences_; desired["tracking_strength"] = 1.25;
+        QVERIFY(operation.applyPreferences(frame(desired)));
+        QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
+        QVERIFY(!paused_); QVERIFY(!configuration_applying_);
+        QVERIFY(commands_.indexOf("set_configuration_applying") < commands_.indexOf("apply_tracking_parameters"));
+        QCOMPARE(commands_.count("set_configuration_applying"), 2);
     }
     void holdPreferencesRejectNoneAndSharedMainKey() {
         aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);

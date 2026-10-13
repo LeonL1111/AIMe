@@ -500,6 +500,7 @@ struct OutputPermissionSnapshot {
     bool keyTrackingEnabled{false};
     bool triggerHeld{false};
     bool hotkeyRecording{false};
+    bool configurationApplying{false};
     KeyTrackingPhase phase{KeyTrackingPhase::WaitingRelease};
     PreviewOutputProtection previewProtection{PreviewOutputProtection::Safe};
     std::uint64_t captureSequenceFloor{0};
@@ -512,12 +513,13 @@ struct OutputPermissionSnapshot {
     }
 
     [[nodiscard]] bool permitsTracking() const noexcept {
-        return inputBackendAvailable && previewSafe && !hotkeyRecording && (!keyTrackingEnabled || triggerHeld);
+        return inputBackendAvailable && previewSafe && !hotkeyRecording && !configurationApplying && (!keyTrackingEnabled || triggerHeld);
     }
     [[nodiscard]] std::string_view blockReason() const noexcept {
         if (!inputBackendAvailable) return "input_backend_unavailable";
         if (!previewSafe) return "preview_output_unsafe";
         if (hotkeyRecording) return "hotkey_recording";
+        if (configurationApplying) return "configuration_applying";
         if (keyTrackingEnabled && !triggerHeld) return "trigger_not_held";
         return {};
     }
@@ -814,6 +816,7 @@ public:
     void invalidateKeyTracking();
     [[nodiscard]] KeyTrackingPhase keyTrackingPhase() const;
     bool setHotkeyRecording(bool recording);
+    bool setConfigurationApplying(bool applying);
     void expireHotkeyRecording(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
     [[nodiscard]] bool isHotkeyRecording() const noexcept;
     // Action callbacks may use normal state methods, but must not change recording state.

@@ -4885,6 +4885,28 @@ void testAtomicHotkeyPreferencesDoNotEnableAutomaticOutput() {
         "incomplete full bundle should leave every setting intact");
 }
 
+void testBasicConfigurationProtectionPreservesPauseAndTracking() {
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    state.setInputBackendAvailable(true);
+    const auto profile = state.trackingConfig().snapshot();
+    const auto token = state.getResetToken();
+    FakeDetector detector; auto server = ControlServerTestAccess::make(state, detector, 0);
+    require(controlJson(server, {{"command", "set_configuration_applying"}, {"value", true}})
+        .at("configuration_applying") == true, "preference transaction must confirm output protection");
+    auto permission = state.outputPermissionSnapshot();
+    int calls = 0;
+    const auto result = state.dispatchTrackingMovement(profile->revision(), token, permission.revision,
+        8, -9, [&](int, int) { ++calls; return true; });
+    require(result.reason == "configuration_applying" && result.errorCode.empty() && calls == 0
+        && !state.isPaused() && state.getResetToken() == token, "configuration protection must stop output without pausing detection");
+    require(controlJson(server, {{"command", "set_configuration_applying"}, {"value", false}}).at("ok") == true,
+        "completed preference transaction should clear output protection");
+    require(!state.isPaused() && state.outputPermissionSnapshot().permitsTracking(), "guard must preserve running pause preference");
+    state.setPaused(true);
+    require(state.setConfigurationApplying(true) && state.setConfigurationApplying(false) && state.isPaused(),
+        "guard release must preserve an existing user pause");
+}
+
 void testKeyTrackingConfigurationRevisionIsIndependentOfHold() {
     RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
     state.setInputBackendAvailable(true); state.setRawInputMonitorStatus(true, {});
@@ -6428,6 +6450,7 @@ int main() {
         RUN_TEST(testAtomicHotkeyPreferencesDoNotEnableAutomaticOutput);
         RUN_TEST(testHotkeyRecordingProtocolAndLease);
         RUN_TEST(testKeyTrackingConfigurationRevisionIsIndependentOfHold);
+        RUN_TEST(testBasicConfigurationProtectionPreservesPauseAndTracking);
         RUN_TEST(testKeyTrackingConfigurationProtocol);
         RUN_TEST(testProfileChangePreservesDispatchedCalibrationAndTiming);
         RUN_TEST(testPendingCommandsPruneIndependentTimingAcrossProfiles);
