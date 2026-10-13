@@ -595,7 +595,18 @@ TrackingParametersMutationResult RuntimeState::applyTrackingParameters(
 
 OutputPermissionSnapshot RuntimeState::outputPermissionSnapshot() const {
     std::scoped_lock lock(m_trackingParametersMutex);
-    return m_outputPermission;
+    auto snapshot = m_outputPermission;
+    snapshot.phase = m_keyTrackingPhase;
+    return snapshot;
+}
+
+bool synchronizeTrackingOutputDemand(const OutputPermissionSnapshot &permission,
+                                    std::uint64_t &revision,
+                                    ContinuousAimController &controller) {
+    const bool changed = revision != permission.revision;
+    if (changed || !permission.permitsTracking()) controller.cancel();
+    revision = permission.revision;
+    return changed;
 }
 
 void RuntimeState::setInputBackendAvailable(const bool available) {
@@ -2283,6 +2294,8 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
         << ",\"input_backend\":" << inputBackendJson(m_runtimeState.inputBackendSnapshot()).dump()
         << ",\"output_permission_revision\":" << outputPermission.revision
         << ",\"output_permission\":{\"backend_available\":" << (outputPermission.inputBackendAvailable ? "true" : "false")
+        << ",\"phase\":\"" << (outputPermission.phase == KeyTrackingPhase::Held ? "held"
+            : outputPermission.phase == KeyTrackingPhase::Released ? "released" : "waiting_release") << "\""
         << ",\"preview_safe\":" << (outputPermission.previewSafe ? "true" : "false")
         << ",\"key_tracking_enabled\":" << (outputPermission.keyTrackingEnabled ? "true" : "false")
         << ",\"trigger_held\":" << (outputPermission.triggerHeld ? "true" : "false")
@@ -2510,6 +2523,11 @@ std::string ControlServer::serializeTrackingTrace(const TrackingTraceDrainResult
             << ",\"record_id\":" << record.recordId
             << ",\"sequence_id\":" << record.sequenceId
             << ",\"generation\":" << record.generation
+            << ",\"output_permission_revision\":" << record.outputPermissionRevision
+            << ",\"key_tracking_enabled\":" << (record.keyTrackingEnabled ? "true" : "false")
+            << ",\"trigger_held\":" << (record.triggerHeld ? "true" : "false")
+            << ",\"output_allowed\":" << (record.outputAllowed ? "true" : "false")
+            << ",\"no_output_reason\":\"" << escapeJson(record.noOutputReason) << "\""
             << ",\"event_type\":\"" << escapeJson(record.eventType) << "\""
             << ",\"end_reason\":\"" << escapeJson(record.endReason) << "\""
             << ",\"target_name\":\"" << escapeJson(record.targetName) << "\""
@@ -3484,6 +3502,15 @@ std::string ControlServer::handleBusinessRequest(const std::string &request,
             }
             m_runtimeState.clearLastError();
             return buildStatusResponse(true, "target updated");
+        }
+        if (command == "configure_key_tracking") {
+            requireAllowedFields(parsed, {"command", "enabled", "trigger"});
+            const bool enabled = requireBooleanField(parsed, "enabled");
+            const std::string trigger = requireStringField(parsed, "trigger");
+            std::string error;
+            if (!m_runtimeState.configureKeyTracking(enabled, trigger, &error))
+                return buildStatusResponse(false, error);
+            return buildStatusResponse(true, "key tracking configured");
         }
         if (command == "set_hotkey_pause" ||
             command == "set_hotkey_resume" ||

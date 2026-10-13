@@ -153,6 +153,11 @@ struct TrackingTraceRecord {
     std::uint64_t recordId{0};
     std::uint64_t sequenceId{0};
     std::uint64_t generation{0};
+    std::uint64_t outputPermissionRevision{0};
+    bool keyTrackingEnabled{false};
+    bool triggerHeld{false};
+    bool outputAllowed{false};
+    std::string noOutputReason;
     std::string eventType{"sample"};
     std::string endReason;
     std::string targetName;
@@ -481,6 +486,8 @@ struct RawInputTraceDrainResult {
     TrackingTraceSessionInfo session;
 };
 
+enum class KeyTrackingPhase { WaitingRelease, Released, Held };
+
 struct OutputPermissionSnapshot {
     std::uint64_t revision{1};
     bool inputBackendAvailable{false};
@@ -488,13 +495,24 @@ struct OutputPermissionSnapshot {
     bool keyTrackingEnabled{false};
     bool triggerHeld{false};
     bool hotkeyRecording{false};
+    KeyTrackingPhase phase{KeyTrackingPhase::WaitingRelease};
 
     [[nodiscard]] bool permitsTracking() const noexcept {
         return inputBackendAvailable && previewSafe && !hotkeyRecording && (!keyTrackingEnabled || triggerHeld);
     }
+    [[nodiscard]] std::string_view blockReason() const noexcept {
+        if (!inputBackendAvailable) return "input_backend_unavailable";
+        if (!previewSafe) return "preview_output_unsafe";
+        if (hotkeyRecording) return "hotkey_recording";
+        if (keyTrackingEnabled && !triggerHeld) return "trigger_not_held";
+        return {};
+    }
 };
 
-enum class KeyTrackingPhase { WaitingRelease, Released, Held };
+// Only pending demand is cancelled; successful command effects retain their lifetime.
+[[nodiscard]] bool synchronizeTrackingOutputDemand(
+    const OutputPermissionSnapshot &permission, std::uint64_t &revision,
+    ContinuousAimController &controller);
 
 struct KeyTrackingFocus {
     std::uintptr_t window{0};

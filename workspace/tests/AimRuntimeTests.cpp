@@ -4703,6 +4703,155 @@ void testTrackingOutputPermissionReasonsAndRevisions() {
         "permission changes must not reset the algorithm or modify the profile");
 }
 
+void testKeyTrackingOutputDemandMatrix() {
+    const auto settings = GameSettings::getSettings("cs2");
+    for (int axes = 0; axes < 4; ++axes) {
+        for (const bool enabled : {false, true}) {
+            for (const bool held : {false, true}) {
+                for (const double calibration : {1.0, 2.0}) {
+                    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+                    state.setInputBackendAvailable(true);
+                    bool down = false;
+                    int keyQueries = 0;
+                    state.setKeyTrackingQueries({[&](int key) { ++keyQueries; return key == VK_F10 && down; },
+                        [](const CaptureRuntimeStatus &) { return KeyTrackingFocus{10, 20, true}; }});
+                    state.setTriggerInputMonitorStatus(true, {});
+                    state.setRawInputMonitorStatus(true, {});
+                    require(state.configureKeyTracking(enabled, enabled ? "F10" : "none"), "matrix configuration");
+                    state.synchronizeKeyTracking();
+                    down = held;
+                    if (held) state.onTrackingKeyEvent(VK_F10, true);
+                    const auto original = state.trackingConfig().snapshot();
+                    auto values = original->values();
+                    values["control.x_enabled"] = bool(axes & 1);
+                    values["control.y_enabled"] = bool(axes & 2);
+                    values["control.x_tracking_ratio"] = 0.65;
+                    values["control.y_tracking_ratio"] = 1.35;
+                    values["control.cs2_jacobian_calibration_x"] = calibration;
+                    values["control.cs2_jacobian_calibration_y"] = calibration;
+                    const auto changed = state.applyTrackingParameters(values, original->revision());
+                    require(changed.result.ok(), "matrix profile commit");
+                    const auto profile = changed.result.snapshot;
+                    const aimer::TrackingConfigScope scope(profile);
+                    ContinuousAimController controller;
+                    ContinuousAimController::Tuning tuning;
+                    tuning.xEnabled = axes & 1; tuning.yEnabled = axes & 2;
+                    tuning.xTrackingRatio = 0.65f; tuning.yTrackingRatio = 1.35f;
+                    const auto command = mapPixelsToCalibratedMouseCounts({80.0f, -70.0f}, settings,
+                        1.0f, 2560.0f, 1600.0f, AimMappingMode::AdaptiveResolution);
+                    const auto permission = state.outputPermissionSnapshot();
+                    std::uint64_t revision = 0;
+                    require(synchronizeTrackingOutputDemand(permission, revision, controller), "initial permission observed");
+                    int calls = 0, totalX = 0, totalY = 0;
+                    std::uint64_t trackingSequence = 0;
+                    for (int frame = 0; frame < 12; ++frame) {
+                        ++trackingSequence;
+                        (void)synchronizeTrackingOutputDemand(permission, revision, controller);
+                        if (permission.permitsTracking())
+                            controller.begin(trackingSequence, command, {}, 100.0f, 1.0f, 0.0f,
+                                false, false, true, tuning);
+                        for (int tick = 0; tick < 5; ++tick) {
+                            const auto movement = controller.step(0.002);
+                            if (!permission.permitsTracking()) require(controller.desiredRate() == cv::Point2f{}
+                                && movement.dx == 0 && movement.dy == 0 && !movement.coasting
+                                && !movement.directionBrakeTickX && !movement.directionBrakeTickY,
+                                "closed gate retains no demand, residual, rate or brake");
+                            if (movement.dx || movement.dy) {
+                                const auto result = state.dispatchTrackingMovement(profile->revision(), state.getResetToken(),
+                                    revision, movement.dx, movement.dy, [&](int dx, int dy) {
+                                        ++calls; totalX += std::abs(dx); totalY += std::abs(dy);
+                                        require((axes & 1) || dx == 0, "disabled X reached backend");
+                                        require((axes & 2) || dy == 0, "disabled Y reached backend");
+                                        return true;
+                                    });
+                                require(result.dispatched(), "matrix allowed movement rejected");
+                            }
+                        }
+                    }
+                    require(trackingSequence == 12, "tracking must advance independently of output");
+                    const bool allowed = !enabled || held;
+                    require(bool(totalX) == (allowed && bool(axes & 1)) &&
+                            bool(totalY) == (allowed && bool(axes & 2)), "XY by mode by hold output matrix");
+                    require(allowed || calls == 0, "unheld trigger must never invoke backend");
+                    if (!enabled) require(keyQueries == 0, "default mode added a keyboard condition");
+                    if (enabled && held) {
+                        controller.begin(99, -command, {}, 100.0f, 1.0f, 0.0f, true, true, true, tuning);
+                        const auto oldPermission = state.outputPermissionSnapshot();
+                        down = false; state.onTrackingKeyEvent(VK_F10, false);
+                        down = true; state.onTrackingKeyEvent(VK_F10, true);
+                        const auto next = state.outputPermissionSnapshot();
+                        const int beforeCalls = calls;
+                        require(!state.dispatchTrackingMovement(profile->revision(), state.getResetToken(),
+                            oldPermission.revision, 8, -9, [&](int, int) { ++calls; return true; }).dispatched()
+                            && calls == beforeCalls && next.revision != oldPermission.revision,
+                            "rapid release and press must invalidate the computed old plan");
+                        require(synchronizeTrackingOutputDemand(next, revision, controller), "new hold cancels old demand");
+                        for (int tick = 0; tick < 8; ++tick) {
+                            const auto step = controller.step(0.002);
+                            require(step.dx == 0 && step.dy == 0 && step.currentRateX == 0 && step.currentRateY == 0
+                                && !step.coasting && !step.directionBrakeTickX && !step.directionBrakeTickY,
+                                "cancelled residual or braking was replayed");
+                        }
+                        controller.begin(100, command, {}, 100.0f, 1.0f, 0.0f, false, false, true, tuning);
+                        int x = 0, y = 0;
+                        for (int tick = 0; tick < 20; ++tick) { const auto step = controller.step(0.002);
+                            x += std::abs(step.dx); y += std::abs(step.dy); }
+                        require(bool(x) == bool(axes & 1) && bool(y) == bool(axes & 2),
+                            "new demand must explicitly restore current axis tuning after cancel");
+                    }
+                    require(state.trackingConfig().snapshot()->profileSha256() == profile->profileSha256()
+                        && profile->floating("control.x_tracking_ratio") == 0.65
+                        && profile->floating("control.y_tracking_ratio") == 1.35
+                        && profile->floating("control.cs2_jacobian_calibration_x") == calibration,
+                        "output gate changed the ratios or calibration");
+                }
+            }
+        }
+    }
+}
+
+void testKeyTrackingConfigurationProtocol() {
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    state.setInputBackendAvailable(true);
+    FakeDetector detector;
+    auto server = ControlServerTestAccess::make(state, detector, 0);
+    const auto initial = state.outputPermissionSnapshot().revision;
+    const auto enabled = controlJson(server, {{"command", "configure_key_tracking"},
+        {"enabled", true}, {"trigger", "Ctrl+Mouse4"}});
+    require(enabled.at("ok").get<bool>() && enabled.at("hotkey_tracking_trigger") == "Ctrl+Mouse4"
+        && enabled.at("output_permission").at("phase") == "waiting_release"
+        && enabled.at("output_permission").at("key_tracking_enabled") == true
+        && state.outputPermissionSnapshot().revision > initial && !state.isPaused(), "atomic trigger RPC status");
+    const auto committed = state.outputPermissionSnapshot().revision;
+    for (const auto &request : std::vector<nlohmann::json>{
+            {{"command", "configure_key_tracking"}, {"enabled", true}, {"trigger", "none"}},
+            {{"command", "configure_key_tracking"}, {"enabled", 1}, {"trigger", "F11"}},
+            {{"command", "configure_key_tracking"}, {"enabled", true}, {"trigger", "Mouse1"}},
+            {{"command", "configure_key_tracking"}, {"enabled", true}},
+            {{"command", "configure_key_tracking"}, {"enabled", false}, {"trigger", "none"}, {"unexpected", true}}}) {
+        require(!controlJson(server, request).at("ok").get<bool>() &&
+            state.outputPermissionSnapshot().revision == committed &&
+            state.getHotkeyBindings().trackingTrigger == "Ctrl+Mouse4", "malformed RPC must leave both fields unchanged");
+    }
+    require(controlJson(server, {{"command", "configure_key_tracking"}, {"enabled", false}, {"trigger", "none"}})
+        .at("ok").get<bool>() && state.outputPermissionSnapshot().permitsTracking(), "disable RPC restores automatic mode");
+    const auto session = state.startTrackingTraceSession();
+    TrackingTraceRecord record;
+    record.outputPermissionRevision = committed; record.keyTrackingEnabled = true;
+    record.triggerHeld = false; record.outputAllowed = false; record.noOutputReason = "trigger_not_held";
+    require(state.pushTrackingTrace(record), "permission trace fixture");
+    require(state.lockTrackingParameters("key-protocol-lock", GetCurrentProcessId(), 1000).ok,
+        "configuration lock fixture");
+    require(!controlJson(server, {{"command", "configure_key_tracking"}, {"enabled", true}, {"trigger", "F11"}})
+        .at("ok").get<bool>() && !state.outputPermissionSnapshot().keyTrackingEnabled,
+        "Benchmark lock must reject key mode mutation");
+    require(state.unlockTrackingParameters("key-protocol-lock").ok, "configuration lease release");
+    const auto trace = controlJson(server, {{"command", "drain_tracking_trace"}});
+    require(trace.at("records").at(0).at("output_permission_revision") == committed &&
+        trace.at("records").at(0).at("no_output_reason") == "trigger_not_held", "Trace loses permission evidence");
+    (void)session;
+}
+
 void testTrackingOutputRevocationsSerializeWithDispatch() {
     using Revoke = void (*)(RuntimeState &);
     for (const auto revoke : std::array<Revoke, 5>{
@@ -5982,6 +6131,8 @@ int main() {
         RUN_TEST(testInputBackendShutdownAndDispatchBoundary);
         RUN_TEST(testControlledInputVerificationProtocol);
         RUN_TEST(testTrackingOutputRevocationsSerializeWithDispatch);
+        RUN_TEST(testKeyTrackingOutputDemandMatrix);
+        RUN_TEST(testKeyTrackingConfigurationProtocol);
         RUN_TEST(testProfileChangePreservesDispatchedCalibrationAndTiming);
         RUN_TEST(testPendingCommandsPruneIndependentTimingAcrossProfiles);
         RUN_TEST(testAxisRatiosRetainOfflineStabilityAndSharedLimits);

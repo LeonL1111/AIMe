@@ -1126,6 +1126,7 @@ void controlWorker(std::stop_token stopToken,
             runtimeState.trackingConfig().snapshot()->revision();
         bool preserveSuccessfulCommands = false;
         std::uint64_t cachedSequence = 0;
+        std::uint64_t activeOutputPermissionRevision = 0;
         std::uint64_t consumedAimAnchorRevision = 0;
         int cachedTrackId = 0;
         AssistDecision cachedDecision;
@@ -1205,6 +1206,19 @@ void controlWorker(std::stop_token stopToken,
             const aimer::TrackingConfigSnapshotPtr tickConfig =
                 runtimeState.trackingConfig().snapshot();
             const auto outputPermission = runtimeState.outputPermissionSnapshot();
+            if (activeOutputPermissionRevision != 0 &&
+                (activeOutputPermissionRevision != outputPermission.revision ||
+                 !outputPermission.permitsTracking())) preserveSuccessfulCommands = true;
+            if (synchronizeTrackingOutputDemand(
+                    outputPermission, activeOutputPermissionRevision, controller)) {
+                cachedSequence = 0;
+                cachedDecision = {};
+                cachedControllerBegin = {};
+                lastControlRateX = lastControlRateY = 0.0f;
+                previousPixelSignX.reset();
+                previousPixelSignY.reset();
+            }
+            if (!outputPermission.permitsTracking()) cachedDecision = {};
             aimer::TrackingConfigScope tickConfigScope(tickConfig);
             if (tickConfig->revision() != activeConfigRevision) {
                 preserveSuccessfulCommands = true;
@@ -1523,7 +1537,7 @@ void controlWorker(std::stop_token stopToken,
                     countStaleDrop = cachedDecision.staleDrop;
                     countUnstableSuppressed = cachedDecision.unstableSuppressed;
                     countAssistSuppressed = !cachedDecision.allowMouse;
-                    if (cachedDecision.allowMouse) {
+                    if (cachedDecision.allowMouse && outputPermission.permitsTracking()) {
                         const cv::Point2f command =
                             mapPixelsToCalibratedMouseCounts(
                              cachedEffectivePixelDelta,
@@ -1798,7 +1812,7 @@ void controlWorker(std::stop_token stopToken,
                     const bool newTrackAcquired = trackerAccepted &&
                         snapshot.selectionReason != TargetSelectionReason::None;
                     const bool controlPlanEligible =
-                        snapshot.hasTarget && cachedDecision.allowMouse;
+                        snapshot.hasTarget && cachedDecision.allowMouse && outputPermission.permitsTracking();
                     const bool controllerStarted = controlPlanEligible;
                     const auto controlPlanTime = std::chrono::steady_clock::now();
                     const TargetCandidateDiagnostic *traceCandidate = nullptr;
@@ -1974,7 +1988,9 @@ void controlWorker(std::stop_token stopToken,
                         acquisition.rejectionReason = "tracker_not_accepted";
                     }
                     if (!controlPlanEligible) {
-                        if (!snapshot.observedThisFrame || snapshot.missedFrames > 0) {
+                        if (!outputPermission.permitsTracking()) {
+                            acquisition.noOutputReason = outputPermission.blockReason();
+                        } else if (!snapshot.observedThisFrame || snapshot.missedFrames > 0) {
                             acquisition.noOutputReason = "measurement_not_current";
                         } else if (!snapshot.observerMeasurementAccepted) {
                             acquisition.noOutputReason =
@@ -2029,8 +2045,21 @@ void controlWorker(std::stop_token stopToken,
 
             const auto resolvedTuning = resolveTickTuning();
             if (snapshotCurrent && snapshot.hasTarget &&
-                cachedDecision.allowMouse) {
+                cachedDecision.allowMouse && outputPermission.permitsTracking()) {
                 controller.updateTuning(resolvedTuning);
+            }
+
+            const auto stepPermission = runtimeState.outputPermissionSnapshot();
+            const bool permissionChanged = synchronizeTrackingOutputDemand(
+                stepPermission, activeOutputPermissionRevision, controller);
+            if (permissionChanged) preserveSuccessfulCommands = true;
+            if (permissionChanged || !stepPermission.permitsTracking()) {
+                if (permissionChanged) cachedSequence = 0;
+                cachedDecision = {};
+                cachedControllerBegin = {};
+                lastControlRateX = lastControlRateY = 0.0f;
+                previousPixelSignX.reset();
+                previousPixelSignY.reset();
             }
 
             if (runtimeState.getResetToken() != currentGeneration ||
@@ -2040,13 +2069,15 @@ void controlWorker(std::stop_token stopToken,
                 snapshotCurrent = false;
             }
 
-            const auto movement = snapshotCurrent
+            const auto movement = snapshotCurrent && !permissionChanged && stepPermission.permitsTracking()
                 ? controller.step(dtSeconds)
                 : ContinuousAimController::StepResult{};
             int emittedMouseX = 0;
             int emittedMouseY = 0;
             std::optional<std::chrono::steady_clock::time_point>
                 successfulDispatchTimestamp;
+            std::string tickNoOutputReason = permissionChanged
+                ? "permission_revision_changed" : std::string(stepPermission.blockReason());
             if (movement.dx != 0 || movement.dy != 0) {
                 int dispatchedX = 0;
                 int dispatchedY = 0;
@@ -2070,6 +2101,12 @@ void controlWorker(std::stop_token stopToken,
                         *successfulDispatchTimestamp, dispatchedX, dispatchedY);
                 } else {
                     controller.cancel();
+                    tickNoOutputReason = dispatchResult.reason;
+                    cachedSequence = 0;
+                    cachedDecision = {};
+                    cachedControllerBegin = {};
+                    previousPixelSignX.reset();
+                    previousPixelSignY.reset();
                     if (dispatchResult.status == TrackingDispatchStatus::DriverRejected)
                         runtimeState.setLastError(std::string(dispatchResult.errorCode));
                     if (acquisitionForCurrentTick.has_value() &&
@@ -2093,6 +2130,11 @@ void controlWorker(std::stop_token stopToken,
                     std::move(*acquisitionForCurrentTick));
             }
             if (pendingTrace.has_value()) {
+                pendingTrace->outputPermissionRevision = stepPermission.revision;
+                pendingTrace->keyTrackingEnabled = stepPermission.keyTrackingEnabled;
+                pendingTrace->triggerHeld = stepPermission.triggerHeld;
+                pendingTrace->outputAllowed = tickNoOutputReason.empty() && stepPermission.permitsTracking();
+                pendingTrace->noOutputReason = tickNoOutputReason;
                 if (successfulDispatchTimestamp.has_value() &&
                     pendingTrace->firstCommandDelayMs < 0.0) {
                     pendingTrace->firstCommandDelayMs =
@@ -2234,7 +2276,7 @@ int wmain(const int argc, const wchar_t *const *argv) {
         auto capabilities = aime::runtime::detail::objectFromJson(aime::core::adopted::captureCapabilities);
         capabilities["execution_mode"] = args.controlSmoke ? "control-smoke" : args.inferenceSmoke ? "inference-smoke" : "normal";
         if (!args.controlSmoke && !args.inferenceSmoke)
-            capabilities["features"] = nlohmann::json::array({"input_backend_choice.v1"});
+            capabilities["features"] = nlohmann::json::array({"input_backend_choice.v1", "key_tracking.v1"});
         instance = std::make_unique<aime::runtime::CoreInstance>(context, aime::core::adopted::componentId, capabilities.dump());
         if (!runtimeLog->refreshSecrets()) throw std::runtime_error("CORE_LOG_CREDENTIALS");
         logBridge = std::make_unique<aime::runtime::ConsoleLogBridge>(*runtimeLog, args.controlSmoke || args.inferenceSmoke);

@@ -205,6 +205,19 @@ class WorkerControlTests(unittest.TestCase):
             self.assertTrue(response['trigger_monitor_available'])
             self.assertEqual(response['trigger_monitor_error'], '')
 
+    def test_key_tracking_transaction_preserves_both_fields(self):
+        client = control.ControlClient(self.activate())
+        self.peer.business['configure_key_tracking'] = {
+            'ok': True, 'output_permission': {'key_tracking_enabled': True, 'phase': 'waiting_release'},
+            'hotkey_tracking_trigger': 'Ctrl+Mouse4', 'output_permission_revision': (1 << 63) - 1}
+        response = client.request_payload({'command': 'configure_key_tracking',
+                                           'enabled': True, 'trigger': 'Ctrl+Mouse4'})
+        request = self.peer.requests[-1]
+        self.assertIs(request['enabled'], True)
+        self.assertEqual(request['trigger'], 'Ctrl+Mouse4')
+        self.assertEqual(response['output_permission']['phase'], 'waiting_release')
+        self.assertEqual(response['output_permission_revision'], (1 << 63) - 1)
+
     def test_stale_responses_and_credentials_are_rejected(self):
         value = self.activate()
         for key, wrong in [('request_id', str(uuid.uuid4())), ('instance_id', str(uuid.uuid4())),
