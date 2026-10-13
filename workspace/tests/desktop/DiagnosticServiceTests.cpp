@@ -39,6 +39,30 @@ template<class F> void rejects(F operation, const std::string &code) {
 class DiagnosticServiceTests final : public QObject {
     Q_OBJECT
 private slots:
+    void inputEvidenceDoesNotClaimGameEffectAndPreservesNativeStatus() {
+        Json input = {{"schema", "aime.v2.input-backend.v1"}, {"revision", std::uint64_t{3}}, {"supported", true},
+            {"requested_backend", "logitech"}, {"active_backend", "logitech"}, {"stage", "ready"},
+            {"effect", "unverified"}, {"error_code", ""}, {"native_domain", "none"}, {"native_value", nullptr},
+            {"event", nullptr}, {"operation", nullptr}};
+        auto text = dt::DiagnosticService::inputBackendText(QByteArray::fromStdString(input.dump()));
+        QVERIFY(text.contains(QStringLiteral("Logitech · 已初始化"))); QVERIFY(text.contains(QStringLiteral("实际输入效果待验证")));
+        QVERIFY(text.contains(QStringLiteral("端点归属、驱动活动及目标游戏接收：未知")));
+        input["effect"] = "api_accepted";
+        text = dt::DiagnosticService::inputBackendText(QByteArray::fromStdString(input.dump()));
+        QVERIFY(text.contains(QStringLiteral("接口接受，实际输入效果待验证")));
+        input["effect"] = "desktop_observed";
+        text = dt::DiagnosticService::inputBackendText(QByteArray::fromStdString(input.dump()));
+        QVERIFY(text.contains(QStringLiteral("已观察到桌面位移；游戏内效果需实测确认")));
+        input["effect"] = "not_observed";
+        QVERIFY(dt::DiagnosticService::inputBackendText(QByteArray::fromStdString(input.dump())).contains(QStringLiteral("未观察到桌面位移")));
+        input["effect"] = "inconclusive";
+        input["error_code"] = "INPUT_BACKEND_INIT_FAILED"; input["native_domain"] = "IbInputSimulator"; input["native_value"] = "7";
+        text = dt::DiagnosticService::inputBackendText(QByteArray::fromStdString(input.dump()));
+        QVERIFY(text.contains(QStringLiteral("结果不确定"))); QVERIFY(text.contains(QStringLiteral("IbInputSimulator:7")));
+        QVERIFY(!text.contains(QStringLiteral("Win32:7")));
+        input["operation"] = {{"operation_id", "cancelled-observation"}, {"state", "cancelling"}};
+        QVERIFY(dt::DiagnosticService::inputBackendText(QByteArray::fromStdString(input.dump())).contains(QStringLiteral("正在取消并恢复鼠标位置")));
+    }
     void repeatedFaultReturnsIdentityUsedByPresentationAndExport() {
         QTemporaryDir dir; QVERIFY(dir.isValid()); auto ctx = context(dir.path()); ctx.logs_root = ctx.data_root / "logs";
         rt::LogOptions options; options.event_clock = [] { return std::chrono::steady_clock::time_point{}; };

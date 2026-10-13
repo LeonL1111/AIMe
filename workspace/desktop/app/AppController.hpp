@@ -38,6 +38,12 @@ public:
     bool hasPending(const QString &command) const;
     bool hasPending() const;
     bool restoreDefaults();
+    bool setInputBackend(const QString &backend, bool confirmed = false);
+    bool verifyCurrentInput(std::uint64_t window, std::uint32_t processId);
+    bool cancelInputVerification();
+    bool inputOperationActive() const;
+    QByteArray inputBackendJson() const;
+    QString inputOperationId() const;
     void requireStartupConfiguration(bool required);
     void setConfigurationReady(bool ready);
     const runtime::RuntimeContext &context() const;
@@ -49,11 +55,14 @@ signals:
     void stopped(quint32 exitCode, bool forced);
     void ownedReady();
     void actionUnavailable(const QString &action);
+    void inputBackendChanged(const QByteArray &snapshot);
+    void inputOperationFinished(const QString &operationId);
 private:
     bool command(const QString &name, const QVariant &value = {});
     void readStartup();
     void observePeer(const QByteArray &identity);
     void acceptStatus(const QByteArray &status);
+    void acceptInputBackend(const QByteArray &snapshot);
     void settle(const QString &command, const QString &result);
     void failure(const QString &code, const QString &stage = {});
     QPointer<ControlClient> client_;
@@ -64,6 +73,10 @@ private:
     QTimer *startup_timer_;
     QTimer *startup_deadline_;
     QTimer *stop_deadline_;
+    QTimer *input_timer_;
+    QByteArray input_backend_;
+    QString input_operation_id_, input_operation_kind_;
+    bool input_cancel_pending_ = false;
     std::map<QString, int> pending_;
     QString operation_text_;
     QString target_ = QStringLiteral("ct_head");

@@ -20,6 +20,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <thread>
 #include <stop_token>
 #include <vector>
@@ -2315,16 +2317,24 @@ int wmain(const int argc, const wchar_t *const *argv) {
         failureStage = "CORE_INPUT_INITIALIZATION_FAILED";
         const auto inputEvent = [&](const MouseInitializationResult &result,
                                     const std::string &operationId, const std::string &requestId,
-                                    const aime::runtime::ErrorStage stage) {
+                                    const aime::runtime::ErrorStage stage,
+                                    const std::string_view effect = {}) {
             aime::runtime::ErrorEvent event;
-            event.event_id = context.instance_id + ".input." + std::to_string(runtimeState.inputBackendSnapshot().revision);
+            const auto status = runtimeState.inputBackendSnapshot();
+            event.event_id = context.instance_id + ".input." + std::to_string(status.revision);
             event.module = aime::runtime::ErrorModule::Input;
             event.stage = stage;
-            event.code = result.ok ? "INPUT_BACKEND_READY" : result.code;
+            event.code = result.code.empty() ? "INPUT_BACKEND_READY" : result.code;
             event.native_domain = result.native_domain;
             event.native_value = result.native_value;
             event.state = result.ok ? aime::runtime::ErrorState::Ready : aime::runtime::ErrorState::Unavailable;
             event.result = result.ok ? aime::runtime::ErrorResult::Succeeded : aime::runtime::ErrorResult::Failed;
+            if (stage == aime::runtime::ErrorStage::Verify)
+                event.result = effect == "desktop_observed" ? aime::runtime::ErrorResult::Succeeded :
+                    effect == "not_observed" || !result.ok ? aime::runtime::ErrorResult::Failed : aime::runtime::ErrorResult::Inconclusive;
+            if (stage == aime::runtime::ErrorStage::Verify && result.code == "INPUT_EFFECT_INCONCLUSIVE"
+                && !result.native_value && status.operation && status.operation->state == "cancelling")
+                event.result = aime::runtime::ErrorResult::Cancelled;
             event.backend = result.backend;
             event.operation_id = operationId;
             event.request_id = requestId;
@@ -2341,6 +2351,102 @@ int wmain(const int argc, const wchar_t *const *argv) {
         const auto initialInput = input->initialize(aime::runtime::InputBackend::Logitech);
         runtimeState.initializeInputBackendState(initialInput, input->getActiveDriverName(),
             inputEvent(initialInput, context.instance_id + ".startup", {}, aime::runtime::ErrorStage::Initialize));
+
+        std::optional<DWORD> inputRestoreFailure;
+        const auto verifyInput = [&](const InputBackendOperation &operation) {
+            inputRestoreFailure.reset();
+            MouseInitializationResult result{true, operation.backend, "INPUT_EFFECT_INCONCLUSIVE",
+                aime::runtime::NativeErrorDomain::None, std::nullopt};
+            std::string effect = "inconclusive";
+            const auto nativeFailure = [&] {
+                result.native_domain = aime::runtime::NativeErrorDomain::Win32;
+                result.native_value = GetLastError();
+            };
+            const HWND window = reinterpret_cast<HWND>(operation.diagnosticWindow);
+            const auto safe = [&] {
+                DWORD pid = 0;
+                wchar_t title[64]{};
+                GetWindowThreadProcessId(window, &pid);
+                GetWindowTextW(window, title, 64);
+                if (!IsWindow(window) || !IsWindowVisible(window) || IsIconic(window) ||
+                    GetForegroundWindow() != window || pid != operation.processId ||
+                    std::wstring_view(title) != L"AIMe 输入诊断" ||
+                    !runtimeState.isRawInputMonitorRegistered() || !runtimeState.isPaused() ||
+                    runtimeState.isShutdownRequested()) return false;
+                for (const int key : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2})
+                    if (GetAsyncKeyState(key) & 0x8000) return false;
+                return true;
+            };
+            if (!safe()) return std::pair{result, effect};
+            const auto desktop = context.components.find("desktop");
+            if (desktop == context.components.end()) return std::pair{result, effect};
+            const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, operation.processId);
+            if (!process) { nativeFailure(); return std::pair{result, effect}; }
+            std::wstring executable(32768, L'\0');
+            DWORD count = static_cast<DWORD>(executable.size());
+            const bool queried = QueryFullProcessImageNameW(process, 0, executable.data(), &count) != FALSE;
+            if (!queried) nativeFailure();
+            CloseHandle(process);
+            if (!queried) return std::pair{result, effect};
+            executable.resize(count);
+            const std::filesystem::path file(executable);
+            if (!aime::runtime::isWithin(file, desktop->second.file) ||
+                !aime::runtime::isWithin(desktop->second.file, file)) return std::pair{result, effect};
+            POINT original{};
+            if (!GetCursorPos(&original)) { nativeFailure(); return std::pair{result, effect}; }
+            const auto activity = runtimeState.getRawInputActivityRevision();
+            bool restore = false, observed = true, ambiguous = false;
+            const auto stillRunning = [&] {
+                const auto status = runtimeState.inputBackendSnapshot();
+                return safe() && status.operation && status.operation->id == operation.id &&
+                    status.operation->state == "running" && !runtimeState.trackingParametersLockInfo().locked &&
+                    runtimeState.trackingConfig().snapshot()->revision() == operation.trackingRevision;
+            };
+            for (const POINT delta : {POINT{32, 0}, POINT{0, 32}}) {
+                POINT before{}, after{};
+                if (!stillRunning()) { ambiguous = true; break; }
+                if (!GetCursorPos(&before)) { nativeFailure(); ambiguous = true; break; }
+                if (!restore && (before.x != original.x || before.y != original.y ||
+                    runtimeState.getRawInputActivityRevision() != activity)) { ambiguous = true; break; }
+                const auto dispatch = runtimeState.dispatchInputVerification(operation.id, safe,
+                    [&] { return input->MoveRelative(delta.x, delta.y); });
+                if (!dispatch.dispatched()) {
+                    ambiguous = true;
+                    if (dispatch.status == TrackingDispatchStatus::DriverRejected) {
+                        result.ok = false; result.code = "INPUT_DISPATCH_FAILED";
+                    }
+                    break;
+                }
+                restore = true;
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(120);
+                while (std::chrono::steady_clock::now() < deadline && stillRunning())
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                if (!stillRunning()) { ambiguous = true; break; }
+                if (!GetCursorPos(&after)) { nativeFailure(); ambiguous = true; break; }
+                const long along = delta.x ? after.x - before.x : after.y - before.y;
+                const long across = delta.x ? after.y - before.y : after.x - before.x;
+                if (along == 0 && across == 0) observed = false;
+                else if (along <= 0 || along > 256 || std::abs(across) > 2) ambiguous = true;
+                // Raw Input cannot attribute device movement to this frozen DLL.
+                if (runtimeState.getRawInputActivityRevision() != activity) ambiguous = true;
+                if (ambiguous) break;
+            }
+            if (restore && !SetCursorPos(original.x, original.y)) {
+                const auto error = GetLastError();
+                if (result.code == "INPUT_DISPATCH_FAILED" || result.native_value) inputRestoreFailure = error;
+                else {
+                    result.code = "INPUT_CURSOR_RESTORE_FAILED";
+                    result.native_domain = aime::runtime::NativeErrorDomain::Win32;
+                    result.native_value = error;
+                }
+                ambiguous = true;
+            }
+            if (!ambiguous && result.ok) {
+                effect = observed ? "desktop_observed" : "not_observed";
+                result.code = observed ? "INPUT_DESKTOP_OBSERVED" : "INPUT_EFFECT_NOT_OBSERVED";
+            }
+            return std::pair{result, effect};
+        };
 
         RawInputMonitor rawInputMonitor(runtimeState);
         rawInputMonitor.start();
@@ -2407,6 +2513,26 @@ int wmain(const int argc, const wchar_t *const *argv) {
 
         while (!runtimeState.isShutdownRequested()) {
             if (const auto operation = runtimeState.takeInputBackendOperation()) {
+                if (operation->verification) {
+                    const auto [result, effect] = verifyInput(*operation);
+                    if (runtimeState.isShutdownRequested()) continue;
+                    const auto event = inputEvent(result, operation->id, operation->requestId,
+                        aime::runtime::ErrorStage::Verify, effect);
+                    if (inputRestoreFailure) {
+                        auto recovery = event;
+                        recovery.event_id += ".restore";
+                        recovery.parent_event_id = event.event_id;
+                        recovery.code = "INPUT_CURSOR_RESTORE_FAILED";
+                        recovery.native_domain = aime::runtime::NativeErrorDomain::Win32;
+                        recovery.native_value = *inputRestoreFailure;
+                        recovery.state = aime::runtime::ErrorState::Degraded;
+                        recovery.result = aime::runtime::ErrorResult::Failed;
+                        (void)runtimeLog->writeEvent(recovery);
+                    }
+                    (void)runtimeState.completeInputBackendOperation(operation->id, result,
+                        input->getActiveDriverName(), event, effect);
+                    continue;
+                }
                 const auto result = input->initialize(operation->backend);
                 const auto driver = input->getActiveDriverName();
                 if (runtimeState.isShutdownRequested()) continue;

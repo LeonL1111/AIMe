@@ -44,6 +44,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QMessageBox>
+#include <QDialog>
 #include "../services/PreviewOptions.hpp"
 #include <QCheckBox>
 #include <QGridLayout>
@@ -573,7 +574,44 @@ void MainWindow::connectActions() {
     connect(findChild<QPushButton *>(QStringLiteral("cancelHotkeysButton")), &QPushButton::clicked, this, &MainWindow::cancelHotkeyDraft);
     connect(controller_, &AppController::ownedReady, this, [this] { startup_pending_ = true; configureStartup(); });
     connect(controller_, &AppController::changed, this, &MainWindow::renderControls);
+    connect(findChild<QPushButton *>(QStringLiteral("retryLogitechButton")), &QPushButton::clicked, this, [this] {
+        if (findChild<QPushButton *>(QStringLiteral("retryLogitechButton"))->isEnabled())
+            (void)controller_->setInputBackend(QStringLiteral("logitech"));
+    });
+    connect(findChild<QPushButton *>(QStringLiteral("switchWindowsInputButton")), &QPushButton::clicked,
+        this, [this] { promptWindowsInput(); });
+    connect(findChild<QPushButton *>(QStringLiteral("verifyCurrentInputButton")), &QPushButton::clicked,
+        this, &MainWindow::verifyCurrentInput);
+    connect(controller_, &AppController::inputBackendChanged, this, [this](const QByteArray &snapshot) {
+        renderInputBackend();
+        const auto value = runtime::detail::objectFromJson(snapshot.toStdString());
+        if (value.at("event").is_null()) return;
+        const auto event = runtime::parseErrorEvent(value.at("event").dump());
+        if (event.result == runtime::ErrorResult::Succeeded || event.result == runtime::ErrorResult::Cancelled) return;
+        const auto id = QString::fromStdString(event.event_id);
+        if (input_failure_events_.contains(id)) return;
+        if (input_failure_events_.size() == 64) input_failure_events_.removeFirst();
+        input_failure_events_.append(id);
+        presentError(ErrorPresenter::describe(event, context_ ? QString::fromStdString(context_->instance_id) : QString{}));
+        if (value.at("stage") == "unavailable" && value.at("requested_backend") == "logitech"
+                && (event.code == "INPUT_DEVICE_NOT_FOUND" || event.code == "INPUT_DEVICE_OPEN_FAILED"
+                    || event.code == "INPUT_BACKEND_INIT_FAILED" || event.code == "INPUT_BACKEND_SWITCH_FAILED"
+                    || (event.code == "INPUT_LIBRARY_LOAD_FAILED"
+                        && event.native_domain == runtime::NativeErrorDomain::IbInputSimulator))) {
+            pending_input_failure_ = id;
+            renderInputBackend();
+        }
+    });
+    connect(controller_, &AppController::inputOperationFinished, this, [this](const QString &) {
+        if (input_verification_window_) {
+            auto *result = input_verification_window_->findChild<QLabel *>(QStringLiteral("inputVerificationResult"));
+            result->setText(tr("验证操作已结束；正在读取最终证据。可关闭窗口并查看诊断页。"));
+        }
+    });
     connect(controller_, &AppController::instanceChanged, this, [this] {
+        input_failure_events_.clear(); pending_input_failure_.clear();
+        if (input_dialog_) input_dialog_->close();
+        if (input_verification_window_) input_verification_window_->close();
         QPointer<MainWindow> guard(this);
         startup_attempted_ = false;
         context_ = controller_->context(); attaching_ = false;
@@ -646,7 +684,10 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
                 const auto code = raw.empty() ? QString{} : QString::fromStdString(runtime::stableErrorCode(raw, "CORE_RUNTIME_FAILED"));
                 const bool changed = code != last_core_error_;
                 last_core_error_ = code;
-                if (!code.isEmpty() && changed) presentError(code, QStringLiteral("core-runtime"));
+                const bool structuredInput = value.contains("input_backend") && value.at("input_backend").is_object()
+                    && !value.at("input_backend").at("event").is_null()
+                    && value.at("input_backend").at("event").at("code") == code.section(QLatin1Char(':'), 0, 0).toStdString();
+                if (!code.isEmpty() && changed && !structuredInput) presentError(code, QStringLiteral("core-runtime"));
             }
         } catch (const std::exception &) { presentError(QStringLiteral("STATE_STATUS_INVALID"), QStringLiteral("core-status")); }
     });
@@ -738,7 +779,7 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
                     [this, method] { (profiles_->*method)(); });
         };
         connect(findChild<QPushButton *>(QStringLiteral("applyParameterDraftButton")), &QPushButton::clicked, this, [this] {
-            if (state_->isFresh() && !startup_pending_ && !closing_ && !close_waiting_ && !close_requested_)
+            if (state_->isFresh() && !controller_->inputOperationActive() && !startup_pending_ && !closing_ && !close_waiting_ && !close_requested_)
                 profiles_->applyDraft();
             renderControls();
         });
@@ -813,7 +854,7 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
     benchmark_->bind(client, context, contextFile, options);
     findChild<BenchmarkPage *>()->bind(*benchmark_, profiles_, client, [this]() -> QString {
         if (close_requested_ || closing_ || close_waiting_) return tr("正在关闭窗口，请先完成或取消关闭。");
-        if (startup_pending_ || controller_->isBusy()) return tr("运行操作正在进行，请等待 Core 确认。");
+        if (startup_pending_ || controller_->isBusy() || controller_->inputOperationActive()) return tr("运行操作正在进行，请等待 Core 确认。");
         if (!state_->isFresh()) return tr("等待当前 Core 的新鲜状态；请检查连接。");
         if (basicDraftActive()) return tr("运行页有未保存设置，请先应用或还原。");
         if (parameter_edit_model_->hasDraft() || parameter_edit_model_->hasActiveEditor())
@@ -828,7 +869,7 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
     if (automaticPolling) { poll_timer_->start(); QTimer::singleShot(0, this, &MainWindow::pollRuntime); }
 }
 void MainWindow::changePreference(const char *key, const QVariant &value) {
-    if (!profiles_) return;
+    if (!profiles_ || controller_->inputOperationActive()) return;
     auto preferences = runtime::detail::objectFromJson(profiles_->preferences().toStdString());
     const auto status = state_->snapshot();
     if (!status) return;
@@ -844,6 +885,11 @@ void MainWindow::changePreference(const char *key, const QVariant &value) {
 void MainWindow::presentError(const QString &code, const QString &stage, const QString &request, const QString &operation) {
     const auto instance = context_ ? QString::fromStdString(controller_->context().instance_id) : QString{};
     const auto error = ErrorPresenter::describe(code, stage, instance, request, operation);
+    presentError(error);
+}
+void MainWindow::presentError(const PresentedError &error) {
+    const auto &code = error.code;
+    const auto &stage = error.stage;
     if (errors_.size() == 64) errors_.removeFirst();
     errors_.append(error);
     const auto text = ErrorPresenter::text(error);
@@ -887,6 +933,88 @@ void MainWindow::exportDiagnostics(bool includeSelectedLogs) {
         }
     }
     (void)diagnostics_->exportSelected(controller_->context(), errors_, selected);
+}
+void MainWindow::renderInputBackend() {
+    const auto snapshot = controller_->inputBackendJson();
+    const auto text = DiagnosticService::inputBackendText(snapshot);
+    setStatusText(findChild<QLabel *>(QStringLiteral("inputBackendState")), text);
+    if (input_verification_window_ && !input_verification_window_->property("operationId").toString().isEmpty())
+        input_verification_window_->findChild<QLabel *>(QStringLiteral("inputVerificationResult"))->setText(text);
+    const bool available = client_ && client_->canWrite() && client_->supportsInputBackend() && state_->isFresh()
+        && !controller_->isBusy() && !controller_->hasPending() && !snapshot.isEmpty()
+        && !startup_pending_ && !closing_ && !close_waiting_ && !close_requested_
+        && !client_->benchmarkProtected() && (!benchmark_ || !benchmark_->protectedSession())
+        && (!profiles_ || !profiles_->isBusy()) && !parameter_edit_model_->runtimeLocked();
+    const bool mutableInput = available && !input_dialog_ && !input_verification_window_;
+    findChild<QPushButton *>(QStringLiteral("retryLogitechButton"))->setEnabled(mutableInput);
+    findChild<QPushButton *>(QStringLiteral("switchWindowsInputButton"))->setEnabled(mutableInput);
+    const auto status = state_->snapshot();
+    const bool paused = status && status->at("paused").get<bool>();
+    const bool initialized = !snapshot.isEmpty() && runtime::detail::objectFromJson(snapshot.toStdString()).at("stage") == "ready";
+    auto *verify = findChild<QPushButton *>(QStringLiteral("verifyCurrentInputButton"));
+    verify->setEnabled(mutableInput && paused && initialized);
+    const auto reason = tr("需要已暂停的 Core、已初始化后端，且无 Benchmark、配置事务或输入操作。验证仅代表桌面观察证据。");
+    verify->setToolTip(reason); verify->setAccessibleDescription(reason);
+    if (mutableInput && !pending_input_failure_.isEmpty()) {
+        const auto id = std::exchange(pending_input_failure_, {});
+        QTimer::singleShot(0, this, [this, id] { promptWindowsInput(id); });
+    }
+}
+void MainWindow::promptWindowsInput(const QString &eventId) {
+    if (input_dialog_ || !findChild<QPushButton *>(QStringLiteral("switchWindowsInputButton"))->isEnabled()) return;
+    if (!eventId.isEmpty()) {
+        const auto value = runtime::detail::objectFromJson(controller_->inputBackendJson().toStdString());
+        if (value.at("stage") != "unavailable" || value.at("event").is_null()
+                || value.at("event").at("event_id") != eventId.toStdString()) return;
+    }
+    auto *dialog = new QMessageBox(QMessageBox::Question, tr("输入后端选择"),
+        DiagnosticService::inputBackendText(controller_->inputBackendJson())
+            + tr("\n\n是否切换至 Windows Standard Input？本次选择只作用于当前实例，切换后保持原暂停状态。"),
+        QMessageBox::NoButton, this);
+    dialog->setObjectName(QStringLiteral("inputBackendConfirmation"));
+    dialog->setTextFormat(Qt::PlainText); dialog->setAttribute(Qt::WA_DeleteOnClose);
+    auto *keep = dialog->addButton(tr("保持当前状态"), QMessageBox::RejectRole);
+    auto *confirm = dialog->addButton(tr("切换至 Windows Standard Input"), QMessageBox::AcceptRole);
+    dialog->setDefaultButton(keep); dialog->setEscapeButton(keep);
+    input_dialog_ = dialog;
+    connect(dialog, &QMessageBox::finished, this, [this, dialog, confirm] {
+        const bool accepted = dialog->clickedButton() == confirm;
+        input_dialog_.clear();
+        if (accepted && !controller_->setInputBackend(QStringLiteral("windows_standard"), true))
+            presentError(QStringLiteral("INPUT_OPERATION_BUSY"), QStringLiteral("input-control"));
+        renderControls();
+    });
+    renderControls(); dialog->open();
+}
+void MainWindow::verifyCurrentInput() {
+    if (input_verification_window_ || !findChild<QPushButton *>(QStringLiteral("verifyCurrentInputButton"))->isEnabled()) return;
+    auto *window = new QDialog(this, Qt::Window);
+    window->setWindowTitle(QStringLiteral("AIMe 输入诊断"));
+    window->setObjectName(QStringLiteral("inputVerificationWindow")); window->setAttribute(Qt::WA_DeleteOnClose);
+    window->resize(560, 360);
+    auto *layout = new QVBoxLayout(window);
+    layout->addWidget(textLabel(tr("请释放全部鼠标按钮并保持鼠标静止。Core 将在本窗口前台观察有限的水平和垂直位移，随后恢复鼠标位置。切走焦点或关闭窗口会中止。"), window));
+    auto *result = textLabel(tr("等待诊断窗口前台确认"), window);
+    result->setObjectName(QStringLiteral("inputVerificationResult")); result->setAccessibleName(tr("输入验证证据"));
+    layout->addWidget(result); layout->addStretch();
+    auto *close = new QPushButton(tr("关闭诊断窗口"), window); close->setAccessibleName(close->text());
+    layout->addWidget(close); connect(close, &QPushButton::clicked, window, &QDialog::reject);
+    input_verification_window_ = window;
+    connect(window, &QDialog::finished, this, [this, window] {
+        const auto id = window->property("operationId").toString();
+        if (!id.isEmpty() && id == controller_->inputOperationId()) (void)controller_->cancelInputVerification();
+        input_verification_window_.clear(); renderControls();
+    });
+    window->show(); window->raise(); window->activateWindow();
+    QTimer::singleShot(0, window, [this, window, result] {
+        const auto handle = reinterpret_cast<HWND>(window->winId());
+        if (GetForegroundWindow() != handle || !controller_->verifyCurrentInput(
+                static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(handle)), GetCurrentProcessId())) {
+            result->setText(tr("验证未开始：请确认窗口位于前台、Core 已暂停且没有保护或配置事务。"));
+        } else window->setProperty("operationId", controller_->inputOperationId());
+        renderControls();
+    });
+    renderControls();
 }
 void MainWindow::configureStartup() {
     if (close_requested_ || !startup_pending_ || startup_attempted_ || !profiles_ || !profiles_->isLoaded()
@@ -987,7 +1115,7 @@ bool MainWindow::canEditHotkeys() const {
         && profiles_->state() != ProfileCoordinator::State::RecoveryRequired
         && client_ && client_->canWrite() && !client_->benchmarkProtected() && state_->isFresh()
         && state_->connection() == RuntimeStateModel::Connection::Connected
-        && !controller_->isBusy() && !parameter_edit_model_->runtimeLocked()
+        && !controller_->isBusy() && !controller_->inputOperationActive() && !parameter_edit_model_->runtimeLocked()
         && !startup_pending_ && !close_requested_ && !closing_ && !close_waiting_;
     if (!available) return false;
     const auto status = state_->snapshot();
@@ -1371,9 +1499,10 @@ void MainWindow::renderBodyHeight() {
 void MainWindow::renderControls() {
     renderPreview();
     renderHotkeys();
+    renderInputBackend();
     auto *apply = findChild<QPushButton *>(QStringLiteral("applyParameterDraftButton"));
     const bool fresh = state_->isFresh();
-    apply->setEnabled(profiles_ && profiles_->canApply() && fresh
+    apply->setEnabled(profiles_ && profiles_->canApply() && fresh && !controller_->inputOperationActive()
         && !startup_pending_ && !closing_ && !close_waiting_ && !close_requested_);
     const auto applyReason = !fresh ? tr("等待当前实例的新鲜状态；参数草稿保留")
         : startup_pending_ || closing_ || close_waiting_ || close_requested_ ? tr("等待启动或关闭流程结束；参数草稿保留")
@@ -1382,7 +1511,7 @@ void MainWindow::renderControls() {
     const bool ready = client_ && client_->canWrite() && state_->isFresh()
         && state_->connection() == RuntimeStateModel::Connection::Connected && !controller_->isBusy();
     const bool protectedSession = benchmark_ && benchmark_->protectedSession();
-    const bool editable = ready && !protectedSession && (!profiles_ || (!profiles_->isBusy() && !startup_pending_
+    const bool editable = ready && !controller_->inputOperationActive() && !protectedSession && (!profiles_ || (!profiles_->isBusy() && !startup_pending_
         && profiles_->state() != ProfileCoordinator::State::AppliedUnsaved
         && profiles_->state() != ProfileCoordinator::State::DraftUnsaved
         && profiles_->state() != ProfileCoordinator::State::RecoveryRequired));
@@ -1413,9 +1542,11 @@ void MainWindow::renderControls() {
         && !startup_pending_ && !close_requested_ && !closing_ && !close_waiting_);
     enable("importV1SettingsButton", profiles_ && profiles_->canImport() && !basicDraftActive()
         && !startup_pending_ && !close_requested_ && !closing_ && !close_waiting_ && editable);
-    enable("resumeCoreButton", ready && profileReady && !settingsPending && !controller_->hasPending(QStringLiteral("resume")));
+    enable("resumeCoreButton", ready && profileReady && !settingsPending && !controller_->inputOperationActive()
+        && !controller_->hasPending(QStringLiteral("resume")));
     enable("restartCoreButton", editable && !settingsPending);
     enable("closeBackgroundButton", ready && controller_->ownsCore() && !settingsPending
+        && !controller_->inputOperationActive()
         && !startup_pending_ && !close_requested_ && !closing_ && !close_waiting_
         && !parameter_edit_model_->hasDraft() && !basicDraftActive()
         && (!profiles_ || (!profiles_->isBusy() && profiles_->state() == ProfileCoordinator::State::Idle)));

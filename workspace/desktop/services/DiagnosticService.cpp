@@ -42,6 +42,44 @@ DiagnosticService::DiagnosticService(QObject *parent) : QObject(parent), pool_(n
 }
 DiagnosticService::~DiagnosticService() { pool_->waitForDone(); }
 bool DiagnosticService::busy() const noexcept { return busy_; }
+QString DiagnosticService::inputBackendText(const QByteArray &snapshot) {
+    if (snapshot.isEmpty()) return tr("输入后端：等待支持此功能的 Core 状态");
+    const auto value = runtime::detail::objectFromJson(snapshot.toStdString());
+    const auto backend = [](const Json &name) {
+        return name == "logitech" ? QStringLiteral("Logitech") : name == "windows_standard"
+            ? QStringLiteral("Windows Standard Input") : tr("不可用");
+    };
+    const auto stage = value.at("stage").get<std::string>();
+    const auto effect = value.at("effect").get<std::string>();
+    const auto state = stage == "ready" ? tr("已初始化") : stage == "switching" ? tr("正在切换")
+        : stage == "verifying" ? tr("正在验证") : stage == "initializing" ? tr("正在初始化") : tr("不可用，输出已关闭");
+    const auto evidence = effect == "api_accepted" ? tr("接口接受，实际输入效果待验证")
+        : effect == "desktop_observed" ? tr("已观察到桌面位移；游戏内效果需实测确认")
+        : effect == "not_observed" ? tr("未观察到桌面位移")
+        : effect == "inconclusive" ? tr("结果不确定") : tr("实际输入效果待验证");
+    auto text = tr("请求后端：%1\n实际后端：%2 · %3\n证据：%4")
+        .arg(backend(value.at("requested_backend")), backend(value.at("active_backend")), state, evidence);
+    text += tr("\n端点归属、驱动活动及目标游戏接收：未知");
+    if (!value.at("event").is_null()) {
+        const auto event = runtime::parseErrorEvent(value.at("event").dump());
+        if (event.result != runtime::ErrorResult::Succeeded)
+            text += QLatin1Char('\n') + ErrorPresenter::text(ErrorPresenter::describe(event));
+    } else if (!value.at("error_code").get<std::string>().empty()) {
+        auto error = ErrorPresenter::describe(QString::fromStdString(value.at("error_code").get<std::string>()), QStringLiteral("input"));
+        error.nativeDomain = QString::fromStdString(value.at("native_domain").get<std::string>());
+        error.nativeCode = value.at("native_value").is_null() ? QString{} : QString::fromStdString(value.at("native_value").get<std::string>());
+        text += QLatin1Char('\n') + ErrorPresenter::text(error);
+    }
+    const auto &operation = value.at("operation");
+    if (!operation.is_null()) {
+        const auto state = operation.at("state").get<std::string>();
+        const auto result = state == "pending" ? tr("已受理") : state == "running" ? tr("进行中")
+            : state == "cancelling" ? tr("正在取消并恢复鼠标位置")
+            : state == "succeeded" ? tr("已完成") : state == "cancelled" ? tr("已取消") : tr("失败");
+        text += tr("\n操作：%1 · %2").arg(QString::fromStdString(operation.at("operation_id").get<std::string>()), result);
+    }
+    return text;
+}
 bool DiagnosticService::exportSelected(const runtime::RuntimeContext &context, const QList<PresentedError> &errors,
         const QList<LogEntry> &selected) {
     if (QThread::currentThread() != thread()) throw std::logic_error("DIAGNOSTIC_THREAD");

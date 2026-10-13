@@ -510,6 +510,10 @@ struct InputBackendOperation {
     bool confirmed{false};
     std::string requestId;
     std::string state{"pending"};
+    bool verification{false};
+    std::uintptr_t diagnosticWindow{0};
+    std::uint32_t processId{0};
+    std::uint64_t trackingRevision{0};
 };
 
 struct InputBackendSnapshot {
@@ -573,7 +577,10 @@ public:
     [[nodiscard]] std::optional<InputBackendOperation> takeInputBackendOperation();
     [[nodiscard]] bool completeInputBackendOperation(const std::string &id,
         const MouseInitializationResult &result, std::string driver,
-        std::optional<aime::runtime::ErrorEvent> event);
+        std::optional<aime::runtime::ErrorEvent> event, std::string effect = {});
+    [[nodiscard]] bool cancelInputVerification(const std::string &id);
+    [[nodiscard]] TrackingDispatchResult dispatchInputVerification(const std::string &id,
+        const std::function<bool()> &safe, const std::function<bool()> &dispatch);
 
     void updateFps(double fps1s, double fps5s);
     [[nodiscard]] double getFps1s() const;
@@ -724,6 +731,7 @@ public:
     void setRawInputMonitorStatus(bool registered, std::string error);
     [[nodiscard]] bool isRawInputMonitorRegistered() const;
     [[nodiscard]] std::string getRawInputMonitorError() const;
+    [[nodiscard]] std::uint64_t getRawInputActivityRevision() const noexcept;
 
     [[nodiscard]] const std::string &getBackend() const;
     [[nodiscard]] int getOutputIndex() const;
@@ -832,6 +840,7 @@ private:
     std::atomic<std::uint64_t> m_acquisitionTraceDroppedCount{0};
     std::atomic<std::uint64_t> m_rawInputTraceDroppedCount{0};
     std::atomic<bool> m_rawInputMonitorRegistered{false};
+    std::atomic<std::uint64_t> m_rawInputActivityRevision{0};
 
     std::chrono::steady_clock::time_point m_startTime;
     mutable std::mutex m_mutex;

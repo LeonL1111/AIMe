@@ -30,6 +30,12 @@ public:
     bool refreshStatus();
     bool refreshParameters();
     bool refreshBenchmarkCapabilities();
+    bool supportsInputBackend() const;
+    bool setInputBackend(const QString &backend, std::uint64_t baseRevision, const QString &operationId, bool confirmed);
+    bool queryInputBackendOperation(const QString &operationId);
+    bool verifyCurrentInput(std::uint64_t baseRevision, const QString &operationId, std::uint64_t window, std::uint32_t processId);
+    bool cancelInputVerification(const QString &operationId);
+    static void validateInputBackend(const QByteArray &snapshot);
     bool applyParameters(std::uint64_t baseRevision, const QByteArray &parametersJson);
     bool sendCommand(const QString &command, const QVariant &value = {});
     void disconnectCore();
@@ -49,6 +55,7 @@ signals:
     void statusReady(const QByteArray &statusJson);
     void parametersReady(const QByteArray &parametersJson);
     void benchmarkCapabilitiesReady(const QByteArray &response);
+    void inputBackendReady(const QByteArray &snapshot);
     void operationFailed(const QString &code);
     void commandPending(const QString &command);
     void commandAck(const QString &command, const QByteArray &response, bool accepted);

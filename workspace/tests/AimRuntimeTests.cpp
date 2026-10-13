@@ -4559,6 +4559,86 @@ void testInputBackendShutdownAndDispatchBoundary() {
         "pending operations and duplicate shutdown must remain cancelled without starting the DLL");
 }
 
+void testControlledInputVerificationProtocol() {
+    using aime::runtime::InputBackend;
+    using aime::runtime::NativeErrorDomain;
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    const MouseInitializationResult ready{true, InputBackend::Windows, {}, NativeErrorDomain::IbInputSimulator, 0};
+    state.initializeInputBackendState(ready, "Windows Standard Input", std::nullopt);
+    FakeDetector detector;
+    auto server = ControlServerTestAccess::make(state, detector, 0);
+    auto request = TestJson{{"command", "verify_current_input"}, {"operation_id", "verify.1"},
+        {"base_revision", state.inputBackendSnapshot().revision}, {"diagnostic_window", 123},
+        {"process_id", GetCurrentProcessId()}};
+    require(controlJson(server, request).at("error_code") == "INPUT_VERIFICATION_REJECTED",
+        "input verification requires pause without changing that preference");
+    state.setPaused(true);
+    auto invalid = request; invalid["process_id"] = std::uint64_t{1} << 32;
+    require(controlJson(server, invalid).at("error_code") == "INPUT_OPERATION_INVALID",
+        "verification cannot accept overflowing process identifiers");
+    require(controlJson(server, request).at("ok").get<bool>(),
+        "current Windows verification must not request backend initialization or confirmation again");
+    const auto accepted = controlJson(server, TestJson{{"command", "get_status"}}).at("input_backend");
+    require(accepted.at("stage") == "verifying" && accepted.at("operation").at("kind") == "verify_input"
+        && !state.outputPermissionSnapshot().permitsTracking(), "verification must close normal tracking output");
+    require(state.takeInputBackendOperation().has_value(), "verification must use the lifecycle owner");
+    int calls = 0;
+    auto result = state.dispatchInputVerification("verify.1", [] { return false; }, [&] { ++calls; return true; });
+    require(result.status == TrackingDispatchStatus::Blocked && calls == 0,
+        "an unsafe diagnostic window must never reach the input API");
+    result = state.dispatchInputVerification("verify.1", [] { return true; }, [&] { ++calls; return true; });
+    require(result.dispatched() && calls == 1, "a guarded explicit diagnostic may dispatch while paused");
+    const MouseInitializationResult observed{true, InputBackend::Windows, "INPUT_DESKTOP_OBSERVED", NativeErrorDomain::None, {}};
+    require(state.completeInputBackendOperation("verify.1", observed, "Windows Standard Input", {}, "desktop_observed")
+        && state.inputBackendSnapshot().effect == "desktop_observed" && state.isPaused(),
+        "observed evidence must commit without changing backend or pause");
+    request["operation_id"] = "verify.2"; request["base_revision"] = state.inputBackendSnapshot().revision;
+    require(controlJson(server, request).at("ok").get<bool>() && state.takeInputBackendOperation(),
+        "next diagnostic fixture must be running");
+    require(controlJson(server, TestJson{{"command", "cancel_input_verification"},
+        {"operation_id", "verify.2"}}).at("ok").get<bool>() && state.inputBackendSnapshot().operation->state == "cancelling",
+        "running cancellation must retain ownership until cursor recovery finishes");
+    require(!state.dispatchInputVerification("verify.2", [] { return true; }, [&] { ++calls; return true; }).dispatched()
+        && calls == 1, "cancelled verification cannot inject another displacement");
+    require(state.queueInputBackendOperation({"switch.during.verify", InputBackend::Logitech,
+        state.inputBackendSnapshot().revision, false}) == "INPUT_OPERATION_BUSY",
+        "backend initialization cannot overlap diagnostic recovery");
+    const MouseInitializationResult uncertain{true, InputBackend::Windows, "INPUT_EFFECT_INCONCLUSIVE", NativeErrorDomain::None, {}};
+    require(state.completeInputBackendOperation("verify.2", uncertain, "Windows Standard Input", {}, "inconclusive")
+        && state.inputBackendSnapshot().operation->state == "cancelled" && state.isPaused(),
+        "cancelled observation must release ownership and preserve pause");
+    request["operation_id"] = "verify.3"; request["base_revision"] = state.inputBackendSnapshot().revision;
+    require(controlJson(server, request).at("ok").get<bool>(), "pending verification fixture must be accepted");
+    require(controlJson(server, TestJson{{"command", "cancel_input_verification"},
+        {"operation_id", "verify.3"}}).at("ok").get<bool>() && !state.takeInputBackendOperation()
+        && state.inputBackendSnapshot().stage == "ready", "pending cancellation must not start native work");
+    request["operation_id"] = "verify.4"; request["base_revision"] = state.inputBackendSnapshot().revision;
+    require(controlJson(server, request).at("ok").get<bool>() && state.takeInputBackendOperation(),
+        "configuration change fixture must be running");
+    const auto config = state.trackingConfig().snapshot();
+    auto values = config->values(); values["control.x_enabled"] = false;
+    require(state.applyTrackingParameters(values, config->revision()).result.ok(), "fixture configuration must commit");
+    require(state.dispatchInputVerification("verify.4", [] { return true; }, [&] { ++calls; return true; }).reason
+        == "verification_configuration_changed" && calls == 1,
+        "configuration changes must abort a diagnostic at its final dispatch boundary");
+    require(state.completeInputBackendOperation("verify.4", uncertain, "Windows Standard Input", {}, "inconclusive"),
+        "aborted configuration fixture must finish safely");
+    request["operation_id"] = "verify.5"; request["base_revision"] = state.inputBackendSnapshot().revision;
+    require(controlJson(server, request).at("ok").get<bool>() && state.takeInputBackendOperation(),
+        "API rejection fixture must be running");
+    require(state.dispatchInputVerification("verify.5", [] { return true; }, [&] { ++calls; return false; }).status
+        == TrackingDispatchStatus::DriverRejected && calls == 2, "only actual API rejection is a dispatch failure");
+    const MouseInitializationResult rejected{false, InputBackend::Windows, "INPUT_DISPATCH_FAILED", NativeErrorDomain::None, {}};
+    require(state.completeInputBackendOperation("verify.5", rejected, "Windows Standard Input", {}, "inconclusive")
+        && state.inputBackendSnapshot().stage == "unavailable" && state.inputBackendSnapshot().active == InputBackend::Windows
+        && !state.outputPermissionSnapshot().permitsTracking() && state.isPaused(),
+        "diagnostic dispatch failure must close output and retain the actually selected backend without fallback");
+    const auto activity = state.getRawInputActivityRevision();
+    state.pushRawInputTrace(RawInputTraceRecord{});
+    require(state.getRawInputActivityRevision() == activity + 1,
+        "activity evidence must remain available without starting or consuming a trace session");
+}
+
 void testTrackingOutputPermissionReasonsAndRevisions() {
     RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
     const auto config = state.trackingConfig().snapshot();
@@ -5893,6 +5973,7 @@ int main() {
         RUN_TEST(testTrackingOutputPermissionReasonsAndRevisions);
         RUN_TEST(testInputBackendOperationProtocolAndRetry);
         RUN_TEST(testInputBackendShutdownAndDispatchBoundary);
+        RUN_TEST(testControlledInputVerificationProtocol);
         RUN_TEST(testTrackingOutputRevocationsSerializeWithDispatch);
         RUN_TEST(testProfileChangePreservesDispatchedCalibrationAndTiming);
         RUN_TEST(testPendingCommandsPruneIndependentTimingAcrossProfiles);

@@ -7,6 +7,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #pragma once
 #include <QMainWindow>
 #include <QPointer>
+#include <QStringList>
 #include "../models/ParameterEditModel.hpp"
 #include "../models/RuntimeStateModel.hpp"
 #include "../services/ErrorPresenter.hpp"
@@ -24,6 +25,7 @@ class QCloseEvent;
 class QShowEvent;
 class QTimer;
 class QMessageBox;
+class QDialog;
 class QFileSystemWatcher;
 class QVariant;
 namespace aime::desktop {
@@ -58,6 +60,14 @@ protected:
 private:
     void refreshTheme();
     void presentError(const QString &code, const QString &stage, const QString &request = {}, const QString &operation = {});
+    void presentError(const PresentedError &error);
+    void renderInputBackend();
+    void promptWindowsInput(const QString &eventId = {});
+    void verifyCurrentInput();
+    QPointer<QMessageBox> input_dialog_;
+    QPointer<QDialog> input_verification_window_;
+    QStringList input_failure_events_;
+    QString pending_input_failure_;
     void exportDiagnostics(bool includeSelectedLogs);
     DiagnosticService *diagnostics_ = nullptr;
     QList<PresentedError> errors_;

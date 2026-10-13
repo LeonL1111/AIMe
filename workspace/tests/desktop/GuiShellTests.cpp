@@ -12,6 +12,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
+#include <QMessageBox>
 #include <QDialogButtonBox>
 #include <QPlainTextEdit>
 #include <QHeaderView>
@@ -86,6 +87,56 @@ double contrastRatio(const QColor &first, const QColor &second) {
 class GuiShellTests final : public QObject {
     Q_OBJECT
 private slots:
+    void inputFailurePreservesNativeEvidenceAndOnlyPresentsEachEventOnce() {
+        aime::desktop::MainWindow window; aime::desktop::ControlClient client;
+        aime::runtime::RuntimeContext context; context.instance_id = "input-ui-instance";
+        window.bindRuntime(client, context, false, {}, {}, false);
+        aime::runtime::ErrorEvent event; event.event_id = "input-first-failure"; event.code = "INPUT_DEVICE_NOT_FOUND";
+        event.module = aime::runtime::ErrorModule::Input; event.stage = aime::runtime::ErrorStage::Initialize;
+        event.backend = aime::runtime::InputBackend::Logitech;
+        event.native_domain = aime::runtime::NativeErrorDomain::IbInputSimulator; event.native_value = 6;
+        using Json = aime::runtime::detail::Json;
+        Json input = {{"schema", "aime.v2.input-backend.v1"}, {"revision", std::uint64_t{1}}, {"supported", true},
+            {"requested_backend", "logitech"}, {"active_backend", "none"}, {"stage", "unavailable"}, {"effect", "unverified"},
+            {"error_code", event.code}, {"native_domain", "IbInputSimulator"}, {"native_value", "6"},
+            {"event", Json::parse(aime::runtime::serializeErrorEvent(event))}, {"operation", nullptr}};
+        client.inputBackendReady(QByteArray::fromStdString(input.dump()));
+        auto *history = window.findChild<QComboBox *>(QStringLiteral("diagnosticErrorHistory")); QVERIFY(history);
+        QCOMPARE(history->count(), 1);
+        const auto details = history->currentData().toMap().value(QStringLiteral("details")).toString();
+        QVERIFY(details.contains(QStringLiteral("IbInputSimulator:6"))); QVERIFY(details.contains(QStringLiteral("input-first-failure")));
+        event.occurrence_count = 2; input["event"] = Json::parse(aime::runtime::serializeErrorEvent(event));
+        client.inputBackendReady(QByteArray::fromStdString(input.dump())); QCOMPARE(history->count(), 1);
+        const auto label = window.findChild<QLabel *>(QStringLiteral("inputBackendState")); QVERIFY(label);
+        QVERIFY(label->text().contains(QStringLiteral("实际后端：不可用")));
+        QVERIFY(label->text().contains(QStringLiteral("实际输入效果待验证")));
+        QVERIFY(window.findChild<QWidget *>(QStringLiteral("diagnosticsPage"))->isAncestorOf(
+            window.findChild<QWidget *>(QStringLiteral("inputBackendGroup"))));
+        auto *button = window.findChild<QPushButton *>(QStringLiteral("switchWindowsInputButton")); QVERIFY(button);
+        button->setEnabled(true); button->click();
+        auto *dialog = window.findChild<QMessageBox *>(QStringLiteral("inputBackendConfirmation")); QVERIFY(dialog);
+        QCOMPARE(dialog->defaultButton()->text(), QStringLiteral("保持当前状态"));
+        QVERIFY(dialog->text().contains(QStringLiteral("IbInputSimulator:6")));
+        const auto snapshot = window.findChild<aime::desktop::AppController *>()->inputBackendJson();
+        dialog->reject();
+        QCOMPARE(window.findChild<aime::desktop::AppController *>()->inputBackendJson(), snapshot);
+        QVERIFY(!window.findChild<aime::desktop::AppController *>()->inputOperationActive());
+        event.event_id = "input-second-failure"; input["revision"] = std::uint64_t{2};
+        input["event"] = Json::parse(aime::runtime::serializeErrorEvent(event));
+        client.inputBackendReady(QByteArray::fromStdString(input.dump())); QCOMPARE(history->count(), 2);
+    }
+    void inputVerificationUsesIndependentWindowAndCanCloseWithoutStarting() {
+        aime::desktop::MainWindow window; window.show();
+        auto *button = window.findChild<QPushButton *>(QStringLiteral("verifyCurrentInputButton")); QVERIFY(button);
+        QVERIFY(!button->isEnabled()); button->setEnabled(true); button->click();
+        auto *diagnostic = window.findChild<QDialog *>(QStringLiteral("inputVerificationWindow")); QVERIFY(diagnostic);
+        QCOMPARE(diagnostic->windowTitle(), QStringLiteral("AIMe 输入诊断")); QVERIFY(diagnostic->isWindow());
+        QCoreApplication::processEvents();
+        QVERIFY(diagnostic->findChild<QLabel *>(QStringLiteral("inputVerificationResult"))->text().contains(QStringLiteral("验证未开始")));
+        QPointer<QDialog> guard(diagnostic); diagnostic->reject();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); QVERIFY(guard.isNull());
+        QVERIFY(!window.findChild<aime::desktop::AppController *>()->inputOperationActive());
+    }
     void windowVersionMatchesBuildIdentity() {
         aime::desktop::MainWindow window;
         QCOMPARE(window.windowTitle(), QStringLiteral("AIMe v2.1.1"));

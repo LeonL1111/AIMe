@@ -20,6 +20,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QSignalBlocker>
 #include <algorithm>
 #include <tuple>
+#include <utility>
 #include <stdexcept>
 #include <QSortFilterProxyModel>
 #include <QCheckBox>
@@ -226,6 +227,7 @@ QWidget *createPreviewPage(QWidget *parent) {
     for (const auto &[name, text] : {std::pair{"openPreviewButton", "打开预览窗口"}, std::pair{"closePreviewButton", "关闭预览窗口"}}) {
         auto *button = new QPushButton(QObject::tr(text), box);
         button->setObjectName(QString::fromLatin1(name)); button->setAccessibleName(button->text());
+        button->setAccessibleDescription(QObject::tr("作用于当前已验证实例；输入操作、配置事务或 Benchmark 保护期间不可提交。Windows 切换需要单独确认。"));
         button->setAccessibleDescription(QObject::tr("Core 未连接，等待预览开关状态。"));
         button->setProperty("requiresCore", true); button->setEnabled(false); button->setMinimumHeight(36);
         buttons->addWidget(button);
@@ -788,6 +790,26 @@ QWidget *createDiagnosticsPage(QWidget *parent) {
     QVBoxLayout *layout;
     auto *scroll = page(QStringLiteral("diagnosticsPage"), QObject::tr("诊断"), QObject::tr("筛选运行消息，查看详情并导出诊断"), parent, content, layout);
     layout->setSizeConstraint(QLayout::SetMinAndMaxSize);
+    QVBoxLayout *input;
+    auto *inputBox = group(QObject::tr("输入后端"), content, input);
+    inputBox->setObjectName(QStringLiteral("inputBackendGroup"));
+    auto *inputState = description(QObject::tr("输入后端：等待支持此功能的 Core 状态"), inputBox);
+    inputState->setObjectName(QStringLiteral("inputBackendState"));
+    inputState->setTextFormat(Qt::PlainText);
+    inputState->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    inputState->setAccessibleName(QObject::tr("请求后端、实际后端与输入证据"));
+    input->addWidget(inputState);
+    for (const auto &[name, caption] : {std::pair{"retryLogitechButton", "重新检测 Logitech"},
+            std::pair{"switchWindowsInputButton", "切换至 Windows Standard Input"},
+            std::pair{"verifyCurrentInputButton", "验证当前输入"}}) {
+        auto *button = new QPushButton(QObject::tr(caption), inputBox);
+        button->setObjectName(QString::fromLatin1(name)); button->setAccessibleName(button->text());
+        button->setProperty("requiresCore", true); button->setMinimumHeight(36); button->setEnabled(false);
+        input->addWidget(button, 0, Qt::AlignLeft);
+    }
+    input->addWidget(description(QObject::tr("验证需先暂停 Core，在独立诊断窗口内观察有限位移。请释放鼠标按钮并保持鼠标静止；关闭窗口可取消。"), inputBox));
+    input->addWidget(description(QObject::tr("观察到无法区分来源的鼠标活动时，结果为不确定；桌面观察不能确认游戏收到输入。"), inputBox));
+    layout->addWidget(inputBox);
     QVBoxLayout *errors;
     auto *errorBox = group(QObject::tr("近期错误"), content, errors);
     errorBox->setObjectName(QStringLiteral("diagnosticErrorsGroup"));

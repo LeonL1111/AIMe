@@ -17,6 +17,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QUuid>
 #include <windows.h>
 #include <charconv>
+#include <algorithm>
 #include <cmath>
 #include <regex>
 #include <limits>
@@ -49,7 +50,15 @@ bool allowedCommand(const QString &command) {
         || command == QStringLiteral("set_hotkey_head_body_adaptive");
 }
 bool urgentCommand(const QString &command) {
-    return command == QStringLiteral("pause") || command == QStringLiteral("shutdown");
+    return command == QStringLiteral("pause") || command == QStringLiteral("shutdown")
+        || command == QStringLiteral("cancel_input_verification");
+}
+bool inputCommand(const QString &command) {
+    return command == QStringLiteral("set_input_backend") || command == QStringLiteral("get_input_backend_operation")
+        || command == QStringLiteral("verify_current_input") || command == QStringLiteral("cancel_input_verification");
+}
+bool validOperationId(const QString &id) {
+    return std::regex_match(id.toStdString(), std::regex("[A-Za-z0-9_.-]{1,128}"));
 }
 }
 ControlClient::ControlClient(QObject *parent)
@@ -59,14 +68,24 @@ ControlClient::ControlClient(QObject *parent)
         if (request_ == Request::Command && active_ && connected_) {
             const auto command = command_;
             const bool parameters = command == QStringLiteral("apply_tracking_parameters");
+            const auto inputOperation = inputCommand(command)
+                ? runtime::detail::objectFromJson(view(command_value_.toByteArray())).at("operation_id").get<std::string>() : std::string{};
+            if (command == QStringLiteral("get_input_backend_operation")) {
+                fail(QStringLiteral("CONTROL_TIMEOUT")); return;
+            }
             reconciling_ = true;
             closeSocket(); command_.clear(); command_value_.clear();
             QPointer<ControlClient> guard(this);
             cancelQueued(QStringLiteral("CONTROL_RECONCILING"));
             if (!guard) return;
             emit commandUncertain(command);
-            if (guard && active_ && connected_ && !socket_)
-                startRequest(parameters ? Request::Parameters : Request::Status);
+            if (guard && active_ && connected_ && !socket_) {
+                if (!inputOperation.empty()) {
+                    command_ = QStringLiteral("get_input_backend_operation");
+                    command_value_ = bytes(Json{{"operation_id", inputOperation}});
+                    startRequest(Request::Command);
+                } else startRequest(parameters ? Request::Parameters : Request::Status);
+            }
             return;
         }
         fail(QStringLiteral("CONTROL_TIMEOUT"));
@@ -135,11 +154,14 @@ void ControlClient::fail(const QString &code) {
     if (!active_) return;
     const auto uncertain = request_ == Request::Command ? command_ : QString{};
     const auto requestId = QString::fromStdString(request_id_);
+    const auto operationId = inputCommand(uncertain) && command_value_.isValid()
+        ? QString::fromStdString(runtime::detail::objectFromJson(view(command_value_.toByteArray())).at("operation_id").get<std::string>())
+        : uncertain;
     QPointer<ControlClient> guard(this);
     disconnectCore();
     if (!guard) return;
     if (!uncertain.isEmpty()) emit commandUncertain(uncertain);
-    if (guard) emit requestFailed(code, requestId, uncertain);
+    if (guard) emit requestFailed(code, requestId, operationId);
     if (guard) emit operationFailed(code);
 }
 bool ControlClient::sendCommand(const QString &command, const QVariant &value) {
@@ -179,6 +201,7 @@ bool ControlClient::applyParameters(std::uint64_t baseRevision, const QByteArray
 }
 bool ControlClient::enqueueCommand(const QString &command, const QVariant &value) {
     if (benchmark_protected_ && command != QStringLiteral("get_benchmark_capabilities")
+            && command != QStringLiteral("get_input_backend_operation") && command != QStringLiteral("cancel_input_verification")
             && !previewOption(command.toStdString())) return false;
     // Reserve two queue slots for pause/shutdown; total waiting requests never exceeds 64.
     if (command_queue_.size() >= (urgentCommand(command) ? 64 : 62)) return false;
@@ -256,6 +279,9 @@ void ControlClient::startRequest(Request request) {
         if (command_ == QStringLiteral("apply_tracking_parameters")) {
             const auto payload = runtime::detail::objectFromJson(view(command_value_.toByteArray()));
             for (const auto *key : {"base_revision", "parameters", "source"}) packet[key] = payload.at(key);
+        } else if (inputCommand(command_)) {
+            const auto payload = runtime::detail::objectFromJson(view(command_value_.toByteArray()));
+            for (const auto &[key, value] : payload.items()) packet[key] = value;
         } else if (command_value_.isValid()) packet["value"] = variantValue(command_value_);
     }
     auto body = bytes(packet); body.append('\n');
@@ -320,7 +346,7 @@ void ControlClient::completeResponse(const QByteArray &frame) {
             throw std::runtime_error("CONTROL_RESPONSE_ROUTE");
         const auto kind = request_;
         const bool accepted = reply.at("ok").get<bool>();
-        if (kind == Request::Command && !accepted) {
+        if (kind == Request::Command && !accepted && !inputCommand(command_)) {
             const auto upstream = reply.value("error_code", std::string{});
             const auto code = upstream == "already_locked" || upstream == "locked"
                 ? std::string("CONTROL_BENCHMARK_PROTECTED")
@@ -336,6 +362,26 @@ void ControlClient::completeResponse(const QByteArray &frame) {
             runtime::verifyCoreIdentityJson(identity.dump(), context_);
             if (identity.at("control_port") != port_) throw std::runtime_error("CONTROL_CORE_ENDPOINT");
             identity_ = bytes(identity);
+        } else if (kind == Request::Command && inputCommand(command_)) {
+            const auto snapshot = bytes(reply.at("input_backend"));
+            validateInputBackend(snapshot);
+            const auto payload = runtime::detail::objectFromJson(view(command_value_.toByteArray()));
+            const auto &operation = reply.at("input_backend").at("operation");
+            if (accepted && (operation.is_null() || operation.at("operation_id") != payload.at("operation_id")))
+                throw std::runtime_error("CONTROL_INPUT_OPERATION_ROUTE");
+            if (accepted && (command_ == QStringLiteral("set_input_backend") || command_ == QStringLiteral("verify_current_input"))
+                    && (operation.at("base_revision") != payload.at("base_revision")
+                        || operation.at("kind") != (command_ == QStringLiteral("set_input_backend") ? "set_backend" : "verify_input")
+                        || (command_ == QStringLiteral("set_input_backend") && operation.at("backend") != payload.at("backend"))))
+                throw std::runtime_error("CONTROL_INPUT_OPERATION_ROUTE");
+            const auto command = command_;
+            closeSocket(); command_.clear(); command_value_.clear(); reconciling_ = false;
+            status_pending_ = true;
+            QPointer<ControlClient> guard(this);
+            emit commandAck(command, frame, accepted);
+            if (guard) emit inputBackendReady(snapshot);
+            if (guard) pump();
+            return;
         } else if (kind == Request::Command && command_ == QStringLiteral("get_benchmark_capabilities")) {
             if (!accepted || reply.value("schema", std::string{}) != "aime.v2.benchmark-collection.v1"
                     || !reply.contains("fields") || !reply["fields"].is_object())
@@ -377,6 +423,7 @@ void ControlClient::completeResponse(const QByteArray &frame) {
                     || !reply.at("running").is_boolean() || !reply.at("aim_anchor_revision").is_number_unsigned())
                 throw std::runtime_error("CONTROL_STATUS_FIELDS");
             status_ = bytes(reply);
+            if (reply.contains("input_backend")) validateInputBackend(bytes(reply.at("input_backend")));
             if (kind == Request::Command) {
                 const auto command = command_;
                 const auto response = status_;
@@ -402,6 +449,10 @@ void ControlClient::completeResponse(const QByteArray &frame) {
             reconciling_ = false;
             const auto status = status_;
             emit statusReady(status);
+            if (guard) {
+                const auto value = runtime::detail::objectFromJson(view(status));
+                if (value.contains("input_backend")) emit inputBackendReady(bytes(value.at("input_backend")));
+            }
             if (guard) pump();
         }
     } catch (const std::exception &error) { fail(QString::fromStdString(runtime::stableErrorCode(error.what(), "CONTROL_RESPONSE_INVALID"))); }
@@ -424,5 +475,81 @@ bool ControlClient::refreshParameters() {
 bool ControlClient::refreshBenchmarkCapabilities() {
     requireThread();
     return canWrite() && enqueueCommand(QStringLiteral("get_benchmark_capabilities"), {});
+}
+bool ControlClient::supportsInputBackend() const {
+    requireThread();
+    if (identity_.isEmpty()) return false;
+    const auto identity = runtime::detail::objectFromJson(view(identity_));
+    const auto capabilities = identity.find("capture_capabilities");
+    if (capabilities == identity.end() || !capabilities->is_object()) return false;
+    const auto features = capabilities->find("features");
+    return features != capabilities->end() && features->is_array()
+        && std::find(features->begin(), features->end(), Json("input_backend_choice.v1")) != features->end();
+}
+void ControlClient::validateInputBackend(const QByteArray &snapshot) {
+    const auto value = runtime::detail::objectFromJson(view(snapshot));
+    const auto oneOf = [&value](const char *key, std::initializer_list<const char *> choices) {
+        if (!value.at(key).is_string()) return false;
+        for (const auto *choice : choices) if (value.at(key) == choice) return true;
+        return false;
+    };
+    if (value.at("schema") != "aime.v2.input-backend.v1" || !value.at("revision").is_number_unsigned()
+            || !value.at("supported").is_boolean()
+            || !oneOf("requested_backend", {"logitech", "windows_standard", "none"})
+            || !oneOf("active_backend", {"logitech", "windows_standard", "none"})
+            || !oneOf("stage", {"initializing", "ready", "unavailable", "switching", "verifying"})
+            || !oneOf("effect", {"unverified", "api_accepted", "desktop_observed", "not_observed", "inconclusive"})
+            || !oneOf("native_domain", {"none", "Win32", "NTSTATUS", "HRESULT", "IbInputSimulator", "QFileDevice", "ExitStatus", "Socket"})
+            || !value.at("error_code").is_string() || !value.at("native_domain").is_string()
+            || (!value.at("native_value").is_null() && (!value.at("native_value").is_string()
+                || !std::regex_match(value.at("native_value").get<std::string>(), std::regex("-?[0-9]{1,20}")))))
+        throw std::runtime_error("CONTROL_INPUT_FIELDS");
+    if (!runtime::errorIdentifier(value.at("error_code").get<std::string>(), true)
+            || (value.at("native_domain") == "none") != value.at("native_value").is_null())
+        throw std::runtime_error("CONTROL_INPUT_NATIVE_FIELDS");
+    if (!value.at("native_value").is_null()) {
+        const auto text = value.at("native_value").get<std::string>();
+        std::int64_t number = 0;
+        const auto result = std::from_chars(text.data(), text.data() + text.size(), number);
+        if (result.ec != std::errc{} || result.ptr != text.data() + text.size() || std::to_string(number) != text)
+            throw std::runtime_error("CONTROL_INPUT_NATIVE_FIELDS");
+    }
+    if (!value.at("event").is_null()) (void)runtime::parseErrorEvent(value.at("event").dump());
+    const auto &operation = value.at("operation");
+    if (!operation.is_null()) {
+        if (!operation.is_object() || !operation.at("operation_id").is_string()
+                || !validOperationId(QString::fromStdString(operation.at("operation_id").get<std::string>()))
+                || !operation.at("base_revision").is_number_unsigned()
+                || (operation.at("backend") != "logitech" && operation.at("backend") != "windows_standard")
+                || (operation.at("state") != "pending" && operation.at("state") != "running"
+                    && operation.at("state") != "cancelling"
+                    && operation.at("state") != "succeeded" && operation.at("state") != "failed" && operation.at("state") != "cancelled")
+                || (operation.at("kind") != "set_backend" && operation.at("kind") != "verify_input"))
+            throw std::runtime_error("CONTROL_INPUT_OPERATION_FIELDS");
+    }
+}
+bool ControlClient::setInputBackend(const QString &backend, std::uint64_t revision, const QString &id, bool confirmed) {
+    requireThread();
+    if (!canWrite() || !supportsInputBackend() || !validOperationId(id)
+            || (backend != QStringLiteral("logitech") && backend != QStringLiteral("windows_standard"))
+            || (backend == QStringLiteral("windows_standard") && !confirmed)) return false;
+    return enqueueCommand(QStringLiteral("set_input_backend"), bytes(Json{{"backend", backend.toStdString()},
+        {"base_revision", revision}, {"operation_id", id.toStdString()}, {"confirmed", confirmed}}));
+}
+bool ControlClient::queryInputBackendOperation(const QString &id) {
+    requireThread();
+    return canWrite() && supportsInputBackend() && validOperationId(id)
+        && enqueueCommand(QStringLiteral("get_input_backend_operation"), bytes(Json{{"operation_id", id.toStdString()}}));
+}
+bool ControlClient::verifyCurrentInput(std::uint64_t revision, const QString &id, std::uint64_t window, std::uint32_t pid) {
+    requireThread();
+    if (!canWrite() || !supportsInputBackend() || !validOperationId(id) || !window || !pid) return false;
+    return enqueueCommand(QStringLiteral("verify_current_input"), bytes(Json{{"base_revision", revision},
+        {"operation_id", id.toStdString()}, {"diagnostic_window", window}, {"process_id", pid}}));
+}
+bool ControlClient::cancelInputVerification(const QString &id) {
+    requireThread();
+    return canWrite() && supportsInputBackend() && validOperationId(id)
+        && enqueueCommand(QStringLiteral("cancel_input_verification"), bytes(Json{{"operation_id", id.toStdString()}}));
 }
 }
