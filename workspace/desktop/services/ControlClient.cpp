@@ -528,6 +528,12 @@ bool ControlClient::configureKeyTracking(const bool enabled, const QString &trig
     if (!canWrite() || !supportsKeyTracking() || trigger.isEmpty() || trigger.toUtf8().size() > 64
         || trigger.contains(QChar{0}) || (enabled && trigger == QStringLiteral("none"))) return false;
     Json payload{{"enabled", enabled}, {"trigger", trigger.toStdString()}};
+    try {
+        const auto status = runtime::detail::objectFromJson(view(status_));
+        const auto &revision = status.at("key_tracking_revision");
+        if (!revision.is_number_unsigned() || revision == 0) return false;
+        payload["base_revision"] = revision;
+    } catch (const std::exception &) { return false; }
     if (!hotkeys.isEmpty()) {
         try {
             const auto keys = runtime::detail::objectFromJson(view(hotkeys));

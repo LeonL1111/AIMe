@@ -4869,7 +4869,7 @@ void testAtomicHotkeyPreferencesDoNotEnableAutomaticOutput() {
     const TestJson keys{{"pause", "F11"}, {"resume", "none"}, {"ct_head", "none"},
         {"t_head", "none"}, {"head_body_adaptive", "none"}};
     auto request = TestJson{{"command", "configure_key_tracking"}, {"enabled", true},
-        {"trigger", "F10"}, {"hotkeys", keys}};
+        {"trigger", "F10"}, {"hotkeys", keys}, {"base_revision", before.keyTrackingRevision}};
     require(controlJson(server, request).at("ok").get<bool>(), "atomic key swap should avoid intermediate conflicts");
     require(state.getHotkeyBindings().pause == "F11" && state.getHotkeyBindings().trackingTrigger == "F10"
         && state.outputPermissionSnapshot().keyTrackingEnabled && !state.outputPermissionSnapshot().permitsTracking()
@@ -4877,11 +4877,39 @@ void testAtomicHotkeyPreferencesDoNotEnableAutomaticOutput() {
     const auto committed = state.getHotkeyBindings();
     const auto permission = state.outputPermissionSnapshot().revision;
     request["hotkeys"]["pause"] = "Ctrl+F10";
+    request["base_revision"] = state.outputPermissionSnapshot().keyTrackingRevision;
     require(!controlJson(server, request).at("ok").get<bool>() && state.getHotkeyBindings() == committed
         && state.outputPermissionSnapshot().revision == permission, "invalid complete bundle partially applied");
     request["hotkeys"] = keys; request["hotkeys"].erase("resume");
     require(!controlJson(server, request).at("ok").get<bool>() && state.getHotkeyBindings() == committed,
         "incomplete full bundle should leave every setting intact");
+}
+
+void testKeyTrackingConfigurationRevisionIsIndependentOfHold() {
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    state.setInputBackendAvailable(true); state.setRawInputMonitorStatus(true, {});
+    state.setTriggerInputMonitorStatus(true, {});
+    bool down = false;
+    state.setKeyTrackingQueries({[&](int key) { return key == VK_F10 && down; },
+        [](const CaptureRuntimeStatus &) { return KeyTrackingFocus{10, 20, true}; }});
+    FakeDetector detector; auto server = ControlServerTestAccess::make(state, detector, 0);
+    const auto base = state.outputPermissionSnapshot().keyTrackingRevision;
+    const auto request = TestJson{{"command", "configure_key_tracking"}, {"base_revision", base},
+        {"enabled", true}, {"trigger", "F10"}};
+    require(controlJson(server, request).at("ok") == true, "configuration compare-and-swap");
+    const auto committed = state.outputPermissionSnapshot().keyTrackingRevision;
+    require(committed > base && !controlJson(server, request).at("ok").get<bool>(),
+        "old configuration revision must reject after an acknowledged commit");
+    state.synchronizeKeyTracking(); down = true; state.onTrackingKeyEvent(VK_F10, true);
+    const auto heldRevision = state.outputPermissionSnapshot().revision;
+    down = false; state.onTrackingKeyEvent(VK_F10, false);
+    require(state.outputPermissionSnapshot().revision > heldRevision &&
+        state.outputPermissionSnapshot().keyTrackingRevision == committed, "physical release must not create a configuration revision");
+    require(controlJson(server, {{"command", "configure_key_tracking"}, {"base_revision", committed},
+        {"enabled", false}, {"trigger", "none"}}).at("ok") == true, "physical key state must not stale a configuration plan");
+    const auto before = state.getHotkeyBindings();
+    require(!controlJson(server, {{"command", "configure_key_tracking"}, {"enabled", true}, {"trigger", "F11"}})
+        .at("ok").get<bool>() && state.getHotkeyBindings() == before, "missing compare revision must not change configuration");
 }
 
 void testHotkeyVoiceUsesConfirmedActionChanges() {
@@ -5076,23 +5104,25 @@ void testKeyTrackingConfigurationProtocol() {
     auto server = ControlServerTestAccess::make(state, detector, 0);
     const auto initial = state.outputPermissionSnapshot().revision;
     const auto enabled = controlJson(server, {{"command", "configure_key_tracking"},
-        {"enabled", true}, {"trigger", "Ctrl+Mouse4"}});
+        {"enabled", true}, {"trigger", "Ctrl+Mouse4"}, {"base_revision", state.outputPermissionSnapshot().keyTrackingRevision}});
     require(enabled.at("ok").get<bool>() && enabled.at("hotkey_tracking_trigger") == "Ctrl+Mouse4"
         && enabled.at("output_permission").at("phase") == "waiting_release"
         && enabled.at("output_permission").at("key_tracking_enabled") == true
         && state.outputPermissionSnapshot().revision > initial && !state.isPaused(), "atomic trigger RPC status");
     const auto committed = state.outputPermissionSnapshot().revision;
-    for (const auto &request : std::vector<nlohmann::json>{
+    for (auto request : std::vector<nlohmann::json>{
             {{"command", "configure_key_tracking"}, {"enabled", true}, {"trigger", "none"}},
             {{"command", "configure_key_tracking"}, {"enabled", 1}, {"trigger", "F11"}},
             {{"command", "configure_key_tracking"}, {"enabled", true}, {"trigger", "Mouse1"}},
             {{"command", "configure_key_tracking"}, {"enabled", true}},
             {{"command", "configure_key_tracking"}, {"enabled", false}, {"trigger", "none"}, {"unexpected", true}}}) {
+        request["base_revision"] = state.outputPermissionSnapshot().keyTrackingRevision;
         require(!controlJson(server, request).at("ok").get<bool>() &&
             state.outputPermissionSnapshot().revision == committed &&
             state.getHotkeyBindings().trackingTrigger == "Ctrl+Mouse4", "malformed RPC must leave both fields unchanged");
     }
-    require(controlJson(server, {{"command", "configure_key_tracking"}, {"enabled", false}, {"trigger", "none"}})
+    require(controlJson(server, {{"command", "configure_key_tracking"}, {"enabled", false}, {"trigger", "none"},
+        {"base_revision", state.outputPermissionSnapshot().keyTrackingRevision}})
         .at("ok").get<bool>() && state.outputPermissionSnapshot().permitsTracking(), "disable RPC restores automatic mode");
     const auto session = state.startTrackingTraceSession();
     TrackingTraceRecord record;
@@ -5101,7 +5131,8 @@ void testKeyTrackingConfigurationProtocol() {
     require(state.pushTrackingTrace(record), "permission trace fixture");
     require(state.lockTrackingParameters("key-protocol-lock", GetCurrentProcessId(), 1000).ok,
         "configuration lock fixture");
-    require(!controlJson(server, {{"command", "configure_key_tracking"}, {"enabled", true}, {"trigger", "F11"}})
+    require(!controlJson(server, {{"command", "configure_key_tracking"}, {"enabled", true}, {"trigger", "F11"},
+        {"base_revision", state.outputPermissionSnapshot().keyTrackingRevision}})
         .at("ok").get<bool>() && !state.outputPermissionSnapshot().keyTrackingEnabled,
         "Benchmark lock must reject key mode mutation");
     require(state.unlockTrackingParameters("key-protocol-lock").ok, "configuration lease release");
@@ -6396,6 +6427,7 @@ int main() {
         RUN_TEST(testHotkeyVoiceUsesConfirmedActionChanges);
         RUN_TEST(testAtomicHotkeyPreferencesDoNotEnableAutomaticOutput);
         RUN_TEST(testHotkeyRecordingProtocolAndLease);
+        RUN_TEST(testKeyTrackingConfigurationRevisionIsIndependentOfHold);
         RUN_TEST(testKeyTrackingConfigurationProtocol);
         RUN_TEST(testProfileChangePreservesDispatchedCalibrationAndTiming);
         RUN_TEST(testPendingCommandsPruneIndependentTimingAcrossProfiles);

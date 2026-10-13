@@ -107,6 +107,7 @@ class ControlClientTests final : public QObject {
                     result["paused"] = command == "pause" || command == "get_status";
                     result["running"] = command != "shutdown";
                     result["aim_anchor_revision"] = std::uint64_t{9007199254740993ULL};
+                    result["key_tracking_revision"] = std::uint64_t{9007199254740993ULL};
                     if (command == "set_hotkey_recording") result["hotkey_recording"] = payload.at("value");
                     if (scenario_.startsWith(QStringLiteral("input"))) {
                         result["input_backend"] = input_;
@@ -231,6 +232,7 @@ private slots:
         }
         QVERIFY(voice.at("value").is_boolean()); QCOMPARE(voice.at("value"), Json(true));
         QVERIFY(trigger.at("enabled").is_boolean()); QCOMPARE(trigger.at("trigger"), Json("Ctrl+Mouse4"));
+        QCOMPARE(trigger.at("base_revision"), Json(std::uint64_t{9007199254740993ULL}));
         QVERIFY(!trigger.contains("value"));
         client.setBenchmarkProtected(true);
         QVERIFY(!client.configureKeyTracking(false, QStringLiteral("none")));

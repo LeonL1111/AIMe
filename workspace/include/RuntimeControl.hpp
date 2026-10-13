@@ -494,6 +494,7 @@ enum class PreviewOutputProtection { Safe, Dragging, Overlap, CaptureUnknown };
 
 struct OutputPermissionSnapshot {
     std::uint64_t revision{1};
+    std::uint64_t keyTrackingRevision{1};
     bool inputBackendAvailable{false};
     bool previewSafe{true};
     bool keyTrackingEnabled{false};
@@ -805,7 +806,8 @@ public:
     void noteCapturedFrame(std::uint64_t sequence);
     [[nodiscard]] bool configureKeyTracking(bool enabled, const std::string &binding,
                                            std::string *error = nullptr,
-                                           const HotkeyBindings *bindings = nullptr);
+                                           const HotkeyBindings *bindings = nullptr,
+                                           std::optional<std::uint64_t> baseRevision = std::nullopt);
     void setKeyTrackingQueries(KeyTrackingQueries queries);
     void synchronizeKeyTracking();
     void onTrackingKeyEvent(int virtualKey, bool down);

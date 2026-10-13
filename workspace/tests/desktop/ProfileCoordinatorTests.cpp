@@ -61,6 +61,7 @@ class ProfileCoordinatorTests final : public QObject {
     std::unique_ptr<aimer::TrackingConfig> runtime_;
     Json preferences_;
     bool recording_ = false;
+    std::uint64_t key_revision_ = 1;
     Json preview_;
     QStringList commands_;
     QString scenario_;
@@ -85,6 +86,7 @@ class ProfileCoordinatorTests final : public QObject {
         result["ok"] = true; result["running"] = true; result["paused"] = paused_;
         result["aim_anchor_revision"] = std::uint64_t{1};
         result["hotkey_recording"] = recording_;
+        result["key_tracking_revision"] = key_revision_;
         result.update(preview_);
         result["tracking_trace_recording"] = protection_ == "tracking";
         result["benchmark_session_active"] = protection_ == "benchmark";
@@ -112,10 +114,11 @@ class ProfileCoordinatorTests final : public QObject {
                 if (payload.contains("hotkeys")) {
                     for (const auto &[key, value] : payload.at("hotkeys").items()) proposed["hotkey_" + key] = value;
                 }
-                bool valid = !locked_ && (payload.at("enabled") == false || payload.at("trigger") != "none");
+                bool valid = !locked_ && payload.at("base_revision") == key_revision_
+                    && (payload.at("enabled") == false || payload.at("trigger") != "none");
                 if (scenario_ == "hotkey-reject" && proposed.at("hotkey_pause") != "none") valid = false;
                 if (scenario_ == "trigger-reject" && payload.at("enabled") == true) valid = false;
-                if (valid) preferences_ = proposed;
+                if (valid) { preferences_ = proposed; ++key_revision_; }
                 result = statusResult(); result["ok"] = valid;
                 if (scenario_ == "trigger-lost-ack" && payload.at("enabled") == true) return;
                 if (scenario_ == "trigger-mismatch" && payload.at("enabled") == true) result["hotkey_tracking_trigger"] = "F12";
@@ -190,7 +193,7 @@ class ProfileCoordinatorTests final : public QObject {
     void createCore() {
         QVERIFY(root_.isValid());
         runtime_ = std::make_unique<aimer::TrackingConfig>();
-        preferences_ = Json::parse(dt::SettingsStore::defaultValues()); paused_ = true; locked_ = false; recovery_status_count_ = 0; recording_ = false;
+        preferences_ = Json::parse(dt::SettingsStore::defaultValues()); paused_ = true; locked_ = false; recovery_status_count_ = 0; recording_ = false; key_revision_ = 1;
         preview_ = {{"preview_state", "disabled"}, {"preview_error", ""}, {"preview_fps", 0.0},
             {"preview_publish_count", 0}, {"preview_overwrite_count", 0}, {"preview_clone_count", 0}};
         for (const auto &option : dt::previewOptions) preview_[option.field] = false;
