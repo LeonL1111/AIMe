@@ -4338,6 +4338,7 @@ void testAxisDemandRatiosAndIndependentDisable() {
 
 void testTrackingDispatchUsesCurrentCommittedAxes() {
     RuntimeState state({"head", "body"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    state.setInputBackendAvailable(true);
     const auto original = state.trackingConfig().snapshot();
     int calls = 0;
     cv::Point dispatched{};
@@ -4346,32 +4347,33 @@ void testTrackingDispatchUsesCurrentCommittedAxes() {
         dispatched = {dx, dy};
         return true;
     };
-    require(state.dispatchTrackingMovement(original->revision(), state.getResetToken(), 8, -9, sink)
+    require(state.dispatchTrackingMovement(original->revision(), state.getResetToken(), state.outputPermissionSnapshot().revision, 8, -9, sink).dispatched()
                 && calls == 1 && dispatched == cv::Point(8, -9),
             "default dispatch must preserve actual signed coordinates");
     auto values = original->values();
     values["control.x_enabled"] = false;
     auto changed = state.applyTrackingParameters(values, original->revision());
     require(changed.result.ok(), "axis disable must commit through the existing parameter transaction");
-    require(!state.dispatchTrackingMovement(original->revision(), state.getResetToken(), 8, -9, sink)
+    require(!state.dispatchTrackingMovement(original->revision(), state.getResetToken(), state.outputPermissionSnapshot().revision, 8, -9, sink).dispatched()
                 && calls == 1, "old revision must never dispatch after a new profile commits");
     auto current = changed.result.snapshot;
-    require(state.dispatchTrackingMovement(current->revision(), state.getResetToken(), 8, -9, sink)
+    require(state.dispatchTrackingMovement(current->revision(), state.getResetToken(), state.outputPermissionSnapshot().revision, 8, -9, sink).dispatched()
                 && calls == 2 && dispatched == cv::Point(0, -9),
             "final dispatch must mask disabled axes even if its caller supplies stale movement");
     state.setPaused(true);
-    require(!state.dispatchTrackingMovement(current->revision(), state.getResetToken(), 8, -9, sink),
+    require(!state.dispatchTrackingMovement(current->revision(), state.getResetToken(), state.outputPermissionSnapshot().revision, 8, -9, sink).dispatched(),
             "paused state must reject final dispatch");
     state.setPaused(false);
     const auto generation = state.getResetToken();
     require(state.setTarget("body") &&
-                !state.dispatchTrackingMovement(current->revision(), generation, 8, -9, sink),
+                !state.dispatchTrackingMovement(current->revision(), generation, state.outputPermissionSnapshot().revision, 8, -9, sink).dispatched(),
             "old target generation must reject final dispatch");
-    require(!state.dispatchTrackingMovement(current->revision(), state.getResetToken(), 0, 0, sink) &&
-                !state.dispatchTrackingMovement(current->revision(), state.getResetToken(), 8, -9, {}) &&
-                !state.dispatchTrackingMovement(current->revision(), state.getResetToken(), 8, -9,
-                    [](int, int) { return false; }),
+    require(!state.dispatchTrackingMovement(current->revision(), state.getResetToken(), state.outputPermissionSnapshot().revision, 0, 0, sink).dispatched() &&
+                !state.dispatchTrackingMovement(current->revision(), state.getResetToken(), state.outputPermissionSnapshot().revision, 8, -9, {}).dispatched() &&
+                !state.dispatchTrackingMovement(current->revision(), state.getResetToken(), state.outputPermissionSnapshot().revision, 8, -9,
+                    [](int, int) { return false; }).dispatched(),
             "zero movement, absent sink and failed driver must not report successful output");
+    state.setInputBackendAvailable(true);
 
     std::promise<void> entered, release, updateStarted, updateCompleted;
     auto enteredFuture = entered.get_future();
@@ -4383,10 +4385,10 @@ void testTrackingDispatchUsesCurrentCommittedAxes() {
     values["control.y_enabled"] = false;
     std::thread output([&] {
         dispatchedBeforeCommit = state.dispatchTrackingMovement(
-            current->revision(), state.getResetToken(), 8, -9, [&](int, int) {
+            current->revision(), state.getResetToken(), state.outputPermissionSnapshot().revision, 8, -9, [&](int, int) {
                 entered.set_value();
                 return releaseFuture.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
-            });
+            }).dispatched();
     });
     const bool reached = enteredFuture.wait_for(std::chrono::seconds(1)) == std::future_status::ready;
     std::thread update([&] {
@@ -4403,8 +4405,101 @@ void testTrackingDispatchUsesCurrentCommittedAxes() {
     require(reached && started && serialized && dispatchedBeforeCommit && committed,
             "parameter publication must wait until the preceding physical dispatch completes");
     require(!state.dispatchTrackingMovement(state.trackingConfig().snapshot()->revision(),
-                state.getResetToken(), 8, -9, sink),
+                state.getResetToken(), state.outputPermissionSnapshot().revision, 8, -9, sink).dispatched(),
             "both disabled axes must reject output after their commit completes");
+}
+
+void testTrackingOutputPermissionReasonsAndRevisions() {
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    const auto config = state.trackingConfig().snapshot();
+    const auto generation = state.getResetToken();
+    int calls = 0;
+    const auto sink = [&](int dx, int dy) { ++calls; return dx == 8 && dy == -9; };
+    const auto dispatch = [&](std::uint64_t permission) {
+        return state.dispatchTrackingMovement(config->revision(), generation, permission, 8, -9, sink);
+    };
+    auto permission = state.outputPermissionSnapshot();
+    auto result = dispatch(permission.revision);
+    require(!permission.permitsTracking() && result.status == TrackingDispatchStatus::Blocked
+        && result.reason == "input_backend_unavailable" && result.errorCode.empty() && calls == 0,
+        "uninitialized backend must block without claiming a driver failure");
+    state.setInputBackendAvailable(true);
+    result = dispatch(permission.revision);
+    require(result.status == TrackingDispatchStatus::StalePlan && result.errorCode.empty() && calls == 0,
+        "backend changes must invalidate previously planned output");
+    permission = state.outputPermissionSnapshot();
+    require(dispatch(permission.revision).dispatched() && calls == 1,
+        "disabled new features must preserve the existing signed output");
+    state.setInputBackendAvailable(true);
+    require(state.outputPermissionSnapshot().revision == permission.revision,
+        "unchanged permission state must not invalidate a plan");
+    state.setKeyTrackingOutputPermission(true, false);
+    permission = state.outputPermissionSnapshot();
+    result = dispatch(permission.revision);
+    require(result.status == TrackingDispatchStatus::Blocked && result.reason == "trigger_not_held"
+        && result.errorCode.empty() && calls == 1, "unheld trigger is a normal output block");
+    state.setKeyTrackingOutputPermission(true, true);
+    permission = state.outputPermissionSnapshot();
+    require(dispatch(permission.revision).dispatched() && calls == 2, "held permission must permit fresh output");
+    state.setPreviewOutputSafe(false);
+    result = dispatch(state.outputPermissionSnapshot().revision);
+    require(result.status == TrackingDispatchStatus::Blocked && result.reason == "preview_output_unsafe"
+        && result.errorCode.empty() && calls == 2, "preview protection must not dispatch or claim driver failure");
+    state.setPreviewOutputSafe(true);
+    result = dispatch(permission.revision);
+    require(result.status == TrackingDispatchStatus::StalePlan && result.reason == "permission_revision_changed"
+        && calls == 2, "revoked then restored permission must never replay an older plan");
+    state.setKeyTrackingOutputPermission(false, false);
+    require(dispatch(state.outputPermissionSnapshot().revision).dispatched() && calls == 3,
+        "turning off key tracking must restore the original output condition");
+    const auto beforeFailure = state.outputPermissionSnapshot();
+    result = state.dispatchTrackingMovement(config->revision(), generation, beforeFailure.revision, 8, -9,
+        [&](int, int) { ++calls; return false; });
+    require(result.status == TrackingDispatchStatus::DriverRejected && result.errorCode == "INPUT_DISPATCH_FAILED"
+        && !state.outputPermissionSnapshot().inputBackendAvailable && calls == 4,
+        "only driver rejection may report dispatch failure and it must close output permission");
+    result = dispatch(state.outputPermissionSnapshot().revision);
+    require(result.status == TrackingDispatchStatus::Blocked && result.errorCode.empty() && calls == 4,
+        "a rejected backend must stay closed until explicitly made available");
+    require(state.getResetToken() == generation && state.trackingConfig().snapshot()->revision() == config->revision()
+        && state.trackingConfig().snapshot()->profileSha256() == config->profileSha256(),
+        "permission changes must not reset the algorithm or modify the profile");
+}
+
+void testTrackingOutputRevocationsSerializeWithDispatch() {
+    using Revoke = void (*)(RuntimeState &);
+    for (const auto revoke : std::array<Revoke, 5>{
+            [](RuntimeState &state) { state.setInputBackendAvailable(false); },
+            [](RuntimeState &state) { state.setPreviewOutputSafe(false); },
+            [](RuntimeState &state) { state.setKeyTrackingOutputPermission(true, false); },
+            [](RuntimeState &state) { state.setPaused(true); },
+            [](RuntimeState &state) { state.requestShutdown(); }}) {
+        RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+        state.setInputBackendAvailable(true);
+        const auto config = state.trackingConfig().snapshot();
+        const auto generation = state.getResetToken();
+        const auto permission = state.outputPermissionSnapshot();
+        std::promise<void> entered, release, started, committed;
+        auto enteredFuture = entered.get_future(); auto releaseFuture = release.get_future();
+        auto startedFuture = started.get_future(); auto committedFuture = committed.get_future();
+        TrackingDispatchResult dispatched;
+        std::thread output([&] {
+            dispatched = state.dispatchTrackingMovement(config->revision(), generation, permission.revision, 8, -9,
+                [&](int, int) { entered.set_value(); return releaseFuture.wait_for(std::chrono::seconds(2)) == std::future_status::ready; });
+        });
+        const bool reached = enteredFuture.wait_for(std::chrono::seconds(1)) == std::future_status::ready;
+        std::thread update([&] { started.set_value(); revoke(state); committed.set_value(); });
+        const bool updateStarted = startedFuture.wait_for(std::chrono::seconds(1)) == std::future_status::ready;
+        const bool serialized = committedFuture.wait_for(std::chrono::milliseconds(20)) == std::future_status::timeout;
+        release.set_value(); output.join(); update.join();
+        require(reached && updateStarted && serialized && dispatched.dispatched(),
+            "permission, pause and shutdown commits must wait for the preceding dispatch");
+        int laterCalls = 0;
+        const auto later = state.dispatchTrackingMovement(config->revision(), state.getResetToken(),
+            state.outputPermissionSnapshot().revision, 8, -9, [&](int, int) { ++laterCalls; return true; });
+        require(!later.dispatched() && later.errorCode.empty() && laterCalls == 0,
+            "no physical output may start after a revocation commits");
+    }
 }
 
 void testProfileChangePreservesDispatchedCalibrationAndTiming() {
@@ -5645,6 +5740,8 @@ int main() {
         RUN_TEST(testDefaultControllerTrajectoryGolden);
         RUN_TEST(testAxisDemandRatiosAndIndependentDisable);
         RUN_TEST(testTrackingDispatchUsesCurrentCommittedAxes);
+        RUN_TEST(testTrackingOutputPermissionReasonsAndRevisions);
+        RUN_TEST(testTrackingOutputRevocationsSerializeWithDispatch);
         RUN_TEST(testProfileChangePreservesDispatchedCalibrationAndTiming);
         RUN_TEST(testPendingCommandsPruneIndependentTimingAcrossProfiles);
         RUN_TEST(testAxisRatiosRetainOfflineStabilityAndSharedLimits);

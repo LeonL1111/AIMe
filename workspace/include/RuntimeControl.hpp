@@ -16,6 +16,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -476,6 +477,30 @@ struct RawInputTraceDrainResult {
     TrackingTraceSessionInfo session;
 };
 
+struct OutputPermissionSnapshot {
+    std::uint64_t revision{1};
+    bool inputBackendAvailable{false};
+    bool previewSafe{true};
+    bool keyTrackingEnabled{false};
+    bool triggerHeld{false};
+
+    [[nodiscard]] bool permitsTracking() const noexcept {
+        return inputBackendAvailable && previewSafe && (!keyTrackingEnabled || triggerHeld);
+    }
+};
+
+enum class TrackingDispatchStatus { Dispatched, Blocked, StalePlan, DriverRejected };
+
+struct TrackingDispatchResult {
+    TrackingDispatchStatus status{TrackingDispatchStatus::Blocked};
+    std::string_view reason;
+    std::string_view errorCode;
+
+    [[nodiscard]] bool dispatched() const noexcept {
+        return status == TrackingDispatchStatus::Dispatched;
+    }
+};
+
 class RuntimeState {
 public:
     RuntimeState(std::vector<std::string> targets,
@@ -672,10 +697,14 @@ public:
     [[nodiscard]] std::uint64_t getResetToken() const;
 
     [[nodiscard]] const aimer::TrackingConfig &trackingConfig() const noexcept;
-    // Serialize final dispatch with parameter commits; callbacks must not re-enter mutation.
-    [[nodiscard]] bool dispatchTrackingMovement(
-        std::uint64_t revision, std::uint64_t resetToken, int dx, int dy,
-        const std::function<bool(int, int)> &dispatch) const;
+    [[nodiscard]] OutputPermissionSnapshot outputPermissionSnapshot() const;
+    void setInputBackendAvailable(bool available);
+    void setPreviewOutputSafe(bool safe);
+    void setKeyTrackingOutputPermission(bool enabled, bool held);
+    // Callbacks must not re-enter parameter or output-permission methods under the dispatch lock.
+    [[nodiscard]] TrackingDispatchResult dispatchTrackingMovement(
+        std::uint64_t revision, std::uint64_t resetToken, std::uint64_t permissionRevision,
+        int dx, int dy, const std::function<bool(int, int)> &dispatch);
 
     [[nodiscard]] TrackingParametersLockInfo
     trackingParametersLockInfo();
@@ -783,6 +812,7 @@ private:
         std::uintptr_t ownerProcessHandle{0};
     };
     mutable std::mutex m_trackingParametersMutex;
+    OutputPermissionSnapshot m_outputPermission;
     std::optional<TrackingParametersLockState> m_trackingParametersLock;
     mutable std::mutex m_trackingTraceMutex;
     mutable std::mutex m_rawInputTraceMutex;

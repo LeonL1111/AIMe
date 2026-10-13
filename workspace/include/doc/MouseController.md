@@ -22,11 +22,21 @@ limits. Disabling an axis clears its demand, rate, fractional residual and direc
 reenabling waits for fresh demand rather than replaying the cleared state.
 
 `RuntimeState::dispatchTrackingMovement` uses the parameter transaction mutex to serialize
-the final synchronous driver call with profile publication. It rejects stale revisions,
-stale reset generations and paused state, and masks disabled coordinates again at the
-dispatch boundary. Its callback must not re-enter parameter mutation. Successful movement
-and the pending-command predictor record the same final dispatched coordinates; rejected
-or failed calls do not enter successful-output prediction.
+the final synchronous driver call with profile publication, output-permission changes,
+pause, target generation and shutdown. The caller binds the profile revision, reset
+generation and independent output-permission revision before calculating its movement.
+The final check rejects stale plans, unavailable input, unsafe preview, an unheld enabled
+trigger, pause and shutdown, and masks disabled coordinates again at the dispatch boundary.
+Input starts unavailable and is marked available after successful initialization. A driver
+rejection closes that permission until an explicit reinitialization makes it available.
+
+The result distinguishes `Dispatched`, `Blocked`, `StalePlan` and `DriverRejected`, with a
+stable reason. Only `DriverRejected` carries `INPUT_DISPATCH_FAILED`; normal blocking and
+zero movement have no error code. Permission changes use their own revision and do not
+change the algorithm generation or Profile. The callback must not re-enter parameter or
+output-permission methods. Successful movement and the pending-command predictor record
+the same final dispatched coordinates; rejected or failed calls do not enter successful-output
+prediction.
 
 Profile changes retain previously successful command history while resetting the existing
 shared tracking/control state, including joint axis, calibration and prediction changes.

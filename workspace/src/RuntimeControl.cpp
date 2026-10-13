@@ -566,16 +566,61 @@ TrackingParametersMutationResult RuntimeState::applyTrackingParameters(
     return result;
 }
 
-bool RuntimeState::dispatchTrackingMovement(
+OutputPermissionSnapshot RuntimeState::outputPermissionSnapshot() const {
+    std::scoped_lock lock(m_trackingParametersMutex);
+    return m_outputPermission;
+}
+
+void RuntimeState::setInputBackendAvailable(const bool available) {
+    std::scoped_lock lock(m_trackingParametersMutex);
+    if (m_outputPermission.inputBackendAvailable != available) {
+        m_outputPermission.inputBackendAvailable = available;
+        ++m_outputPermission.revision;
+    }
+}
+
+void RuntimeState::setPreviewOutputSafe(const bool safe) {
+    std::scoped_lock lock(m_trackingParametersMutex);
+    if (m_outputPermission.previewSafe != safe) {
+        m_outputPermission.previewSafe = safe;
+        ++m_outputPermission.revision;
+    }
+}
+
+void RuntimeState::setKeyTrackingOutputPermission(const bool enabled, const bool held) {
+    std::scoped_lock lock(m_trackingParametersMutex);
+    if (m_outputPermission.keyTrackingEnabled != enabled || m_outputPermission.triggerHeld != held) {
+        m_outputPermission.keyTrackingEnabled = enabled;
+        m_outputPermission.triggerHeld = held;
+        ++m_outputPermission.revision;
+    }
+}
+
+TrackingDispatchResult RuntimeState::dispatchTrackingMovement(
     const std::uint64_t revision, const std::uint64_t resetToken,
-    int dx, int dy, const std::function<bool(int, int)> &dispatch) const {
+    const std::uint64_t permissionRevision,
+    int dx, int dy, const std::function<bool(int, int)> &dispatch) {
     std::scoped_lock lock(m_trackingParametersMutex);
     const auto current = m_trackingConfig.snapshot();
-    if (!dispatch || current->revision() != revision ||
-        getResetToken() != resetToken || isPaused()) return false;
+    if (current->revision() != revision) return {TrackingDispatchStatus::StalePlan, "config_revision_changed", {}};
+    if (getResetToken() != resetToken) return {TrackingDispatchStatus::StalePlan, "generation_reset", {}};
+    if (m_outputPermission.revision != permissionRevision) return {TrackingDispatchStatus::StalePlan, "permission_revision_changed", {}};
+    if (isShutdownRequested()) return {TrackingDispatchStatus::Blocked, "shutdown", {}};
+    if (isPaused()) return {TrackingDispatchStatus::Blocked, "paused", {}};
+    if (!m_outputPermission.inputBackendAvailable) return {TrackingDispatchStatus::Blocked, "input_backend_unavailable", {}};
+    if (!m_outputPermission.previewSafe) return {TrackingDispatchStatus::Blocked, "preview_output_unsafe", {}};
+    if (m_outputPermission.keyTrackingEnabled && !m_outputPermission.triggerHeld)
+        return {TrackingDispatchStatus::Blocked, "trigger_not_held", {}};
+    if (!dispatch) return {TrackingDispatchStatus::Blocked, "dispatcher_unavailable", {}};
     if (!current->boolean("control.x_enabled")) dx = 0;
     if (!current->boolean("control.y_enabled")) dy = 0;
-    return (dx != 0 || dy != 0) && dispatch(dx, dy);
+    if (dx == 0 && dy == 0)
+        return {TrackingDispatchStatus::Blocked,
+            !current->boolean("control.x_enabled") && !current->boolean("control.y_enabled") ? "axes_disabled" : "zero_movement", {}};
+    if (dispatch(dx, dy)) return {TrackingDispatchStatus::Dispatched, {}, {}};
+    m_outputPermission.inputBackendAvailable = false;
+    ++m_outputPermission.revision;
+    return {TrackingDispatchStatus::DriverRejected, "move_relative_failed", "INPUT_DISPATCH_FAILED"};
 }
 
 TrackingParametersMutationResult RuntimeState::resetTrackingParameters(
@@ -720,6 +765,7 @@ void RuntimeState::expireTrackingParametersLock() noexcept {
 }
 
 bool RuntimeState::setTarget(const std::string &target) {
+    std::scoped_lock lock(m_trackingParametersMutex);
     for (size_t index = 0; index < m_targets.size(); ++index) {
         if (m_targets[index] == target) {
             const int previous = m_targetIndex.load(std::memory_order_acquire);
@@ -763,6 +809,7 @@ bool RuntimeState::setTrackingStrength(const float value) {
 }
 
 void RuntimeState::setPaused(const bool value) {
+    std::scoped_lock lock(m_trackingParametersMutex);
     const bool previous = m_paused.exchange(value, std::memory_order_acq_rel);
     if (previous != value) {
         m_resetToken.fetch_add(1, std::memory_order_release);
@@ -832,6 +879,7 @@ std::uint64_t RuntimeState::getHotkeyGeneration() const {
 }
 
 void RuntimeState::requestShutdown() {
+    std::scoped_lock lock(m_trackingParametersMutex);
     m_shutdownRequested.store(true, std::memory_order_release);
 }
 
@@ -1836,6 +1884,7 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
     const AimRegionRuntimeStatus aimRegion =
         m_runtimeState.getAimRegionStatus();
     const auto logHealth = m_log ? m_log->health() : aime::runtime::LogHealth{};
+    const auto outputPermission = m_runtimeState.outputPermissionSnapshot();
     std::ostringstream oss;
     oss.setf(std::ios::fixed);
     oss.precision(3);
@@ -1844,6 +1893,13 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
         << ",\"message\":\"" << escapeJson(message) << "\""
         << ",\"running\":" << (m_running.load(std::memory_order_acquire) && !m_runtimeState.isShutdownRequested() ? "true" : "false")
         << ",\"paused\":" << (m_runtimeState.isPaused() ? "true" : "false")
+        << ",\"output_permission_revision\":" << outputPermission.revision
+        << ",\"output_permission\":{\"backend_available\":" << (outputPermission.inputBackendAvailable ? "true" : "false")
+        << ",\"preview_safe\":" << (outputPermission.previewSafe ? "true" : "false")
+        << ",\"key_tracking_enabled\":" << (outputPermission.keyTrackingEnabled ? "true" : "false")
+        << ",\"trigger_held\":" << (outputPermission.triggerHeld ? "true" : "false")
+        << ",\"allowed\":" << (outputPermission.permitsTracking() && !m_runtimeState.isPaused()
+            && !m_runtimeState.isShutdownRequested() ? "true" : "false") << "}"
         << ",\"hotkey_pause\":\"" << escapeJson(hotkeys.pause) << "\""
         << ",\"hotkey_resume\":\"" << escapeJson(hotkeys.resume) << "\""
         << ",\"hotkey_ct_head\":\"" << escapeJson(hotkeys.ctHead) << "\""

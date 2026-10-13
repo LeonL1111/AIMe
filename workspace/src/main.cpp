@@ -1200,6 +1200,7 @@ void controlWorker(std::stop_token stopToken,
             const auto now = std::chrono::steady_clock::now();
             const aimer::TrackingConfigSnapshotPtr tickConfig =
                 runtimeState.trackingConfig().snapshot();
+            const auto outputPermission = runtimeState.outputPermissionSnapshot();
             aimer::TrackingConfigScope tickConfigScope(tickConfig);
             if (tickConfig->revision() != activeConfigRevision) {
                 preserveSuccessfulCommands = true;
@@ -2045,8 +2046,8 @@ void controlWorker(std::stop_token stopToken,
             if (movement.dx != 0 || movement.dy != 0) {
                 int dispatchedX = 0;
                 int dispatchedY = 0;
-                const bool moved = runtimeState.dispatchTrackingMovement(
-                    tickConfig->revision(), currentGeneration, movement.dx, movement.dy,
+                const auto dispatchResult = runtimeState.dispatchTrackingMovement(
+                    tickConfig->revision(), currentGeneration, outputPermission.revision, movement.dx, movement.dy,
                     [&](const int dx, const int dy) {
                         const auto dispatchBegin = std::chrono::steady_clock::now();
                         const bool driverMoved = mouseController.MoveRelative(dx, dy);
@@ -2058,18 +2059,18 @@ void controlWorker(std::stop_token stopToken,
                             (dispatchEnd - dispatchBegin) / 2;
                         return true;
                     });
-                if (moved) {
+                if (dispatchResult.dispatched()) {
                     emittedMouseX = dispatchedX;
                     emittedMouseY = dispatchedY;
                     pendingCommandPredictor.recordSuccessfulCommand(
                         *successfulDispatchTimestamp, dispatchedX, dispatchedY);
                 } else {
                     controller.cancel();
+                    if (dispatchResult.status == TrackingDispatchStatus::DriverRejected)
+                        runtimeState.setLastError(std::string(dispatchResult.errorCode));
                     if (acquisitionForCurrentTick.has_value() &&
                         acquisitionForCurrentTick->noOutputReason.empty()) {
-                        acquisitionForCurrentTick->noOutputReason =
-                            runtimeState.trackingConfig().snapshot()->revision() != tickConfig->revision()
-                                ? "config_revision_changed" : "move_relative_failed";
+                        acquisitionForCurrentTick->noOutputReason = dispatchResult.reason;
                     }
                 }
             }
@@ -2313,6 +2314,7 @@ int wmain(const int argc, const wchar_t *const *argv) {
         input = &MouseController::getInstance(aime::runtime::coreRuntimeFile(context, "IbInputSimulator.dll"), aime::core::adopted::inputLibrarySha256);
         const MouseController &mouseController = *input;
         runtimeState.setDriver(mouseController.getActiveDriverName());
+        runtimeState.setInputBackendAvailable(true);
 
         RawInputMonitor rawInputMonitor(runtimeState);
         rawInputMonitor.start();
