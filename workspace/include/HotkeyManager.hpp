@@ -29,6 +29,7 @@ struct HotkeyBindings {
     std::string tHead{"none"};
     std::string headBodyAdaptive{"none"};
     std::string trackingTrigger{"none"};
+    bool operator==(const HotkeyBindings &) const = default;
 };
 
 struct HotkeyChord {

@@ -74,7 +74,7 @@ class ControlClientTests final : public QObject {
         }
         do { server_.close(); QVERIFY(server_.listen(QHostAddress::LocalHost, 0)); } while (server_.serverPort() == 47639);
         core_ = std::make_unique<rt::CoreInstance>(context_, context_.components.at("core").component_id,
-                                                  R"({"schema":"aime.v2.capture-capabilities.v1","features":["input_backend_choice.v1"]})");
+                                                  R"({"schema":"aime.v2.capture-capabilities.v1","features":["input_backend_choice.v1","key_tracking_hold.v1","hotkey_voice.v1"]})");
         core_->publish("ready", server_.serverPort());
     }
     void reply(QTcpSocket *socket, const QByteArray &request) {
@@ -101,7 +101,8 @@ class ControlClientTests final : public QObject {
             } else {
                 if (command == "get_status" || command == "pause" || command == "resume"
                         || command == "shutdown" || command == "set_target"
-                        || command == "set_game_sensitivity" || command == "set_tracking_strength" || dt::previewOption(command)) {
+                        || command == "set_game_sensitivity" || command == "set_tracking_strength" || dt::previewOption(command)
+                        || command == "configure_key_tracking" || command == "set_hotkey_voice_enabled") {
                     result["paused"] = command == "pause" || command == "get_status";
                     result["running"] = command != "shutdown";
                     result["aim_anchor_revision"] = std::uint64_t{9007199254740993ULL};
@@ -208,6 +209,39 @@ class ControlClientTests final : public QObject {
         }
     }
 private slots:
+    void typedVoiceAndAtomicTriggerCommands() {
+        dt::ControlClient client;
+        QSignalSpy status(&client, &dt::ControlClient::statusReady);
+        QSignalSpy ack(&client, &dt::ControlClient::commandAck);
+        QVERIFY(client.attach(context_)); QTRY_VERIFY(!status.isEmpty());
+        QVERIFY(client.supportsKeyTracking()); QVERIFY(client.supportsHotkeyVoice());
+        QVERIFY(!client.sendCommand(QStringLiteral("set_hotkey_voice_enabled"), 1));
+        QVERIFY(!client.configureKeyTracking(true, QStringLiteral("none")));
+        QVERIFY(client.sendCommand(QStringLiteral("set_hotkey_voice_enabled"), true));
+        QTRY_COMPARE(ack.size(), 1);
+        QVERIFY(client.configureKeyTracking(true, QStringLiteral("Ctrl+Mouse4")));
+        QTRY_COMPARE(ack.size(), 2);
+        Json voice, trigger;
+        for (const auto &payload : payloads_) {
+            const auto value = Json::parse(payload.toStdString());
+            if (value.at("command") == "set_hotkey_voice_enabled") voice = value;
+            if (value.at("command") == "configure_key_tracking") trigger = value;
+        }
+        QVERIFY(voice.at("value").is_boolean()); QCOMPARE(voice.at("value"), Json(true));
+        QVERIFY(trigger.at("enabled").is_boolean()); QCOMPARE(trigger.at("trigger"), Json("Ctrl+Mouse4"));
+        QVERIFY(!trigger.contains("value"));
+        client.setBenchmarkProtected(true);
+        QVERIFY(!client.configureKeyTracking(false, QStringLiteral("none")));
+        QVERIFY(!client.sendCommand(QStringLiteral("set_hotkey_voice_enabled"), false));
+    }
+    void newPreferencesRequireAdvertisedCapabilities() {
+        scenario_ = QStringLiteral("input-unsupported");
+        dt::ControlClient client; QSignalSpy status(&client, &dt::ControlClient::statusReady);
+        QVERIFY(client.attach(context_)); QTRY_VERIFY(!status.isEmpty());
+        QVERIFY(!client.supportsKeyTracking()); QVERIFY(!client.supportsHotkeyVoice());
+        QVERIFY(!client.configureKeyTracking(true, QStringLiteral("F11")));
+        QVERIFY(!client.sendCommand(QStringLiteral("set_hotkey_voice_enabled"), true));
+    }
     void initTestCase() {
         connect(&server_, &QTcpServer::newConnection, this, [this] {
             while (server_.hasPendingConnections()) {

@@ -687,10 +687,10 @@ void RuntimeState::invalidateKeyTracking() {
 }
 
 bool RuntimeState::configureKeyTracking(const bool enabled, const std::string &binding,
-                                       std::string *error) {
+                                       std::string *error, const HotkeyBindings *bindings) {
     std::scoped_lock dispatchLock(m_trackingParametersMutex);
     std::scoped_lock stateLock(m_mutex);
-    HotkeyBindings proposed = m_hotkeyBindings;
+    HotkeyBindings proposed = bindings ? *bindings : m_hotkeyBindings;
     proposed.trackingTrigger = binding;
     const auto validation = validateHotkeyBindings(proposed);
     if (!validation.valid || (enabled && !validation.chords[5].enabled())) {
@@ -702,7 +702,7 @@ bool RuntimeState::configureKeyTracking(const bool enabled, const std::string &b
         if (error) *error = "key tracking configuration is protected";
         return false;
     }
-    if (m_hotkeyBindings.trackingTrigger == validation.normalized.trackingTrigger &&
+    if (m_hotkeyBindings == validation.normalized &&
         m_outputPermission.keyTrackingEnabled == enabled) return true;
     m_hotkeyBindings = validation.normalized;
     m_trackingChord = validation.chords[5];
@@ -2424,6 +2424,7 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
         << ",\"hotkey_t_head\":\"" << escapeJson(hotkeys.tHead) << "\""
         << ",\"hotkey_head_body_adaptive\":\"" << escapeJson(hotkeys.headBodyAdaptive) << "\""
         << ",\"hotkey_tracking_trigger\":\"" << escapeJson(hotkeys.trackingTrigger) << "\""
+        << ",\"key_tracking_enabled\":" << (outputPermission.keyTrackingEnabled ? "true" : "false")
         << ",\"hotkey_voice_enabled\":" << (voice.enabled ? "true" : "false")
         << ",\"hotkey_voice_available\":" << (voice.available ? "true" : "false")
         << ",\"hotkey_voice_stage\":\"" << escapeJson(voice.stage) << "\""
@@ -3638,11 +3639,20 @@ std::string ControlServer::handleBusinessRequest(const std::string &request,
             return buildStatusResponse(true, "hotkey voice configured");
         }
         if (command == "configure_key_tracking") {
-            requireAllowedFields(parsed, {"command", "enabled", "trigger"});
+            requireAllowedFields(parsed, {"command", "enabled", "trigger", "hotkeys"});
             const bool enabled = requireBooleanField(parsed, "enabled");
             const std::string trigger = requireStringField(parsed, "trigger");
+            std::optional<HotkeyBindings> bindings;
+            if (parsed.contains("hotkeys")) {
+                const auto &keys = parsed.at("hotkeys");
+                if (!keys.is_object()) throw std::runtime_error("HOTKEY_CONFLICT");
+                requireAllowedFields(keys, {"pause", "resume", "ct_head", "t_head", "head_body_adaptive"});
+                bindings = HotkeyBindings{requireStringField(keys, "pause"), requireStringField(keys, "resume"),
+                    requireStringField(keys, "ct_head"), requireStringField(keys, "t_head"),
+                    requireStringField(keys, "head_body_adaptive"), trigger};
+            }
             std::string error;
-            if (!m_runtimeState.configureKeyTracking(enabled, trigger, &error))
+            if (!m_runtimeState.configureKeyTracking(enabled, trigger, &error, bindings ? &*bindings : nullptr))
                 return buildStatusResponse(false, error);
             return buildStatusResponse(true, "key tracking configured");
         }

@@ -873,11 +873,15 @@ void MainWindow::changePreference(const char *key, const QVariant &value) {
     auto preferences = runtime::detail::objectFromJson(profiles_->preferences().toStdString());
     const auto status = state_->snapshot();
     if (!status) return;
-    for (const auto *field : {"target", "game_sensitivity", "tracking_strength", "hotkey_pause", "hotkey_resume", "hotkey_ct_head", "hotkey_t_head", "hotkey_head_body_adaptive"}) {
+    for (const auto *field : {"target", "game_sensitivity", "tracking_strength", "hotkey_pause", "hotkey_resume", "hotkey_ct_head", "hotkey_t_head", "hotkey_head_body_adaptive",
+                            "key_tracking_enabled", "hotkey_tracking_trigger", "hotkey_voice_enabled"}) {
+        if (!status->contains(field) && (std::string_view(field) == "key_tracking_enabled"
+            || std::string_view(field) == "hotkey_tracking_trigger" || std::string_view(field) == "hotkey_voice_enabled")) continue;
         if (!status->contains(field)) return;
         preferences[field] = status->at(field);
     }
     if (value.metaType().id() == QMetaType::QString) preferences[key] = value.toString().toStdString();
+    else if (value.metaType().id() == QMetaType::Bool) preferences[key] = value.toBool();
     else preferences[key] = value.toDouble();
     if (!profiles_->applyPreferences(QByteArray::fromStdString(preferences.dump())))
         findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("设置未提交，请先处理跟踪草稿、冲突或输入"));

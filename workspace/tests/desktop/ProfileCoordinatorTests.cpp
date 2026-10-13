@@ -96,6 +96,23 @@ class ProfileCoordinatorTests final : public QObject {
             commands_.append(QString::fromStdString(command));
             Json result;
             if (command == "get_identity") result = {{"ok", true}, {"identity", Json::parse(core_->identityJson())}};
+            else if (command == "configure_key_tracking") {
+                QVERIFY(payload.at("enabled").is_boolean());
+                QVERIFY(payload.at("trigger").is_string());
+                auto proposed = preferences_;
+                proposed["key_tracking_enabled"] = payload.at("enabled");
+                proposed["hotkey_tracking_trigger"] = payload.at("trigger");
+                if (payload.contains("hotkeys")) {
+                    for (const auto &[key, value] : payload.at("hotkeys").items()) proposed["hotkey_" + key] = value;
+                }
+                bool valid = !locked_ && (payload.at("enabled") == false || payload.at("trigger") != "none");
+                if (scenario_ == "hotkey-reject" && proposed.at("hotkey_pause") != "none") valid = false;
+                if (scenario_ == "trigger-reject" && payload.at("enabled") == true) valid = false;
+                if (valid) preferences_ = proposed;
+                result = statusResult(); result["ok"] = valid;
+                if (scenario_ == "trigger-lost-ack" && payload.at("enabled") == true) return;
+                if (scenario_ == "trigger-mismatch" && payload.at("enabled") == true) result["hotkey_tracking_trigger"] = "F12";
+            }
             else if (command == "get_tracking_parameters") {
                 if (scenario_ == "close-save-timeout") return;
                 result = parameterResult();
@@ -190,7 +207,7 @@ class ProfileCoordinatorTests final : public QObject {
         }
         do { server_.close(); QVERIFY(server_.listen(QHostAddress::LocalHost, 0)); } while (server_.serverPort() == 47639);
         core_ = std::make_unique<rt::CoreInstance>(context_, context_.components.at("core").component_id,
-            R"({"schema":"aime.v2.capture-capabilities.v1"})");
+            R"({"schema":"aime.v2.capture-capabilities.v1","features":["key_tracking_hold.v1","hotkey_voice.v1"]})");
         core_->publish("ready", server_.serverPort());
     }
     void attach(dt::ControlClient &client, dt::ParameterEditModel &model) {
@@ -1893,6 +1910,46 @@ private slots:
         QVERIFY(!dt::SettingsStore(context_, config).inspect().current);
         QCOMPARE(commands_.count("apply_tracking_parameters"), 1); QVERIFY(!operation.canResume());
     }
+    void holdAndVoicePreferences_data() {
+        QTest::addColumn<QString>("scenario"); QTest::addColumn<bool>("success");
+        QTest::newRow("confirmed") << QString{} << true;
+        QTest::newRow("lost trigger ack") << QStringLiteral("trigger-lost-ack") << true;
+        QTest::newRow("rejected trigger") << QStringLiteral("trigger-reject") << false;
+        QTest::newRow("mismatched trigger") << QStringLiteral("trigger-mismatch") << false;
+    }
+    void holdAndVoicePreferences() {
+        QFETCH(QString, scenario); QFETCH(bool, success); scenario_ = scenario;
+        aimer::TrackingConfig config;
+        dt::ParameterEditModel model(config); dt::ControlClient client;
+        client.setTimeouts(std::chrono::milliseconds(100), std::chrono::milliseconds(150)); attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        auto desired = preferences_;
+        desired["key_tracking_enabled"] = true; desired["hotkey_tracking_trigger"] = "Ctrl+Mouse4";
+        desired["hotkey_voice_enabled"] = true;
+        QVERIFY(operation.applyPreferences(frame(desired)));
+        QTRY_COMPARE(operation.state(), success ? dt::ProfileCoordinator::State::Idle : dt::ProfileCoordinator::State::Conflict);
+        const auto saved = dt::SettingsStore(context_, config).inspect().current;
+        if (success) {
+            QVERIFY(saved); QCOMPARE(Json::parse(saved->settings.values_json), desired);
+            QCOMPARE(preferences_, desired);
+            QCOMPARE(commands_.count("configure_key_tracking"), 1);
+            QVERIFY(paused_);
+            QCOMPARE(commands_.count("set_hotkey_voice_enabled"), 2);
+        } else {
+            QVERIFY(!saved);
+            QVERIFY(!operation.canResume());
+        }
+    }
+    void holdPreferencesRejectNoneAndSharedMainKey() {
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        auto desired = preferences_; desired["key_tracking_enabled"] = true;
+        QVERIFY(!operation.applyPreferences(frame(desired)));
+        desired["hotkey_tracking_trigger"] = "Ctrl+F9"; desired["hotkey_pause"] = "F9";
+        QVERIFY(!operation.applyPreferences(frame(desired)));
+        QCOMPARE(commands_.count("configure_key_tracking"), 0);
+        QVERIFY(!dt::SettingsStore(context_, config).inspect().current);
+    }
     void timeoutReconcilesWithoutResend() {
         scenario_ = "lost-ack";
         aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client;
@@ -2605,7 +2662,7 @@ private slots:
         dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
         QVERIFY(operation.restoreSaved()); QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
         QCOMPARE(preferences_, desired);
-        QCOMPARE(commands_.count("set_hotkey_pause"), 2); QCOMPARE(commands_.count("set_hotkey_resume"), 2);
+        QCOMPARE(commands_.count("set_hotkey_pause"), 0); QCOMPARE(commands_.count("set_hotkey_resume"), 0);
     }
     void retryRefusesExternalRevisionAndExplicitRestoreUsesFreshCas() {
         aimer::TrackingConfig config; auto stored = config.defaultValues(); stored["motion.ocm_history_capacity"] = std::int64_t{9};

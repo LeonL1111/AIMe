@@ -47,7 +47,8 @@ bool allowedCommand(const QString &command) {
         || command == QStringLiteral("set_tracking_strength")
         || command == QStringLiteral("set_hotkey_pause") || command == QStringLiteral("set_hotkey_resume")
         || command == QStringLiteral("set_hotkey_ct_head") || command == QStringLiteral("set_hotkey_t_head")
-        || command == QStringLiteral("set_hotkey_head_body_adaptive");
+        || command == QStringLiteral("set_hotkey_head_body_adaptive")
+        || command == QStringLiteral("set_hotkey_voice_enabled");
 }
 bool urgentCommand(const QString &command) {
     return command == QStringLiteral("pause") || command == QStringLiteral("shutdown")
@@ -171,6 +172,8 @@ bool ControlClient::sendCommand(const QString &command, const QVariant &value) {
         if (value.metaType().id() != QMetaType::QString
                 || !QStringList({QStringLiteral("ct"), QStringLiteral("ct_head"),
                                  QStringLiteral("t"), QStringLiteral("t_head")}).contains(value.toString())) return false;
+    } else if (command == QStringLiteral("set_hotkey_voice_enabled")) {
+        if (!supportsHotkeyVoice() || value.metaType().id() != QMetaType::Bool) return false;
     } else if (command.startsWith(QStringLiteral("set_hotkey_"))) {
         if (value.metaType().id() != QMetaType::QString || value.toString().isEmpty()
                 || value.toString().toUtf8().size() > 64 || value.toString().contains(QChar{0})) return false;
@@ -279,7 +282,7 @@ void ControlClient::startRequest(Request request) {
         if (command_ == QStringLiteral("apply_tracking_parameters")) {
             const auto payload = runtime::detail::objectFromJson(view(command_value_.toByteArray()));
             for (const auto *key : {"base_revision", "parameters", "source"}) packet[key] = payload.at(key);
-        } else if (inputCommand(command_)) {
+        } else if (inputCommand(command_) || command_ == QStringLiteral("configure_key_tracking")) {
             const auto payload = runtime::detail::objectFromJson(view(command_value_.toByteArray()));
             for (const auto &[key, value] : payload.items()) packet[key] = value;
         } else if (command_value_.isValid()) packet["value"] = variantValue(command_value_);
@@ -477,6 +480,15 @@ bool ControlClient::refreshBenchmarkCapabilities() {
     return canWrite() && enqueueCommand(QStringLiteral("get_benchmark_capabilities"), {});
 }
 bool ControlClient::supportsInputBackend() const {
+    return supportsFeature("input_backend_choice.v1");
+}
+bool ControlClient::supportsKeyTracking() const {
+    return supportsFeature("key_tracking_hold.v1");
+}
+bool ControlClient::supportsHotkeyVoice() const {
+    return supportsFeature("hotkey_voice.v1");
+}
+bool ControlClient::supportsFeature(const char *feature) const {
     requireThread();
     if (identity_.isEmpty()) return false;
     const auto identity = runtime::detail::objectFromJson(view(identity_));
@@ -484,7 +496,23 @@ bool ControlClient::supportsInputBackend() const {
     if (capabilities == identity.end() || !capabilities->is_object()) return false;
     const auto features = capabilities->find("features");
     return features != capabilities->end() && features->is_array()
-        && std::find(features->begin(), features->end(), Json("input_backend_choice.v1")) != features->end();
+        && std::find(features->begin(), features->end(), Json(feature)) != features->end();
+}
+bool ControlClient::configureKeyTracking(const bool enabled, const QString &trigger, const QByteArray &hotkeys) {
+    requireThread();
+    if (!canWrite() || !supportsKeyTracking() || trigger.isEmpty() || trigger.toUtf8().size() > 64
+        || trigger.contains(QChar{0}) || (enabled && trigger == QStringLiteral("none"))) return false;
+    Json payload{{"enabled", enabled}, {"trigger", trigger.toStdString()}};
+    if (!hotkeys.isEmpty()) {
+        try {
+            const auto keys = runtime::detail::objectFromJson(view(hotkeys));
+            if (keys.size() != 5) return false;
+            for (const auto *key : {"pause", "resume", "ct_head", "t_head", "head_body_adaptive"})
+                if (!keys.at(key).is_string()) return false;
+            payload["hotkeys"] = keys;
+        } catch (const std::exception &) { return false; }
+    }
+    return enqueueCommand(QStringLiteral("configure_key_tracking"), bytes(payload));
 }
 void ControlClient::validateInputBackend(const QByteArray &snapshot) {
     const auto value = runtime::detail::objectFromJson(view(snapshot));

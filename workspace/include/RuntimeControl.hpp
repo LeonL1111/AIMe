@@ -804,7 +804,8 @@ public:
     void setPreviewOutputGeometry(const PreviewOutputSafety &safety);
     void noteCapturedFrame(std::uint64_t sequence);
     [[nodiscard]] bool configureKeyTracking(bool enabled, const std::string &binding,
-                                           std::string *error = nullptr);
+                                           std::string *error = nullptr,
+                                           const HotkeyBindings *bindings = nullptr);
     void setKeyTrackingQueries(KeyTrackingQueries queries);
     void synchronizeKeyTracking();
     void onTrackingKeyEvent(int virtualKey, bool down);

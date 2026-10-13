@@ -4829,6 +4829,32 @@ void testCaptureChangesRefreshPreviewGeometryImmediately() {
         "closed preview should preserve normal capture and user pause state");
 }
 
+void testAtomicHotkeyPreferencesDoNotEnableAutomaticOutput() {
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    state.setInputBackendAvailable(true);
+    const HotkeyBindings initial{"F10", "none", "none", "none", "none", "F11"};
+    require(state.configureKeyTracking(true, "F11", nullptr, &initial), "atomic hotkey fixture");
+    const auto before = state.outputPermissionSnapshot();
+    FakeDetector detector;
+    auto server = ControlServerTestAccess::make(state, detector, 0);
+    const TestJson keys{{"pause", "F11"}, {"resume", "none"}, {"ct_head", "none"},
+        {"t_head", "none"}, {"head_body_adaptive", "none"}};
+    auto request = TestJson{{"command", "configure_key_tracking"}, {"enabled", true},
+        {"trigger", "F10"}, {"hotkeys", keys}};
+    require(controlJson(server, request).at("ok").get<bool>(), "atomic key swap should avoid intermediate conflicts");
+    require(state.getHotkeyBindings().pause == "F11" && state.getHotkeyBindings().trackingTrigger == "F10"
+        && state.outputPermissionSnapshot().keyTrackingEnabled && !state.outputPermissionSnapshot().permitsTracking()
+        && state.outputPermissionSnapshot().revision > before.revision, "atomic swap briefly enabled automatic output");
+    const auto committed = state.getHotkeyBindings();
+    const auto permission = state.outputPermissionSnapshot().revision;
+    request["hotkeys"]["pause"] = "Ctrl+F10";
+    require(!controlJson(server, request).at("ok").get<bool>() && state.getHotkeyBindings() == committed
+        && state.outputPermissionSnapshot().revision == permission, "invalid complete bundle partially applied");
+    request["hotkeys"] = keys; request["hotkeys"].erase("resume");
+    require(!controlJson(server, request).at("ok").get<bool>() && state.getHotkeyBindings() == committed,
+        "incomplete full bundle should leave every setting intact");
+}
+
 void testHotkeyVoiceUsesConfirmedActionChanges() {
     struct Speech {
         std::mutex mutex;
@@ -6339,6 +6365,7 @@ int main() {
         RUN_TEST(testPreviewProtectionRequiresFreshFrames);
         RUN_TEST(testCaptureChangesRefreshPreviewGeometryImmediately);
         RUN_TEST(testHotkeyVoiceUsesConfirmedActionChanges);
+        RUN_TEST(testAtomicHotkeyPreferencesDoNotEnableAutomaticOutput);
         RUN_TEST(testKeyTrackingConfigurationProtocol);
         RUN_TEST(testProfileChangePreservesDispatchedCalibrationAndTiming);
         RUN_TEST(testPendingCommandsPruneIndependentTimingAcrossProfiles);

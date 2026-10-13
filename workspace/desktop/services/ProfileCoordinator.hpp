@@ -110,6 +110,7 @@ private:
     bool apply_basics_ = false;
     bool saving_confirmed_ = false;
     bool snapshot_confirmed_ = false;
+    bool basic_uncertain_ = false;
     bool post_save_ = false;
     int basic_index_ = 0;
     QString error_;

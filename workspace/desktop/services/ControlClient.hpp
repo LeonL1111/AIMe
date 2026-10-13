@@ -31,6 +31,9 @@ public:
     bool refreshParameters();
     bool refreshBenchmarkCapabilities();
     bool supportsInputBackend() const;
+    bool supportsKeyTracking() const;
+    bool supportsHotkeyVoice() const;
+    bool configureKeyTracking(bool enabled, const QString &trigger, const QByteArray &hotkeys = {});
     bool setInputBackend(const QString &backend, std::uint64_t baseRevision, const QString &operationId, bool confirmed);
     bool queryInputBackendOperation(const QString &operationId);
     bool verifyCurrentInput(std::uint64_t baseRevision, const QString &operationId, std::uint64_t window, std::uint32_t processId);
@@ -72,6 +75,7 @@ private:
     void fail(const QString &code);
     void pump();
     bool enqueueCommand(const QString &command, const QVariant &value);
+    bool supportsFeature(const char *feature) const;
     void cancelQueued(const QString &code);
     runtime::RuntimeContext context_;
     CoreSupervisor *peer_;
