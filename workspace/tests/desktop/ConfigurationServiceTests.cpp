@@ -122,6 +122,83 @@ private slots:
         QVERIFY(!QFile::exists(dt::storage::name(ctx.data_root / "history")));
         QVERIFY(!QFile::exists(dt::storage::name(ctx.data_root / "catalog.json")));
     }
+    void explicitModernSettingsPreservesWholeConfiguration_data() {
+        QTest::addColumn<bool>("priorDefinition");
+        QTest::newRow("current Settings") << false;
+        QTest::newRow("five hotkey Settings") << true;
+    }
+    void explicitModernSettingsPreservesWholeConfiguration() {
+        QFETCH(bool, priorDefinition);
+        QTemporaryDir temp(pattern()); QVERIFY(temp.isValid()); aimer::TrackingConfig config;
+        const auto old = context(temp.path(), "release", "source");
+        const auto target = context(temp.path(), "release", "target");
+        auto profile = aimer::ProfileCodec::defaults(config, "2026-10-03T00:00:00Z");
+        profile.parameters["control.x_enabled"] = true; profile.parameters["control.y_enabled"] = false;
+        profile.parameters["control.x_tracking_ratio"] = 0.65;
+        profile.parameters["control.y_tracking_ratio"] = 1.35;
+        profile.parameters["control.cs2_jacobian_calibration_x"] = 2.0;
+        profile.parameters["selection.body_first_head_fallback_enabled"] = true;
+        profile.profileSha256 = config.profileSha256(profile.parameters);
+        const auto bytes = aimer::ProfileCodec::encode(profile, config);
+        const auto reference = dt::ProfileService(old, config).prepare(bytes);
+        auto values = Json::parse(dt::SettingsStore::defaultValues());
+        values["hotkey_head_body_adaptive"] = "Alt+C";
+        values["hotkey_pause"] = "F9";
+        values["key_tracking_enabled"] = true; values["hotkey_tracking_trigger"] = "Ctrl+Mouse4";
+        values["hotkey_voice_enabled"] = true;
+        const auto saved = dt::SettingsStore(old, config).commit(reference, values.dump(), "");
+        const auto savedDocument = Json::parse(dt::storage::read(old, old.data_root / "settings.json").toStdString());
+        auto document = savedDocument;
+        if (priorDefinition) {
+            document["data_contract"]["settings_definition_sha256"] =
+                "30f7ba7480163880a47dfbfa5a226b0a82b225225af8c6fd6787e80fbb99fb4e";
+            for (const auto *key : {"hotkey_voice_enabled", "key_tracking_enabled", "hotkey_tracking_trigger"})
+                document["values"].erase(key);
+            values["hotkey_voice_enabled"] = false; values["key_tracking_enabled"] = false;
+            values["hotkey_tracking_trigger"] = "none";
+        }
+        const auto selected = old.data_root / "settings.json";
+        write(old, selected, document.dump());
+        const auto settingsHash = rt::sha256File(selected);
+        const auto profileHash = rt::sha256File(old.data_root / rt::pathFromUtf8(reference.relative_profile_path));
+        const auto imported = dt::ConfigurationService(target, config).readV1(selected);
+        QCOMPARE(Json::parse(imported.values_json), values);
+        QCOMPARE(aimer::ProfileCodec::decodeCompatible(imported.profile_document, config).parameters, profile.parameters);
+        QVERIFY(!dt::SettingsStore(target, config).inspect().current);
+        QCOMPARE(rt::sha256File(selected), settingsHash);
+        QCOMPARE(rt::sha256File(old.data_root / rt::pathFromUtf8(reference.relative_profile_path)), profileHash);
+        document["profile"]["profile_sha256"] = std::string(64, 'A');
+        write(old, selected, document.dump());
+        rejects([&] { (void)dt::ConfigurationService(target, config).readV1(selected); }, "CONFIG_IMPORT_PROFILE_HASH");
+        document = savedDocument;
+        document["data_contract"]["settings_definition_sha256"] = std::string(64, '0');
+        write(old, selected, document.dump());
+        rejects([&] { (void)dt::ConfigurationService(target, config).readV1(selected); }, "SETTINGS_CONTRACT");
+        document = savedDocument;
+        document["profile"]["relative_profile_path"] = "../outside.json";
+        write(old, selected, document.dump());
+        QVERIFY_EXCEPTION_THROWN((void)dt::ConfigurationService(target, config).readV1(selected), std::runtime_error);
+        QVERIFY(!dt::SettingsStore(target, config).inspect().current);
+    }
+    void explicitSelectedSettingsReadOnlyProbe() {
+        const auto selection = qEnvironmentVariable("AIME_TEST_SELECTED_SETTINGS");
+        if (selection.isEmpty()) QSKIP("Optional explicitly selected Settings source not supplied");
+        QTemporaryDir temp(pattern()); QVERIFY(temp.isValid()); aimer::TrackingConfig config;
+        const auto target = context(temp.path(), "release", "selected-target");
+        const auto selected = rt::fs::path(selection.toStdWString());
+        auto sourceContext = target;
+        sourceContext.data_root = selected.parent_path();
+        const auto raw = dt::storage::read(sourceContext, selected).toStdString();
+        const auto settings = dt::SettingsStore(target, config).decodeForInheritance(raw);
+        const auto profileFile = selected.parent_path() / rt::pathFromUtf8(settings.profile.relative_profile_path);
+        const auto settingsHash = rt::sha256File(selected), profileHash = rt::sha256File(profileFile);
+        const auto imported = dt::ConfigurationService(target, config).readV1(selected);
+        QCOMPARE(Json::parse(imported.values_json), Json::parse(settings.values_json));
+        QCOMPARE(imported.profile_document, dt::storage::read(sourceContext, profileFile).toStdString());
+        QCOMPARE(aimer::ProfileCodec::decodeCompatible(imported.profile_document, config).parameters.size(), std::size_t{133});
+        QCOMPARE(rt::sha256File(selected), settingsHash); QCOMPARE(rt::sha256File(profileFile), profileHash);
+        QVERIFY(!dt::SettingsStore(target, config).inspect().current);
+    }
     void explicitV1ReadPreservesAllInputs() {
         QTemporaryDir temp(pattern()); QVERIFY(temp.isValid()); aimer::TrackingConfig config;
         const auto ctx = context(temp.path()); const auto old = ctx.data_root / "旧版 数据";

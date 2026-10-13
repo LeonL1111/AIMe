@@ -1051,6 +1051,53 @@ private slots:
         QCOMPARE(dt::ProfileService(context_, config).load(disk.current->settings.profile).parameters, *model.currentValues());
         QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
     }
+    void modernSettingsImportPublishesOnlyAfterConfirmation_data() {
+        QTest::addColumn<bool>("saveFails");
+        QTest::newRow("complete import") << false;
+        QTest::newRow("interrupted save") << true;
+    }
+    void modernSettingsImportPublishesOnlyAfterConfirmation() {
+        QFETCH(bool, saveFails);
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        auto source = context_; source.data_root /= "selected-old-slot";
+        auto profile = aimer::ProfileCodec::defaults(config, "2026-10-03T00:00:00Z");
+        profile.parameters["control.x_enabled"] = true; profile.parameters["control.y_enabled"] = false;
+        profile.parameters["control.x_tracking_ratio"] = 0.65;
+        profile.parameters["control.y_tracking_ratio"] = 1.35;
+        profile.parameters["control.cs2_jacobian_calibration_x"] = 2.0;
+        profile.parameters["selection.body_first_head_fallback_enabled"] = true;
+        profile.profileSha256 = config.profileSha256(profile.parameters);
+        const auto bytes = aimer::ProfileCodec::encode(profile, config);
+        const auto reference = dt::ProfileService(source, config).prepare(bytes);
+        auto values = Json::parse(dt::SettingsStore::defaultValues());
+        values["target"] = "t_head"; values["hotkey_head_body_adaptive"] = "Alt+C";
+        (void)dt::SettingsStore(source, config).commit(reference, values.dump(), "");
+        auto document = Json::parse(dt::storage::read(source, source.data_root / "settings.json").toStdString());
+        document["data_contract"]["settings_definition_sha256"] =
+            "30f7ba7480163880a47dfbfa5a226b0a82b225225af8c6fd6787e80fbb99fb4e";
+        for (const auto *key : {"hotkey_voice_enabled", "key_tracking_enabled", "hotkey_tracking_trigger"})
+            document["values"].erase(key);
+        dt::storage::atomicWrite(source, source.data_root / "settings.json", frame(document), "fixture");
+        const auto sourceHash = rt::sha256File(source.data_root / "settings.json");
+        const auto observer = [saveFails](std::string_view phase, QSaveFile *file) {
+            if (saveFails && phase == "settings_partial") file->cancelWriting();
+        };
+        dt::ProfileCoordinator operation(model, config, nullptr, observer);
+        operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        QVERIFY(operation.importV1(source.data_root / "settings.json"));
+        QVERIFY(!dt::SettingsStore(context_, config).inspect().current);
+        QTRY_COMPARE(operation.state(), saveFails ? dt::ProfileCoordinator::State::AppliedUnsaved
+                                                  : dt::ProfileCoordinator::State::Idle);
+        QCOMPARE(*model.currentValues(), profile.parameters);
+        QCOMPARE(runtime_->snapshot()->values(), profile.parameters);
+        QCOMPARE(preferences_, values);
+        const auto result = dt::SettingsStore(context_, config).inspect().current;
+        if (saveFails) { QVERIFY(!result); QVERIFY(operation.canRetrySave()); }
+        else { QVERIFY(result); QCOMPARE(Json::parse(result->settings.values_json), values); }
+        QCOMPARE(rt::sha256File(source.data_root / "settings.json"), sourceHash);
+        QCOMPARE(rt::sha256File(source.data_root / rt::pathFromUtf8(reference.relative_profile_path)),
+            rt::sha256Text(bytes));
+    }
     void v1ImportIsConfirmedBeforeSavingAndKeepsSource_data() {
         QTest::addColumn<QString>("sourceKind");
         QTest::addColumn<bool>("saveFails");
