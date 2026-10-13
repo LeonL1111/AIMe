@@ -219,32 +219,44 @@ struct TriggerKey {
     return std::all_of(chord.modifiers.begin(), chord.modifiers.end(), isDown);
 }
 
-void executeAction(RuntimeState &runtimeState, const HotkeyAction action) {
+} // namespace
+
+bool executeHotkeyAction(RuntimeState &runtimeState, const HotkeyAction action) {
+    bool changed = false;
+    std::wstring_view phrase;
     switch (action) {
     case HotkeyAction::Pause:
-        runtimeState.setPaused(true);
-        return;
+        changed = runtimeState.setPaused(true);
+        phrase = L"关";
+        break;
     case HotkeyAction::Resume:
-        runtimeState.setPaused(false);
-        return;
+        changed = runtimeState.setPaused(false);
+        phrase = L"开";
+        break;
     case HotkeyAction::SelectCtHead:
-        if (!runtimeState.setTarget("ct_head")) {
+        if (!runtimeState.setTarget("ct_head", &changed)) {
             runtimeState.setLastError("ct_head is unavailable for the current game");
         }
-        return;
+        phrase = L"CT头部";
+        break;
     case HotkeyAction::SelectTHead:
-        if (!runtimeState.setTarget("t_head")) {
+        if (!runtimeState.setTarget("t_head", &changed)) {
             runtimeState.setLastError("t_head is unavailable for the current game");
         }
-        return;
+        phrase = L"T头部";
+        break;
     case HotkeyAction::ToggleHeadBodyAdaptive:
-        if (!runtimeState.toggleHeadBodyAdaptive()) {
+        bool enabled;
+        changed = runtimeState.toggleHeadBodyAdaptive(&enabled);
+        if (!changed) {
             runtimeState.setLastError("head/body adaptive toggle rejected: configuration protected or changed");
         }
-        return;
+        phrase = changed && enabled ? L"开" : L"关";
+        break;
     }
+    if (changed) runtimeState.announceHotkeyAction(phrase);
+    return changed;
 }
-} // namespace
 
 KeyTrackingQueries nativeKeyTrackingQueries(std::wstring desktopExecutable) {
     desktopExecutable = aime::runtime::detail::ordinaryWindowsPath(std::filesystem::path(desktopExecutable)).lexically_normal().wstring();
@@ -391,7 +403,7 @@ void HotkeyManager::run(const std::stop_token stopToken) {
             if (armed[index] && isChordDown(chord)) {
                 armed[index] = false;
                 (void)m_runtimeState.performHotkeyAction([&] {
-                    executeAction(m_runtimeState, ACTIONS[index]);
+                    (void)executeHotkeyAction(m_runtimeState, ACTIONS[index]);
                 });
             }
         }

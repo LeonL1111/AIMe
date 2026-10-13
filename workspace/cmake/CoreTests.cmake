@@ -10,6 +10,7 @@ add_executable(AimRuntimeTests
         src/FramePipeline.cpp
         src/GlobalMotionEstimator.cpp
         src/HotkeyManager.cpp
+        src/HotkeyVoice.cpp
         src/autoAim.cpp
         src/detector/Detector.cpp
         src/ModelContract.cpp
@@ -36,6 +37,8 @@ target_link_libraries(AimRuntimeTests PRIVATE
         User32
         Gdi32
         Bcrypt
+        Sapi
+        Ole32
 )
 
 add_test(NAME AimRuntimeTests COMMAND AimRuntimeTests)
@@ -46,8 +49,15 @@ add_executable(KeyTrackingTests tests/KeyTrackingTests.cpp ${key_tracking_test_s
 target_include_directories(KeyTrackingTests PRIVATE
     ${PROJECT_SOURCE_DIR}/deps/IbInputSimulator ${OpenCV_INCLUDE_DIRS}
     ${AIME_NLOHMANN_JSON_INCLUDE_DIR} ${PROJECT_SOURCE_DIR}/include ${AIME_GENERATED_INCLUDE_DIR})
-target_link_libraries(KeyTrackingTests PRIVATE ${OpenCV_LIBS} d3d11 dxgi Ws2_32 User32 Gdi32 Bcrypt)
+target_link_libraries(KeyTrackingTests PRIVATE ${OpenCV_LIBS} d3d11 dxgi Ws2_32 User32 Gdi32 Bcrypt Sapi Ole32)
 add_test(NAME KeyTrackingTests COMMAND KeyTrackingTests)
+
+add_executable(HotkeyVoiceTests tests/HotkeyVoiceTests.cpp src/HotkeyVoice.cpp)
+target_include_directories(HotkeyVoiceTests PRIVATE "${PROJECT_SOURCE_DIR}/include")
+target_link_libraries(HotkeyVoiceTests PRIVATE aime_runtime aime_config Sapi Ole32)
+aime_compile_options(HotkeyVoiceTests)
+set_target_properties(HotkeyVoiceTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+add_test(NAME HotkeyVoiceTests COMMAND HotkeyVoiceTests)
 
 add_executable(CoordinateTransformTests
         tests/CoordinateTransformTests.cpp

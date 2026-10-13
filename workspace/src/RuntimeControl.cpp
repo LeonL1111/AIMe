@@ -6,6 +6,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "RuntimeControl.hpp"
 #include "Win32PreviewWindow.hpp"
+#include "HotkeyVoice.hpp"
 #include "CoreInstance.hpp"
 #include "RuntimeLog.hpp"
 #include "JsonSupport.hpp"
@@ -1016,13 +1017,15 @@ void RuntimeState::expireTrackingParametersLock() noexcept {
     expireTrackingParametersLockLocked(std::chrono::steady_clock::now());
 }
 
-bool RuntimeState::setTarget(const std::string &target) {
+bool RuntimeState::setTarget(const std::string &target, bool *changed) {
     std::scoped_lock lock(m_trackingParametersMutex);
+    if (changed) *changed = false;
     for (size_t index = 0; index < m_targets.size(); ++index) {
         if (m_targets[index] == target) {
             const int previous = m_targetIndex.load(std::memory_order_acquire);
             m_targetIndex.store(static_cast<int>(index), std::memory_order_release);
             if (previous != static_cast<int>(index)) {
+                if (changed) *changed = true;
                 m_resetToken.fetch_add(1, std::memory_order_release);
             }
             return true;
@@ -1060,13 +1063,14 @@ bool RuntimeState::setTrackingStrength(const float value) {
     return true;
 }
 
-void RuntimeState::setPaused(const bool value) {
+bool RuntimeState::setPaused(const bool value) {
     std::scoped_lock lock(m_trackingParametersMutex);
     const bool previous = m_paused.exchange(value, std::memory_order_acq_rel);
     if (previous != value) {
         invalidateKeyTrackingLocked();
         m_resetToken.fetch_add(1, std::memory_order_release);
     }
+    return previous != value;
 }
 
 bool RuntimeState::isPaused() const {
@@ -1119,13 +1123,57 @@ HotkeyBindings RuntimeState::getHotkeyBindings() const {
     return m_hotkeyBindings;
 }
 
-bool RuntimeState::toggleHeadBodyAdaptive() {
+bool RuntimeState::toggleHeadBodyAdaptive(bool *enabledAfter) {
     const auto snapshot = m_trackingConfig.snapshot();
     auto values = snapshot->values();
     auto &enabled = std::get<bool>(values.at("selection.body_first_head_fallback_enabled"));
     enabled = !enabled;
     const auto mutation = applyTrackingParameters(values, snapshot->revision());
-    return !mutation.rejectedByLock && mutation.result.ok();
+    const bool applied = !mutation.rejectedByLock && mutation.result.ok();
+    if (applied && enabledAfter) *enabledAfter = enabled;
+    return applied;
+}
+
+void RuntimeState::bindHotkeyVoice(HotkeyVoice &voice) {
+    std::scoped_lock lock(m_mutex);
+    m_hotkeyVoice = &voice;
+}
+
+bool RuntimeState::configureHotkeyVoice(const bool enabled, std::string *error) {
+    std::scoped_lock actionLock(m_hotkeyActionMutex);
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
+    HotkeyVoice *voice = nullptr;
+    {
+        std::scoped_lock stateLock(m_mutex);
+        expireTrackingParametersLockLocked(std::chrono::steady_clock::now());
+        if (m_trackingParametersLock || isShutdownRequested() || !m_hotkeyVoice) {
+            if (error) *error = "hotkey voice configuration is protected or unsupported";
+            return false;
+        }
+        voice = m_hotkeyVoice;
+    }
+    voice->setEnabled(enabled);
+    return true;
+}
+
+HotkeyVoiceStatus RuntimeState::hotkeyVoiceStatus() const {
+    HotkeyVoice *voice = nullptr;
+    {
+        std::scoped_lock lock(m_mutex);
+        voice = m_hotkeyVoice;
+    }
+    return voice ? voice->snapshot() : HotkeyVoiceStatus{};
+}
+
+void RuntimeState::announceHotkeyAction(const std::wstring_view phrase) {
+    HotkeyVoice *voice = nullptr;
+    {
+        std::scoped_lock lock(m_mutex);
+        voice = m_hotkeyVoice;
+    }
+    if (voice) (void)voice->submit(phrase,
+        m_hotkeyVoiceActionSequence.fetch_add(1, std::memory_order_relaxed) + 1,
+        std::chrono::steady_clock::now());
 }
 
 std::uint64_t RuntimeState::getHotkeyGeneration() const {
@@ -2345,6 +2393,7 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
         m_runtimeState.getAimRegionStatus();
     const auto logHealth = m_log ? m_log->health() : aime::runtime::LogHealth{};
     const auto outputPermission = m_runtimeState.outputPermissionSnapshot();
+    const auto voice = m_runtimeState.hotkeyVoiceStatus();
     std::ostringstream oss;
     oss.setf(std::ios::fixed);
     oss.precision(3);
@@ -2375,6 +2424,13 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
         << ",\"hotkey_t_head\":\"" << escapeJson(hotkeys.tHead) << "\""
         << ",\"hotkey_head_body_adaptive\":\"" << escapeJson(hotkeys.headBodyAdaptive) << "\""
         << ",\"hotkey_tracking_trigger\":\"" << escapeJson(hotkeys.trackingTrigger) << "\""
+        << ",\"hotkey_voice_enabled\":" << (voice.enabled ? "true" : "false")
+        << ",\"hotkey_voice_available\":" << (voice.available ? "true" : "false")
+        << ",\"hotkey_voice_stage\":\"" << escapeJson(voice.stage) << "\""
+        << ",\"hotkey_voice_error_code\":\"" << escapeJson(voice.error_code) << "\""
+        << ",\"hotkey_voice_native_domain\":\"" << aime::runtime::errorName(voice.native_domain) << "\""
+        << ",\"hotkey_voice_native_value\":" << (voice.native_value ? Json(std::to_string(*voice.native_value)).dump() : "null")
+        << ",\"hotkey_voice_event\":" << (voice.error_event ? aime::runtime::serializeErrorEvent(*voice.error_event) : "null")
         << ",\"trigger_monitor_available\":" << (m_runtimeState.isTriggerInputMonitorReady() ? "true" : "false")
         << ",\"trigger_monitor_error\":\"" << escapeJson(m_runtimeState.getTriggerInputMonitorError()) << "\""
         << ",\"fps_1s\":" << m_runtimeState.getFps1s()
@@ -3573,6 +3629,13 @@ std::string ControlServer::handleBusinessRequest(const std::string &request,
             }
             m_runtimeState.clearLastError();
             return buildStatusResponse(true, "target updated");
+        }
+        if (command == "set_hotkey_voice_enabled") {
+            requireAllowedFields(parsed, {"command", "value"});
+            const bool enabled = requireBooleanField(parsed, "value");
+            std::string error;
+            if (!m_runtimeState.configureHotkeyVoice(enabled, &error)) return buildStatusResponse(false, error);
+            return buildStatusResponse(true, "hotkey voice configured");
         }
         if (command == "configure_key_tracking") {
             requireAllowedFields(parsed, {"command", "enabled", "trigger"});

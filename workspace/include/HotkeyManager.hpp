@@ -50,6 +50,7 @@ struct HotkeyValidationResult {
 
 [[nodiscard]] HotkeyValidationResult validateHotkeyBindings(
     const HotkeyBindings &bindings);
+[[nodiscard]] bool executeHotkeyAction(RuntimeState &runtimeState, HotkeyAction action);
 
 class HotkeyManager {
 public:

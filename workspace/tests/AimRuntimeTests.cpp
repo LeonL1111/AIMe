@@ -18,6 +18,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "RawInputMonitor.hpp"
 #include "RuntimeControl.hpp"
 #include "Win32PreviewWindow.hpp"
+#include "HotkeyVoice.hpp"
 #include "RuntimeContext.hpp"
 #include "MouseController.hpp"
 #include "detector/EndToEndTopK300Adapter.hpp"
@@ -4828,6 +4829,84 @@ void testCaptureChangesRefreshPreviewGeometryImmediately() {
         "closed preview should preserve normal capture and user pause state");
 }
 
+void testHotkeyVoiceUsesConfirmedActionChanges() {
+    struct Speech {
+        std::mutex mutex;
+        std::vector<std::wstring> phrases;
+    };
+    struct Backend final : HotkeyVoiceBackend {
+        Speech &speech;
+        explicit Backend(Speech &value) : speech(value) {}
+        HotkeyVoiceResult initialize() override { return {}; }
+        HotkeyVoiceResult speak(std::wstring_view phrase) override {
+            std::scoped_lock lock(speech.mutex);
+            speech.phrases.emplace_back(phrase);
+            return {};
+        }
+        HotkeyVoiceResult purge() override { return {}; }
+    };
+    Speech speech;
+    HotkeyVoice voice({}, [&] { return std::make_unique<Backend>(speech); });
+    RuntimeState state({"ct_head", "t_head"}, "ct_head", 1.0f, 1.0f, "gpu", 0, "test");
+    state.bindHotkeyVoice(voice);
+    FakeDetector detector;
+    auto server = ControlServerTestAccess::make(state, detector, 0);
+    require(!state.hotkeyVoiceStatus().enabled && !executeHotkeyAction(state, HotkeyAction::Resume),
+        "default voice must be disabled and an unchanged action must not count");
+    require(controlJson(server, {{"command", "set_hotkey_voice_enabled"}, {"value", true}})
+        .at("ok").get<bool>(), "voice preference RPC");
+    const auto waitFor = [&](std::size_t count) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        for (;;) {
+            { std::scoped_lock lock(speech.mutex); if (speech.phrases.size() == count) return; }
+            require(std::chrono::steady_clock::now() < deadline, "confirmed speech was not submitted");
+            std::this_thread::yield();
+        }
+    };
+    const auto readyDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!voice.snapshot().available) {
+        require(std::chrono::steady_clock::now() < readyDeadline, "fake voice readiness deadline");
+        require(voice.snapshot().stage != "failed", "fake voice failed");
+        std::this_thread::yield();
+    }
+    require(executeHotkeyAction(state, HotkeyAction::Pause), "pause change");
+    waitFor(1);
+    require(!executeHotkeyAction(state, HotkeyAction::Pause), "same pause counted as a change");
+    require(executeHotkeyAction(state, HotkeyAction::Resume), "resume change");
+    waitFor(2);
+    require(!executeHotkeyAction(state, HotkeyAction::SelectCtHead), "same target counted as a change");
+    require(executeHotkeyAction(state, HotkeyAction::SelectTHead), "T target change");
+    waitFor(3);
+    require(executeHotkeyAction(state, HotkeyAction::SelectCtHead), "CT target change");
+    waitFor(4);
+    const bool adaptive = state.trackingConfig().snapshot()->boolean("selection.body_first_head_fallback_enabled");
+    require(executeHotkeyAction(state, HotkeyAction::ToggleHeadBodyAdaptive), "adaptive commit");
+    waitFor(5);
+    require(state.lockTrackingParameters("voice-action-lock", GetCurrentProcessId(), 1000).ok, "voice lock");
+    require(!executeHotkeyAction(state, HotkeyAction::ToggleHeadBodyAdaptive) &&
+        !controlJson(server, {{"command", "set_hotkey_voice_enabled"}, {"value", false}}).at("ok").get<bool>(),
+        "Benchmark must reject voice changes and adaptive speech");
+    require(state.unlockTrackingParameters("voice-action-lock").ok, "voice lock release");
+    state.setHotkeyRecording(true);
+    require(!state.performHotkeyAction([&] { (void)executeHotkeyAction(state, HotkeyAction::Pause); }) &&
+        !state.isPaused(), "recording must suppress both action and speech");
+    state.setHotkeyRecording(false);
+    RuntimeState unavailable({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    unavailable.bindHotkeyVoice(voice);
+    require(!executeHotkeyAction(unavailable, HotkeyAction::SelectCtHead), "absent target counted as success");
+    require(!controlJson(server, {{"command", "set_hotkey_voice_enabled"}, {"value", 1}})
+        .at("ok").get<bool>() && state.hotkeyVoiceStatus().enabled, "voice bool type protection");
+    const auto status = controlJson(server, {{"command", "get_status"}});
+    require(status.at("hotkey_voice_enabled") == true && status.at("hotkey_voice_available") == true &&
+        status.at("hotkey_voice_stage") == "ready", "voice status projection");
+    require(controlJson(server, {{"command", "set_hotkey_voice_enabled"}, {"value", false}})
+        .at("ok").get<bool>(), "disable voice RPC");
+    voice.shutdown();
+    std::scoped_lock lock(speech.mutex);
+    require(speech.phrases == std::vector<std::wstring>{L"关", L"开", L"T头部", L"CT头部", adaptive ? L"关" : L"开"},
+        "speech must reflect only the exact committed actions");
+}
+
 void testKeyTrackingOutputDemandMatrix() {
     const auto settings = GameSettings::getSettings("cs2");
     for (int axes = 0; axes < 4; ++axes) {
@@ -6259,6 +6338,7 @@ int main() {
         RUN_TEST(testKeyTrackingOutputDemandMatrix);
         RUN_TEST(testPreviewProtectionRequiresFreshFrames);
         RUN_TEST(testCaptureChangesRefreshPreviewGeometryImmediately);
+        RUN_TEST(testHotkeyVoiceUsesConfirmedActionChanges);
         RUN_TEST(testKeyTrackingConfigurationProtocol);
         RUN_TEST(testProfileChangePreservesDispatchedCalibrationAndTiming);
         RUN_TEST(testPendingCommandsPruneIndependentTimingAcrossProfiles);

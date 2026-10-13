@@ -262,7 +262,7 @@ if(AIME_BUILD_CORE)
         src/main.cpp src/AimRegionPolicy.cpp src/AimRuntime.cpp src/CoordinateTransform.cpp
         src/DebugPreviewTypes.cpp src/DebugPreviewSlot.cpp src/DebugPreviewRenderer.cpp
         src/Win32PreviewWindow.cpp src/FramePipeline.cpp src/GlobalMotionEstimator.cpp
-        src/HotkeyManager.cpp src/autoAim.cpp src/RuntimeControl.cpp src/RawInputMonitor.cpp
+        src/HotkeyManager.cpp src/HotkeyVoice.cpp src/autoAim.cpp src/RuntimeControl.cpp src/RawInputMonitor.cpp
         src/ModelContract.cpp src/detector/Detector.cpp src/detector/EndToEndTopK300Adapter.cpp
         src/detector/OnnxDetector.cpp src/detector/CudaTensorPipeline.cu
         src/GameSettings.cpp src/ScreenCapture.cpp src/MouseController.cpp)
@@ -276,7 +276,7 @@ if(AIME_BUILD_CORE)
         "${PROJECT_SOURCE_DIR}/deps/IbInputSimulator"
         "${AIME_ORT_ROOT}/include" "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     target_link_libraries(AIMeCore PRIVATE aime_config aime_runtime ${OpenCV_LIBS}
-        CLI11::CLI11 d3d11 dxgi winmm Ws2_32 User32 Bcrypt Version
+        CLI11::CLI11 d3d11 dxgi winmm Ws2_32 User32 Bcrypt Version Sapi Ole32
         "${AIME_ORT_ROOT}/lib/onnxruntime.lib" CUDA::cudart_static delayimp)
     target_link_options(AIMeCore PRIVATE "/DELAYLOAD:onnxruntime.dll" "/DELAYLOAD:opencv_world4130.dll")
     set_target_properties(AIMeCore PROPERTIES CUDA_ARCHITECTURES 89

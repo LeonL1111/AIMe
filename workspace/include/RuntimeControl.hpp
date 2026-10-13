@@ -30,6 +30,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 class Detector;
 struct MouseInitializationResult;
 struct PreviewOutputSafety;
+class HotkeyVoice;
+struct HotkeyVoiceStatus;
 
 struct TrackingParametersLockInfo {
     bool locked{false};
@@ -594,7 +596,7 @@ public:
     RuntimeState(const RuntimeState &) = delete;
     RuntimeState &operator=(const RuntimeState &) = delete;
 
-    [[nodiscard]] bool setTarget(const std::string &target);
+    [[nodiscard]] bool setTarget(const std::string &target, bool *changed = nullptr);
     [[nodiscard]] std::string getTarget() const;
     [[nodiscard]] const std::vector<std::string> &getTargets() const;
 
@@ -603,14 +605,18 @@ public:
     [[nodiscard]] float getTrackingStrength() const;
     [[nodiscard]] bool setTrackingStrength(float value);
 
-    void setPaused(bool value);
+    bool setPaused(bool value);
     [[nodiscard]] bool isPaused() const;
 
     [[nodiscard]] bool setHotkeyBinding(HotkeyAction action,
                                         const std::string &binding,
                                         std::string *error = nullptr);
     [[nodiscard]] HotkeyBindings getHotkeyBindings() const;
-    [[nodiscard]] bool toggleHeadBodyAdaptive();
+    [[nodiscard]] bool toggleHeadBodyAdaptive(bool *enabledAfter = nullptr);
+    void bindHotkeyVoice(HotkeyVoice &voice);
+    [[nodiscard]] bool configureHotkeyVoice(bool enabled, std::string *error = nullptr);
+    [[nodiscard]] HotkeyVoiceStatus hotkeyVoiceStatus() const;
+    void announceHotkeyAction(std::wstring_view phrase);
     [[nodiscard]] std::uint64_t getHotkeyGeneration() const;
 
     void requestShutdown();
@@ -943,6 +949,8 @@ private:
     bool m_trackingTriggerDown{false};
     std::atomic<bool> m_hotkeyRecording{false};
     std::mutex m_hotkeyActionMutex;
+    HotkeyVoice *m_hotkeyVoice{nullptr};
+    std::atomic<std::uint64_t> m_hotkeyVoiceActionSequence{0};
     InputBackendSnapshot m_inputBackend;
     std::optional<TrackingParametersLockState> m_trackingParametersLock;
     mutable std::mutex m_trackingTraceMutex;
