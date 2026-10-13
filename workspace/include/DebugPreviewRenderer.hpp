@@ -26,6 +26,7 @@ struct DebugPreviewRendererHooks {
     std::function<void(DebugPreviewLifecycleState, const std::string &)> reportState;
     std::function<bool(Win32PreviewWindow &, const std::wstring &, cv::Size, bool)>
         createWindow;
+    std::function<void(const PreviewOutputSafety &)> reportOutputSafety;
 };
 
 [[nodiscard]] cv::Mat renderDebugPreviewFrame(
@@ -100,8 +101,7 @@ public:
 
 private:
     void destroyWindowIfOpen();
-    [[nodiscard]] bool enforceCaptureExclusion(bool preferOrderedPlacement,
-                                               std::string &error);
+    void refreshCaptureProtection();
     void reportState(DebugPreviewLifecycleState state,
                      const std::string &error = {});
     void failPreview(const std::string &error);

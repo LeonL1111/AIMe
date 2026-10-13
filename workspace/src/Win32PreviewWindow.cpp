@@ -12,6 +12,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <limits>
 #include <mutex>
 #include <sstream>
@@ -284,7 +285,76 @@ struct Win32PreviewWindow::Impl {
     bool userCloseRequested{false};
     std::uint64_t presentGeneration{0};
     std::string placementError;
-    std::optional<DesktopRect> placementTarget;
+    std::optional<DesktopRect> normalRect;
+    UINT normalDpi{96};
+    UINT dpi{96};
+    HMONITOR normalMonitor{nullptr};
+    bool creating{false};
+    bool initialPlacementPending{false};
+    bool dragging{false};
+    DesktopRect captureRegion{};
+    std::function<DesktopRect()> captureRegionProvider;
+    std::function<void(const PreviewOutputSafety &)> outputSafetyCallback;
+    std::exception_ptr callbackError;
+
+    void saveNormalPlacement() noexcept {
+        if (creating || window == nullptr || IsIconic(window) || IsZoomed(window)) return;
+        RECT rectangle{};
+        if (GetWindowRect(window, &rectangle) && desktopRect(rectangle).valid()) {
+            normalRect = desktopRect(rectangle);
+            normalDpi = dpi;
+            normalMonitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+        }
+    }
+
+    void reportSafety() noexcept {
+        try {
+            if (captureRegionProvider) captureRegion = captureRegionProvider();
+            PreviewOutputSafety state;
+            state.dragging = dragging;
+            state.captureKnown = captureRegion.valid();
+            state.dpi = dpi;
+            RECT rectangle{};
+            if (window != nullptr) {
+                state.visible = IsWindowVisible(window) && !IsIconic(window);
+                if (GetWindowRect(window, &rectangle)) {
+                    state.windowRect = desktopRect(rectangle);
+                    state.overlapsCapture = state.captureKnown &&
+                        !hasCaptureClearance(state.windowRect, captureRegion);
+                } else {
+                    state.captureKnown = false;
+                }
+            }
+            if (outputSafetyCallback) outputSafetyCallback(state);
+        } catch (...) {
+            // Exceptions cannot unwind through USER32; processEvents reports them.
+            if (!callbackError) callbackError = std::current_exception();
+        }
+    }
+
+    void restoreReachablePlacement(const bool topologyChanged) noexcept {
+        try {
+            if (window == nullptr || dragging || IsIconic(window) || IsZoomed(window)) return;
+            RECT rectangle{};
+            if (!GetWindowRect(window, &rectangle)) return;
+            const auto workAreas = orderedMonitorWorkAreas(desktopRect(rectangle));
+            MONITORINFO info{};
+            info.cbSize = sizeof(info);
+            const bool monitorRemoved = topologyChanged && normalMonitor != nullptr &&
+                !GetMonitorInfoW(normalMonitor, &info);
+            const DesktopRect current = desktopRect(rectangle);
+            const DesktopRect restored = Win32PreviewWindow::restoreReachablePlacementForTesting(
+                current, dpi, workAreas, monitorRemoved);
+            if ((current.left != restored.left || current.top != restored.top) &&
+                !SetWindowPos(window, HWND_TOPMOST, restored.left, restored.top, 0, 0,
+                    SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER)) {
+                throw std::runtime_error("preview position recovery failed error=" +
+                    std::to_string(GetLastError()));
+            }
+        } catch (...) {
+            if (!callbackError) callbackError = std::current_exception();
+        }
+    }
 
     [[nodiscard]] bool ensureCanvasLocked(const cv::Size requestedSize) {
         const cv::Size size{std::max(1, requestedSize.width),
@@ -328,17 +398,45 @@ struct Win32PreviewWindow::Impl {
 
         switch (message) {
             case WM_CLOSE:
+                self->saveNormalPlacement();
                 self->userCloseRequested = true;
                 DestroyWindow(window);
                 return 0;
             case WM_NCDESTROY:
                 self->window = nullptr;
+                self->dragging = false;
+                self->reportSafety();
                 SetWindowLongPtrW(window, GWLP_USERDATA, 0);
                 return DefWindowProcW(window, message, wParam, lParam);
             case WM_ERASEBKGND:
                 return 1;
             case WM_MOUSEACTIVATE:
                 return MA_NOACTIVATE;
+            case WM_ENTERSIZEMOVE:
+                self->dragging = true;
+                self->reportSafety();
+                return 0;
+            case WM_EXITSIZEMOVE:
+                self->dragging = false;
+                self->restoreReachablePlacement(false);
+                self->saveNormalPlacement();
+                self->reportSafety();
+                return 0;
+            case WM_WINDOWPOSCHANGED: {
+                const LRESULT result = DefWindowProcW(window, message, wParam, lParam);
+                if (!self->creating) self->restoreReachablePlacement(false);
+                self->saveNormalPlacement();
+                self->reportSafety();
+                return result;
+            }
+            case WM_SHOWWINDOW:
+                self->reportSafety();
+                return DefWindowProcW(window, message, wParam, lParam);
+            case WM_DISPLAYCHANGE:
+                self->restoreReachablePlacement(true);
+                self->saveNormalPlacement();
+                self->reportSafety();
+                return 0;
             case WM_SIZE: {
                 const cv::Size clientSize{std::max(1, static_cast<int>(LOWORD(lParam))),
                                           std::max(1, static_cast<int>(HIWORD(lParam)))};
@@ -348,25 +446,24 @@ struct Win32PreviewWindow::Impl {
                 } catch (const std::exception &) {
                     // Keep the last valid front buffer if a resize allocation fails.
                 }
+                self->saveNormalPlacement();
+                self->reportSafety();
                 return 0;
             }
             case WM_PREVIEW_FRAME_READY:
                 (void)InvalidateRect(window, nullptr, FALSE);
                 return 0;
             case WM_DPICHANGED: {
+                self->dpi = std::max(96U, static_cast<UINT>(HIWORD(wParam)));
                 const RECT *suggested = reinterpret_cast<const RECT *>(lParam);
                 if (suggested != nullptr) {
-                    const int left = self->placementTarget.has_value()
-                        ? self->placementTarget->left
-                        : suggested->left;
-                    const int top = self->placementTarget.has_value()
-                        ? self->placementTarget->top
-                        : suggested->top;
-                    SetWindowPos(window, HWND_TOPMOST, left, top,
+                    SetWindowPos(window, HWND_TOPMOST, suggested->left, suggested->top,
                                  suggested->right - suggested->left,
                                  suggested->bottom - suggested->top,
                                  SWP_NOACTIVATE | SWP_NOOWNERZORDER);
                 }
+                self->saveNormalPlacement();
+                self->reportSafety();
                 return 0;
             }
             case WM_PAINT:
@@ -430,45 +527,63 @@ bool Win32PreviewWindow::create(const std::wstring &title,
     const ATOM atom = RegisterClassExW(&windowClass);
     if (atom == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
 
-    const RECT rectangle = adjustedWindowRect(initialClientSize, 96U);
+    const auto saved = m_impl->normalRect;
+    const RECT rectangle = adjustedWindowRect(initialClientSize, m_impl->normalDpi);
     m_impl->userCloseRequested = false;
+    m_impl->creating = true;
+    m_impl->initialPlacementPending = !saved.has_value();
     const HWND window = CreateWindowExW(
         WINDOW_EX_STYLE, WINDOW_CLASS_NAME, title.c_str(), WINDOW_STYLE,
-        CW_USEDEFAULT, CW_USEDEFAULT,
-        rectangle.right - rectangle.left, rectangle.bottom - rectangle.top,
+        saved ? saved->left : CW_USEDEFAULT, saved ? saved->top : CW_USEDEFAULT,
+        saved ? saved->width : rectangle.right - rectangle.left,
+        saved ? saved->height : rectangle.bottom - rectangle.top,
         nullptr, nullptr, GetModuleHandleW(nullptr), m_impl.get());
+    m_impl->creating = false;
     if (window == nullptr) return false;
 
     const UINT dpi = windowDpi(window);
-    if (dpi != 96U) {
+    m_impl->dpi = dpi;
+    if (!saved && dpi != 96U) {
         const RECT dpiRectangle = adjustedWindowRect(initialClientSize, dpi);
         SetWindowPos(window, nullptr, 0, 0,
                      dpiRectangle.right - dpiRectangle.left,
                      dpiRectangle.bottom - dpiRectangle.top,
                      SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER);
     }
+    m_impl->restoreReachablePlacement(true);
+    m_impl->saveNormalPlacement();
 
     RECT client{};
     GetClientRect(window, &client);
+    bool canvasReady = false;
     {
         std::lock_guard lock(m_impl->bufferMutex);
-        if (!m_impl->ensureCanvasLocked({client.right - client.left,
-                                         client.bottom - client.top})) {
-            DestroyWindow(window);
-            return false;
-        }
+        canvasReady = m_impl->ensureCanvasLocked({client.right - client.left,
+                                                client.bottom - client.top});
+    }
+    if (!canvasReady) {
+        DestroyWindow(window);
+        return false;
     }
     if (visible) {
         showNoActivate();
     }
+    m_impl->reportSafety();
     return true;
 }
 
 bool Win32PreviewWindow::ensureOutsideCapture(
     const DesktopRect captureRegion,
-    const bool preferOrderedPlacement) noexcept {
+    const bool preferOrderedPlacement) {
     const HWND window = m_impl->window;
     m_impl->placementError.clear();
+    updateCaptureRegion(captureRegion);
+    if (!m_impl->initialPlacementPending) {
+        RECT rectangle{};
+        return window != nullptr && GetWindowRect(window, &rectangle) &&
+            hasCaptureClearance(desktopRect(rectangle), captureRegion);
+    }
+    m_impl->initialPlacementPending = false;
     if (window == nullptr || !captureRegion.valid()) {
         m_impl->placementError = "invalid window or capture region=" +
             desktopRectText(captureRegion);
@@ -477,76 +592,48 @@ bool Win32PreviewWindow::ensureOutsideCapture(
     const std::vector<DesktopRect> workAreas =
         orderedMonitorWorkAreas(captureRegion);
 
-    // A cross-DPI user drag can leave a queued WM_DPICHANGED message behind.
-    // Reapply the selected target after draining that message so its suggested
-    // rectangle cannot move the preview back into the capture region.
-    for (int attempt = 0; attempt < 3; ++attempt) {
-        RECT currentRect{};
-        if (GetWindowRect(window, &currentRect) == FALSE) {
-            m_impl->placementError = "GetWindowRect failed error=" +
-                std::to_string(GetLastError());
-            return false;
-        }
-        const DesktopRect current = desktopRect(currentRect);
-        const std::optional<DesktopRect> placement = chooseSafePlacementForTesting(
-            captureRegion, current, workAreas, preferOrderedPlacement);
-        if (!placement.has_value()) {
-            std::ostringstream diagnostic;
-            diagnostic << "no candidate current=" << desktopRectText(current)
-                       << " capture=" << desktopRectText(captureRegion)
-                       << " work_areas=";
-            for (const DesktopRect workArea : workAreas) {
-                diagnostic << '[' << desktopRectText(workArea) << ']';
-            }
-            m_impl->placementError = diagnostic.str();
-            return false;
-        }
-
-        UINT flags = SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
-        if (placement->left == current.left && placement->top == current.top) {
-            flags |= SWP_NOMOVE;
-        }
-        m_impl->placementTarget = *placement;
-        SetLastError(ERROR_SUCCESS);
-        const BOOL moved = SetWindowPos(window, HWND_TOPMOST, placement->left,
-                                        placement->top, 0, 0, flags);
-        processEvents();
-
-        RECT appliedRect{};
-        const BOOL readApplied = GetWindowRect(window, &appliedRect);
-        m_impl->placementTarget.reset();
-        if (moved == FALSE) {
-            m_impl->placementError = "SetWindowPos failed error=" +
-                std::to_string(GetLastError()) + " requested=" +
-                desktopRectText(*placement);
-            return false;
-        }
-        if (readApplied == FALSE) {
-            m_impl->placementError = "GetWindowRect after placement failed error=" +
-                std::to_string(GetLastError()) + " requested=" +
-                desktopRectText(*placement);
-            return false;
-        }
-        const DesktopRect applied = desktopRect(appliedRect);
-        const bool insideWorkArea = std::any_of(
-            workAreas.begin(), workAreas.end(),
-            [applied](const DesktopRect workArea) {
-                return fitsInside(applied, workArea);
-            });
-        const bool captureClear = hasCaptureClearance(applied, captureRegion);
-        if (insideWorkArea && captureClear) return true;
-        if (attempt == 2) {
-            m_impl->placementError = "applied placement invalid applied=" +
-                desktopRectText(applied) + " requested=" +
-                desktopRectText(*placement) + " capture=" +
-                desktopRectText(captureRegion) +
-                " inside_work_area=" + (insideWorkArea ? "true" : "false") +
-                " capture_clear=" + (captureClear ? "true" : "false");
-            return false;
-        }
-        std::this_thread::yield();
+    RECT currentRect{};
+    if (GetWindowRect(window, &currentRect) == FALSE) {
+        m_impl->placementError = "GetWindowRect failed error=" + std::to_string(GetLastError());
+        return false;
     }
-    return false;
+    const DesktopRect current = desktopRect(currentRect);
+    const auto placement = chooseSafePlacementForTesting(
+        captureRegion, current, workAreas, preferOrderedPlacement);
+    if (!placement) {
+        m_impl->placementError = "no candidate current=" + desktopRectText(current) +
+            " capture=" + desktopRectText(captureRegion);
+        return false;
+    }
+    UINT flags = SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+    if (placement->left == current.left && placement->top == current.top) flags |= SWP_NOMOVE;
+    if (!SetWindowPos(window, HWND_TOPMOST, placement->left, placement->top, 0, 0, flags)) {
+        m_impl->placementError = "SetWindowPos failed error=" + std::to_string(GetLastError());
+        return false;
+    }
+    RECT appliedRect{};
+    if (!GetWindowRect(window, &appliedRect)) {
+        m_impl->placementError = "GetWindowRect after placement failed error=" +
+            std::to_string(GetLastError());
+        return false;
+    }
+    const bool clear = hasCaptureClearance(desktopRect(appliedRect), captureRegion);
+    if (!clear) m_impl->placementError = "applied placement overlaps capture=" +
+        desktopRectText(captureRegion);
+    return clear;
+}
+
+void Win32PreviewWindow::setOutputSafetyCallback(
+    std::function<void(const PreviewOutputSafety &)> callback,
+    std::function<DesktopRect()> captureRegionProvider) {
+    m_impl->outputSafetyCallback = std::move(callback);
+    m_impl->captureRegionProvider = std::move(captureRegionProvider);
+    m_impl->reportSafety();
+}
+
+void Win32PreviewWindow::updateCaptureRegion(const DesktopRect captureRegion) noexcept {
+    m_impl->captureRegion = captureRegion;
+    m_impl->reportSafety();
 }
 
 void Win32PreviewWindow::showNoActivate() noexcept {
@@ -557,6 +644,7 @@ void Win32PreviewWindow::showNoActivate() noexcept {
                            SWP_NOOWNERZORDER);
     (void)ShowWindow(window, SW_SHOWNOACTIVATE);
     (void)InvalidateRect(window, nullptr, FALSE);
+    m_impl->reportSafety();
 }
 
 void Win32PreviewWindow::present(const cv::Mat &bgrImage) {
@@ -605,14 +693,20 @@ void Win32PreviewWindow::processEvents() {
         TranslateMessage(&message);
         DispatchMessageW(&message);
     }
+    if (m_impl->callbackError) {
+        std::rethrow_exception(std::exchange(m_impl->callbackError, {}));
+    }
 }
 
 void Win32PreviewWindow::close() noexcept {
     const HWND window = m_impl->window;
     if (window != nullptr) {
+        m_impl->saveNormalPlacement();
         DestroyWindow(window);
     }
     m_impl->window = nullptr;
+    m_impl->dragging = false;
+    m_impl->reportSafety();
     std::lock_guard lock(m_impl->bufferMutex);
     m_impl->buffers = {};
     m_impl->frontIndex = 0;
@@ -672,9 +766,9 @@ std::uint32_t Win32PreviewWindow::dibBitDepthForTesting() noexcept {
     return 32;
 }
 
-bool Win32PreviewWindow::hasCaptureClearanceForTesting(
+bool Win32PreviewWindow::hasCaptureClearance(
     const DesktopRect windowRect, const DesktopRect captureRegion) noexcept {
-    return hasCaptureClearance(windowRect, captureRegion);
+    return ::hasCaptureClearance(windowRect, captureRegion);
 }
 
 std::optional<DesktopRect> Win32PreviewWindow::chooseSafePlacementForTesting(
@@ -755,6 +849,45 @@ std::optional<DesktopRect> Win32PreviewWindow::chooseSafePlacementForTesting(
 std::uint64_t Win32PreviewWindow::presentGenerationForTesting() const noexcept {
     std::lock_guard lock(m_impl->bufferMutex);
     return m_impl->presentGeneration;
+}
+
+DesktopRect Win32PreviewWindow::restoreReachablePlacementForTesting(
+    const DesktopRect windowRect, const std::uint32_t dpi,
+    const std::vector<DesktopRect> &workAreas, const bool monitorRemoved) noexcept {
+    if (!windowRect.valid() || workAreas.empty()) return windowRect;
+    const int titleHeight = std::min(windowRect.height,
+        std::max(1, MulDiv(32, static_cast<int>(dpi), 96)));
+    const int reachableWidth = std::min(windowRect.width,
+        std::max(1, MulDiv(32, static_cast<int>(dpi), 96)));
+    const int reachableHeight = std::min(titleHeight,
+        std::max(1, MulDiv(16, static_cast<int>(dpi), 96)));
+    if (!monitorRemoved && std::any_of(workAreas.begin(), workAreas.end(),
+        [&](const DesktopRect area) {
+            return area.valid() &&
+                std::min(windowRect.right(), area.right()) -
+                    std::max(windowRect.left, area.left) >= reachableWidth &&
+                std::min(windowRect.top + titleHeight, area.bottom()) -
+                    std::max(windowRect.top, area.top) >= reachableHeight;
+        })) return windowRect;
+
+    const DesktopRect *nearest = nullptr;
+    long long bestDistance = std::numeric_limits<long long>::max();
+    DesktopRect result = windowRect;
+    for (const DesktopRect &area : workAreas) {
+        if (!area.valid()) continue;
+        DesktopRect candidate = windowRect;
+        candidate.left = std::clamp(windowRect.left, area.left,
+            std::max(area.left, area.right() - reachableWidth));
+        candidate.top = std::clamp(windowRect.top, area.top,
+            std::max(area.top, area.bottom() - titleHeight));
+        const auto distance = placementDistanceSquared(candidate, windowRect);
+        if (nearest == nullptr || distance < bestDistance) {
+            nearest = &area;
+            bestDistance = distance;
+            result = candidate;
+        }
+    }
+    return result;
 }
 
 std::uint32_t Win32PreviewWindow::frontPixelForTesting(const int x,

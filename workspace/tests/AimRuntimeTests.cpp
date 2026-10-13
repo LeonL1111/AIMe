@@ -17,6 +17,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "HotkeyManager.hpp"
 #include "RawInputMonitor.hpp"
 #include "RuntimeControl.hpp"
+#include "Win32PreviewWindow.hpp"
 #include "RuntimeContext.hpp"
 #include "MouseController.hpp"
 #include "detector/EndToEndTopK300Adapter.hpp"
@@ -4646,7 +4647,9 @@ void testTrackingOutputPermissionReasonsAndRevisions() {
     int calls = 0;
     const auto sink = [&](int dx, int dy) { ++calls; return dx == 8 && dy == -9; };
     const auto dispatch = [&](std::uint64_t permission) {
-        return state.dispatchTrackingMovement(config->revision(), generation, permission, 8, -9, sink);
+        const auto boundary = state.outputPermissionSnapshot();
+        return state.dispatchTrackingMovement(config->revision(), generation, permission, 8, -9, sink,
+            boundary.captureSequenceFloor + 1, boundary.frameNotBefore + std::chrono::nanoseconds(1));
     };
     bool triggerDown = false;
     state.setKeyTrackingQueries({[&](int key) { return key == VK_F10 && triggerDown; },
@@ -4691,7 +4694,8 @@ void testTrackingOutputPermissionReasonsAndRevisions() {
         "turning off key tracking must restore the original output condition");
     const auto beforeFailure = state.outputPermissionSnapshot();
     result = state.dispatchTrackingMovement(config->revision(), generation, beforeFailure.revision, 8, -9,
-        [&](int, int) { ++calls; return false; });
+        [&](int, int) { ++calls; return false; }, beforeFailure.captureSequenceFloor + 1,
+        beforeFailure.frameNotBefore + std::chrono::nanoseconds(1));
     require(result.status == TrackingDispatchStatus::DriverRejected && result.errorCode == "INPUT_DISPATCH_FAILED"
         && !state.outputPermissionSnapshot().inputBackendAvailable && calls == 4,
         "only driver rejection may report dispatch failure and it must close output permission");
@@ -4701,6 +4705,127 @@ void testTrackingOutputPermissionReasonsAndRevisions() {
     require(state.getResetToken() == generation && state.trackingConfig().snapshot()->revision() == config->revision()
         && state.trackingConfig().snapshot()->profileSha256() == config->profileSha256(),
         "permission changes must not reset the algorithm or modify the profile");
+}
+
+void testPreviewProtectionRequiresFreshFrames() {
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    state.setInputBackendAvailable(true);
+    const auto profile = state.trackingConfig().snapshot();
+    const auto generation = state.getResetToken();
+    state.noteCapturedFrame(10);
+    int calls = 0;
+    const auto dispatch = [&](std::uint64_t sequence, std::chrono::steady_clock::time_point captured) {
+        return state.dispatchTrackingMovement(profile->revision(), generation,
+            state.outputPermissionSnapshot().revision, 8, -9, [&](int, int) { ++calls; return true; }, sequence, captured);
+    };
+    const auto originalTime = std::chrono::steady_clock::now();
+    require(dispatch(10, originalTime).dispatched(), "baseline without preview protection");
+    for (const auto protection : {PreviewOutputProtection::Dragging, PreviewOutputProtection::Overlap,
+                                 PreviewOutputProtection::CaptureUnknown}) {
+        state.setPreviewOutputProtection(protection);
+        const auto unsafe = state.outputPermissionSnapshot();
+        const int before = calls;
+        require(!unsafe.permitsTracking() && !dispatch(11, originalTime).dispatched() && calls == before,
+            "preview geometry must synchronously revoke output without moving or pausing");
+        state.setPreviewOutputProtection(PreviewOutputProtection::Safe);
+        const auto boundary = state.outputPermissionSnapshot();
+        require(boundary.captureSequenceFloor == 10 && !boundary.acceptsFrame(10, originalTime)
+            && !dispatch(10, boundary.frameNotBefore + std::chrono::nanoseconds(1)).dispatched()
+            && !dispatch(11, boundary.frameNotBefore).dispatched(),
+            "safe geometry must reject both old sequences and pre-boundary presentation times");
+        const auto fresh = boundary.frameNotBefore + std::chrono::nanoseconds(1);
+        require(dispatch(11, fresh).dispatched(), "fresh safe frame did not restore output");
+        const auto stable = state.outputPermissionSnapshot();
+        state.setPreviewOutputProtection(PreviewOutputProtection::Safe);
+        require(state.outputPermissionSnapshot().revision == stable.revision, "same geometry should not reset demand");
+    }
+    CaptureRuntimeStatus capture;
+    capture.windowHandle = 30; capture.windowPid = 40;
+    capture.desktopCaptureRegion = {0, 0, 320, 320};
+    capture.outputDesktopRegion = {0, 0, 1920, 1080};
+    state.setCaptureStatus(capture);
+    auto boundary = state.outputPermissionSnapshot();
+    require(!dispatch(11, originalTime).dispatched() && dispatch(11, boundary.frameNotBefore + std::chrono::nanoseconds(1)).dispatched(),
+        "capture identity change must wait for a new frame");
+    const auto same = boundary.revision;
+    state.setCaptureStatus(capture);
+    require(state.outputPermissionSnapshot().revision == same, "capture status polling must not advance safety boundary");
+    capture.desktopCaptureRegion.left = 80;
+    state.setCaptureStatus(capture);
+    require(state.outputPermissionSnapshot().revision > same, "capture crop movement must advance safety boundary");
+
+    bool down = false;
+    KeyTrackingFocus focus{50, 60, true};
+    state.setKeyTrackingQueries({[&](int key) { return key == VK_F10 && down; },
+        [&](const CaptureRuntimeStatus &) { return focus; }});
+    state.setRawInputMonitorStatus(true, {}); state.setTriggerInputMonitorStatus(true, {});
+    require(state.configureKeyTracking(true, "F10"), "focus safety fixture configuration");
+    state.synchronizeKeyTracking(); down = true; state.onTrackingKeyEvent(VK_F10, true);
+    boundary = state.outputPermissionSnapshot();
+    const auto pureHoldBoundary = boundary.frameNotBefore;
+    down = false; state.onTrackingKeyEvent(VK_F10, false);
+    down = true; state.onTrackingKeyEvent(VK_F10, true);
+    require(state.outputPermissionSnapshot().frameNotBefore == pureHoldBoundary,
+        "pure trigger press must reuse a current valid snapshot without a full detector reset");
+    focus = {70, 80, true}; state.synchronizeKeyTracking();
+    require(!state.outputPermissionSnapshot().triggerHeld && !dispatch(11, originalTime).dispatched(),
+        "a new foreground identity must revoke an existing hold");
+    down = false; state.onTrackingKeyEvent(VK_F10, false);
+    down = true; state.onTrackingKeyEvent(VK_F10, true);
+    boundary = state.outputPermissionSnapshot();
+    require(!dispatch(11, pureHoldBoundary).dispatched() &&
+        dispatch(11, boundary.frameNotBefore + std::chrono::nanoseconds(1)).dispatched(),
+        "new foreground hold may only use a frame after its identity boundary");
+    require(state.getResetToken() == generation && state.trackingConfig().snapshot()->profileSha256() == profile->profileSha256(),
+        "preview and frame safety must not reset tracking or change parameters");
+    state.setPaused(true);
+    state.setPreviewOutputProtection(PreviewOutputProtection::Overlap);
+    state.setPreviewOutputProtection(PreviewOutputProtection::Safe);
+    require(state.isPaused() && !dispatch(12, std::chrono::steady_clock::now()).dispatched(),
+        "clearing preview protection must preserve the user's pause preference");
+}
+
+void testCaptureChangesRefreshPreviewGeometryImmediately() {
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    state.setInputBackendAvailable(true);
+    CaptureRuntimeStatus capture;
+    capture.desktopCaptureRegion = {0, 0, 320, 320};
+    state.setCaptureStatus(capture);
+    PreviewOutputSafety geometry;
+    geometry.windowRect = {400, 0, 200, 200};
+    geometry.visible = true;
+    state.setPreviewOutputGeometry(geometry);
+    require(state.outputPermissionSnapshot().previewSafe, "valid separated physical geometry should be safe");
+    geometry.dragging = true;
+    state.setPreviewOutputGeometry(geometry);
+    require(state.outputPermissionSnapshot().previewProtection == PreviewOutputProtection::Dragging,
+        "native drag notification must close output before another frame");
+    geometry.dragging = false;
+    state.setPreviewOutputGeometry(geometry);
+    capture.desktopCaptureRegion.left = 450;
+    state.setCaptureStatus(capture);
+    require(!state.outputPermissionSnapshot().previewSafe &&
+        state.outputPermissionSnapshot().previewProtection == PreviewOutputProtection::Overlap,
+        "capture region change must protect output using stored geometry without waiting for preview polling");
+    FakeDetector detector;
+    auto server = ControlServerTestAccess::make(state, detector, 0);
+    require(controlJson(server, {{"command", "get_status"}}).at("preview_output_message") ==
+        "预览与捕获区域重叠，辅助输出已停止", "overlap status must carry the specified Chinese message");
+    geometry.visible = false;
+    state.setPreviewOutputGeometry(geometry);
+    const auto boundary = state.outputPermissionSnapshot();
+    require(boundary.previewSafe && boundary.frameNotBefore != std::chrono::steady_clock::time_point{},
+        "hidden or closed preview clears geometry protection but requires a fresh frame");
+    capture.desktopCaptureRegion = {};
+    state.setCaptureStatus(capture);
+    geometry.visible = true;
+    state.setPreviewOutputGeometry(geometry);
+    require(state.outputPermissionSnapshot().previewProtection == PreviewOutputProtection::CaptureUnknown,
+        "visible preview with unknown actual capture must not permit output");
+    geometry.visible = false;
+    state.setPreviewOutputGeometry(geometry);
+    require(state.outputPermissionSnapshot().previewSafe && !state.isPaused(),
+        "closed preview should preserve normal capture and user pause state");
 }
 
 void testKeyTrackingOutputDemandMatrix() {
@@ -6132,6 +6257,8 @@ int main() {
         RUN_TEST(testControlledInputVerificationProtocol);
         RUN_TEST(testTrackingOutputRevocationsSerializeWithDispatch);
         RUN_TEST(testKeyTrackingOutputDemandMatrix);
+        RUN_TEST(testPreviewProtectionRequiresFreshFrames);
+        RUN_TEST(testCaptureChangesRefreshPreviewGeometryImmediately);
         RUN_TEST(testKeyTrackingConfigurationProtocol);
         RUN_TEST(testProfileChangePreservesDispatchedCalibrationAndTiming);
         RUN_TEST(testPendingCommandsPruneIndependentTimingAcrossProfiles);

@@ -53,9 +53,11 @@ struct Fixture {
         require(held(), "fresh press did not arm");
     }
     TrackingDispatchResult dispatch(std::uint64_t permission = 0) {
+        const auto frameBoundary = state.outputPermissionSnapshot();
         return state.dispatchTrackingMovement(state.trackingConfig().snapshot()->revision(),
             state.getResetToken(), permission ? permission : state.outputPermissionSnapshot().revision,
-            8, -9, [this](int, int) { ++calls; return true; });
+            8, -9, [this](int, int) { ++calls; return true; },
+            frameBoundary.captureSequenceFloor + 1, frameBoundary.frameNotBefore + std::chrono::nanoseconds(1));
     }
 };
 

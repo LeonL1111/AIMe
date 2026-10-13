@@ -190,31 +190,22 @@ cv::Mat renderDebugPreviewFrame(DebugPreviewSnapshot snapshot,
 
 DebugPreviewRenderer::DebugPreviewRenderer(LatestPreviewSlot &slot,
                                            DebugPreviewRendererHooks hooks)
-    : m_slot(slot), m_hooks(std::move(hooks)) {}
+    : m_slot(slot), m_hooks(std::move(hooks)) {
+    m_window.setOutputSafetyCallback(m_hooks.reportOutputSafety, m_hooks.captureRegion);
+}
 
 void DebugPreviewRenderer::destroyWindowIfOpen() {
     m_window.close();
 }
 
-bool DebugPreviewRenderer::enforceCaptureExclusion(
-    const bool preferOrderedPlacement, std::string &error) {
+void DebugPreviewRenderer::refreshCaptureProtection() {
     if (!m_window.isOpen()) {
-        error = "无法显示实时预览：预览窗口已意外关闭。";
-        return false;
+        throw std::runtime_error("无法显示实时预览：预览窗口已意外关闭。");
     }
     const DesktopRect captureRegion = m_hooks.captureRegion
         ? m_hooks.captureRegion()
         : DesktopRect{};
-    if (!captureRegion.valid()) {
-        error = "无法显示实时预览：尚未获得有效的桌面捕获区域。";
-        return false;
-    }
-    if (!m_window.ensureOutsideCapture(captureRegion, preferOrderedPlacement)) {
-        error = "无法显示实时预览：所有显示器都没有避开捕获区域的合法位置。" +
-                m_window.lastPlacementError();
-        return false;
-    }
-    return true;
+    m_window.updateCaptureRegion(captureRegion);
 }
 
 void DebugPreviewRenderer::reportState(
@@ -295,12 +286,7 @@ void DebugPreviewRenderer::run(const std::stop_token stopToken) {
                     pending.reset();
                     continue;
                 }
-                std::string placementError;
-                if (!enforceCaptureExclusion(true, placementError)) {
-                    failPreview(placementError);
-                    pending.reset();
-                    continue;
-                }
+                (void)m_window.ensureOutsideCapture(captureRegion, true);
                 m_window.showNoActivate();
                 m_window.processEvents();
                 if (m_window.consumeUserCloseRequest()) {
@@ -332,12 +318,7 @@ void DebugPreviewRenderer::run(const std::stop_token stopToken) {
                 pending.reset();
                 continue;
             }
-            std::string placementError;
-            if (!enforceCaptureExclusion(false, placementError)) {
-                failPreview(placementError);
-                pending.reset();
-                continue;
-            }
+            refreshCaptureProtection();
             if (!pending.has_value()) {
                 m_window.processEvents();
                 if (m_window.consumeUserCloseRequest()) {
@@ -367,10 +348,7 @@ void DebugPreviewRenderer::run(const std::stop_token stopToken) {
                     notifyWindowClosed();
                     continue;
                 }
-                placementError.clear();
-                if (!enforceCaptureExclusion(false, placementError)) {
-                    throw std::runtime_error(placementError);
-                }
+                refreshCaptureProtection();
             } catch (const std::exception &ex) {
                 pending.reset();
                 failPreview(ex.what());

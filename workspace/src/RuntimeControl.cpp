@@ -5,6 +5,7 @@ Complete license text located at repository root LICENSE file
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "RuntimeControl.hpp"
+#include "Win32PreviewWindow.hpp"
 #include "CoreInstance.hpp"
 #include "RuntimeLog.hpp"
 #include "JsonSupport.hpp"
@@ -620,11 +621,54 @@ void RuntimeState::setInputBackendAvailable(const bool available) {
 }
 
 void RuntimeState::setPreviewOutputSafe(const bool safe) {
+    setPreviewOutputProtection(safe ? PreviewOutputProtection::Safe : PreviewOutputProtection::Overlap);
+}
+
+void RuntimeState::setPreviewOutputProtection(const PreviewOutputProtection protection) {
     std::scoped_lock lock(m_trackingParametersMutex);
-    if (m_outputPermission.previewSafe != safe) {
+    setPreviewOutputProtectionLocked(protection);
+}
+
+void RuntimeState::setPreviewOutputProtectionLocked(const PreviewOutputProtection protection) {
+    const bool safe = protection == PreviewOutputProtection::Safe;
+    if (m_outputPermission.previewProtection != protection) {
+        if (!m_outputPermission.previewSafe && safe) requireFreshFrameLocked();
+        m_outputPermission.previewProtection = protection;
         m_outputPermission.previewSafe = safe;
         ++m_outputPermission.revision;
     }
+}
+
+void RuntimeState::setPreviewOutputGeometry(const PreviewOutputSafety &safety) {
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
+    std::scoped_lock stateLock(m_mutex);
+    m_previewGeometryKnown = true;
+    m_previewWindowRect = safety.windowRect;
+    m_previewWindowVisible = safety.visible;
+    m_previewWindowDragging = safety.dragging;
+    refreshPreviewProtectionLocked();
+}
+
+void RuntimeState::refreshPreviewProtectionLocked() {
+    if (!m_previewGeometryKnown) return;
+    const auto capture = m_captureStatus.desktopCaptureRegion;
+    const auto protection = !m_previewWindowVisible ? PreviewOutputProtection::Safe
+        : m_previewWindowDragging ? PreviewOutputProtection::Dragging
+        : !capture.valid() || !m_previewWindowRect.valid() ? PreviewOutputProtection::CaptureUnknown
+        : !Win32PreviewWindow::hasCaptureClearance(m_previewWindowRect, capture)
+            ? PreviewOutputProtection::Overlap : PreviewOutputProtection::Safe;
+    setPreviewOutputProtectionLocked(protection);
+}
+
+void RuntimeState::noteCapturedFrame(const std::uint64_t sequence) {
+    std::scoped_lock lock(m_trackingParametersMutex);
+    m_latestCaptureSequence = std::max(m_latestCaptureSequence, sequence);
+}
+
+void RuntimeState::requireFreshFrameLocked() {
+    m_outputPermission.captureSequenceFloor = m_latestCaptureSequence;
+    m_outputPermission.frameNotBefore = std::chrono::steady_clock::now();
+    ++m_outputPermission.revision;
 }
 
 void RuntimeState::invalidateKeyTrackingLocked() {
@@ -688,6 +732,11 @@ void RuntimeState::synchronizeKeyTrackingLocked() {
         capture = m_captureStatus;
     }
     const auto focus = m_keyTrackingQueries.focus(capture);
+    const KeyTrackingFocus observed = focus.eligible && focus.window && focus.processId
+        ? focus : KeyTrackingFocus{};
+    if (m_trackingFocusObserved && observed != m_observedTrackingFocus) requireFreshFrameLocked();
+    m_observedTrackingFocus = observed;
+    m_trackingFocusObserved = true;
     const bool trigger = m_keyTrackingQueries.keyDown(m_trackingChord.triggerVirtualKey);
     const bool newPress = trigger && !m_trackingTriggerDown;
     m_trackingTriggerDown = trigger;
@@ -774,7 +823,9 @@ bool RuntimeState::performHotkeyAction(const std::function<void()> &action) {
 TrackingDispatchResult RuntimeState::dispatchTrackingMovement(
     const std::uint64_t revision, const std::uint64_t resetToken,
     const std::uint64_t permissionRevision,
-    int dx, int dy, const std::function<bool(int, int)> &dispatch) {
+    int dx, int dy, const std::function<bool(int, int)> &dispatch,
+    const std::uint64_t captureSequence,
+    const std::chrono::steady_clock::time_point captureTime) {
     std::scoped_lock lock(m_trackingParametersMutex);
     const auto current = m_trackingConfig.snapshot();
     if (current->revision() != revision) return {TrackingDispatchStatus::StalePlan, "config_revision_changed", {}};
@@ -793,6 +844,8 @@ TrackingDispatchResult RuntimeState::dispatchTrackingMovement(
         if (m_outputPermission.revision != permissionRevision)
             return {TrackingDispatchStatus::StalePlan, "permission_revision_changed", {}};
     }
+    if (!m_outputPermission.acceptsFrame(captureSequence, captureTime))
+        return {TrackingDispatchStatus::Blocked, "waiting_safe_frame", {}};
     if (!dispatch) return {TrackingDispatchStatus::Blocked, "dispatcher_unavailable", {}};
     if (!current->boolean("control.x_enabled")) dx = 0;
     if (!current->boolean("control.y_enabled")) dy = 0;
@@ -1528,15 +1581,24 @@ void RuntimeState::setCaptureStatus(CaptureRuntimeStatus status) {
     std::scoped_lock dispatchLock(m_trackingParametersMutex);
     std::scoped_lock lock(m_mutex);
     const auto &previous = m_captureStatus;
-    if (!status.configValid || !status.outputMatch || previous.requestedMode != status.requestedMode ||
+    if (previous.configValid != status.configValid || previous.outputMatch != status.outputMatch ||
+        previous.requestedMode != status.requestedMode ||
+        previous.windowFound != status.windowFound ||
         previous.effectiveMode != status.effectiveMode || previous.windowHandle != status.windowHandle ||
         previous.windowPid != status.windowPid ||
         previous.outputDesktopRegion.left != status.outputDesktopRegion.left ||
         previous.outputDesktopRegion.top != status.outputDesktopRegion.top ||
         previous.outputDesktopRegion.width != status.outputDesktopRegion.width ||
-        previous.outputDesktopRegion.height != status.outputDesktopRegion.height)
+        previous.outputDesktopRegion.height != status.outputDesktopRegion.height ||
+        previous.desktopCaptureRegion.left != status.desktopCaptureRegion.left ||
+        previous.desktopCaptureRegion.top != status.desktopCaptureRegion.top ||
+        previous.desktopCaptureRegion.width != status.desktopCaptureRegion.width ||
+        previous.desktopCaptureRegion.height != status.desktopCaptureRegion.height) {
         invalidateKeyTrackingLocked();
+        requireFreshFrameLocked();
+    }
     m_captureStatus = std::move(status);
+    refreshPreviewProtectionLocked();
 }
 
 CaptureRuntimeStatus RuntimeState::getCaptureStatus() const {
@@ -2297,6 +2359,11 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
         << ",\"phase\":\"" << (outputPermission.phase == KeyTrackingPhase::Held ? "held"
             : outputPermission.phase == KeyTrackingPhase::Released ? "released" : "waiting_release") << "\""
         << ",\"preview_safe\":" << (outputPermission.previewSafe ? "true" : "false")
+        << ",\"capture_sequence_floor\":" << outputPermission.captureSequenceFloor
+        << ",\"frame_not_before_ms\":" << std::chrono::duration<double, std::milli>(outputPermission.frameNotBefore.time_since_epoch()).count()
+        << ",\"preview_protection\":\"" << (outputPermission.previewProtection == PreviewOutputProtection::Dragging ? "dragging"
+            : outputPermission.previewProtection == PreviewOutputProtection::Overlap ? "overlap"
+            : outputPermission.previewProtection == PreviewOutputProtection::CaptureUnknown ? "capture_unknown" : "safe") << "\""
         << ",\"key_tracking_enabled\":" << (outputPermission.keyTrackingEnabled ? "true" : "false")
         << ",\"trigger_held\":" << (outputPermission.triggerHeld ? "true" : "false")
         << ",\"hotkey_recording\":" << (outputPermission.hotkeyRecording ? "true" : "false")
@@ -2357,6 +2424,10 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
         << ",\"preview_state\":\""
         << debugPreviewLifecycleStateName(previewStatus.state) << "\""
         << ",\"preview_error\":\"" << escapeJson(previewStatus.error) << "\""
+        << ",\"preview_output_message\":\"" << (outputPermission.previewProtection == PreviewOutputProtection::Overlap
+            ? "预览与捕获区域重叠，辅助输出已停止" : outputPermission.previewProtection == PreviewOutputProtection::Dragging
+            ? "预览正在移动或缩放，辅助输出已停止" : outputPermission.previewProtection == PreviewOutputProtection::CaptureUnknown
+            ? "捕获区域尚未确认，辅助输出已停止" : "") << "\""
         << ",\"preview_show_detections\":"
         << (preview.showDetections ? "true" : "false")
         << ",\"preview_show_active_track\":"

@@ -415,6 +415,75 @@ void testRendererLifecycleWaitingRenderingCloseAndReopen() {
     if (thread.joinable()) thread.join();
 }
 
+void testRendererPositionStableWithoutSafePlacement() {
+    LatestPreviewSlot slot;
+    std::atomic<bool> enabled{true};
+    std::atomic<int> captureMode{0};
+    std::atomic<bool> visible{false};
+    std::atomic<bool> safe{true};
+    std::atomic<bool> dragging{false};
+    std::atomic<bool> overlap{false};
+    std::atomic<bool> known{false};
+    std::atomic<bool> error{false};
+    std::atomic<unsigned> reports{0};
+    std::atomic<DebugPreviewLifecycleState> lifecycle{DebugPreviewLifecycleState::Disabled};
+    DebugPreviewRenderer renderer(slot, DebugPreviewRendererHooks{
+        [&] { DebugPreviewSettings settings; settings.enabled = enabled.load(); return settings; },
+        [&] {
+            if (captureMode.load() == 1) return DesktopRect{};
+            if (captureMode.load() == 2) return DesktopRect{1000000, 1000000, 100, 100};
+            return DesktopRect{-100000, -100000, 200000, 200000};
+        }, {}, [&] { enabled.store(false); }, [&](const std::string &) { error.store(true); },
+        [&](DebugPreviewLifecycleState state, const std::string &) { lifecycle.store(state); }, {},
+        [&](const PreviewOutputSafety &state) {
+            visible.store(state.visible);
+            safe.store(state.safe());
+            dragging.store(state.dragging);
+            overlap.store(state.overlapsCapture);
+            known.store(state.captureKnown);
+            reports.fetch_add(1);
+        }});
+    std::jthread thread([&](std::stop_token token) { renderer.run(token); });
+    require(waitUntil([&] { return lifecycle.load() == DebugPreviewLifecycleState::WaitingFrame; },
+        std::chrono::seconds(2)), "no initial safe candidate must retain an enabled waiting preview");
+    const HWND handle = currentProcessPreviewWindow();
+    require(handle != nullptr && visible.load() && overlap.load() && !safe.load() &&
+                enabled.load() && !error.load(),
+            "initial overlap must report output blocking while preserving preview display");
+    RECT before{};
+    GetWindowRect(handle, &before);
+    unsigned baseline = reports.load();
+    require(waitUntil([&] { return reports.load() >= baseline + 3; }, std::chrono::seconds(1)),
+            "no-frame loop must continue capture protection refreshes");
+    RECT after{};
+    GetWindowRect(handle, &after);
+    require(EqualRect(&before, &after), "no-frame capture protection must preserve position and size");
+    require(slot.publish(makeSnapshot(303)), "stable renderer fixture must accept a normal frame");
+    require(waitUntil([&] { return lifecycle.load() == DebugPreviewLifecycleState::Rendering; },
+        std::chrono::seconds(1)), "overlapping preview must keep rendering normally");
+    GetWindowRect(handle, &after);
+    require(EqualRect(&before, &after) && !error.load(),
+            "normal-frame capture protection must preserve position and size");
+    captureMode.store(1);
+    require(waitUntil([&] { return !known.load() && !safe.load() && !overlap.load(); },
+        std::chrono::seconds(1)), "unknown capture must revoke safety without failing an open preview");
+    captureMode.store(2);
+    require(waitUntil([&] { return known.load() && safe.load(); }, std::chrono::seconds(1)),
+            "capture change without a new frame must immediately refresh output safety");
+    DWORD_PTR result = 0;
+    require(SendMessageTimeoutW(handle, WM_ENTERSIZEMOVE, 0, 0,
+        SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000, &result), "test must deliver drag-start message");
+    require(dragging.load() && !safe.load() && !overlap.load(),
+            "drag-start event must report a distinct immediate safety withdrawal");
+    require(SendMessageTimeoutW(handle, WM_EXITSIZEMOVE, 0, 0,
+        SMTO_ABORTIFHUNG | SMTO_BLOCK, 2000, &result), "test must deliver drag-end message");
+    require(!dragging.load() && safe.load(), "drag end must recheck output safety without a new frame");
+    thread.request_stop();
+    slot.close();
+    if (thread.joinable()) thread.join();
+    require(!visible.load() && safe.load(), "renderer shutdown must clear output blocking");
+}
+
 void testRendererWaitsForInitialCaptureRegion() {
     LatestPreviewSlot slot;
     std::atomic<bool> enabled{true};
@@ -725,7 +794,7 @@ void testCaptureExclusionPlacement() {
         captureRegion, overlappingWindow, {primaryWorkArea}, true);
     require(ordered.has_value() && ordered->left == 1132 && ordered->top == 450,
             "initial preview placement must prefer the capture display right side");
-    require(Win32PreviewWindow::hasCaptureClearanceForTesting(
+    require(Win32PreviewWindow::hasCaptureClearance(
                 *ordered, captureRegion),
             "ordered preview placement must preserve the full 12 px clearance");
 
@@ -738,9 +807,9 @@ void testCaptureExclusionPlacement() {
 
     const DesktopRect exactClearance{368, 450, 420, 440};
     const DesktopRect insufficientClearance{369, 450, 420, 440};
-    require(Win32PreviewWindow::hasCaptureClearanceForTesting(
+    require(Win32PreviewWindow::hasCaptureClearance(
                 exactClearance, captureRegion) &&
-                !Win32PreviewWindow::hasCaptureClearanceForTesting(
+                !Win32PreviewWindow::hasCaptureClearance(
                     insufficientClearance, captureRegion),
             "capture exclusion must accept exactly 12 px and reject 11 px");
 
@@ -766,10 +835,122 @@ void testCaptureExclusionPlacement() {
         const auto placement = Win32PreviewWindow::chooseSafePlacementForTesting(
             modeRegion, overlappingWindow, {primaryWorkArea}, false);
         require(placement.has_value() &&
-                    Win32PreviewWindow::hasCaptureClearanceForTesting(
+                    Win32PreviewWindow::hasCaptureClearance(
                         *placement, modeRegion),
                 "cs2-window and primary-center regions must use the same exclusion rule");
     }
+}
+
+void testReachablePreviewGeometry() {
+    const std::vector<DesktopRect> areas{{0, 0, 1920, 1080}, {-1920, -100, 1920, 1080}};
+    const auto same = [](const DesktopRect a, const DesktopRect b) {
+        return a.left == b.left && a.top == b.top && a.width == b.width && a.height == b.height;
+    };
+    for (const std::uint32_t dpi : {96U, 144U, 192U}) {
+        for (const DesktopRect geometry : {
+            DesktopRect{-400, 50, 640, 640}, DesktopRect{-1850, 20, 640, 640},
+            DesktopRect{-2000, 50, 640, 640}, DesktopRect{1850, 50, 640, 640},
+            DesktopRect{100, -10, 640, 640}, DesktopRect{100, 950, 640, 640}}) {
+            require(same(geometry, Win32PreviewWindow::restoreReachablePlacementForTesting(
+                geometry, dpi, areas)),
+                "reachable title bars must preserve seams, negative coordinates and all four edge overflows");
+        }
+        const DesktopRect stranded{-1800, 50, 640, 640};
+        const auto recovered = Win32PreviewWindow::restoreReachablePlacementForTesting(
+            stranded, dpi, {areas.front()}, true);
+        require(recovered.left == 0 && recovered.top == stranded.top &&
+                    recovered.width == stranded.width && recovered.height == stranded.height,
+                "removed monitor must restore title-bar reachability once without resizing");
+        require(same(recovered, Win32PreviewWindow::restoreReachablePlacementForTesting(
+            recovered, dpi, {areas.front()})),
+                "recovered geometry must remain stable on subsequent checks");
+        const DesktopRect above{100, -2000, 640, 640};
+        const auto accessible = Win32PreviewWindow::restoreReachablePlacementForTesting(
+            above, dpi, areas);
+        require(accessible.top >= -100 && accessible.width == above.width &&
+                    same(accessible, Win32PreviewWindow::restoreReachablePlacementForTesting(
+                        accessible, dpi, areas)),
+                "fully unreachable title bar must recover an operative origin");
+    }
+}
+
+void testPreviewSafetyAndNormalPlacement() {
+    DesktopRect capture{0, 0, 100000, 100000};
+    PreviewOutputSafety safety;
+    std::uint64_t reports = 0;
+    Win32PreviewWindow window;
+    window.setOutputSafetyCallback([&](const PreviewOutputSafety &state) {
+        safety = state;
+        ++reports;
+        (void)window.presentGenerationForTesting();
+    }, [&] { return capture; });
+    require(window.create(L"AIMe preview geometry test", {160, 160}, false),
+            "normal-placement fixture must create a hidden window");
+    const HWND handle = static_cast<HWND>(window.nativeHandleForTesting());
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    require(GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &info),
+            "geometry fixture requires its own monitor work area");
+    const RECT normal{info.rcWork.left + 30, info.rcWork.top + 40,
+                      info.rcWork.left + 330, info.rcWork.top + 350};
+    require(MoveWindow(handle, normal.left, normal.top, normal.right - normal.left,
+        normal.bottom - normal.top, FALSE), "test window must accept its normal rectangle");
+    capture = {normal.left, normal.top, 300, 310};
+    window.showNoActivate();
+    require(safety.overlapsCapture && !safety.safe(),
+            "visible overlap must synchronously block before any frame arrives");
+    capture = {normal.right + 12, normal.top, 100, 100};
+    const auto beforeCaptureChange = reports;
+    WINDOWPOS position{handle, nullptr, normal.left, normal.top, 300, 310, SWP_NOMOVE | SWP_NOSIZE};
+    SendMessageW(handle, WM_WINDOWPOSCHANGED, 0, reinterpret_cast<LPARAM>(&position));
+    require(reports > beforeCaptureChange && safety.safe() && !safety.overlapsCapture,
+            "geometry messages must read the latest capture region and allow exactly twelve pixels");
+    SendMessageW(handle, WM_ENTERSIZEMOVE, 0, 0);
+    require(safety.dragging && !safety.overlapsCapture && !safety.safe(),
+            "safe-region dragging must be reported distinctly from overlap");
+    SendMessageW(handle, WM_EXITSIZEMOVE, 0, 0);
+    require(safety.safe() && !safety.dragging, "drag end must immediately reevaluate safety");
+    capture = {};
+    window.updateCaptureRegion(capture);
+    require(!safety.captureKnown && !safety.overlapsCapture && !safety.safe(),
+            "unknown capture must revoke safety without claiming an overlap");
+    ShowWindow(handle, SW_HIDE);
+    require(!safety.visible && safety.safe(), "hiding must immediately clear output blocking");
+    for (const int state : {SW_MINIMIZE, SW_SHOWMAXIMIZED}) {
+        ShowWindow(static_cast<HWND>(window.nativeHandleForTesting()), state);
+        window.close();
+        require(safety.safe() && !safety.visible, "closing any state must clear safety blocking");
+        require(window.create(L"AIMe preview geometry reopen", {160, 160}, false),
+                "minimized and maximized preview must reopen normally");
+        RECT actual{};
+        GetWindowRect(static_cast<HWND>(window.nativeHandleForTesting()), &actual);
+        require(EqualRect(&actual, &normal),
+                "minimized/maximized close must restore the prior normal physical rectangle");
+    }
+    const HWND reopened = static_cast<HWND>(window.nativeHandleForTesting());
+    const auto beforeTopology = reports;
+    SendMessageW(reopened, WM_DISPLAYCHANGE, 32, MAKELONG(1920, 1080));
+    RECT afterTopology{};
+    GetWindowRect(reopened, &afterTopology);
+    require(reports > beforeTopology && EqualRect(&afterTopology, &normal),
+            "topology notification must refresh protection and preserve reachable geometry");
+    require(MoveWindow(reopened, -100000, -100000, 300, 310, FALSE),
+            "fixture must request an unreachable origin only for its own window");
+    GetWindowRect(reopened, &afterTopology);
+    require(afterTopology.left != -100000 && afterTopology.top != -100000,
+            "a completely unreachable title bar must recover once on position change");
+    window.setOutputSafetyCallback([](const PreviewOutputSafety &state) {
+        if (state.dragging) throw std::runtime_error("preview safety callback test failure");
+    });
+    SendMessageW(reopened, WM_ENTERSIZEMOVE, 0, 0);
+    bool surfaced = false;
+    try { window.processEvents(); }
+    catch (const std::runtime_error &error) {
+        surfaced = std::string(error.what()) == "preview safety callback test failure";
+    }
+    require(surfaced, "callback failures must surface outside the native window procedure");
+    window.setOutputSafetyCallback({});
+    window.close();
 }
 
 void testWin32WindowContract() {
@@ -794,7 +975,9 @@ void testWin32WindowContract() {
     require(tall.x == 0 && tall.y == 100 && tall.width == 500 && tall.height == 500,
             "tall clients must letterbox without distorting the diagnostic image");
 
+    PreviewOutputSafety safety;
     Win32PreviewWindow window;
+    window.setOutputSafetyCallback([&](const PreviewOutputSafety &value) { safety = value; });
     require(window.create(L"AIMe preview contract test", {320, 320}, false),
             "hidden Win32 preview test window must be created");
     require(window.presentGenerationForTesting() == 0 &&
@@ -823,7 +1006,7 @@ void testWin32WindowContract() {
             "preview must find an initial position outside the actual capture region");
     RECT safelyPlaced{};
     GetWindowRect(handle, &safelyPlaced);
-    require(Win32PreviewWindow::hasCaptureClearanceForTesting(
+    require(Win32PreviewWindow::hasCaptureClearance(
                 {safelyPlaced.left, safelyPlaced.top,
                  safelyPlaced.right - safelyPlaced.left,
                  safelyPlaced.bottom - safelyPlaced.top},
@@ -847,17 +1030,24 @@ void testWin32WindowContract() {
 
     require(MoveWindow(handle, captureRegion.left, captureRegion.top,
                        420, 440, TRUE) != FALSE,
-            "preview must accept a user drag before safety correction");
+            "preview must accept user-selected geometry");
     window.processEvents();
-    require(window.ensureOutsideCapture(captureRegion, false),
-            "a preview dragged into capture must move to the nearest legal position");
+    window.updateCaptureRegion(captureRegion);
     RECT moved{};
     GetWindowRect(handle, &moved);
-    require(Win32PreviewWindow::hasCaptureClearanceForTesting(
-                {moved.left, moved.top, moved.right - moved.left,
-                 moved.bottom - moved.top},
-                captureRegion),
-            "automatic relocation must remove the whole window from capture");
+    require(moved.left == captureRegion.left && moved.top == captureRegion.top &&
+                safety.safe() && !safety.visible,
+            "hidden overlapping preview must keep its geometry and clear output blocking");
+    window.showNoActivate();
+    require(safety.visible && safety.captureKnown && safety.overlapsCapture && !safety.safe(),
+            "showing an overlapping preview must synchronously revoke output safety");
+    SendMessageW(handle, WM_ENTERSIZEMOVE, 0, 0);
+    require(safety.dragging && !safety.safe(),
+            "enter-size-move must revoke safety before the next preview frame");
+    SendMessageW(handle, WM_EXITSIZEMOVE, 0, 0);
+    require(!safety.dragging && !safety.safe(),
+            "drag end must recheck overlap without relocating the window");
+    ShowWindow(handle, SW_HIDE);
 
     cv::Mat firstFrame(320, 320, CV_8UC3, cv::Scalar(10, 20, 30));
     window.present(firstFrame);
@@ -902,35 +1092,23 @@ void testWin32WindowContract() {
         require(MoveWindow(handle, x, y, 420, 440, TRUE) != FALSE,
                 "preview must move into every enumerated monitor work area");
         window.processEvents();
-        require(window.ensureOutsideCapture(captureRegion, false),
-                "cross-monitor movement must retain capture exclusion");
+        window.updateCaptureRegion(captureRegion);
         RECT actual{};
         GetWindowRect(handle, &actual);
-        RECT target{x, y, x + 420, y + 440};
-        const HMONITOR requestedMonitor = MonitorFromRect(
-            &target, MONITOR_DEFAULTTONULL);
-        require(requestedMonitor == nullptr ||
-                    MonitorFromWindow(handle, MONITOR_DEFAULTTONULL) == requestedMonitor ||
-                    Win32PreviewWindow::hasCaptureClearanceForTesting(
-                        {actual.left, actual.top, actual.right - actual.left,
-                         actual.bottom - actual.top},
-                        captureRegion),
-                "cross-monitor movement must stay legal or be corrected away from capture");
+        require(actual.left == x && actual.top == y,
+                "cross-monitor movement must retain the requested physical origin");
     }
 
-    RECT dpiSuggested{120, 130, 620, 650};
-    SendMessageW(handle, WM_DPICHANGED, MAKELONG(144, 144),
-                 reinterpret_cast<LPARAM>(&dpiSuggested));
-    require(window.ensureOutsideCapture(captureRegion, false),
-            "DPI changes must be followed by capture exclusion enforcement");
+    RECT dpiSuggested{primaryWorkArea.left + 120, primaryWorkArea.top + 130,
+                      primaryWorkArea.left + 620, primaryWorkArea.top + 650};
     RECT dpiAdjusted{};
-    GetWindowRect(handle, &dpiAdjusted);
-    require(Win32PreviewWindow::hasCaptureClearanceForTesting(
-                {dpiAdjusted.left, dpiAdjusted.top,
-                 dpiAdjusted.right - dpiAdjusted.left,
-                 dpiAdjusted.bottom - dpiAdjusted.top},
-                captureRegion),
-            "DPI-adjusted preview bounds must remain outside capture");
+    for (const UINT dpi : {96U, 144U, 192U}) {
+        SendMessageW(handle, WM_DPICHANGED, MAKELONG(dpi, dpi),
+                     reinterpret_cast<LPARAM>(&dpiSuggested));
+        GetWindowRect(handle, &dpiAdjusted);
+        require(EqualRect(&dpiAdjusted, &dpiSuggested) && safety.dpi == dpi,
+                "100/150/200 percent DPI must apply the complete suggested physical rectangle");
+    }
 
     PostMessageW(handle, WM_CLOSE, 0, 0);
     window.processEvents();
@@ -939,6 +1117,10 @@ void testWin32WindowContract() {
 
     require(window.create(L"AIMe preview programmatic close test", {320, 320}, false),
             "preview window must be restartable after a user close");
+    RECT reopened{};
+    GetWindowRect(static_cast<HWND>(window.nativeHandleForTesting()), &reopened);
+    require(EqualRect(&reopened, &dpiAdjusted),
+            "same-object reopen must restore the saved normal physical rectangle");
     window.close();
     require(!window.consumeUserCloseRequest() && !window.isOpen(),
             "programmatic preview shutdown must not be reported as a user close");
@@ -947,8 +1129,7 @@ void testWin32WindowContract() {
     for (int iteration = 0; iteration < 12; ++iteration) {
         require(window.create(L"AIMe preview resource cycle", {320, 320}, false),
                 "preview resource cycle must create a window");
-        require(window.ensureOutsideCapture(captureRegion, true),
-                "preview resource cycle must find a capture-safe position");
+        window.updateCaptureRegion(captureRegion);
         window.present(secondFrame);
         window.processEvents();
         window.close();
@@ -995,11 +1176,14 @@ int main() {
         RUN_TEST(testPureRendererAndWindowCloseHook);
         RUN_TEST(testAimRegionPreviewTruthLabel);
         RUN_TEST(testRendererLifecycleWaitingRenderingCloseAndReopen);
+        RUN_TEST(testRendererPositionStableWithoutSafePlacement);
         RUN_TEST(testRendererWaitsForInitialCaptureRegion);
         RUN_TEST(testRendererLifecycleFailuresAreExplicit);
         RUN_TEST(testBenchmarkTimestampRendering);
         RUN_TEST(testAbsolutePreviewFrameScheduler);
         RUN_TEST(testCaptureExclusionPlacement);
+        RUN_TEST(testReachablePreviewGeometry);
+        RUN_TEST(testPreviewSafetyAndNormalPlacement);
         RUN_TEST(testWin32WindowContract);
         const double disabledP95 = testDisabledOverheadP95();
 #undef RUN_TEST

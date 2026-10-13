@@ -29,6 +29,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 
 class Detector;
 struct MouseInitializationResult;
+struct PreviewOutputSafety;
 
 struct TrackingParametersLockInfo {
     bool locked{false};
@@ -487,6 +488,7 @@ struct RawInputTraceDrainResult {
 };
 
 enum class KeyTrackingPhase { WaitingRelease, Released, Held };
+enum class PreviewOutputProtection { Safe, Dragging, Overlap, CaptureUnknown };
 
 struct OutputPermissionSnapshot {
     std::uint64_t revision{1};
@@ -496,6 +498,15 @@ struct OutputPermissionSnapshot {
     bool triggerHeld{false};
     bool hotkeyRecording{false};
     KeyTrackingPhase phase{KeyTrackingPhase::WaitingRelease};
+    PreviewOutputProtection previewProtection{PreviewOutputProtection::Safe};
+    std::uint64_t captureSequenceFloor{0};
+    std::chrono::steady_clock::time_point frameNotBefore{};
+
+    [[nodiscard]] bool acceptsFrame(std::uint64_t sequence,
+                                   std::chrono::steady_clock::time_point captured) const noexcept {
+        return frameNotBefore == std::chrono::steady_clock::time_point{} ||
+            (sequence > captureSequenceFloor && captured > frameNotBefore);
+    }
 
     [[nodiscard]] bool permitsTracking() const noexcept {
         return inputBackendAvailable && previewSafe && !hotkeyRecording && (!keyTrackingEnabled || triggerHeld);
@@ -783,6 +794,9 @@ public:
     [[nodiscard]] OutputPermissionSnapshot outputPermissionSnapshot() const;
     void setInputBackendAvailable(bool available);
     void setPreviewOutputSafe(bool safe);
+    void setPreviewOutputProtection(PreviewOutputProtection protection);
+    void setPreviewOutputGeometry(const PreviewOutputSafety &safety);
+    void noteCapturedFrame(std::uint64_t sequence);
     [[nodiscard]] bool configureKeyTracking(bool enabled, const std::string &binding,
                                            std::string *error = nullptr);
     void setKeyTrackingQueries(KeyTrackingQueries queries);
@@ -797,7 +811,9 @@ public:
     // Callbacks must not re-enter parameter or output-permission methods under the dispatch lock.
     [[nodiscard]] TrackingDispatchResult dispatchTrackingMovement(
         std::uint64_t revision, std::uint64_t resetToken, std::uint64_t permissionRevision,
-        int dx, int dy, const std::function<bool(int, int)> &dispatch);
+        int dx, int dy, const std::function<bool(int, int)> &dispatch,
+        std::uint64_t captureSequence = 0,
+        std::chrono::steady_clock::time_point captureTime = {});
 
     [[nodiscard]] TrackingParametersLockInfo
     trackingParametersLockInfo();
@@ -818,6 +834,9 @@ public:
 
 private:
     void invalidateKeyTrackingLocked();
+    void requireFreshFrameLocked();
+    void setPreviewOutputProtectionLocked(PreviewOutputProtection protection);
+    void refreshPreviewProtectionLocked();
     void synchronizeKeyTrackingLocked();
     void releaseTrackingParametersLockLocked() noexcept;
     void expireTrackingParametersLockLocked(
@@ -914,6 +933,13 @@ private:
     HotkeyChord m_trackingChord;
     KeyTrackingPhase m_keyTrackingPhase{KeyTrackingPhase::WaitingRelease};
     KeyTrackingFocus m_trackingFocus;
+    KeyTrackingFocus m_observedTrackingFocus;
+    bool m_trackingFocusObserved{false};
+    std::uint64_t m_latestCaptureSequence{0};
+    DesktopRect m_previewWindowRect{};
+    bool m_previewGeometryKnown{false};
+    bool m_previewWindowVisible{false};
+    bool m_previewWindowDragging{false};
     bool m_trackingTriggerDown{false};
     std::atomic<bool> m_hotkeyRecording{false};
     std::mutex m_hotkeyActionMutex;

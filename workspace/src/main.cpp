@@ -418,6 +418,7 @@ void captureWorker(std::stop_token stopToken,
             std::optional<FramePacket> packet = makeFramePacket(
                 std::move(captureResult), nextCaptureSequence);
             if (!packet.has_value()) continue;
+            runtimeState.noteCapturedFrame(packet->captureSequence);
             if (!frameSlot.publish(std::move(*packet))) break;
 
             const auto now = std::chrono::steady_clock::now();
@@ -1281,6 +1282,7 @@ void controlWorker(std::stop_token stopToken,
             }
 
             const AimSnapshot snapshot = aimState.snapshot();
+            const bool snapshotFrameSafe = outputPermission.acceptsFrame(snapshot.captureSequence, snapshot.timestamp);
             bool snapshotCurrent = isAimSnapshotGenerationCurrent(
                 snapshot, currentGeneration) &&
                 snapshot.configRevision == tickConfig->revision();
@@ -1537,7 +1539,7 @@ void controlWorker(std::stop_token stopToken,
                     countStaleDrop = cachedDecision.staleDrop;
                     countUnstableSuppressed = cachedDecision.unstableSuppressed;
                     countAssistSuppressed = !cachedDecision.allowMouse;
-                    if (cachedDecision.allowMouse && outputPermission.permitsTracking()) {
+                    if (cachedDecision.allowMouse && outputPermission.permitsTracking() && snapshotFrameSafe) {
                         const cv::Point2f command =
                             mapPixelsToCalibratedMouseCounts(
                              cachedEffectivePixelDelta,
@@ -1812,7 +1814,7 @@ void controlWorker(std::stop_token stopToken,
                     const bool newTrackAcquired = trackerAccepted &&
                         snapshot.selectionReason != TargetSelectionReason::None;
                     const bool controlPlanEligible =
-                        snapshot.hasTarget && cachedDecision.allowMouse && outputPermission.permitsTracking();
+                        snapshot.hasTarget && cachedDecision.allowMouse && outputPermission.permitsTracking() && snapshotFrameSafe;
                     const bool controllerStarted = controlPlanEligible;
                     const auto controlPlanTime = std::chrono::steady_clock::now();
                     const TargetCandidateDiagnostic *traceCandidate = nullptr;
@@ -1990,6 +1992,8 @@ void controlWorker(std::stop_token stopToken,
                     if (!controlPlanEligible) {
                         if (!outputPermission.permitsTracking()) {
                             acquisition.noOutputReason = outputPermission.blockReason();
+                        } else if (!snapshotFrameSafe) {
+                            acquisition.noOutputReason = "waiting_safe_frame";
                         } else if (!snapshot.observedThisFrame || snapshot.missedFrames > 0) {
                             acquisition.noOutputReason = "measurement_not_current";
                         } else if (!snapshot.observerMeasurementAccepted) {
@@ -2045,7 +2049,7 @@ void controlWorker(std::stop_token stopToken,
 
             const auto resolvedTuning = resolveTickTuning();
             if (snapshotCurrent && snapshot.hasTarget &&
-                cachedDecision.allowMouse && outputPermission.permitsTracking()) {
+                cachedDecision.allowMouse && outputPermission.permitsTracking() && snapshotFrameSafe) {
                 controller.updateTuning(resolvedTuning);
             }
 
@@ -2069,7 +2073,7 @@ void controlWorker(std::stop_token stopToken,
                 snapshotCurrent = false;
             }
 
-            const auto movement = snapshotCurrent && !permissionChanged && stepPermission.permitsTracking()
+            const auto movement = snapshotCurrent && !permissionChanged && stepPermission.permitsTracking() && snapshotFrameSafe
                 ? controller.step(dtSeconds)
                 : ContinuousAimController::StepResult{};
             int emittedMouseX = 0;
@@ -2078,6 +2082,7 @@ void controlWorker(std::stop_token stopToken,
                 successfulDispatchTimestamp;
             std::string tickNoOutputReason = permissionChanged
                 ? "permission_revision_changed" : std::string(stepPermission.blockReason());
+            if (tickNoOutputReason.empty() && !snapshotFrameSafe) tickNoOutputReason = "waiting_safe_frame";
             if (movement.dx != 0 || movement.dy != 0) {
                 int dispatchedX = 0;
                 int dispatchedY = 0;
@@ -2093,7 +2098,7 @@ void controlWorker(std::stop_token stopToken,
                         successfulDispatchTimestamp = dispatchBegin +
                             (dispatchEnd - dispatchBegin) / 2;
                         return true;
-                    });
+                    }, snapshot.captureSequence, snapshot.timestamp);
                 if (dispatchResult.dispatched()) {
                     emittedMouseX = dispatchedX;
                     emittedMouseY = dispatchedY;
@@ -2519,7 +2524,10 @@ int wmain(const int argc, const wchar_t *const *argv) {
                         runtimeState.setPreviewLifecycleState(state);
                     }
                 },
-                {}});
+                {},
+                [&runtimeState](const PreviewOutputSafety &safety) {
+                    runtimeState.setPreviewOutputGeometry(safety);
+                }});
         std::jthread previewThread(
             [&previewRenderer](const std::stop_token stopToken) {
                 previewRenderer.run(stopToken);
