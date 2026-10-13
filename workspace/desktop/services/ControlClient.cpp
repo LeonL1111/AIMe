@@ -48,11 +48,11 @@ bool allowedCommand(const QString &command) {
         || command == QStringLiteral("set_hotkey_pause") || command == QStringLiteral("set_hotkey_resume")
         || command == QStringLiteral("set_hotkey_ct_head") || command == QStringLiteral("set_hotkey_t_head")
         || command == QStringLiteral("set_hotkey_head_body_adaptive")
-        || command == QStringLiteral("set_hotkey_voice_enabled");
+        || command == QStringLiteral("set_hotkey_voice_enabled") || command == QStringLiteral("set_hotkey_recording");
 }
 bool urgentCommand(const QString &command) {
     return command == QStringLiteral("pause") || command == QStringLiteral("shutdown")
-        || command == QStringLiteral("cancel_input_verification");
+        || command == QStringLiteral("cancel_input_verification") || command == QStringLiteral("set_hotkey_recording");
 }
 bool inputCommand(const QString &command) {
     return command == QStringLiteral("set_input_backend") || command == QStringLiteral("get_input_backend_operation")
@@ -172,6 +172,9 @@ bool ControlClient::sendCommand(const QString &command, const QVariant &value) {
         if (value.metaType().id() != QMetaType::QString
                 || !QStringList({QStringLiteral("ct"), QStringLiteral("ct_head"),
                                  QStringLiteral("t"), QStringLiteral("t_head")}).contains(value.toString())) return false;
+    } else if (command == QStringLiteral("set_hotkey_recording")) {
+        if (!supportsKeyTracking() || value.metaType().id() != QMetaType::Bool
+            || (value.toBool() && benchmarkProtected())) return false;
     } else if (command == QStringLiteral("set_hotkey_voice_enabled")) {
         if (!supportsHotkeyVoice() || value.metaType().id() != QMetaType::Bool) return false;
     } else if (command.startsWith(QStringLiteral("set_hotkey_"))) {
@@ -205,7 +208,19 @@ bool ControlClient::applyParameters(std::uint64_t baseRevision, const QByteArray
 bool ControlClient::enqueueCommand(const QString &command, const QVariant &value) {
     if (benchmark_protected_ && command != QStringLiteral("get_benchmark_capabilities")
             && command != QStringLiteral("get_input_backend_operation") && command != QStringLiteral("cancel_input_verification")
+            && !(command == QStringLiteral("set_hotkey_recording") && value.metaType().id() == QMetaType::Bool && !value.toBool())
             && !previewOption(command.toStdString())) return false;
+    if (command == QStringLiteral("set_hotkey_recording")) {
+        const auto first = std::remove_if(command_queue_.begin(), command_queue_.end(),
+            [&](const PendingCommand &pending) { return pending.command == command; });
+        const auto replaced = std::distance(first, command_queue_.end());
+        command_queue_.erase(first, command_queue_.end());
+        QPointer<ControlClient> guard(this);
+        for (auto index = replaced; index > 0; --index) {
+            emit commandCancelled(command, QStringLiteral("CONTROL_RECORDING_REPLACED"));
+            if (!guard) return false;
+        }
+    }
     // Reserve two queue slots for pause/shutdown; total waiting requests never exceeds 64.
     if (command_queue_.size() >= (urgentCommand(command) ? 64 : 62)) return false;
     const PendingCommand pending = {command, value};
@@ -424,6 +439,16 @@ void ControlClient::completeResponse(const QByteArray &frame) {
         } else {
             if ((kind == Request::Status && !accepted) || !reply.at("paused").is_boolean()
                     || !reply.at("running").is_boolean() || !reply.at("aim_anchor_revision").is_number_unsigned())
+                throw std::runtime_error("CONTROL_STATUS_FIELDS");
+            for (const auto *key : {"key_tracking_enabled", "hotkey_voice_enabled", "hotkey_voice_available", "hotkey_recording"})
+                if (reply.contains(key) && !reply.at(key).is_boolean()) throw std::runtime_error("CONTROL_STATUS_FIELDS");
+            if (kind == Request::Command && command_ == QStringLiteral("set_hotkey_recording") &&
+                (!reply.contains("hotkey_recording") || !reply.at("hotkey_recording").is_boolean()))
+                throw std::runtime_error("CONTROL_STATUS_FIELDS");
+            for (const auto *key : {"hotkey_tracking_trigger", "hotkey_voice_stage", "hotkey_voice_error_code", "preview_output_message"})
+                if (reply.contains(key) && (!reply.at(key).is_string() || reply.at(key).get_ref<const std::string &>().size() > 512))
+                    throw std::runtime_error("CONTROL_STATUS_FIELDS");
+            if (reply.contains("output_permission") && !reply.at("output_permission").is_object())
                 throw std::runtime_error("CONTROL_STATUS_FIELDS");
             status_ = bytes(reply);
             if (reply.contains("input_backend")) validateInputBackend(bytes(reply.at("input_backend")));

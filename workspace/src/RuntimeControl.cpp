@@ -798,12 +798,33 @@ KeyTrackingPhase RuntimeState::keyTrackingPhase() const {
     return m_keyTrackingPhase;
 }
 
-void RuntimeState::setHotkeyRecording(const bool recording) {
+bool RuntimeState::setHotkeyRecording(const bool recording) {
     // Recording/action lock precedes dispatch and general-state locks.
     std::scoped_lock actionLock(m_hotkeyActionMutex);
     std::scoped_lock lock(m_trackingParametersMutex);
+    if (recording) {
+        std::scoped_lock stateLock(m_mutex);
+        expireTrackingParametersLockLocked(std::chrono::steady_clock::now());
+        if (m_trackingParametersLock || isShutdownRequested()) return false;
+    }
+    m_hotkeyRecordingDeadline = recording ? std::chrono::steady_clock::now() + std::chrono::seconds(2)
+        : std::chrono::steady_clock::time_point{};
     if (m_hotkeyRecording.exchange(recording, std::memory_order_acq_rel) != recording) {
         m_outputPermission.hotkeyRecording = recording;
+        invalidateKeyTrackingLocked();
+        ++m_outputPermission.revision;
+        m_hotkeyGeneration.fetch_add(1, std::memory_order_release);
+    }
+    return true;
+}
+
+void RuntimeState::expireHotkeyRecording(const std::chrono::steady_clock::time_point now) {
+    std::scoped_lock actionLock(m_hotkeyActionMutex);
+    std::scoped_lock lock(m_trackingParametersMutex);
+    if (m_hotkeyRecording.load(std::memory_order_acquire) && now >= m_hotkeyRecordingDeadline) {
+        m_hotkeyRecording.store(false, std::memory_order_release);
+        m_hotkeyRecordingDeadline = {};
+        m_outputPermission.hotkeyRecording = false;
         invalidateKeyTrackingLocked();
         ++m_outputPermission.revision;
         m_hotkeyGeneration.fetch_add(1, std::memory_order_release);
@@ -2425,6 +2446,7 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
         << ",\"hotkey_head_body_adaptive\":\"" << escapeJson(hotkeys.headBodyAdaptive) << "\""
         << ",\"hotkey_tracking_trigger\":\"" << escapeJson(hotkeys.trackingTrigger) << "\""
         << ",\"key_tracking_enabled\":" << (outputPermission.keyTrackingEnabled ? "true" : "false")
+        << ",\"hotkey_recording\":" << (outputPermission.hotkeyRecording ? "true" : "false")
         << ",\"hotkey_voice_enabled\":" << (voice.enabled ? "true" : "false")
         << ",\"hotkey_voice_available\":" << (voice.available ? "true" : "false")
         << ",\"hotkey_voice_stage\":\"" << escapeJson(voice.stage) << "\""
@@ -3630,6 +3652,12 @@ std::string ControlServer::handleBusinessRequest(const std::string &request,
             }
             m_runtimeState.clearLastError();
             return buildStatusResponse(true, "target updated");
+        }
+        if (command == "set_hotkey_recording") {
+            requireAllowedFields(parsed, {"command", "value"});
+            const bool recording = requireBooleanField(parsed, "value");
+            const bool accepted = m_runtimeState.setHotkeyRecording(recording);
+            return buildStatusResponse(accepted, accepted ? "hotkey recording updated" : "hotkey recording protected");
         }
         if (command == "set_hotkey_voice_enabled") {
             requireAllowedFields(parsed, {"command", "value"});

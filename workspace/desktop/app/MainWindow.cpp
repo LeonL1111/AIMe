@@ -388,6 +388,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     renderAxisControls();
 }
 MainWindow::~MainWindow() {
+    finishHotkeyRecording();
     if (log_writer_) (void)log_writer_->write(runtime::LogLevel::Info, "desktop.lifecycle", "GUI closing");
 }
 
@@ -541,6 +542,30 @@ void MainWindow::connectActions() {
     };
     numeric("gameSensitivityEditor", "game_sensitivity");
     numeric("trackingStrengthEditor", "tracking_strength");
+    recording_timer_ = new QTimer(this);
+    recording_timer_->setInterval(500);
+    connect(recording_timer_, &QTimer::timeout, this, [this] {
+        if (!hotkeyCaptureActive() || !client_ ||
+            !client_->sendCommand(QStringLiteral("set_hotkey_recording"), true)) {
+            for (const auto &option : hotkeyOptions)
+                findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"))->cancelCapture();
+            finishHotkeyRecording();
+        }
+    });
+    connect(findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck")), &QCheckBox::clicked, this, [this] {
+        findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"))->setProperty("draftDirty", true);
+        hotkey_message_.clear(); renderControls();
+    });
+    connect(findChild<QCheckBox *>(QStringLiteral("keyTrackingCheck")), &QCheckBox::clicked, this, [this](bool enabled) {
+        const auto status = state_->snapshot();
+        if (!profiles_ || !profiles_->canApply() || !status || !client_->supportsKeyTracking()
+            || (enabled && (!status->contains("hotkey_tracking_trigger") || status->at("hotkey_tracking_trigger") == "none"))) {
+            findChild<QLabel *>(QStringLiteral("keyTrackingState"))->setText(tr("请先在热键页设置并保存跟踪触发键。"));
+            renderFeaturePreferences(); return;
+        }
+        changePreference("key_tracking_enabled", enabled);
+        renderControls();
+    });
     for (const auto &option : hotkeyOptions) {
         const auto name = QString::fromLatin1(option.field);
         auto *editor = findChild<HotkeyEditor *>(name + QStringLiteral("Editor"));
@@ -550,19 +575,30 @@ void MainWindow::connectActions() {
         connect(editor, &HotkeyEditor::recorded, this, [this, editor] {
             editor->setProperty("draftDirty", true); hotkey_message_ = tr("录制完成，等待应用并保存。"); renderControls();
         });
-        connect(editor, &HotkeyEditor::capturingChanged, this, [this] { renderControls(); });
+        connect(editor, &HotkeyEditor::capturingChanged, this, [this](bool active) {
+            if (!active && !hotkeyCaptureActive()) finishHotkeyRecording();
+            renderControls();
+        });
         connect(editor, &HotkeyEditor::captureRejected, this, [this](const QString &reason) {
             hotkey_message_ = reason; renderControls();
         });
         connect(editor, &QLineEdit::returnPressed, this, &MainWindow::applyHotkeys);
         connect(findChild<QPushButton *>(name + QStringLiteral("RecordButton")), &QPushButton::clicked, this, [this, editor] {
-            if (!canEditHotkeys() || hotkeyCaptureActive()) return;
+            if (!canEditHotkeys() || hotkeyCaptureActive() || recording_pending_) return;
             QStringList others;
             for (const auto &binding : hotkeyOptions) {
                 auto *other = findChild<HotkeyEditor *>(QString::fromLatin1(binding.field) + QStringLiteral("Editor"));
                 if (other != editor) others.append(other->text());
             }
-            hotkey_message_.clear(); editor->beginCapture(others);
+            if (!client_->supportsKeyTracking()) {
+                hotkey_message_ = tr("当前 Core 不支持受保护的热键录制。"); renderControls(); return;
+            }
+            recording_editor_ = editor; recording_others_ = others; recording_pending_ = true; recording_release_pending_ = false;
+            if (!client_->sendCommand(QStringLiteral("set_hotkey_recording"), true)) {
+                recording_pending_ = false; finishHotkeyRecording();
+                hotkey_message_ = tr("无法请求 Core 录制保护。");
+            }
+            renderControls();
         });
         connect(findChild<QPushButton *>(name + QStringLiteral("ClearButton")), &QPushButton::clicked, this, [this, editor] {
             if (!canEditHotkeys() || hotkeyCaptureActive()) return;
@@ -634,6 +670,42 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
                              const QString &contextFile, const runtime::LoadOptions &options, bool automaticConfiguration) {
     if (client_) throw std::runtime_error("WINDOW_RUNTIME_ALREADY_BOUND");
     client_ = &client; context_ = context; automatic_polling_ = automaticPolling;
+    connect(&client, &ControlClient::commandAck, this, [this](const QString &command, const QByteArray &response, bool accepted) {
+        if (command != QStringLiteral("set_hotkey_recording")) return;
+        const auto value = runtime::detail::objectFromJson(response.toStdString());
+        const bool protectedInput = accepted && value.at("hotkey_recording").get<bool>();
+        if (accepted && !protectedInput) recording_release_pending_ = false;
+        if (recording_pending_ && accepted && !protectedInput) return; // Earlier cancellation may finish before the new start.
+        if (recording_pending_) {
+            recording_pending_ = false;
+            if (protectedInput && recording_editor_ && canEditHotkeys()) {
+                renderControls(); recording_timer_->start();
+                if (recording_editor_->beginCapture(recording_others_)) return;
+            }
+            hotkey_message_ = tr("Core 未确认录制保护，录制未开始。");
+            finishHotkeyRecording();
+        } else if (hotkeyCaptureActive() && !protectedInput) {
+            for (const auto &option : hotkeyOptions)
+                findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"))->cancelCapture();
+            finishHotkeyRecording();
+        }
+    });
+    connect(&client, &ControlClient::operationFailed, this, [this](const QString &) {
+        for (const auto &option : hotkeyOptions)
+            findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"))->cancelCapture();
+        finishHotkeyRecording();
+    });
+    connect(&client, &ControlClient::commandUncertain, this, [this](const QString &command) {
+        if (command != QStringLiteral("set_hotkey_recording")) return;
+        for (const auto &option : hotkeyOptions)
+            findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"))->cancelCapture();
+        finishHotkeyRecording();
+        hotkey_message_ = tr("录制保护未确认，录制已取消。"); renderControls();
+    });
+    connect(&client, &ControlClient::statusReady, this, [this](const QByteArray &) {
+        if (recording_release_pending_ && !hotkeyCaptureActive() && !recording_pending_ && client_ && client_->canWrite())
+            (void)client_->sendCommand(QStringLiteral("set_hotkey_recording"), false);
+    });
     findChild<QPushButton *>(QStringLiteral("exportDiagnosticsButton"))->setEnabled(true);
     findChild<QPushButton *>(QStringLiteral("exportSelectedDiagnosticsButton"))->setEnabled(true);
     if (!context.logs_root.empty()) {
@@ -1106,6 +1178,7 @@ bool MainWindow::hotkeyCaptureActive() const {
     return false;
 }
 bool MainWindow::hotkeyDraftActive() const {
+    if (recording_pending_ || findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"))->property("draftDirty").toBool()) return true;
     for (const auto &option : hotkeyOptions) {
         const auto *editor = findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"));
         if (editor->isCapturing() || editor->hasFocus() || editor->property("draftDirty").toBool()) return true;
@@ -1133,6 +1206,65 @@ bool MainWindow::canEditHotkeys() const {
     try { return normalizeHotkeySet(values) == values; }
     catch (const std::invalid_argument &) { return false; }
 }
+void MainWindow::finishHotkeyRecording() {
+    const bool requested = recording_editor_ || recording_pending_;
+    if (recording_timer_) recording_timer_->stop();
+    recording_pending_ = false; recording_editor_.clear(); recording_others_.clear();
+    if (requested) recording_release_pending_ = true;
+    if (recording_release_pending_ && client_ && client_->canWrite())
+        (void)client_->sendCommand(QStringLiteral("set_hotkey_recording"), false);
+}
+
+void MainWindow::renderFeaturePreferences() {
+    const auto status = state_->snapshot();
+    const bool fresh = status && state_->isFresh();
+    auto *voice = findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"));
+    auto *voiceState = findChild<QLabel *>(QStringLiteral("hotkeyVoiceState"));
+    const bool voiceKnown = fresh && status->contains("hotkey_voice_enabled") && status->at("hotkey_voice_enabled").is_boolean();
+    if (voiceKnown && !voice->property("draftDirty").toBool()) {
+        QSignalBlocker blocker(voice); voice->setChecked(status->at("hotkey_voice_enabled").get<bool>());
+    }
+    voice->setEnabled(voiceKnown && canEditHotkeys() && client_->supportsHotkeyVoice()
+        && !hotkeyCaptureActive() && !recording_pending_);
+    QString voiceText = tr("等待 Core 确认。");
+    if (client_ && client_->isConnected() && !client_->supportsHotkeyVoice()) voiceText = tr("当前 Core 不支持语音提示。");
+    else if (voiceKnown && status->at("hotkey_voice_enabled") == false) voiceText = tr("语音提示已关闭。");
+    else if (voiceKnown && status->value("hotkey_voice_available", false)) voiceText = tr("中文语音可用。");
+    else if (voiceKnown) {
+        const auto code = status->value("hotkey_voice_error_code", std::string{});
+        voiceText = code == "VOICE_ZH_CN_UNAVAILABLE" ? tr("未找到可用中文语音；启用偏好已保留。")
+            : code == "VOICE_INITIALIZATION_FAILED" ? tr("中文语音初始化失败；启用偏好已保留。")
+            : code == "VOICE_PLAYBACK_FAILED" ? tr("语音输出设备或播放失败；启用偏好已保留。")
+            : tr("正在确认中文语音可用状态。");
+    }
+    if (voice->property("draftDirty").toBool()) voiceText += tr(" 语音偏好未保存。");
+    voiceState->setText(voiceText); voiceState->setAccessibleDescription(voiceText);
+
+    auto *hold = findChild<QCheckBox *>(QStringLiteral("keyTrackingCheck"));
+    auto *holdState = findChild<QLabel *>(QStringLiteral("keyTrackingState"));
+    const bool known = fresh && status->contains("key_tracking_enabled") && status->at("key_tracking_enabled").is_boolean();
+    if (known) { QSignalBlocker blocker(hold); hold->setChecked(status->at("key_tracking_enabled").get<bool>()); }
+    const bool triggerSet = fresh && status->contains("hotkey_tracking_trigger") && status->at("hotkey_tracking_trigger") != "none";
+    hold->setEnabled(known && client_ && client_->supportsKeyTracking() && profiles_ && profiles_->canApply()
+        && !basicDraftActive() && !hotkeyCaptureActive() && !recording_pending_ && !controller_->inputOperationActive()
+        && (triggerSet || status->at("key_tracking_enabled") == true));
+    QString holdText = !known ? tr("等待 Core 确认。") : !client_ || !client_->supportsKeyTracking() ? tr("当前 Core 不支持按键跟踪。")
+        : !triggerSet ? tr("请先在热键页设置并保存跟踪触发键。")
+        : status->at("key_tracking_enabled") == false ? tr("按键跟踪已关闭；保留原自动跟踪条件。")
+        : tr("按键跟踪已开启；等待完整触发组合及其它安全条件。");
+    if (known && status->at("key_tracking_enabled") == true && status->contains("output_permission")) {
+        const auto phase = status->at("output_permission").value("phase", std::string{});
+        if (phase == "waiting_release") holdText = tr("请先释放触发键，再重新按住。");
+        else if (phase == "held") holdText = tr("触发组合已按住；辅助输出仍须满足全部安全条件。");
+    }
+    if (profiles_ && profiles_->state() == ProfileCoordinator::State::AppliedUnsaved) holdText += tr(" 当前配置已应用，等待重试保存。");
+    holdState->setText(holdText); holdState->setAccessibleDescription(holdText);
+    auto *protection = findChild<QLabel *>(QStringLiteral("previewOutputProtection"));
+    protection->setText(fresh ? QString::fromStdString(status->value("preview_output_message", std::string{}))
+        : tr("辅助输出保护等待 Core 确认。"));
+    protection->setAccessibleDescription(protection->text());
+}
+
 void MainWindow::renderHotkeys() {
     const auto status = state_->snapshot();
     const bool fresh = status && state_->isFresh()
@@ -1141,6 +1273,11 @@ void MainWindow::renderHotkeys() {
         ? runtime::detail::objectFromJson(profiles_->preferences().toStdString()) : runtime::detail::Json::object();
     bool allKnown = fresh;
     bool savedMatches = fresh && profiles_ && profiles_->state() == ProfileCoordinator::State::Idle;
+    auto *voiceCheck = findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"));
+    const bool voiceKnown = fresh && status->contains("hotkey_voice_enabled") && status->at("hotkey_voice_enabled").is_boolean();
+    if (voiceKnown) savedMatches = savedMatches && saved.contains("hotkey_voice_enabled")
+        && saved.at("hotkey_voice_enabled") == status->at("hotkey_voice_enabled")
+        && (!voiceCheck->property("draftDirty").toBool() || voiceCheck->isChecked() == status->at("hotkey_voice_enabled").get<bool>());
     bool submissionMatches = hotkey_apply_pending_ && submitted_hotkeys_.has_value();
     std::size_t hotkeyIndex = 0;
     for (const auto &option : hotkeyOptions) {
@@ -1175,6 +1312,7 @@ void MainWindow::renderHotkeys() {
     if (hotkey_apply_pending_ && savedMatches && submissionMatches && !profiles_->isBusy()) {
         hotkey_apply_pending_ = false; hotkey_message_ = tr("热键已确认并保存。");
         submitted_hotkeys_.reset();
+        voiceCheck->setProperty("draftDirty", false);
         for (const auto &option : hotkeyOptions) {
             auto *editor = findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"));
             editor->setProperty("draftDirty", false);
@@ -1194,19 +1332,22 @@ void MainWindow::renderHotkeys() {
         return;
     }
     const bool capturing = hotkeyCaptureActive();
-    bool dirty = false;
+    bool dirty = voiceCheck->property("draftDirty").toBool();
     HotkeyValues values;
     for (std::size_t index = 0; index < hotkeyOptions.size(); ++index) {
         const auto name = QString::fromLatin1(hotkeyOptions[index].field);
         auto *editor = findChild<HotkeyEditor *>(name + QStringLiteral("Editor"));
+        const bool supported = index + 1 != hotkeyOptions.size() || (client_ && client_->supportsKeyTracking());
         dirty = dirty || editor->property("draftDirty").toBool(); values[index] = editor->text();
-        editor->setEnabled(ready && (!capturing || editor->isCapturing()));
-        findChild<QPushButton *>(name + QStringLiteral("RecordButton"))->setEnabled(ready && !capturing);
-        findChild<QPushButton *>(name + QStringLiteral("ClearButton"))->setEnabled(ready && !capturing);
+        editor->setEnabled(ready && supported && !recording_pending_ && (!capturing || editor->isCapturing()));
+        findChild<QPushButton *>(name + QStringLiteral("RecordButton"))->setEnabled(ready && supported && client_->supportsKeyTracking() && !capturing && !recording_pending_);
+        findChild<QPushButton *>(name + QStringLiteral("ClearButton"))->setEnabled(ready && supported && !capturing && !recording_pending_);
     }
     QString validation;
     if (!capturing) {
-        try { normalizeHotkeySet(values); }
+        try {
+            (void)normalizeHotkeySet(values);
+        }
         catch (const std::invalid_argument &error) { validation = QString::fromUtf8(error.what()); }
     }
     bool numericDraft = false;
@@ -1248,6 +1389,8 @@ void MainWindow::applyHotkeys() {
         }
         for (std::size_t index = 0; index < hotkeyOptions.size(); ++index)
             preferences[hotkeyOptions[index].field] = values[index].toStdString();
+        preferences["hotkey_voice_enabled"] = findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"))->isChecked();
+        preferences["key_tracking_enabled"] = status->value("key_tracking_enabled", false) && values.back() != QStringLiteral("none");
         if (profiles_->applyPreferences(QByteArray::fromStdString(preferences.dump()))) {
             submitted_hotkeys_ = values; hotkey_apply_pending_ = true; hotkey_message_.clear();
         } else hotkey_message_ = tr("热键未提交，请核对状态或草稿冲突。");
@@ -1258,6 +1401,9 @@ void MainWindow::cancelHotkeyDraft() {
     if (profiles_ && profiles_->isBusy()) return;
     const auto saved = profiles_ && profiles_->isLoaded()
         ? runtime::detail::objectFromJson(profiles_->preferences().toStdString()) : runtime::detail::Json::object();
+    finishHotkeyRecording();
+    auto *voice = findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"));
+    voice->setProperty("draftDirty", false);
     for (const auto &option : hotkeyOptions) {
         auto *editor = findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"));
         editor->cancelCapture();
@@ -1503,6 +1649,7 @@ void MainWindow::renderBodyHeight() {
 void MainWindow::renderControls() {
     renderPreview();
     renderHotkeys();
+    renderFeaturePreferences();
     renderInputBackend();
     auto *apply = findChild<QPushButton *>(QStringLiteral("applyParameterDraftButton"));
     const bool fresh = state_->isFresh();
@@ -1862,6 +2009,10 @@ QByteArray MainWindow::closeDraftPreferences() const {
     }
     hotkeys = normalizeHotkeySet(hotkeys);
     for (std::size_t index = 0; index < hotkeyOptions.size(); ++index) values[hotkeyOptions[index].field] = hotkeys[index].toStdString();
+    const auto *voice = findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"));
+    values["hotkey_voice_enabled"] = voice->property("draftDirty").toBool()
+        ? voice->isChecked() : status->value("hotkey_voice_enabled", false);
+    values["key_tracking_enabled"] = status->value("key_tracking_enabled", false) && hotkeys.back() != QStringLiteral("none");
     return QByteArray::fromStdString(SettingsStore::validateValues(values.dump()));
 }
 

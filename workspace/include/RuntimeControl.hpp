@@ -811,7 +811,8 @@ public:
     void onTrackingKeyEvent(int virtualKey, bool down);
     void invalidateKeyTracking();
     [[nodiscard]] KeyTrackingPhase keyTrackingPhase() const;
-    void setHotkeyRecording(bool recording);
+    bool setHotkeyRecording(bool recording);
+    void expireHotkeyRecording(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
     [[nodiscard]] bool isHotkeyRecording() const noexcept;
     // Action callbacks may use normal state methods, but must not change recording state.
     [[nodiscard]] bool performHotkeyAction(const std::function<void()> &action);
@@ -949,6 +950,7 @@ private:
     bool m_previewWindowDragging{false};
     bool m_trackingTriggerDown{false};
     std::atomic<bool> m_hotkeyRecording{false};
+    std::chrono::steady_clock::time_point m_hotkeyRecordingDeadline{};
     std::mutex m_hotkeyActionMutex;
     HotkeyVoice *m_hotkeyVoice{nullptr};
     std::atomic<std::uint64_t> m_hotkeyVoiceActionSequence{0};

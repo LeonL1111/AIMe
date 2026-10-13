@@ -87,6 +87,40 @@ double contrastRatio(const QColor &first, const QColor &second) {
 class GuiShellTests final : public QObject {
     Q_OBJECT
 private slots:
+    void newPreferencesStayInTheirExistingPages() {
+        aime::desktop::MainWindow window;
+        window.resize(1080, 900);
+        window.show();
+        auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs")); QVERIFY(tabs);
+        QCOMPARE(tabs->count(), 7);
+        auto *voice = window.findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"));
+        auto *hold = window.findChild<QCheckBox *>(QStringLiteral("keyTrackingCheck"));
+        auto *trigger = window.findChild<aime::desktop::HotkeyEditor *>(QStringLiteral("hotkey_tracking_triggerEditor"));
+        QVERIFY(voice && hold && trigger);
+        QVERIFY(!voice->isChecked() && !hold->isChecked());
+        QVERIFY(!voice->isEnabled() && !hold->isEnabled() && !trigger->isEnabled());
+        QCOMPARE(voice->text(), QStringLiteral("语音提示"));
+        QCOMPARE(hold->text(), QStringLiteral("按键跟踪"));
+        QVERIFY(!voice->accessibleDescription().isEmpty());
+        QVERIFY(!hold->accessibleDescription().isEmpty());
+        for (const auto &[page, file] : {std::pair{"hotkeysPage", "T14-hotkeys.png"},
+                                       std::pair{"otherFeaturesPage", "T14-other-features.png"}}) {
+            tabs->setCurrentWidget(window.findChild<QWidget *>(QString::fromLatin1(page)));
+            QCoreApplication::processEvents();
+            QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + '/' + QString::fromLatin1(file)));
+        }
+        auto font = window.font(); font.setPointSizeF(font.pointSizeF() * 1.5); window.setFont(font);
+        tabs->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("hotkeysPage")));
+        window.resize(760, 650); QCoreApplication::processEvents();
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + QStringLiteral("/T14-hotkeys-scaled.png")));
+        auto *scroll = window.findChild<QScrollArea *>(QStringLiteral("hotkeysPage")); QVERIFY(scroll);
+        QVERIFY(scroll->verticalScrollBar()->maximum() > 0);
+        scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
+        QCoreApplication::processEvents();
+        QVERIFY(scroll->viewport()->rect().contains(trigger->mapTo(scroll->viewport(), trigger->rect().center())));
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + QStringLiteral("/T14-hotkeys-scaled-bottom.png")));
+        QVERIFY(trigger->minimumHeight() >= 32);
+    }
     void inputFailurePreservesNativeEvidenceAndOnlyPresentsEachEventOnce() {
         aime::desktop::MainWindow window; aime::desktop::ControlClient client;
         aime::runtime::RuntimeContext context; context.instance_id = "input-ui-instance";
@@ -160,9 +194,11 @@ private slots:
             }
         tabs->setCurrentIndex(3); QCoreApplication::processEvents();
         const auto sections = tabs->widget(3)->findChildren<QGroupBox *>();
-        QCOMPARE(sections.size(), 2);
+        QCOMPARE(sections.size(), 3);
         QCOMPARE(sections[0]->title(), QStringLiteral("头身自适应"));
         QCOMPARE(sections[1]->title(), QStringLiteral("水平 / 垂直辅助"));
+        QCOMPARE(sections[2]->title(), QStringLiteral("按键跟踪"));
+        QVERIFY(sections[2]->isAncestorOf(window.findChild<QCheckBox *>(QStringLiteral("keyTrackingCheck"))));
         QVERIFY(sections[0]->isAncestorOf(window.findChild<QSlider *>(QStringLiteral("bodyHeightSlider"))));
         for (const auto *name : {"axisXEnabled", "axisYEnabled"})
             QVERIFY(sections[1]->isAncestorOf(window.findChild<QCheckBox *>(QString::fromLatin1(name))));
@@ -1654,7 +1690,7 @@ private slots:
             }
             QVERIFY(!button->isEnabled());
             QVERIFY(!button->accessibleName().isEmpty());
-            QVERIFY(!button->accessibleDescription().isEmpty());
+            QVERIFY2(!button->accessibleDescription().isEmpty(), qPrintable(button->objectName()));
             if (button->objectName() != QStringLiteral("cancelDraftButton")
                     && button->objectName() != QStringLiteral("cancelHotkeysButton")
                     && button->objectName() != QStringLiteral("copyLogButton")
@@ -1669,7 +1705,8 @@ private slots:
                 QVERIFY(box->isEnabled()); QVERIFY(!box->isTristate()); continue;
             }
             QVERIFY(!box->isEnabled());
-            QCOMPARE(box->checkState(), Qt::PartiallyChecked);
+            QCOMPARE(box->checkState(), box->objectName() == QStringLiteral("hotkeyVoiceCheck")
+                || box->objectName() == QStringLiteral("keyTrackingCheck") ? Qt::Unchecked : Qt::PartiallyChecked);
         }
         auto *table = window.findChild<QTableView *>(QStringLiteral("parameterTable"));
         QVERIFY(table);

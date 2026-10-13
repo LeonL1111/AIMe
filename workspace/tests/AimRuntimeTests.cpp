@@ -4829,6 +4829,35 @@ void testCaptureChangesRefreshPreviewGeometryImmediately() {
         "closed preview should preserve normal capture and user pause state");
 }
 
+void testHotkeyRecordingProtocolAndLease() {
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    state.setInputBackendAvailable(true);
+    FakeDetector detector;
+    auto server = ControlServerTestAccess::make(state, detector, 0);
+    const auto generation = state.getResetToken();
+    require(controlJson(server, {{"command", "set_hotkey_recording"}, {"value", true}}).at("hotkey_recording") == true,
+        "recording protection should be confirmed before local capture");
+    const auto revision = state.outputPermissionSnapshot().revision;
+    int actions = 0, outputs = 0;
+    require(!state.performHotkeyAction([&] { ++actions; }) && actions == 0 &&
+        !state.dispatchTrackingMovement(state.trackingConfig().snapshot()->revision(), generation, revision,
+            8, -9, [&](int, int) { ++outputs; return true; }).dispatched() && outputs == 0,
+        "recording must suppress original actions and output");
+    require(controlJson(server, {{"command", "set_hotkey_recording"}, {"value", true}}).at("ok") == true
+        && state.outputPermissionSnapshot().revision == revision, "lease renewal should not generate new output generations");
+    state.expireHotkeyRecording(std::chrono::steady_clock::now() + std::chrono::seconds(3));
+    require(!state.isHotkeyRecording() && state.outputPermissionSnapshot().revision > revision &&
+        state.getResetToken() == generation && !state.isPaused(), "lost GUI lease must release without resetting detection or pause");
+    require(state.lockTrackingParameters("recording-test-lock", GetCurrentProcessId(), 1000).ok, "recording lock fixture");
+    require(!controlJson(server, {{"command", "set_hotkey_recording"}, {"value", true}}).at("ok").get<bool>()
+        && !state.isHotkeyRecording(), "Benchmark lock must reject recording start");
+    require(controlJson(server, {{"command", "set_hotkey_recording"}, {"value", false}}).at("ok") == true,
+        "recording cleanup should remain accepted under protection");
+    require(state.unlockTrackingParameters("recording-test-lock").ok, "recording fixture release");
+    require(!controlJson(server, {{"command", "set_hotkey_recording"}, {"value", 1}}).at("ok").get<bool>(),
+        "recording flag must reject a numeric substitute");
+}
+
 void testAtomicHotkeyPreferencesDoNotEnableAutomaticOutput() {
     RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
     state.setInputBackendAvailable(true);
@@ -6366,6 +6395,7 @@ int main() {
         RUN_TEST(testCaptureChangesRefreshPreviewGeometryImmediately);
         RUN_TEST(testHotkeyVoiceUsesConfirmedActionChanges);
         RUN_TEST(testAtomicHotkeyPreferencesDoNotEnableAutomaticOutput);
+        RUN_TEST(testHotkeyRecordingProtocolAndLease);
         RUN_TEST(testKeyTrackingConfigurationProtocol);
         RUN_TEST(testProfileChangePreservesDispatchedCalibrationAndTiming);
         RUN_TEST(testPendingCommandsPruneIndependentTimingAcrossProfiles);

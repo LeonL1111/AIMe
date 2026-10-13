@@ -102,10 +102,12 @@ class ControlClientTests final : public QObject {
                 if (command == "get_status" || command == "pause" || command == "resume"
                         || command == "shutdown" || command == "set_target"
                         || command == "set_game_sensitivity" || command == "set_tracking_strength" || dt::previewOption(command)
-                        || command == "configure_key_tracking" || command == "set_hotkey_voice_enabled") {
+                        || command == "configure_key_tracking" || command == "set_hotkey_voice_enabled"
+                        || command == "set_hotkey_recording") {
                     result["paused"] = command == "pause" || command == "get_status";
                     result["running"] = command != "shutdown";
                     result["aim_anchor_revision"] = std::uint64_t{9007199254740993ULL};
+                    if (command == "set_hotkey_recording") result["hotkey_recording"] = payload.at("value");
                     if (scenario_.startsWith(QStringLiteral("input"))) {
                         result["input_backend"] = input_;
                         if (scenario_ == QStringLiteral("input-not-paused")) result["paused"] = false;

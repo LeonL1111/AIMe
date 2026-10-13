@@ -253,6 +253,9 @@ QWidget *createPreviewPage(QWidget *parent) {
         else displayGrid->addWidget(check, displayGrid->count(), 0);
     }
     layout->addWidget(displayBox);
+    auto *protection = description(QObject::tr("辅助输出保护等待 Core 确认。"), content);
+    protection->setObjectName(QStringLiteral("previewOutputProtection"));
+    layout->addWidget(protection);
     auto *showDetails = new QPushButton(QObject::tr("捕获与帧详情"), content);
     showDetails->setObjectName(QStringLiteral("previewDetailsButton"));
     showDetails->setCheckable(true); showDetails->setMinimumHeight(36);
@@ -438,10 +441,10 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     fileFeedback->addWidget(fileStatus, 1); fileFeedback->addWidget(cancelImport);
     layout->addLayout(fileFeedback);
     auto *otherActions = new QHBoxLayout;
-    auto *importV1 = new QPushButton(QObject::tr("导入旧版基础配置"), files);
+    auto *importV1 = new QPushButton(QObject::tr("导入完整设置"), files);
     importV1->setObjectName(QStringLiteral("importV1SettingsButton"));
     importV1->setAccessibleName(importV1->text());
-    importV1->setAccessibleDescription(QObject::tr("选择旧版 settings.json；校验 Profile，等待 Core 确认后保存到当前配置。请先完成或取消草稿。"));
+    importV1->setAccessibleDescription(QObject::tr("选择 settings.json 和它引用的唯一 Profile；核对完整设置，等待 Core 确认后保存到当前数据槽。仅导入跟踪配置时使用跟踪配置导入。"));
     importV1->setProperty("requiresCore", true);
     importV1->setMinimumHeight(36); importV1->setEnabled(false);
     otherActions->addWidget(importV1);
@@ -716,6 +719,20 @@ QWidget *createOtherFeaturesPage(QWidget *parent) {
     auto *axisRetry = unavailableAction(QObject::tr("重试保存"), axisBox);
     axisRetry->setObjectName(QStringLiteral("retryAxisSaveButton")); axisRetry->hide(); axes->addWidget(axisRetry, 0, Qt::AlignLeft);
     layout->addWidget(axisBox);
+    auto *holdDivider = new QFrame(content);
+    holdDivider->setObjectName(QStringLiteral("keyTrackingSectionDivider"));
+    holdDivider->setFixedHeight(1); holdDivider->setStyleSheet(QStringLiteral("background-color: palette(mid);"));
+    layout->addWidget(holdDivider);
+    QVBoxLayout *holdOptions;
+    auto *holdBox = group(QObject::tr("按键跟踪"), content, holdOptions);
+    auto *hold = new QCheckBox(QObject::tr("按键跟踪"), holdBox);
+    hold->setObjectName(QStringLiteral("keyTrackingCheck"));
+    hold->setAccessibleName(hold->text());
+    hold->setAccessibleDescription(QObject::tr("开启后仅在跟踪触发键完整按住时输出，原 X/Y 开关与比例保持。请先在热键页设置触发键。"));
+    hold->setProperty("requiresCore", true); hold->setEnabled(false); holdOptions->addWidget(hold);
+    auto *holdState = description(QObject::tr("默认关闭；等待 Core 确认。"), holdBox);
+    holdState->setObjectName(QStringLiteral("keyTrackingState")); holdOptions->addWidget(holdState);
+    layout->addWidget(holdBox);
     layout->addStretch();
     return scroll;
 }
@@ -724,6 +741,20 @@ QWidget *createHotkeysPage(QWidget *parent) {
     QWidget *content;
     QVBoxLayout *layout;
     auto *scroll = page(QStringLiteral("hotkeysPage"), QObject::tr("热键"), QObject::tr("先录制草稿，再应用并保存"), parent, content, layout);
+    QVBoxLayout *voiceOptions;
+    auto *voiceBox = group(QObject::tr("语音提示"), content, voiceOptions);
+    auto *voice = new QCheckBox(QObject::tr("语音提示"), voiceBox);
+    voice->setObjectName(QStringLiteral("hotkeyVoiceCheck"));
+    voice->setAccessibleName(voice->text());
+    voice->setAccessibleDescription(QObject::tr("默认关闭。启用后仅为成功且改变状态的热键动作播放简短中文提示，应用并保存后生效。"));
+    voice->setProperty("requiresCore", true); voice->setEnabled(false); voiceOptions->addWidget(voice);
+    auto *voiceState = description(QObject::tr("默认关闭；等待 Core 确认。"), voiceBox);
+    voiceState->setObjectName(QStringLiteral("hotkeyVoiceState")); voiceOptions->addWidget(voiceState);
+    layout->addWidget(voiceBox);
+    auto *voiceDivider = new QFrame(content);
+    voiceDivider->setObjectName(QStringLiteral("voiceSectionDivider"));
+    voiceDivider->setFixedHeight(1); voiceDivider->setStyleSheet(QStringLiteral("background-color: palette(mid);"));
+    layout->addWidget(voiceDivider);
     QVBoxLayout *hotkeys;
     auto *hotkeyBox = group(QObject::tr("热键"), content, hotkeys);
     hotkeyBox->setToolTip(QObject::tr("支持组合键、F1–F24、Mouse3/4/5和数字小键盘；Esc取消录制。"));
@@ -804,6 +835,7 @@ QWidget *createDiagnosticsPage(QWidget *parent) {
             std::pair{"verifyCurrentInputButton", "验证当前输入"}}) {
         auto *button = new QPushButton(QObject::tr(caption), inputBox);
         button->setObjectName(QString::fromLatin1(name)); button->setAccessibleName(button->text());
+        button->setAccessibleDescription(QObject::tr("需连接并确认 Core 后执行；结果会保留真实后端和输入效果证据。"));
         button->setProperty("requiresCore", true); button->setMinimumHeight(36); button->setEnabled(false);
         input->addWidget(button, 0, Qt::AlignLeft);
     }

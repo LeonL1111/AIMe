@@ -37,6 +37,7 @@ class LogService;
 class LogModel;
 class LogFilterModel;
 class DiagnosticService;
+class HotkeyEditor;
 class MainWindow final : public QMainWindow {
     Q_OBJECT
 public:
@@ -121,6 +122,13 @@ private:
     BenchmarkCoordinator *benchmark_ = nullptr;
     bool startup_pending_ = false;
     bool hotkey_apply_pending_ = false;
+    void renderFeaturePreferences();
+    void finishHotkeyRecording();
+    QPointer<HotkeyEditor> recording_editor_;
+    QStringList recording_others_;
+    QTimer *recording_timer_ = nullptr;
+    bool recording_pending_ = false;
+    bool recording_release_pending_ = false;
     std::optional<HotkeyValues> submitted_hotkeys_ = std::nullopt;
     QString hotkey_message_;
     bool startup_attempted_ = false;

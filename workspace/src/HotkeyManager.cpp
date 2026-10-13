@@ -369,6 +369,7 @@ void HotkeyManager::run(const std::stop_token stopToken) {
     };
 
     while (!stopToken.stop_requested() && !m_runtimeState.isShutdownRequested()) {
+        m_runtimeState.expireHotkeyRecording();
         const std::uint64_t generation = m_runtimeState.getHotkeyGeneration();
         if (generation != loadedGeneration) {
             const HotkeyValidationResult validation =
