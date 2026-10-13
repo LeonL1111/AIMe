@@ -2229,6 +2229,8 @@ int wmain(const int argc, const wchar_t *const *argv) {
         runtimeLog = std::make_unique<aime::runtime::RuntimeLog>(context, "core");
         auto capabilities = aime::runtime::detail::objectFromJson(aime::core::adopted::captureCapabilities);
         capabilities["execution_mode"] = args.controlSmoke ? "control-smoke" : args.inferenceSmoke ? "inference-smoke" : "normal";
+        if (!args.controlSmoke && !args.inferenceSmoke)
+            capabilities["features"] = nlohmann::json::array({"input_backend_choice.v1"});
         instance = std::make_unique<aime::runtime::CoreInstance>(context, aime::core::adopted::componentId, capabilities.dump());
         if (!runtimeLog->refreshSecrets()) throw std::runtime_error("CORE_LOG_CREDENTIALS");
         logBridge = std::make_unique<aime::runtime::ConsoleLogBridge>(*runtimeLog, args.controlSmoke || args.inferenceSmoke);
@@ -2311,10 +2313,34 @@ int wmain(const int argc, const wchar_t *const *argv) {
         }
 
         failureStage = "CORE_INPUT_INITIALIZATION_FAILED";
-        input = &MouseController::getInstance(aime::runtime::coreRuntimeFile(context, "IbInputSimulator.dll"), aime::core::adopted::inputLibrarySha256);
-        const MouseController &mouseController = *input;
-        runtimeState.setDriver(mouseController.getActiveDriverName());
-        runtimeState.setInputBackendAvailable(true);
+        const auto inputEvent = [&](const MouseInitializationResult &result,
+                                    const std::string &operationId, const std::string &requestId,
+                                    const aime::runtime::ErrorStage stage) {
+            aime::runtime::ErrorEvent event;
+            event.event_id = context.instance_id + ".input." + std::to_string(runtimeState.inputBackendSnapshot().revision);
+            event.module = aime::runtime::ErrorModule::Input;
+            event.stage = stage;
+            event.code = result.ok ? "INPUT_BACKEND_READY" : result.code;
+            event.native_domain = result.native_domain;
+            event.native_value = result.native_value;
+            event.state = result.ok ? aime::runtime::ErrorState::Ready : aime::runtime::ErrorState::Unavailable;
+            event.result = result.ok ? aime::runtime::ErrorResult::Succeeded : aime::runtime::ErrorResult::Failed;
+            event.backend = result.backend;
+            event.operation_id = operationId;
+            event.request_id = requestId;
+            (void)runtimeLog->writeEvent(event);
+            return event;
+        };
+        try {
+            input = &MouseController::getInstance(aime::runtime::coreRuntimeFile(context, "IbInputSimulator.dll"), aime::core::adopted::inputLibrarySha256);
+        } catch (const MouseLibraryError &error) {
+            (void)inputEvent({false, aime::runtime::InputBackend::Logitech, error.what(),
+                error.native_domain, error.native_value}, context.instance_id + ".startup", {}, aime::runtime::ErrorStage::Load);
+            throw;
+        }
+        const auto initialInput = input->initialize(aime::runtime::InputBackend::Logitech);
+        runtimeState.initializeInputBackendState(initialInput, input->getActiveDriverName(),
+            inputEvent(initialInput, context.instance_id + ".startup", {}, aime::runtime::ErrorStage::Initialize));
 
         RawInputMonitor rawInputMonitor(runtimeState);
         rawInputMonitor.start();
@@ -2380,6 +2406,14 @@ int wmain(const int argc, const wchar_t *const *argv) {
         failureStage = "CORE_RUNTIME_FAILED";
 
         while (!runtimeState.isShutdownRequested()) {
+            if (const auto operation = runtimeState.takeInputBackendOperation()) {
+                const auto result = input->initialize(operation->backend);
+                const auto driver = input->getActiveDriverName();
+                if (runtimeState.isShutdownRequested()) continue;
+                const auto event = inputEvent(result, operation->id, operation->requestId,
+                    aime::runtime::ErrorStage::SwitchBackend);
+                (void)runtimeState.completeInputBackendOperation(operation->id, result, driver, event);
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
 

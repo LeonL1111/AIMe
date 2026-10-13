@@ -14,6 +14,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <WinSock2.h>
 #include <WS2tcpip.h>
 #include <Windows.h>
+#include "MouseController.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -103,6 +104,29 @@ constexpr size_t RAW_INPUT_TRACE_LIMIT = 32768;
 }
 
 using Json = nlohmann::json;
+
+const char *inputBackendName(aime::runtime::InputBackend backend) {
+    using aime::runtime::InputBackend;
+    return backend == InputBackend::Logitech ? "logitech" :
+        backend == InputBackend::Windows ? "windows_standard" : "none";
+}
+
+Json inputBackendJson(const InputBackendSnapshot &status) {
+    Json operation = nullptr;
+    if (status.operation) {
+        const auto &value = *status.operation;
+        operation = {{"operation_id", value.id}, {"backend", inputBackendName(value.backend)},
+            {"base_revision", value.baseRevision}, {"state", value.state}};
+    }
+    return {{"schema", "aime.v2.input-backend.v1"}, {"revision", status.revision},
+        {"supported", status.supported}, {"requested_backend", inputBackendName(status.requested)},
+        {"active_backend", inputBackendName(status.active)}, {"stage", status.stage},
+        {"effect", status.effect}, {"error_code", status.code},
+        {"native_domain", aime::runtime::errorName(status.nativeDomain)},
+        {"native_value", status.nativeValue ? Json(std::to_string(*status.nativeValue)) : Json(nullptr)},
+        {"event", status.event ? Json::parse(aime::runtime::serializeErrorEvent(*status.event)) : Json(nullptr)},
+        {"operation", operation}};
+}
 
 struct ProtocolError {
     std::string code;
@@ -617,9 +641,25 @@ TrackingDispatchResult RuntimeState::dispatchTrackingMovement(
     if (dx == 0 && dy == 0)
         return {TrackingDispatchStatus::Blocked,
             !current->boolean("control.x_enabled") && !current->boolean("control.y_enabled") ? "axes_disabled" : "zero_movement", {}};
-    if (dispatch(dx, dy)) return {TrackingDispatchStatus::Dispatched, {}, {}};
+    if (dispatch(dx, dy)) {
+        std::scoped_lock stateLock(m_mutex);
+        if (m_inputBackend.supported) m_inputBackend.effect = "api_accepted";
+        return {TrackingDispatchStatus::Dispatched, {}, {}};
+    }
     m_outputPermission.inputBackendAvailable = false;
     ++m_outputPermission.revision;
+    {
+        std::scoped_lock stateLock(m_mutex);
+        if (m_inputBackend.supported) {
+            m_inputBackend.stage = "unavailable";
+            m_inputBackend.effect = "inconclusive";
+            m_inputBackend.code = "INPUT_DISPATCH_FAILED";
+            m_inputBackend.nativeDomain = aime::runtime::NativeErrorDomain::None;
+            m_inputBackend.nativeValue.reset();
+            m_inputBackend.event.reset();
+            ++m_inputBackend.revision;
+        }
+    }
     return {TrackingDispatchStatus::DriverRejected, "move_relative_failed", "INPUT_DISPATCH_FAILED"};
 }
 
@@ -880,7 +920,17 @@ std::uint64_t RuntimeState::getHotkeyGeneration() const {
 
 void RuntimeState::requestShutdown() {
     std::scoped_lock lock(m_trackingParametersMutex);
+    if (isShutdownRequested()) return;
     m_shutdownRequested.store(true, std::memory_order_release);
+    m_outputPermission.inputBackendAvailable = false;
+    ++m_outputPermission.revision;
+    std::scoped_lock stateLock(m_mutex);
+    if (m_inputBackend.operation &&
+        (m_inputBackend.operation->state == "pending" || m_inputBackend.operation->state == "running")) {
+        m_inputBackend.operation->state = "cancelled";
+        m_inputBackend.stage = "unavailable";
+        ++m_inputBackend.revision;
+    }
 }
 
 bool RuntimeState::isShutdownRequested() const {
@@ -895,6 +945,101 @@ void RuntimeState::setDriver(std::string driverName) {
 std::string RuntimeState::getDriver() const {
     std::scoped_lock lock(m_mutex);
     return m_driver;
+}
+
+InputBackendSnapshot RuntimeState::inputBackendSnapshot() const {
+    std::scoped_lock lock(m_mutex);
+    return m_inputBackend;
+}
+
+void RuntimeState::initializeInputBackendState(const MouseInitializationResult &result,
+    std::string driver, std::optional<aime::runtime::ErrorEvent> event) {
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
+    std::scoped_lock stateLock(m_mutex);
+    m_inputBackend.supported = true;
+    m_inputBackend.requested = result.backend;
+    m_inputBackend.active = result.ok ? result.backend : aime::runtime::InputBackend::None;
+    m_inputBackend.stage = result.ok ? "ready" : "unavailable";
+    m_inputBackend.effect = "unverified";
+    m_inputBackend.code = result.code;
+    m_inputBackend.nativeDomain = result.native_domain;
+    m_inputBackend.nativeValue = result.native_value;
+    m_inputBackend.event = std::move(event);
+    ++m_inputBackend.revision;
+    m_driver = std::move(driver);
+    m_outputPermission.inputBackendAvailable = result.ok && !isShutdownRequested();
+    ++m_outputPermission.revision;
+}
+
+std::string RuntimeState::queueInputBackendOperation(InputBackendOperation operation) {
+    using aime::runtime::InputBackend;
+    if (!aime::runtime::errorIdentifier(operation.id) ||
+        !aime::runtime::errorIdentifier(operation.requestId, true) ||
+        (operation.backend != InputBackend::Logitech && operation.backend != InputBackend::Windows))
+        return "INPUT_OPERATION_INVALID";
+    if (operation.backend == InputBackend::Windows && !operation.confirmed)
+        return "INPUT_CONFIRMATION_REQUIRED";
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
+    std::scoped_lock stateLock(m_mutex);
+    if (!m_inputBackend.supported) return "INPUT_BACKEND_UNSUPPORTED";
+    if (isShutdownRequested()) return "INPUT_SHUTDOWN";
+    if (m_inputBackend.operation && m_inputBackend.operation->id == operation.id) {
+        const auto &current = *m_inputBackend.operation;
+        return current.backend == operation.backend && current.baseRevision == operation.baseRevision &&
+            current.confirmed == operation.confirmed ? "" : "INPUT_OPERATION_CONFLICT";
+    }
+    if (m_inputBackend.operation &&
+        (m_inputBackend.operation->state == "pending" || m_inputBackend.operation->state == "running"))
+        return "INPUT_OPERATION_BUSY";
+    if (operation.baseRevision != m_inputBackend.revision) return "INPUT_REVISION_STALE";
+    expireTrackingParametersLockLocked(std::chrono::steady_clock::now());
+    if (m_trackingParametersLock) return "INPUT_BENCHMARK_LOCKED";
+    operation.state = "pending";
+    m_inputBackend.operation = std::move(operation);
+    m_inputBackend.requested = m_inputBackend.operation->backend;
+    m_inputBackend.stage = "switching";
+    m_inputBackend.effect = "unverified";
+    m_inputBackend.event.reset();
+    m_inputBackend.code.clear();
+    m_inputBackend.nativeDomain = aime::runtime::NativeErrorDomain::None;
+    m_inputBackend.nativeValue.reset();
+    ++m_inputBackend.revision;
+    m_outputPermission.inputBackendAvailable = false;
+    m_outputPermission.triggerHeld = false;
+    ++m_outputPermission.revision;
+    return {};
+}
+
+std::optional<InputBackendOperation> RuntimeState::takeInputBackendOperation() {
+    std::scoped_lock lock(m_mutex);
+    if (isShutdownRequested() || !m_inputBackend.operation || m_inputBackend.operation->state != "pending")
+        return std::nullopt;
+    m_inputBackend.operation->state = "running";
+    return m_inputBackend.operation;
+}
+
+bool RuntimeState::completeInputBackendOperation(const std::string &id,
+    const MouseInitializationResult &result, std::string driver,
+    std::optional<aime::runtime::ErrorEvent> event) {
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
+    std::scoped_lock stateLock(m_mutex);
+    if (isShutdownRequested() || !m_inputBackend.operation ||
+        m_inputBackend.operation->id != id || m_inputBackend.operation->state != "running" ||
+        m_inputBackend.operation->backend != result.backend) return false;
+    m_inputBackend.operation->state = result.ok ? "succeeded" : "failed";
+    m_inputBackend.active = result.ok ? result.backend : aime::runtime::InputBackend::None;
+    m_inputBackend.stage = result.ok ? "ready" : "unavailable";
+    m_inputBackend.effect = "unverified";
+    m_inputBackend.code = result.code;
+    m_inputBackend.nativeDomain = result.native_domain;
+    m_inputBackend.nativeValue = result.native_value;
+    m_inputBackend.event = std::move(event);
+    ++m_inputBackend.revision;
+    m_driver = std::move(driver);
+    m_outputPermission.inputBackendAvailable = result.ok;
+    m_outputPermission.triggerHeld = false;
+    ++m_outputPermission.revision;
+    return true;
 }
 
 void RuntimeState::updateFps(const double fps1s, const double fps5s) {
@@ -1893,6 +2038,7 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
         << ",\"message\":\"" << escapeJson(message) << "\""
         << ",\"running\":" << (m_running.load(std::memory_order_acquire) && !m_runtimeState.isShutdownRequested() ? "true" : "false")
         << ",\"paused\":" << (m_runtimeState.isPaused() ? "true" : "false")
+        << ",\"input_backend\":" << inputBackendJson(m_runtimeState.inputBackendSnapshot()).dump()
         << ",\"output_permission_revision\":" << outputPermission.revision
         << ",\"output_permission\":{\"backend_available\":" << (outputPermission.inputBackendAvailable ? "true" : "false")
         << ",\"preview_safe\":" << (outputPermission.previewSafe ? "true" : "false")
@@ -2812,7 +2958,7 @@ std::string ControlServer::handleRequest(const std::string &request) {
             return m_instance->response(requestId, Json({{"ok", true}, {"identity", identity}}).dump());
         }
         if (identity.at("ready") != true) throw std::runtime_error("CONTROL_CORE_NOT_READY");
-        const auto reply = handleBusinessRequest(route.payload_json);
+        const auto reply = handleBusinessRequest(route.payload_json, requestId);
         const bool trace = command == "drain_tracking_trace" || command == "drain_acquisition_trace" || command == "drain_raw_input_trace";
         return m_instance->response(requestId, reply, trace ? 8 * 1024 * 1024 : 1024 * 1024);
     } catch (const std::exception &error) {
@@ -2824,7 +2970,8 @@ std::string ControlServer::handleRequest(const std::string &request) {
     }
 }
 
-std::string ControlServer::handleBusinessRequest(const std::string &request) {
+std::string ControlServer::handleBusinessRequest(const std::string &request,
+                                               const std::string &requestId) {
     if (request.size() > MAX_REQUEST_SIZE) {
         return buildStatusResponse(false, "request exceeds size limit");
     }
@@ -2832,6 +2979,34 @@ std::string ControlServer::handleBusinessRequest(const std::string &request) {
     try {
         const Json parsed = parseStrictJsonObject(request);
         const std::string command = requireStringField(parsed, "command");
+        if (command == "set_input_backend" || command == "get_input_backend_operation") {
+            std::string code;
+            try {
+                if (command == "set_input_backend") {
+                    requireAllowedFields(parsed, {"command", "backend", "base_revision", "operation_id", "confirmed"});
+                    const auto backend = requireStringField(parsed, "backend");
+                    if (backend != "logitech" && backend != "windows_standard")
+                        throw std::runtime_error("INPUT_OPERATION_INVALID");
+                    InputBackendOperation operation;
+                    operation.id = requireStringField(parsed, "operation_id");
+                    operation.backend = backend == "logitech" ? aime::runtime::InputBackend::Logitech : aime::runtime::InputBackend::Windows;
+                    operation.baseRevision = requireUnsignedIntegerField(parsed, "base_revision");
+                    operation.confirmed = requireBooleanField(parsed, "confirmed");
+                    operation.requestId = requestId;
+                    code = m_runtimeState.queueInputBackendOperation(std::move(operation));
+                } else {
+                    requireAllowedFields(parsed, {"command", "operation_id"});
+                    const auto id = requireStringField(parsed, "operation_id");
+                    const auto status = m_runtimeState.inputBackendSnapshot();
+                    if (!aime::runtime::errorIdentifier(id)) code = "INPUT_OPERATION_INVALID";
+                    else if (!status.operation || status.operation->id != id) code = "INPUT_OPERATION_UNKNOWN";
+                }
+            } catch (const std::exception &) {
+                code = "INPUT_OPERATION_INVALID";
+            }
+            return Json({{"ok", code.empty()}, {"error_code", code},
+                {"input_backend", inputBackendJson(m_runtimeState.inputBackendSnapshot())}}).dump() + "\n";
+        }
         if (command == "get_benchmark_capabilities") {
             requireAllowedFields(parsed, {"command"});
             return buildBenchmarkCapabilities();

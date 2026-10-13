@@ -18,6 +18,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "RawInputMonitor.hpp"
 #include "RuntimeControl.hpp"
 #include "RuntimeContext.hpp"
+#include "MouseController.hpp"
 #include "detector/EndToEndTopK300Adapter.hpp"
 
 #include <nlohmann/json.hpp>
@@ -4409,6 +4410,155 @@ void testTrackingDispatchUsesCurrentCommittedAxes() {
             "both disabled axes must reject output after their commit completes");
 }
 
+void testInputBackendOperationProtocolAndRetry() {
+    using aime::runtime::InputBackend;
+    using aime::runtime::NativeErrorDomain;
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    FakeDetector detector;
+    auto server = ControlServerTestAccess::make(state, detector, 0);
+    auto request = TestJson{{"command", "set_input_backend"}, {"backend", "logitech"},
+        {"base_revision", 1}, {"operation_id", "retry.1"}, {"confirmed", false}};
+    require(controlJson(server, request).at("error_code") == "INPUT_BACKEND_UNSUPPORTED",
+        "control smoke without an input owner must reject backend operations");
+    state.initializeInputBackendState({false, InputBackend::Logitech, "INPUT_DEVICE_NOT_FOUND",
+        NativeErrorDomain::IbInputSimulator, static_cast<std::int64_t>(Send::Error::DeviceNotFound)}, {}, std::nullopt);
+    const auto startup = controlJson(server, TestJson{{"command", "get_status"}}).at("input_backend");
+    require(startup.at("requested_backend") == "logitech" && startup.at("active_backend") == "none"
+        && startup.at("native_domain") == "IbInputSimulator" && startup.at("native_value") == "6"
+        && startup.at("effect") == "unverified" && !state.outputPermissionSnapshot().permitsTracking(),
+        "failed default Logitech initialization must remain queryable with its real native domain");
+    request["base_revision"] = state.inputBackendSnapshot().revision;
+    for (const auto backend : {"windows", "auto", "none"}) {
+        auto invalid = request; invalid["backend"] = backend;
+        require(controlJson(server, invalid).at("error_code") == "INPUT_OPERATION_INVALID",
+            "only the two exact public backend values are valid");
+    }
+    auto windows = request; windows["backend"] = "windows_standard";
+    require(controlJson(server, windows).at("error_code") == "INPUT_CONFIRMATION_REQUIRED",
+        "Windows must have explicit current-request confirmation");
+    auto bad = request; bad["confirmed"] = "true";
+    require(controlJson(server, bad).at("error_code") == "INPUT_OPERATION_INVALID",
+        "confirmation must be a boolean");
+    bad = request; bad["operation_id"] = "bad id";
+    require(controlJson(server, bad).at("error_code") == "INPUT_OPERATION_INVALID",
+        "operation identifiers must be bounded and canonical");
+    bad = request; bad["extra"] = true;
+    require(controlJson(server, bad).at("error_code") == "INPUT_OPERATION_INVALID",
+        "backend requests must reject unknown fields");
+    const auto token = state.getResetToken();
+    state.setPaused(true);
+    const auto pausedToken = state.getResetToken();
+    require(state.lockTrackingParameters("input-test-lock", GetCurrentProcessId(), 1000).ok,
+        "the existing benchmark lease must be available for the boundary test");
+    require(controlJson(server, request).at("error_code") == "INPUT_BENCHMARK_LOCKED",
+        "backend operations must respect an active benchmark owner");
+    require(state.unlockTrackingParameters("input-test-lock").ok, "the test must release its lease");
+    require(controlJson(server, request).at("ok").get<bool>(), "Logitech retry must be accepted");
+    const auto revision = state.inputBackendSnapshot().revision;
+    require(controlJson(server, request).at("ok").get<bool>() && state.inputBackendSnapshot().revision == revision,
+        "a repeated operation ID must be idempotent");
+    auto competing = request; competing["operation_id"] = "retry.2";
+    require(controlJson(server, competing).at("error_code") == "INPUT_OPERATION_BUSY",
+        "at most one backend operation can be pending or running");
+    const auto operation = state.takeInputBackendOperation();
+    require(operation && !state.takeInputBackendOperation(), "the lifecycle owner must take an operation once");
+    const auto switching = controlJson(server, TestJson{{"command", "get_input_backend_operation"},
+        {"operation_id", "retry.1"}});
+    require(switching.at("ok").get<bool>() && switching.at("input_backend").at("stage") == "switching"
+        && switching.at("input_backend").at("operation").at("state") == "running",
+        "status queries must remain available while initialization is running");
+    const MouseInitializationResult failed{false, InputBackend::Logitech, "INPUT_DEVICE_OPEN_FAILED",
+        NativeErrorDomain::IbInputSimulator, static_cast<std::int64_t>(Send::Error::DeviceOpenFailed)};
+    require(!state.completeInputBackendOperation("old", failed, {}, std::nullopt),
+        "an old operation cannot commit a current result");
+    require(state.completeInputBackendOperation("retry.1", failed, {}, std::nullopt),
+        "failure must commit its exact result");
+    require(state.inputBackendSnapshot().active == InputBackend::None && state.isPaused()
+        && state.getResetToken() == pausedToken && pausedToken > token
+        && !state.outputPermissionSnapshot().permitsTracking(),
+        "switch failure must preserve pause and stay closed without fallback or algorithm reset");
+    request["operation_id"] = "retry.2";
+    require(controlJson(server, request).at("error_code") == "INPUT_REVISION_STALE",
+        "completed operations must make previous state revisions stale");
+    request["base_revision"] = state.inputBackendSnapshot().revision;
+    request["backend"] = "windows_standard"; request["confirmed"] = true;
+    require(controlJson(server, request).at("ok").get<bool>(), "explicit Windows choice must be accepted");
+    require(state.takeInputBackendOperation().has_value(), "Windows operation must reach the same owner");
+    const MouseInitializationResult ready{true, InputBackend::Windows, {}, NativeErrorDomain::IbInputSimulator, 0};
+    require(state.completeInputBackendOperation("retry.2", ready, "Windows Standard Input", std::nullopt),
+        "successful explicit selection must commit");
+    require(state.isPaused() && state.inputBackendSnapshot().effect == "unverified"
+        && state.inputBackendSnapshot().active == InputBackend::Windows && state.getResetToken() == pausedToken,
+        "initialization success cannot imply effect verification or resume control");
+    require(!state.completeInputBackendOperation("retry.1", failed, {}, std::nullopt)
+        && state.inputBackendSnapshot().active == InputBackend::Windows,
+        "an older completion cannot overwrite the new backend");
+    require(controlJson(server, TestJson{{"command", "get_input_backend_operation"},
+        {"operation_id", "retry.1"}}).at("error_code") == "INPUT_OPERATION_UNKNOWN",
+        "bounded operation storage must not return a new result for an old ID");
+    state.setPaused(false);
+    const auto config = state.trackingConfig().snapshot();
+    require(state.dispatchTrackingMovement(config->revision(), state.getResetToken(),
+        state.outputPermissionSnapshot().revision, 2, -3, [](int, int) { return true; }).dispatched()
+        && state.inputBackendSnapshot().effect == "api_accepted",
+        "successful nonzero API dispatch must report only API acceptance");
+    require(state.dispatchTrackingMovement(config->revision(), state.getResetToken(),
+        state.outputPermissionSnapshot().revision, 2, -3, [](int, int) { return false; }).status == TrackingDispatchStatus::DriverRejected
+        && state.inputBackendSnapshot().code == "INPUT_DISPATCH_FAILED"
+        && !state.outputPermissionSnapshot().permitsTracking(),
+        "API rejection must invalidate input state and close output atomically");
+}
+
+void testInputBackendShutdownAndDispatchBoundary() {
+    using aime::runtime::InputBackend;
+    using aime::runtime::NativeErrorDomain;
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    const MouseInitializationResult ready{true, InputBackend::Logitech, {}, NativeErrorDomain::IbInputSimulator, 0};
+    state.initializeInputBackendState(ready, "Logitech", std::nullopt);
+    const auto config = state.trackingConfig().snapshot();
+    const auto permission = state.outputPermissionSnapshot();
+    const auto token = state.getResetToken();
+    std::promise<void> entered, release;
+    auto released = release.get_future();
+    auto dispatch = std::async(std::launch::async, [&] {
+        return state.dispatchTrackingMovement(config->revision(), token, permission.revision,
+            4, 3, [&](int, int) { entered.set_value(); released.wait(); return true; });
+    });
+    entered.get_future().wait();
+    std::promise<void> attempting;
+    InputBackendOperation operation{"switch.1", InputBackend::Logitech, state.inputBackendSnapshot().revision, false};
+    auto queued = std::async(std::launch::async, [&] { attempting.set_value(); return state.queueInputBackendOperation(operation); });
+    attempting.get_future().wait();
+    const auto waiting = queued.wait_for(std::chrono::milliseconds(20));
+    release.set_value();
+    require(dispatch.get().dispatched() && queued.get().empty() && waiting == std::future_status::timeout,
+        "backend acceptance must wait for the previous dispatch protected boundary");
+    require(!state.outputPermissionSnapshot().permitsTracking() && state.takeInputBackendOperation(),
+        "the accepted switch must revoke output before the owner starts initialization");
+    int calls = 0;
+    const auto stale = state.dispatchTrackingMovement(config->revision(), token, permission.revision,
+        4, 3, [&](int, int) { ++calls; return true; });
+    require(stale.status == TrackingDispatchStatus::StalePlan && calls == 0,
+        "old planned movements cannot be dispatched during a switch");
+    state.requestShutdown();
+    require(!state.completeInputBackendOperation("switch.1", ready, "Logitech", std::nullopt)
+        && state.inputBackendSnapshot().operation->state == "cancelled"
+        && !state.outputPermissionSnapshot().permitsTracking() && !state.takeInputBackendOperation(),
+        "shutdown must cancel the operation and prevent late initialization reopening output");
+    RuntimeState pending({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    pending.initializeInputBackendState(ready, "Logitech", std::nullopt);
+    require(pending.queueInputBackendOperation({"pending.1", InputBackend::Logitech,
+        pending.inputBackendSnapshot().revision, false}).empty(), "pending shutdown fixture must accept");
+    pending.requestShutdown();
+    const auto cancelledRevision = pending.outputPermissionSnapshot().revision;
+    pending.requestShutdown();
+    require(!pending.takeInputBackendOperation() && pending.inputBackendSnapshot().operation->state == "cancelled"
+        && pending.outputPermissionSnapshot().revision == cancelledRevision
+        && pending.queueInputBackendOperation({"pending.2", InputBackend::Logitech,
+            pending.inputBackendSnapshot().revision, false}) == "INPUT_SHUTDOWN",
+        "pending operations and duplicate shutdown must remain cancelled without starting the DLL");
+}
+
 void testTrackingOutputPermissionReasonsAndRevisions() {
     RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
     const auto config = state.trackingConfig().snapshot();
@@ -5741,6 +5891,8 @@ int main() {
         RUN_TEST(testAxisDemandRatiosAndIndependentDisable);
         RUN_TEST(testTrackingDispatchUsesCurrentCommittedAxes);
         RUN_TEST(testTrackingOutputPermissionReasonsAndRevisions);
+        RUN_TEST(testInputBackendOperationProtocolAndRetry);
+        RUN_TEST(testInputBackendShutdownAndDispatchBoundary);
         RUN_TEST(testTrackingOutputRevocationsSerializeWithDispatch);
         RUN_TEST(testProfileChangePreservesDispatchedCalibrationAndTiming);
         RUN_TEST(testPendingCommandsPruneIndependentTimingAcrossProfiles);

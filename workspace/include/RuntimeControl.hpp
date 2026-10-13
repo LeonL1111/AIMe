@@ -25,8 +25,10 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "DesktopRect.hpp"
 #include "HotkeyManager.hpp"
 #include "TrackingConfig.hpp"
+#include "ErrorCode.hpp"
 
 class Detector;
+struct MouseInitializationResult;
 
 struct TrackingParametersLockInfo {
     bool locked{false};
@@ -501,6 +503,29 @@ struct TrackingDispatchResult {
     }
 };
 
+struct InputBackendOperation {
+    std::string id;
+    aime::runtime::InputBackend backend{aime::runtime::InputBackend::None};
+    std::uint64_t baseRevision{0};
+    bool confirmed{false};
+    std::string requestId;
+    std::string state{"pending"};
+};
+
+struct InputBackendSnapshot {
+    std::uint64_t revision{1};
+    bool supported{false};
+    aime::runtime::InputBackend requested{aime::runtime::InputBackend::Logitech};
+    aime::runtime::InputBackend active{aime::runtime::InputBackend::None};
+    std::string stage{"unavailable"};
+    std::string effect{"unverified"};
+    std::string code;
+    aime::runtime::NativeErrorDomain nativeDomain{aime::runtime::NativeErrorDomain::None};
+    std::optional<std::int64_t> nativeValue;
+    std::optional<aime::runtime::ErrorEvent> event;
+    std::optional<InputBackendOperation> operation;
+};
+
 class RuntimeState {
 public:
     RuntimeState(std::vector<std::string> targets,
@@ -540,6 +565,15 @@ public:
 
     void setDriver(std::string driverName);
     [[nodiscard]] std::string getDriver() const;
+    [[nodiscard]] InputBackendSnapshot inputBackendSnapshot() const;
+    void initializeInputBackendState(const MouseInitializationResult &result,
+                                     std::string driver,
+                                     std::optional<aime::runtime::ErrorEvent> event);
+    [[nodiscard]] std::string queueInputBackendOperation(InputBackendOperation operation);
+    [[nodiscard]] std::optional<InputBackendOperation> takeInputBackendOperation();
+    [[nodiscard]] bool completeInputBackendOperation(const std::string &id,
+        const MouseInitializationResult &result, std::string driver,
+        std::optional<aime::runtime::ErrorEvent> event);
 
     void updateFps(double fps1s, double fps5s);
     [[nodiscard]] double getFps1s() const;
@@ -813,6 +847,7 @@ private:
     };
     mutable std::mutex m_trackingParametersMutex;
     OutputPermissionSnapshot m_outputPermission;
+    InputBackendSnapshot m_inputBackend;
     std::optional<TrackingParametersLockState> m_trackingParametersLock;
     mutable std::mutex m_trackingTraceMutex;
     mutable std::mutex m_rawInputTraceMutex;
@@ -892,7 +927,8 @@ private:
 
     void run();
     [[nodiscard]] std::string handleRequest(const std::string &request);
-    [[nodiscard]] std::string handleBusinessRequest(const std::string &request);
+    [[nodiscard]] std::string handleBusinessRequest(const std::string &request,
+                                                   const std::string &requestId = {});
     [[nodiscard]] std::string buildStatusResponse(bool ok,
                                                   const std::string &message) const;
     [[nodiscard]] std::string buildTrackingTraceResponse(

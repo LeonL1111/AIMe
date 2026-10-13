@@ -21,6 +21,7 @@ add_executable(AimRuntimeTests
 )
 
 target_include_directories(AimRuntimeTests PRIVATE
+        ${PROJECT_SOURCE_DIR}/deps/IbInputSimulator
         ${OpenCV_INCLUDE_DIRS}
         ${AIME_NLOHMANN_JSON_INCLUDE_DIR}
         ${PROJECT_SOURCE_DIR}/include
@@ -93,6 +94,8 @@ target_include_directories(MouseControllerTests PRIVATE "${PROJECT_SOURCE_DIR}/i
     "${PROJECT_SOURCE_DIR}/deps/IbInputSimulator")
 target_link_libraries(MouseControllerTests PRIVATE aime_runtime aime_config User32)
 target_compile_definitions(MouseControllerTests PRIVATE
+    AIME_MOUSE_CONTROLLER_TESTING
+    "AIME_TEST_INVALID_INPUT_LIBRARY=\"${PROJECT_SOURCE_DIR}/LICENSE\""
     "AIME_TEST_INPUT_LIBRARY=\"${AIME_RUNTIME_ROOT}/IbInputSimulator.dll\"")
 aime_compile_options(MouseControllerTests)
 set_target_properties(MouseControllerTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
