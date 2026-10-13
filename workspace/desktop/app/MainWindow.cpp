@@ -302,7 +302,36 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
             closing_ = false; close_requested_ = false; close_waiting_ = false; close_save_discarded_ = false;
             background_requested_ = false; renderControls();
         }
-        presentError(code, stage);
+        if (stage == QStringLiteral("core-exit")) {
+            if (context_ && context_->components.contains("core")) {
+                try {
+                    const auto identity = runtime::detail::objectFromFile(context_->state_root / "instance.json");
+                    const auto &core = context_->components.at("core");
+                    if (identity.at("schema") == "aime.v2.instance.v1" && identity.at("instance_id") == context_->instance_id &&
+                        identity.at("namespace_id") == context_->namespace_id && identity.at("release_id") == context_->release_id &&
+                        identity.at("core_artifact_sha256") == core.artifact_sha256 && identity.at("component_ids").at("core") == core.component_id) {
+                        auto terminal = *context_;
+                        terminal.build_id = identity.at("build_id").get<std::string>();
+                        logs_->setCoreContext(terminal);
+                    }
+                } catch (const std::exception &) { log_error_ = QStringLiteral("LOG_CORE_IDENTITY_UNAVAILABLE"); }
+            }
+            logs_->poll(true);
+            QTimer::singleShot(250, this, [this] { logs_->poll(true); });
+            QTimer::singleShot(500, this, [this, code, stage] { presentError(code, stage); });
+        } else if (stage == QStringLiteral("input-control")) {
+            QTimer::singleShot(0, this, [this, code, stage] {
+                const bool hasSource = std::any_of(errors_.begin(), errors_.end(), [&](const PresentedError &source) {
+                    return source.event && source.event->module != runtime::ErrorModule::Desktop && source.code == code;
+                });
+                if (!hasSource) presentError(code, stage);
+            });
+        } else if (stage == QStringLiteral("core-control") && code.startsWith(QStringLiteral("CONTROL_"))) {
+            QTimer::singleShot(0, this, [this, code, stage] {
+                if (errors_.isEmpty() || errors_.last().code != code || errors_.last().requestId.isEmpty())
+                    presentError(code, stage);
+            });
+        } else presentError(code, stage);
     });
     connect(findChild<BenchmarkResultsView *>(), &BenchmarkResultsView::reportFailed, this,
         [this](const QString &code) { cancelBenchmarkClose(); presentError(code, QStringLiteral("benchmark-report")); });
@@ -338,6 +367,14 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     log_filter_->setSourceModel(log_model_);
     auto *logView = findChild<QListView *>(QStringLiteral("logView")); logView->setModel(log_filter_);
     connect(logs_, &LogService::batchReady, log_model_, &LogModel::appendBatch);
+    connect(logs_, &LogService::batchReady, this, [this](const QList<LogEntry> &entries) {
+        for (const auto &entry : entries) {
+            if (entry.producer != QStringLiteral("core") || !entry.event ||
+                entry.event->result == runtime::ErrorResult::Succeeded ||
+                entry.event->result == runtime::ErrorResult::Cancelled) continue;
+            presentError(ErrorPresenter::describe(*entry.event, entry.instance));
+        }
+    });
     connect(logs_, &LogService::changed, this, &MainWindow::renderLogs);
     connect(logs_, &LogService::errorOccurred, this,
         [this](const QString &code) { presentError(code, QStringLiteral("log-read")); });
@@ -734,6 +771,10 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
         if (client_) client_->refreshParameters();
     });
     connect(&client, &ControlClient::commandAck, this, [this](const QString &command, const QByteArray &bytes, bool accepted) {
+        const auto result = runtime::detail::objectFromJson(bytes.toStdString());
+        if (result.contains("control_event") && !result.at("control_event").is_null())
+            presentError(ErrorPresenter::describe(runtime::parseErrorEvent(result.at("control_event").dump()),
+                context_ ? QString::fromStdString(context_->instance_id) : QString{}));
         if (!accepted) return;
         const auto name = command == QStringLiteral("set_game_sensitivity") ? QStringLiteral("gameSensitivityEditor")
             : command == QStringLiteral("set_tracking_strength") ? QStringLiteral("trackingStrengthEditor") : QString{};
@@ -751,6 +792,15 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
         state_->acceptStatus(status);
         try {
             const auto value = runtime::detail::objectFromJson(status.toStdString());
+            for (const auto *field : {"runtime_failure_event", "hotkey_voice_event", "trigger_monitor_event", "control_event"}) {
+                if (!value.contains(field) || value.at(field).is_null()) continue;
+                const auto event = runtime::parseErrorEvent(value.at(field).dump());
+                const auto id = QString::fromStdString(event.event_id);
+                const bool presented = std::any_of(errors_.begin(), errors_.end(),
+                    [&](const PresentedError &error) { return error.eventId == id; });
+                if (!presented) presentError(ErrorPresenter::describe(event,
+                    context_ ? QString::fromStdString(context_->instance_id) : QString{}));
+            }
             if (value.contains("last_error") && value.at("last_error").is_string()) {
                 const auto raw = value.at("last_error").get<std::string>();
                 const auto code = raw.empty() ? QString{} : QString::fromStdString(runtime::stableErrorCode(raw, "CORE_RUNTIME_FAILED"));
@@ -759,7 +809,9 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
                 const bool structuredInput = value.contains("input_backend") && value.at("input_backend").is_object()
                     && !value.at("input_backend").at("event").is_null()
                     && value.at("input_backend").at("event").at("code") == code.section(QLatin1Char(':'), 0, 0).toStdString();
-                if (!code.isEmpty() && changed && !structuredInput) presentError(code, QStringLiteral("core-runtime"));
+                const bool structuredRuntime = value.contains("runtime_failure_event") && !value.at("runtime_failure_event").is_null()
+                    && value.at("runtime_failure_event").at("code") == code.section(QLatin1Char(':'), 0, 0).toStdString();
+                if (!code.isEmpty() && changed && !structuredInput && !structuredRuntime) presentError(code, QStringLiteral("core-runtime"));
             }
         } catch (const std::exception &) { presentError(QStringLiteral("STATE_STATUS_INVALID"), QStringLiteral("core-status")); }
     });
@@ -768,14 +820,21 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
         parameter_edit_model_->acceptRuntimeResponse(response, QString::fromStdString(context_->instance_id));
     });
     connect(&client, &ControlClient::operationFailed, this, [this](const QString &code) {
-        if (log_writer_) (void)log_writer_->write(runtime::LogLevel::Error, "desktop.control", code.toStdString());
         attaching_ = false;
         parameter_edit_model_->setRuntimeConnected(false);
         state_->setConnection(state_->snapshot() ? RuntimeStateModel::Connection::ConnectionLost : RuntimeStateModel::Connection::Failed, code);
     });
     connect(&client, &ControlClient::requestFailed, this,
         [this](const QString &code, const QString &request, const QString &operation) {
-            presentError(code, QStringLiteral("control-request"), request, operation);
+            if (log_writer_) (void)log_writer_->write(runtime::LogLevel::Info, "desktop.control",
+                "request=" + ErrorPresenter::identifier(request).toStdString() +
+                " result=" + runtime::stableErrorCode(code.toStdString(), "CONTROL_REQUEST_FAILED") +
+                " elapsed_ms=" + std::to_string(client_ ? client_->requestElapsedMs() : 0));
+            QTimer::singleShot(0, this, [this, code, request, operation] {
+                const bool sourcePresented = std::any_of(errors_.begin(), errors_.end(),
+                    [&](const PresentedError &error) { return error.event && error.requestId == request; });
+                if (!sourcePresented) presentError(code, QStringLiteral("control-request"), request, operation);
+            });
         });
     connect(&client, &QObject::destroyed, this, [this] {
         poll_timer_->stop(); freshness_timer_->stop(); parameter_timer_->stop(); attaching_ = false;
@@ -960,10 +1019,38 @@ void MainWindow::changePreference(const char *key, const QVariant &value) {
 }
 void MainWindow::presentError(const QString &code, const QString &stage, const QString &request, const QString &operation) {
     const auto instance = context_ ? QString::fromStdString(controller_->context().instance_id) : QString{};
-    const auto error = ErrorPresenter::describe(code, stage, instance, request, operation);
+    auto error = ErrorPresenter::describe(code, stage, instance, request, operation);
+    if (stage == QStringLiteral("core-exit") && std::any_of(errors_.begin(), errors_.end(),
+            [&](const PresentedError &source) { return source.instanceId == instance && source.event && source.code == error.code; })) return;
+    runtime::ErrorEvent event;
+    event.event_id = error.eventId.toStdString();
+    event.module = runtime::ErrorModule::Desktop;
+    event.stage = stage.startsWith(QStringLiteral("control")) ? runtime::ErrorStage::Connect
+        : stage.contains(QStringLiteral("save")) ? runtime::ErrorStage::Save
+        : stage.contains(QStringLiteral("export")) ? runtime::ErrorStage::Export
+        : stage.contains(QStringLiteral("startup")) ? runtime::ErrorStage::Launch
+        : stage == QStringLiteral("core-exit") ? runtime::ErrorStage::Shutdown : runtime::ErrorStage::Apply;
+    event.code = error.code.toStdString();
+    bool nativeValid = false;
+    const auto native = error.nativeCode.toLongLong(&nativeValid);
+    if (nativeValid) {
+        for (std::size_t index = 1; index < runtime::nativeErrorDomainNames.size(); ++index)
+            if (error.nativeDomain == QString::fromLatin1(runtime::nativeErrorDomainNames[index])) {
+                event.native_domain = static_cast<runtime::NativeErrorDomain>(index); event.native_value = native; break;
+            }
+    }
+    event.request_id = error.requestId.toStdString(); event.operation_id = error.operationId.toStdString();
+    for (auto it = errors_.crbegin(); it != errors_.crend(); ++it) {
+        if (it->instanceId == instance && it->event && it->event->module != runtime::ErrorModule::Desktop) {
+            event.parent_event_id = it->eventId.toStdString(); break;
+        }
+    }
+    if (log_writer_) (void)log_writer_->writeEvent(event);
+    error.event = event; error.eventId = QString::fromStdString(event.event_id);
     presentError(error);
 }
 void MainWindow::presentError(const PresentedError &error) {
+    if (std::any_of(errors_.begin(), errors_.end(), [&](const PresentedError &old) { return old.eventId == error.eventId; })) return;
     const auto &code = error.code;
     const auto &stage = error.stage;
     if (errors_.size() == 64) errors_.removeFirst();
@@ -984,7 +1071,6 @@ void MainWindow::presentError(const PresentedError &error) {
         statusProperties(banner, QStringLiteral("error")); banner->show();
         findChild<QScrollArea *>(QStringLiteral("summaryArea"))->ensureWidgetVisible(banner);
     }
-    if (log_writer_) (void)log_writer_->write(runtime::LogLevel::Error, "desktop.error", (error.stage + QLatin1Char(':') + error.code).toStdString());
     QPointer<MainWindow> guard(this);
     QPointer<QComboBox> history(findChild<QComboBox *>(QStringLiteral("diagnosticErrorHistory")));
     const bool follow = history->currentIndex() == history->count() - 1;

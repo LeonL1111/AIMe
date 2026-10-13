@@ -48,7 +48,12 @@ constexpr Explanation eventExplanations[] = {
     {"CONFIG_STATE_MISMATCH", "已保存配置与 Core 已确认状态不一致。", "刷新并核对运行值与草稿，重新应用并确认后再保存。"},
     {"VOICE_INITIALIZATION_FAILED", "语音提示初始化失败。", "检查系统语音组件和音频设备后重试；其它控制功能可继续使用。"},
     {"VOICE_ZH_CN_UNAVAILABLE", "系统没有可用的中文语音。", "安装或启用系统中文语音后重试；已保存的语音选择会保留。"},
-    {"VOICE_PLAYBACK_FAILED", "语音提示播放失败。", "检查音频设备和原生错误后重试；其它控制功能可继续使用。"}
+    {"VOICE_PLAYBACK_FAILED", "语音提示播放失败。", "检查音频设备和原生错误后重试；其它控制功能可继续使用。"},
+    {"CAPTURE_API_FAILED", "捕获接口返回错误，Core 已安全停止。", "核对捕获对象、显示设备和原生 HRESULT 后重启 Core；原参数保留。"},
+    {"CORE_CAPTURE_FAILED", "捕获线程发生故障，Core 已安全停止。", "查看首次捕获错误，核对显示器和目标窗口后重启 Core。"},
+    {"CORE_DETECTION_FAILED", "检测线程发生故障，Core 已安全停止。", "查看首次检测错误并核对模型、Runtime 和设备状态后重启 Core。"},
+    {"CORE_CONTROL_WORKER_FAILED", "控制线程发生故障，Core 已安全停止。", "查看首次控制错误；确认输入与配置后再重启 Core。"},
+    {"CORE_CONTROL_SERVER_FAILED", "Core 控制连接服务发生故障，Core 已安全停止。", "查看首次 Socket 错误和实例状态，确认旧实例已退出后重启。"}
 };
 }
 QString ErrorPresenter::identifier(const QString &value) {

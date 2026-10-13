@@ -38,6 +38,7 @@ private:
     void handleRawInput(HRAWINPUT input);
     [[nodiscard]] std::string resolveDeviceName(HANDLE device);
     void finishStartup(std::string error);
+    [[nodiscard]] std::string windowsError(const char *operation);
 
     RuntimeState &m_runtimeState;
     std::thread m_thread;

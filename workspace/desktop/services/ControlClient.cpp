@@ -69,6 +69,7 @@ ControlClient::ControlClient(QObject *parent)
     connect(deadline_, &QTimer::timeout, this, [this] {
         if (request_ == Request::Command && active_ && connected_) {
             const auto command = command_;
+            const auto timedOutRequest = QString::fromStdString(request_id_);
             const bool parameters = command == QStringLiteral("apply_tracking_parameters");
             const auto inputOperation = inputCommand(command)
                 ? runtime::detail::objectFromJson(view(command_value_.toByteArray())).at("operation_id").get<std::string>() : std::string{};
@@ -79,6 +80,9 @@ ControlClient::ControlClient(QObject *parent)
             closeSocket(); command_.clear(); command_value_.clear();
             QPointer<ControlClient> guard(this);
             cancelQueued(QStringLiteral("CONTROL_RECONCILING"));
+            if (!guard) return;
+            emit requestFailed(QStringLiteral("CONTROL_TIMEOUT"), timedOutRequest,
+                inputOperation.empty() ? command : QString::fromStdString(inputOperation));
             if (!guard) return;
             emit commandUncertain(command);
             if (guard && active_ && connected_ && !socket_) {
@@ -165,6 +169,12 @@ void ControlClient::fail(const QString &code) {
     if (!uncertain.isEmpty()) emit commandUncertain(uncertain);
     if (guard) emit requestFailed(code, requestId, operationId);
     if (guard) emit operationFailed(code);
+}
+qint64 ControlClient::requestElapsedMs() const {
+    requireThread();
+    if (request_started_at_ == std::chrono::steady_clock::time_point{}) return 0;
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - request_started_at_).count();
 }
 bool ControlClient::sendCommand(const QString &command, const QVariant &value) {
     requireThread();
@@ -290,6 +300,7 @@ bool ControlClient::attach(const runtime::RuntimeContext &context) {
     }
 }
 void ControlClient::startRequest(Request request) {
+    request_started_at_ = std::chrono::steady_clock::now();
     request_ = request;
     request_id_ = QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
     Json packet = {{"protocol_schema", runtime::controlProtocolSchema}, {"instance_id", context_.instance_id},
@@ -369,6 +380,8 @@ void ControlClient::completeResponse(const QByteArray &frame) {
             throw std::runtime_error("CONTROL_RESPONSE_ROUTE");
         const auto kind = request_;
         const bool accepted = reply.at("ok").get<bool>();
+        if (reply.contains("control_event") && !reply.at("control_event").is_null())
+            (void)runtime::parseErrorEvent(reply.at("control_event").dump());
         if (kind == Request::Command && !accepted && !inputCommand(command_)) {
             const auto upstream = reply.value("error_code", std::string{});
             const auto code = upstream == "already_locked" || upstream == "locked"
@@ -455,6 +468,8 @@ void ControlClient::completeResponse(const QByteArray &frame) {
                     throw std::runtime_error("CONTROL_STATUS_FIELDS");
             if (reply.contains("output_permission") && !reply.at("output_permission").is_object())
                 throw std::runtime_error("CONTROL_STATUS_FIELDS");
+            for (const auto *field : {"runtime_failure_event", "hotkey_voice_event", "trigger_monitor_event", "control_event"})
+                if (reply.contains(field) && !reply.at(field).is_null()) (void)runtime::parseErrorEvent(reply.at(field).dump());
             status_ = bytes(reply);
             if (reply.contains("input_backend")) validateInputBackend(bytes(reply.at("input_backend")));
             if (kind == Request::Command) {

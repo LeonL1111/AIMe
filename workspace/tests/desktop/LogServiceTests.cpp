@@ -158,6 +158,29 @@ private slots:
         append(core, QByteArray::fromStdString(expanded.dump()) + '\n');
         QTest::qWait(350); QCOMPARE(model.rowCount(), 3); QVERIFY(service.errorCount() >= 4);
     }
+    void terminalReadRetainsPauseAndSourceIdentity() {
+        QTemporaryDir directory(QString::fromUtf8(AIME_LOG_GUI_FIXTURES) + "/terminal-XXXXXX"); QVERIFY(directory.isValid());
+        const auto value = context(directory);
+        rt::RuntimeLog writer(value, "core");
+        dt::LogService service;
+        dt::LogModel model;
+        connect(&service, &dt::LogService::batchReady, &model, &dt::LogModel::appendBatch);
+        service.bind(value, value.logs_root / "desktop-gui-log-test.log");
+        service.setCoreContext(value);
+        service.setPaused(true);
+        rt::ErrorEvent event;
+        event.event_id = "terminal-first-source"; event.code = "CAPTURE_API_FAILED";
+        event.module = rt::ErrorModule::Capture; event.stage = rt::ErrorStage::Capture;
+        event.native_domain = rt::NativeErrorDomain::HRESULT; event.native_value = -2147024891LL;
+        QVERIFY(writer.writeEvent(event)); QVERIFY(writer.flush());
+        QTest::qWait(250); QCOMPARE(model.rowCount(), 0);
+        service.poll(true);
+        QTRY_COMPARE_WITH_TIMEOUT(model.rowCount(), 1, 3000);
+        QVERIFY(service.isPaused());
+        const auto read = model.data(model.index(0), dt::LogModel::EntryRole).value<dt::LogEntry>();
+        QVERIFY(read.event);
+        QCOMPARE(rt::serializeErrorEvent(*read.event), rt::serializeErrorEvent(event));
+    }
     void rotationTruncationAndPermission() {
         QTemporaryDir directory(QString::fromUtf8(AIME_LOG_GUI_FIXTURES) + QStringLiteral("/rotation-XXXXXX")); QVERIFY(directory.isValid());
         const auto value = context(directory); const auto core = value.logs_root / ("core-" + value.instance_id + ".log");

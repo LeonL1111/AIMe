@@ -3127,6 +3127,7 @@ def create_analysis_package(
 
 
 def initial_summary(metadata: dict[str, Any]) -> str:
+    from BenchmarkResult import runtime_conditions_markdown
     return "\n".join([
         "# AIMe Benchmark",
         "",
@@ -3136,7 +3137,7 @@ def initial_summary(metadata: dict[str, Any]) -> str:
         f"- started_at: `{metadata.get('started_at', '-')}`",
         "- 说明：正式统计尚未完成；若进程异常终止，本文件即为最小失败报告。",
         "",
-    ])
+    ]) + runtime_conditions_markdown(metadata)
 
 
 def build_summary(
@@ -4009,11 +4010,16 @@ def append_trace_records(
     writer: csv.DictWriter,
     selection_writer: csv.DictWriter,
 ) -> None:
+    from BenchmarkResult import OPTIONAL_TRACE_FIELDS, optional_trace_conditions
     for raw_record in raw_records:
+        optional_trace_conditions(raw_record)
         record = enrich_trace_record(raw_record)
         trace_rows.append(record)
         persisted = dict(record)
         persisted.pop('selection_candidates', None)  # This transport object has its own CSV stream.
+        for field in OPTIONAL_TRACE_FIELDS:
+            if field not in writer.fieldnames:
+                persisted.pop(field, None)
         writer.writerow(persisted)
         candidates = raw_record.get("selection_candidates", [])
         if not isinstance(candidates, list):
@@ -4068,6 +4074,7 @@ def write_tracking_episodes(path: Path, episodes: list[dict[str, Any]]) -> None:
 
 
 def failure_summary(metadata: dict[str, Any], error: str) -> str:
+    from BenchmarkResult import runtime_conditions_markdown
     return "\n".join([
         "# AIMe Benchmark 失败报告",
         "",
@@ -4081,7 +4088,7 @@ def failure_summary(metadata: dict[str, Any], error: str) -> str:
         f"- error: `{error}`",
         "- 已保留现有 CSV；本报告不输出质量 PASS。",
         "",
-    ])
+    ]) + runtime_conditions_markdown(metadata)
 
 
 def abort_before_measurement(
@@ -4172,6 +4179,12 @@ def finalize_run(
     metadata: dict[str, Any],
     desired_status: str,
 ) -> bool:
+    from BenchmarkResult import optional_trace_conditions, runtime_conditions_markdown
+    # shortcut: optional Trace flags persist as final metadata; version samples for per-record storage.
+    conditions = next((condition for row in reversed(trace_rows)
+                       if (condition := optional_trace_conditions(row)) is not None), None)
+    if conditions is not None:
+        metadata["tracking_output_conditions_last"] = conditions
     metadata["status"] = "finalizing"
     write_json_atomic(run_dir / "run.json", metadata)
     try:
@@ -4187,7 +4200,7 @@ def finalize_run(
         analysis = analyze_summary(
             rows, trace_rows, metadata, performance_telemetry,
             acquisition_rows, episodes)
-        summary = analysis.markdown
+        summary = analysis.markdown + runtime_conditions_markdown(metadata)
         if _RESULT_WRITER is not None and run_dir == _RESULT_WRITER.directory:
             _RESULT_WRITER.analysis = analysis
         write_text_atomic(run_dir / "summary.md", summary)
@@ -4224,6 +4237,11 @@ def regenerate_offline_report(
     source_metadata = source_dir / "run.json"
     if source_metadata.is_file():
         metadata = json.loads(source_metadata.read_text(encoding="utf-8-sig"))
+        from BenchmarkResult import validate_runtime_metadata
+        validate_runtime_metadata(metadata)
+        if metadata.get("schema") == "aime.benchmark.result" and metadata.get("schema_version") == "1.0.0":
+            metadata = copy.deepcopy(metadata["legacy_payload"])
+            validate_runtime_metadata(metadata)
     rows = load_csv_records(source_dir / "metrics.csv")
     trace_rows = [
         enrich_trace_record(row)
@@ -4460,6 +4478,7 @@ ACQUISITION_TRANSPORT_FIELDS = frozenset({'active_region_candidate', 'detection_
 
 
 def verify_collection_capabilities(snapshot, response):
+    from BenchmarkResult import OPTIONAL_TRACE_FIELDS
     if not response or response.get('ok') is not True or response.get('schema') != 'aime.v2.benchmark-collection.v1':
         raise RuntimeError('BENCH_CORE_CAPABILITIES')
     native = response.get('fields')
@@ -4478,7 +4497,8 @@ def verify_collection_capabilities(snapshot, response):
                  'acquisition_trace': ACQUISITION_TRANSPORT_FIELDS}
     for stream in derived:
         expected = set(snapshot.fields(stream)) - derived[stream]
-        if set(native[stream]) != expected | transport[stream]:
+        optional = set(OPTIONAL_TRACE_FIELDS) - expected if stream == 'tracking_trace' else set()
+        if set(native[stream]) - optional != expected | transport[stream]:
             raise RuntimeError('BENCH_CORE_STREAM_FIELDS: ' + stream)
     candidate_fields = set(native['selection_candidates'])
     required_candidates = set(snapshot.fields('selection_candidates')) - set(native['tracking_trace'])
@@ -4749,6 +4769,13 @@ def main() -> int:
         print("Failed to inspect tracking Trace before warmup.", file=sys.stderr)
         return abort_run(
             "prewarmup_status_failed", "failed to inspect Trace before warmup")
+    from BenchmarkResult import runtime_conditions_from_status
+    try:
+        conditions = runtime_conditions_from_status(pre_warmup_status)
+        if conditions is not None:
+            metadata["runtime_conditions"] = conditions
+    except ValueError as exc:
+        return abort_run("runtime_conditions_invalid", str(exc))
     if as_bool(pre_warmup_status.get("tracking_trace_recording")):
         print("Another tracking Trace session is already recording.", file=sys.stderr)
         return abort_run(
@@ -4877,6 +4904,9 @@ def main() -> int:
         return abort_run(
             "baseline_status_failed", "failed to capture counter baseline")
     try:
+        conditions = runtime_conditions_from_status(baseline_status)
+        if conditions is not None:
+            metadata["runtime_conditions"] = conditions
         runtime_parameter_snapshot = parameter_lease.verify()
         parameter_snapshot = write_runtime_parameter_artifacts(
             run_dir, parameter_path, runtime_parameter_snapshot

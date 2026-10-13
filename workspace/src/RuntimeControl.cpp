@@ -984,6 +984,18 @@ TrackingParametersLockOperationResult RuntimeState::lockTrackingParameters(
     std::scoped_lock lock(m_trackingParametersMutex);
     const auto now = std::chrono::steady_clock::now();
     expireTrackingParametersLockLocked(now);
+    {
+        std::scoped_lock stateLock(m_mutex);
+        if (m_outputPermission.configurationApplying || m_outputPermission.hotkeyRecording ||
+            (m_inputBackend.operation && (m_inputBackend.operation->state == "pending" ||
+             m_inputBackend.operation->state == "running" || m_inputBackend.operation->state == "cancelling"))) {
+            CloseHandle(ownerProcess);
+            result.errorCode = "configuration_busy";
+            result.error = "output conditions are being configured";
+            result.lock = trackingParametersLockInfoLocked(now);
+            return result;
+        }
+    }
     if (m_trackingParametersLock.has_value()) {
         CloseHandle(ownerProcess);
         result.errorCode = "already_locked";
@@ -1429,17 +1441,100 @@ long long RuntimeState::getUptimeSeconds() const {
 
 void RuntimeState::setLastError(std::string error) {
     std::scoped_lock lock(m_mutex);
+    if (m_runtimeFailure) return;
     m_lastError = std::move(error);
 }
 
 void RuntimeState::clearLastError() {
     std::scoped_lock lock(m_mutex);
+    if (m_runtimeFailure) return;
     m_lastError.clear();
 }
 
 std::string RuntimeState::getLastError() const {
     std::scoped_lock lock(m_mutex);
     return m_lastError;
+}
+
+void RuntimeState::bindRuntimeLog(aime::runtime::RuntimeLog &log) {
+    std::scoped_lock lock(m_mutex);
+    m_runtimeLog = &log;
+}
+
+void RuntimeState::reportRuntimeFailure(aime::runtime::ErrorEvent event) {
+    static std::atomic<std::uint64_t> nextEvent{0};
+    if (event.event_id.empty()) event.event_id = "runtime-failure-" + std::to_string(++nextEvent);
+    aime::runtime::validateErrorEvent(event);
+    aime::runtime::RuntimeLog *log = nullptr;
+    bool first = false;
+    {
+        std::scoped_lock dispatchLock(m_trackingParametersMutex);
+        std::scoped_lock stateLock(m_mutex);
+        if (!m_runtimeFailure) {
+            first = true; m_runtimeFailure = event; m_lastError = event.code;
+        } else event.parent_event_id = m_runtimeFailure->event_id;
+        m_outputPermission.inputBackendAvailable = false;
+        invalidateKeyTrackingLocked();
+        ++m_outputPermission.revision;
+        log = m_runtimeLog;
+    }
+    requestShutdown();
+    if (log) (void)log->writeEvent(event);
+    if (first) {
+        std::scoped_lock lock(m_mutex);
+        m_runtimeFailure = std::move(event);
+    }
+}
+
+std::optional<aime::runtime::ErrorEvent> RuntimeState::runtimeFailure() const {
+    std::scoped_lock lock(m_mutex);
+    return m_runtimeFailure;
+}
+
+void RuntimeState::reportInputFailure(aime::runtime::ErrorEvent event) {
+    static std::atomic<std::uint64_t> nextEvent{0};
+    if (event.event_id.empty()) event.event_id = "input-failure-" + std::to_string(++nextEvent);
+    aime::runtime::RuntimeLog *log = nullptr;
+    {
+        std::scoped_lock lock(m_mutex);
+        event.backend = m_inputBackend.active;
+        m_inputBackend.event = event;
+        log = m_runtimeLog;
+        if (!m_runtimeFailure) m_lastError = event.code;
+    }
+    const auto sourceId = event.event_id;
+    if (log) (void)log->writeEvent(event);
+    {
+        std::scoped_lock lock(m_mutex);
+        if (m_inputBackend.event && m_inputBackend.event->event_id == sourceId) m_inputBackend.event = std::move(event);
+    }
+}
+
+void RuntimeState::reportMonitorFailure(std::optional<std::uint32_t> native) {
+    static std::atomic<std::uint64_t> sequence{0};
+    aime::runtime::ErrorEvent event;
+    event.event_id = "trigger-monitor-" + std::to_string(++sequence);
+    event.module = aime::runtime::ErrorModule::Hotkey;
+    event.stage = aime::runtime::ErrorStage::Monitor;
+    event.code = "INPUT_TRIGGER_MONITOR_UNAVAILABLE";
+    event.state = aime::runtime::ErrorState::Unavailable;
+    if (native) { event.native_domain = aime::runtime::NativeErrorDomain::Win32; event.native_value = *native; }
+    aime::runtime::RuntimeLog *log = nullptr;
+    {
+        std::scoped_lock lock(m_mutex);
+        log = m_runtimeLog;
+    }
+    setTriggerInputMonitorStatus(false, event.code);
+    if (log) (void)log->writeEvent(event);
+    {
+        std::scoped_lock lock(m_mutex);
+        m_monitorFailure = std::move(event);
+    }
+}
+
+std::optional<aime::runtime::ErrorEvent> RuntimeState::monitorFailure() const {
+    std::scoped_lock lock(m_mutex);
+    return m_monitorFailure;
 }
 
 void RuntimeState::setCaptureFps(const double fps) {
@@ -2262,6 +2357,7 @@ void RuntimeState::setTriggerInputMonitorStatus(const bool ready, std::string er
     m_triggerInputMonitorReady.store(ready, std::memory_order_release);
     std::scoped_lock stateLock(m_mutex);
     m_triggerInputMonitorError = std::move(error);
+    if (ready) m_monitorFailure.reset();
 }
 
 bool RuntimeState::isTriggerInputMonitorReady() const noexcept {
@@ -2444,6 +2540,8 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
     const auto logHealth = m_log ? m_log->health() : aime::runtime::LogHealth{};
     const auto outputPermission = m_runtimeState.outputPermissionSnapshot();
     const auto voice = m_runtimeState.hotkeyVoiceStatus();
+    const auto fatal = m_runtimeState.runtimeFailure();
+    const auto monitorFailure = m_runtimeState.monitorFailure();
     std::ostringstream oss;
     oss.setf(std::ios::fixed);
     oss.precision(3);
@@ -2453,6 +2551,7 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
         << ",\"running\":" << (m_running.load(std::memory_order_acquire) && !m_runtimeState.isShutdownRequested() ? "true" : "false")
         << ",\"paused\":" << (m_runtimeState.isPaused() ? "true" : "false")
         << ",\"input_backend\":" << inputBackendJson(m_runtimeState.inputBackendSnapshot()).dump()
+        << ",\"runtime_failure_event\":" << (fatal ? aime::runtime::serializeErrorEvent(*fatal) : "null")
         << ",\"output_permission_revision\":" << outputPermission.revision
         << ",\"output_permission\":{\"backend_available\":" << (outputPermission.inputBackendAvailable ? "true" : "false")
         << ",\"phase\":\"" << (outputPermission.phase == KeyTrackingPhase::Held ? "held"
@@ -2488,6 +2587,8 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
         << ",\"hotkey_voice_event\":" << (voice.error_event ? aime::runtime::serializeErrorEvent(*voice.error_event) : "null")
         << ",\"trigger_monitor_available\":" << (m_runtimeState.isTriggerInputMonitorReady() ? "true" : "false")
         << ",\"trigger_monitor_error\":\"" << escapeJson(m_runtimeState.getTriggerInputMonitorError()) << "\""
+        << ",\"trigger_monitor_event\":" << (monitorFailure
+            ? aime::runtime::serializeErrorEvent(*monitorFailure) : "null")
         << ",\"fps_1s\":" << m_runtimeState.getFps1s()
         << ",\"fps_5s\":" << m_runtimeState.getFps5s()
         << ",\"target\":\"" << escapeJson(m_runtimeState.getTarget()) << "\""
@@ -3418,6 +3519,59 @@ std::string ControlServer::handleRequest(const std::string &request) {
 
 std::string ControlServer::handleBusinessRequest(const std::string &request,
                                                const std::string &requestId) {
+    const auto began = std::chrono::steady_clock::now();
+    auto response = handleCommand(request, requestId);
+    if (!m_log) return response;
+    try {
+        const auto input = parseStrictJsonObject(request);
+        const auto command = requireStringField(input, "command");
+        if (!aime::runtime::errorIdentifier(command)) return response;
+        if (command.starts_with("get_") || command.starts_with("drain_") ||
+            command == "heartbeat_tracking_parameters_lock") return response;
+        auto result = parseStrictJsonObject(response);
+        const bool accepted = result.value("ok", false);
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - began).count();
+        if (!accepted) {
+            static std::atomic<std::uint64_t> sequence{0};
+            aime::runtime::ErrorEvent event;
+            event.event_id = "control-result-" + std::to_string(++sequence);
+            event.module = aime::runtime::ErrorModule::Control;
+            event.stage = aime::runtime::ErrorStage::Apply;
+            event.code = aime::runtime::stableErrorCode(result.value("error_code", std::string{}), "CONFIG_APPLY_REJECTED");
+            if (const auto colon = event.code.find(':'); colon != std::string::npos) event.code.resize(colon);
+            event.state = aime::runtime::ErrorState::Rejected;
+            event.result = aime::runtime::ErrorResult::Rejected;
+            if (aime::runtime::errorIdentifier(requestId)) event.request_id = requestId;
+            if (const auto fatal = m_runtimeState.runtimeFailure()) event.parent_event_id = fatal->event_id;
+            bool existingSource = false;
+            if (result.contains("input_backend") && result.at("input_backend").contains("event") &&
+                !result.at("input_backend").at("event").is_null()) {
+                const auto source = aime::runtime::parseErrorEvent(result.at("input_backend").at("event").dump());
+                if (source.code == event.code && source.request_id == event.request_id &&
+                    input.contains("operation_id") && input.at("operation_id").is_string() &&
+                    source.operation_id == input.at("operation_id").get<std::string>()) {
+                    event = source; existingSource = true;
+                }
+            }
+            if (!existingSource) (void)m_log->writeEvent(event);
+            result["control_event"] = Json::parse(aime::runtime::serializeErrorEvent(event));
+            response = result.dump() + "\n";
+            (void)m_log->write(aime::runtime::LogLevel::Info, "core.control",
+                command + " rejected event=" + event.event_id + " elapsed_ms=" + std::to_string(elapsed));
+        } else {
+            (void)m_log->write(accepted ? aime::runtime::LogLevel::Info : aime::runtime::LogLevel::Error,
+                "core.control", command + (accepted ? " succeeded" : " rejected") + " elapsed_ms=" + std::to_string(elapsed));
+        }
+    } catch (const std::exception &) {
+        // The command response is authoritative even if diagnostic projection fails.
+        (void)m_log->write(aime::runtime::LogLevel::Error, "core.control", "CONTROL_RESULT_LOG_FAILED");
+    }
+    return response;
+}
+
+std::string ControlServer::handleCommand(const std::string &request,
+                                       const std::string &requestId) {
     if (request.size() > MAX_REQUEST_SIZE) {
         return buildStatusResponse(false, "request exceeds size limit");
     }
@@ -3477,7 +3631,6 @@ std::string ControlServer::handleBusinessRequest(const std::string &request,
             requireAllowedFields(parsed, {"command"});
             return buildBenchmarkCapabilities();
         }
-        if (m_log) (void)m_log->write(aime::runtime::LogLevel::Debug, "core.control", "request: " + command);
         const auto isTrackingParametersCommand = [](const std::string &value) {
             return value == "get_tracking_parameters" ||
                 value == "apply_tracking_parameters" ||
@@ -3863,6 +4016,7 @@ std::string ControlServer::handleBusinessRequest(const std::string &request,
 void ControlServer::run() {
     std::cout << "ControlServer: listening on 127.0.0.1:" << boundPort() << std::endl;
     std::string failureReason;
+    std::optional<std::int64_t> socketFailure;
 
     while (m_running.load(std::memory_order_acquire) &&
            !m_runtimeState.isShutdownRequested()) {
@@ -3882,8 +4036,8 @@ void ControlServer::run() {
         if (selectResult == 0) continue;
         if (selectResult == SOCKET_ERROR) {
             if (!m_expectedStop.load(std::memory_order_acquire)) {
-                failureReason = "control socket select failed, Winsock error=" +
-                                std::to_string(WSAGetLastError());
+                socketFailure = WSAGetLastError();
+                failureReason = "CORE_CONTROL_SERVER_FAILED";
             }
             break;
         }
@@ -3895,8 +4049,8 @@ void ControlServer::run() {
                                            &clientAddressLength);
         if (clientSocket == INVALID_SOCKET) {
             if (!m_expectedStop.load(std::memory_order_acquire)) {
-                failureReason = "control socket accept failed, Winsock error=" +
-                                std::to_string(WSAGetLastError());
+                socketFailure = WSAGetLastError();
+                failureReason = "CORE_CONTROL_SERVER_FAILED";
                 break;
             }
             continue;
@@ -3944,7 +4098,10 @@ void ControlServer::run() {
         if (failureReason.empty()) {
             failureReason = "control server thread exited unexpectedly";
         }
-        m_runtimeState.setLastError(std::move(failureReason));
-        m_runtimeState.requestShutdown();
+        aime::runtime::ErrorEvent event;
+        event.module = aime::runtime::ErrorModule::Control; event.stage = aime::runtime::ErrorStage::Connect;
+        event.code = "CORE_CONTROL_SERVER_FAILED";
+        if (socketFailure) { event.native_domain = aime::runtime::NativeErrorDomain::Socket; event.native_value = socketFailure; }
+        m_runtimeState.reportRuntimeFailure(std::move(event));
     }
 }

@@ -28,6 +28,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "ErrorCode.hpp"
 
 class Detector;
+namespace aime::runtime { class RuntimeLog; }
 struct MouseInitializationResult;
 struct PreviewOutputSafety;
 class HotkeyVoice;
@@ -648,6 +649,12 @@ public:
     void setLastError(std::string error);
     void clearLastError();
     [[nodiscard]] std::string getLastError() const;
+    void bindRuntimeLog(aime::runtime::RuntimeLog &log);
+    void reportRuntimeFailure(aime::runtime::ErrorEvent event);
+    void reportInputFailure(aime::runtime::ErrorEvent event);
+    void reportMonitorFailure(std::optional<std::uint32_t> native = std::nullopt);
+    [[nodiscard]] std::optional<aime::runtime::ErrorEvent> monitorFailure() const;
+    [[nodiscard]] std::optional<aime::runtime::ErrorEvent> runtimeFailure() const;
 
     void setCaptureFps(double fps);
     [[nodiscard]] double getCaptureFps() const;
@@ -965,6 +972,9 @@ private:
     mutable std::mutex m_rawInputTraceMutex;
     std::string m_driver;
     std::string m_lastError;
+    aime::runtime::RuntimeLog *m_runtimeLog{nullptr};
+    std::optional<aime::runtime::ErrorEvent> m_runtimeFailure;
+    std::optional<aime::runtime::ErrorEvent> m_monitorFailure;
     std::string m_backend;
     CaptureRuntimeStatus m_captureStatus{};
     std::string m_settingsSource;
@@ -1042,6 +1052,8 @@ private:
     [[nodiscard]] std::string handleRequest(const std::string &request);
     [[nodiscard]] std::string handleBusinessRequest(const std::string &request,
                                                    const std::string &requestId = {});
+    [[nodiscard]] std::string handleCommand(const std::string &request,
+                                            const std::string &requestId);
     [[nodiscard]] std::string buildStatusResponse(bool ok,
                                                   const std::string &message) const;
     [[nodiscard]] std::string buildTrackingTraceResponse(

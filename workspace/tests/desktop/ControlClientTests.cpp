@@ -88,6 +88,7 @@ class ControlClientTests final : public QObject {
             if (scenario_ == QStringLiteral("status-timeout") && command == "get_status") return;
             if (scenario_ == QStringLiteral("apply-timeout") && command == "apply_tracking_parameters") return;
             Json result = {{"ok", true}};
+            if (scenario_ == QStringLiteral("malformed-event")) result["control_event"] = Json{{"code", "CONFIG_APPLY_REJECTED"}};
             if (command == "get_identity") {
                 auto identity = rt::detail::objectFromJson(core_->identityJson());
                 if (scenario_ == QStringLiteral("input-unsupported")) identity["capture_capabilities"]["features"] = Json::array();
@@ -611,6 +612,9 @@ private slots:
     }
     void commandTimeoutIsUncertain() {
         dt::ControlClient client; QSignalSpy status(&client, &dt::ControlClient::statusReady);
+        QSignalSpy failures(&client, &dt::ControlClient::requestFailed);
+        qint64 failedElapsed = -1;
+        connect(&client, &dt::ControlClient::requestFailed, this, [&] { failedElapsed = client.requestElapsedMs(); });
         QSignalSpy uncertain(&client, &dt::ControlClient::commandUncertain);
         scenario_.clear(); client.setTimeouts(100ms, 2000ms);
         QVERIFY(client.attach(context_)); QTRY_COMPARE_WITH_TIMEOUT(status.size(), 1, 3000);
@@ -622,6 +626,10 @@ private slots:
         QVERIFY(client.sendCommand(QStringLiteral("pause")));
         QVERIFY(client.sendCommand(QStringLiteral("set_target"), QStringLiteral("t")));
         QTRY_COMPARE_WITH_TIMEOUT(uncertain.size(), 1, 1000);
+        QCOMPARE(failures.size(), 1);
+        QCOMPARE(failures.at(0).at(0).toString(), QStringLiteral("CONTROL_TIMEOUT"));
+        QVERIFY(!failures.at(0).at(1).toString().isEmpty());
+        QVERIFY(failedElapsed >= 90 && failedElapsed < 1000);
         QTRY_COMPARE_WITH_TIMEOUT(status.size(), 2, 1000);
         QVERIFY(writesBlocked); QVERIFY(client.canWrite());
         QCOMPARE(commands_.last(), QStringLiteral("get_status"));
@@ -763,7 +771,7 @@ private slots:
         QTest::addColumn<QString>("scenario");
         for (const auto *name : {"protocol", "instance", "request", "core", "contract", "not-ready", "secret",
                                  "duplicate", "utf8", "depth", "size", "truncated", "framing", "revision-type",
-                                 "namespace", "creation-time", "escaped-secret"})
+                                 "namespace", "creation-time", "escaped-secret", "malformed-event"})
             QTest::newRow(name) << QString::fromLatin1(name);
     }
     void malformedReplies() {

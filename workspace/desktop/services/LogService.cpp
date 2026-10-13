@@ -160,7 +160,7 @@ struct LogService::Result {
 };
 LogService::LogService(QObject *parent) : QObject(parent), timer_(new QTimer(this)), pool_(new QThreadPool(this)) {
     pool_->setMaxThreadCount(1); timer_->setInterval(200);
-    connect(timer_, &QTimer::timeout, this, &LogService::poll);
+    connect(timer_, &QTimer::timeout, this, [this] { poll(); });
 }
 LogService::~LogService() { timer_->stop(); pool_->waitForDone(); }
 void LogService::requireThread() const {
@@ -241,8 +241,8 @@ QString LogService::stateText() const {
         .arg(paused_ ? tr("显示已暂停") : tr("每 200 ms 增量读取")).arg(errors_).arg(rotations_)
         + (state_->cursors[1].enabled ? QString{} : tr("；等待 Core 身份确认"));
 }
-void LogService::poll() {
-    requireThread(); if (!state_ || running_ || paused_) return;
+void LogService::poll(bool terminal) {
+    requireThread(); if (!state_ || running_ || (paused_ && !terminal)) return;
     running_ = true;
     const auto generation = generation_;
     pool_->start([this, state = *state_, generation]() mutable {

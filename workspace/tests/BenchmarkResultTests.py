@@ -11,6 +11,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 import zipfile
 from unittest.mock import patch
@@ -20,7 +21,9 @@ sys.path.insert(0, str(ROOT / 'workspace/tools'))
 sys.path.insert(0, str(ROOT / 'workspace/benchmark'))
 import AIMeBenchmark as benchmark
 import BenchmarkContracts as contracts
-from BenchmarkResult import SessionContractSnapshot, ResultWriter
+from BenchmarkResult import (SessionContractSnapshot, ResultWriter, OPTIONAL_TRACE_FIELDS,
+                             optional_trace_conditions, runtime_conditions_from_status,
+                             runtime_conditions_markdown, validate_runtime_metadata)
 SCHEMA_TOOLS = None
 
 
@@ -38,6 +41,25 @@ def schema_validators():
 
 
 class BenchmarkResultTests(unittest.TestCase):
+    def runtime_status_fixture(self):
+        return {
+            'ok': True, 'auth_token': 'private', 'paused': False, 'running': True,
+            'key_tracking_enabled': True, 'key_tracking_revision': 7,
+            'hotkey_tracking_trigger': 'MouseRight', 'output_permission_revision': 9,
+            'input_backend': {
+                'supported': True, 'revision': 3, 'requested_backend': 'windows_standard',
+                'active_backend': 'windows_standard', 'stage': 'ready', 'effect': 'api_accepted',
+                'error_code': '', 'native_domain': 'none', 'native_value': None, 'event': None,
+                'operation': {'private': 'unregistered'},
+            },
+            'output_permission': {
+                'backend_available': True, 'preview_safe': True, 'preview_protection': 'safe',
+                'key_tracking_enabled': True, 'trigger_held': False, 'hotkey_recording': False,
+                'configuration_applying': False, 'allowed': False, 'phase': 'released',
+                'capture_sequence_floor': 50, 'frame_not_before_ms': 100.5,
+            },
+        }
+
     def writer_fixture(self, directory):
         snapshot = SessionContractSnapshot({'scenario': 'fixture', 'thresholds': benchmark.PASS_LIMITS})
         source = contracts.read_document(ROOT / 'workspace/benchmark/fixtures/result_1.0.0.json')['source']
@@ -55,6 +77,150 @@ class BenchmarkResultTests(unittest.TestCase):
                 output.writeheader()
         writer.write_json('parameter_snapshot.json', {'schema': 'aimer.v1.23.parameter-snapshot.v1', 'version': 'v1.23'})
         return writer
+
+    def test_runtime_conditions_projection_types_and_legacy(self):
+        self.assertIsNone(runtime_conditions_from_status({'ok': True, 'paused': False, 'running': True}))
+        validate_runtime_metadata({'status': 'complete'})
+        self.assertEqual(runtime_conditions_markdown({'status': 'complete'}), '')
+        status = self.runtime_status_fixture()
+        conditions = runtime_conditions_from_status(status)
+        self.assertNotIn('auth_token', conditions)
+        self.assertNotIn('operation', conditions['input_backend'])
+        self.assertEqual(conditions['input_backend']['effect'], 'api_accepted')
+        self.assertFalse(conditions['output_permission']['allowed'])
+        status['output_permission']['allowed'] = True
+        self.assertFalse(conditions['output_permission']['allowed'])
+        for path, value in [
+            (('key_tracking_enabled',), 1), (('key_tracking_revision',), True),
+            (('hotkey_tracking_trigger',), False), (('output_permission_revision',), -1),
+            (('output_permission_revision',), 1 << 64),
+            (('input_backend', 'requested_backend'), 'none'),
+            (('input_backend', 'active_backend'), 'unknown'),
+            (('input_backend', 'stage'), 'failed'),
+            (('input_backend', 'effect'), 'success'),
+            (('output_permission', 'allowed'), 'false'),
+            (('output_permission', 'preview_protection'), 'unknown'),
+            (('output_permission', 'phase'), 'pressed'),
+            (('output_permission', 'frame_not_before_ms'), float('nan')),
+        ]:
+            with self.subTest(path=path, value=value):
+                invalid = copy.deepcopy(conditions)
+                target = invalid if len(path) == 1 else invalid[path[0]]
+                target[path[-1]] = value
+                with self.assertRaisesRegex(contracts.ContractError, 'BENCH_RUNTIME_CONDITIONS'):
+                    validate_runtime_metadata({'runtime_conditions': invalid})
+        with self.assertRaisesRegex(contracts.ContractError, 'BENCH_RUNTIME_CONDITIONS'):
+            validate_runtime_metadata({'runtime_conditions': {**conditions, 'auth_token': 'private'}})
+        partial = runtime_conditions_from_status({'ok': True, 'key_tracking_enabled': False})
+        self.assertEqual(partial, {'key_tracking_enabled': False})
+        self.assertIn('unavailable', runtime_conditions_markdown({'runtime_conditions': partial}))
+        event = {'event_id': 'input-1', 'module': 'input', 'stage': 'dispatch',
+                 'code': 'INPUT_DISPATCH_FAILED', 'native_domain': 'Win32', 'native_value': '5',
+                 'state': 'failed', 'result': 'failed', 'backend': 'windows',
+                 'parent_event_id': '', 'operation_id': '', 'request_id': '', 'occurrence_count': 1}
+        conditions['input_backend']['event'] = event
+        validate_runtime_metadata({'runtime_conditions': conditions})
+        conditions['input_backend']['event']['backend'] = 'unknown'
+        with self.assertRaisesRegex(contracts.ContractError, 'BENCH_RUNTIME_CONDITIONS'):
+            validate_runtime_metadata({'runtime_conditions': conditions})
+
+    def test_runtime_conditions_result_report_and_history_read(self):
+        import BenchmarkHistory as history
+        conditions = runtime_conditions_from_status(self.runtime_status_fixture())
+        record = {'session_id': 1, 'record_id': 2, 'sequence_id': 3,
+                  'output_permission_revision': 9, 'key_tracking_enabled': True,
+                  'trigger_held': False, 'output_allowed': False,
+                  'no_output_reason': 'trigger_not_held'}
+        metadata = {'status': 'complete', 'runtime_conditions': conditions,
+                    'tracking_output_conditions_last': record}
+        with tempfile.TemporaryDirectory(prefix='t15-runtime-', dir=ROOT / 'build') as directory:
+            writer = self.writer_fixture(directory)
+            writer.publish_package(metadata)
+            result = contracts.read_document(writer.path('run.json'))
+            self.assertEqual(result['legacy_payload']['runtime_conditions'], conditions)
+            self.assertEqual(result['legacy_payload']['tracking_output_conditions_last'], record)
+            summary = writer.path('summary.md').read_text(encoding='utf-8')
+            self.assertIn('"key_tracking_enabled": true', summary)
+            self.assertIn('"allowed": false', summary)
+            self.assertIn('"effect": "api_accepted"', summary)
+            self.assertIn('"active_backend": "windows_standard"', summary)
+            with zipfile.ZipFile(writer.path('analysis_package.zip')) as archive:
+                self.assertEqual(json.loads(archive.read('run.json'))['legacy_payload']['runtime_conditions'], conditions)
+            result['legacy_payload']['runtime_conditions']['key_tracking_enabled'] = 'false'
+            class Inputs:
+                def read(self, name):
+                    if name != 'run.json':
+                        raise AssertionError('Invalid runtime metadata must be rejected before reading samples')
+                    return contracts.canonical(result)
+            with self.assertRaisesRegex(contracts.ContractError, 'BENCH_RUNTIME_CONDITIONS'):
+                history.current_input(Inputs(), writer.snapshot)
+
+    def test_optional_output_trace_preserves_frozen_samples(self):
+        snapshot = SessionContractSnapshot({})
+        record = {'session_id': 1, 'record_id': 2, 'sequence_id': 3,
+                  'output_permission_revision': 9, 'key_tracking_enabled': True,
+                  'trigger_held': False, 'output_allowed': False,
+                  'no_output_reason': 'trigger_not_held', 'selection_candidates': [],
+                  'emitted_mouse_x': 0}
+        trace_buffer = io.StringIO()
+        trace_writer = csv.DictWriter(trace_buffer, fieldnames=snapshot.fields('tracking_trace'), extrasaction='raise')
+        selection_writer = csv.DictWriter(io.StringIO(), fieldnames=snapshot.fields('selection_candidates'), extrasaction='raise')
+        rows = []
+        benchmark.append_trace_records([record], rows, trace_writer, selection_writer)
+        self.assertEqual(rows[0]['no_output_reason'], 'trigger_not_held')
+        self.assertEqual(rows[0]['emitted_mouse_x'], 0)
+        projected = optional_trace_conditions(rows[0])
+        self.assertNotIn('emitted_mouse_x', projected)
+        self.assertEqual(projected['record_id'], 2)
+        self.assertFalse(projected['output_allowed'])
+        self.assertEqual(set(projected), set(OPTIONAL_TRACE_FIELDS) | {'session_id', 'record_id', 'sequence_id'})
+        self.assertEqual(len(next(csv.reader(io.StringIO(trace_buffer.getvalue())))), len(snapshot.fields('tracking_trace')))
+        self.assertIsNone(optional_trace_conditions({'record_id': 4, 'emitted_mouse_x': 0}))
+        for field, value in [('output_permission_revision', True), ('key_tracking_enabled', 1),
+                             ('trigger_held', 'false'), ('output_allowed', 0), ('no_output_reason', None)]:
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(contracts.ContractError, 'BENCH_RUNTIME_CONDITIONS'):
+                    benchmark.append_trace_records([{**record, field: value}], [], trace_writer, selection_writer)
+        with self.assertRaises(ValueError):
+            benchmark.append_trace_records([{**record, 'future_unregistered': 1}], [], trace_writer, selection_writer)
+
+    def test_finalization_keeps_bounded_last_permission_snapshot(self):
+        metadata = {'runtime_conditions': runtime_conditions_from_status(self.runtime_status_fixture())}
+        first = {'record_id': 1, 'output_permission_revision': 9, 'output_allowed': False,
+                 'no_output_reason': 'trigger_not_held'}
+        last = {'record_id': 2, 'output_permission_revision': 10, 'output_allowed': True,
+                'no_output_reason': ''}
+        with patch.object(benchmark, '_RESULT_WRITER', None), \
+             patch.object(benchmark, 'write_json_atomic'), \
+             patch.object(benchmark, 'write_tracking_episodes'), \
+             patch.object(benchmark, 'build_tracking_episodes', return_value=[]), \
+             patch.object(benchmark, 'build_performance_telemetry', return_value={}), \
+             patch.object(benchmark, 'analyze_summary', return_value=SimpleNamespace(markdown='fixture')), \
+             patch.object(benchmark, 'write_text_atomic') as write_text:
+            self.assertTrue(benchmark.finalize_run(Path('fixture'), [], [first, last], [], metadata, 'complete'))
+        self.assertEqual(metadata['tracking_output_conditions_last'], last)
+        self.assertIn('"output_allowed": true', write_text.call_args.args[1])
+        self.assertEqual(metadata['status'], 'complete')
+
+    def test_offline_report_reads_legacy_and_versioned_runtime_metadata(self):
+        conditions = runtime_conditions_from_status(self.runtime_status_fixture())
+        legacy = {'scenario': 'fixture', 'runtime_conditions': conditions}
+        documents = [legacy, {'schema': 'aime.benchmark.result', 'schema_version': '1.0.0',
+                              'legacy_payload': legacy}]
+        with tempfile.TemporaryDirectory(prefix='t15-offline-', dir=ROOT / 'build') as directory:
+            source = Path(directory) / 'source'
+            source.mkdir()
+            for index, document in enumerate(documents):
+                (source / 'run.json').write_bytes(contracts.canonical(document))
+                with patch.object(benchmark, 'load_csv_records', return_value=[]), \
+                     patch.object(benchmark, 'write_csv_records'), \
+                     patch.object(benchmark, 'write_json_atomic'), \
+                     patch.object(benchmark, 'write_text_atomic'), \
+                     patch.object(benchmark, 'finalize_run', return_value=True) as finalize, \
+                     patch.object(benchmark, 'create_analysis_package'):
+                    self.assertTrue(benchmark.regenerate_offline_report(source, Path(directory) / str(index), 'fixture'))
+                self.assertEqual(finalize.call_args.args[4]['runtime_conditions'], conditions)
+                self.assertNotIn('legacy_payload', finalize.call_args.args[4])
 
     def test_versioned_package_roundtrip_and_hash_order(self):
         validators = schema_validators()
@@ -188,6 +354,9 @@ class BenchmarkResultTests(unittest.TestCase):
             'acquisition_trace': sorted(set(snapshot.fields('acquisition_trace')) | benchmark.ACQUISITION_TRANSPORT_FIELDS),
             'selection_candidates': sorted(set(snapshot.fields('selection_candidates')) - trace)}}
         benchmark.verify_collection_capabilities(snapshot, capabilities)
+        extended = copy.deepcopy(capabilities)
+        extended['fields']['tracking_trace'].extend(OPTIONAL_TRACE_FIELDS)
+        benchmark.verify_collection_capabilities(snapshot, extended)
         for stream in capabilities['fields']:
             broken = copy.deepcopy(capabilities)
             broken['fields'][stream] = []

@@ -59,7 +59,7 @@ AppController::AppController(QObject *parent) : QObject(parent), supervisor_(new
     connect(supervisor_, &CoreSupervisor::processExited, this, [this](quint32 code) {
         const bool wasStarting = starting_;
         QString startupError;
-        if (starting_ && context_) {
+        if (context_) {
             try {
                 const auto value = runtime::detail::objectFromFile(context_->state_root / "instance.json");
                 if (value.at("instance_id") == context_->instance_id && value.at("namespace_id") == context_->namespace_id) {

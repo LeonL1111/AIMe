@@ -11,6 +11,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
+#include <utility>
 
 namespace aime::runtime {
 // Only complete machine codes (with an optional numeric native status) cross the UI boundary.
@@ -38,6 +39,14 @@ enum class NativeErrorDomain { None, Win32, NTSTATUS, HRESULT, IbInputSimulator,
 enum class ErrorState { Failed, Degraded, Unavailable, Rejected, Ready, Paused, Stopped };
 enum class ErrorResult { Failed, Rejected, Inconclusive, Succeeded, Cancelled, TimedOut };
 enum class InputBackend { None, Logitech, Windows };
+
+class NativeRuntimeError : public std::runtime_error {
+public:
+    NativeRuntimeError(std::string code, NativeErrorDomain domain, std::int64_t value)
+        : std::runtime_error(std::move(code)), native_domain(domain), native_value(value) {}
+    const NativeErrorDomain native_domain;
+    const std::int64_t native_value;
+};
 
 inline constexpr std::array errorModuleNames{"core", "input", "capture", "hotkey", "configuration", "voice", "control", "desktop", "detection", "diagnostic"};
 inline constexpr std::array errorStageNames{"launch", "load", "initialize", "self-test", "connect", "switch-backend", "dispatch", "verify", "monitor",
@@ -80,6 +89,19 @@ struct ErrorEvent {
     std::string parent_event_id, operation_id, request_id;
     std::uint64_t occurrence_count = 1;
 };
+
+inline ErrorEvent exceptionEvent(const std::exception &error, ErrorModule module,
+                                ErrorStage stage, std::string_view fallback) {
+    ErrorEvent event;
+    event.module = module; event.stage = stage;
+    event.code = stableErrorCode(error.what(), fallback);
+    if (const auto colon = event.code.find(':'); colon != std::string::npos) event.code.resize(colon);
+    if (const auto *native = dynamic_cast<const NativeRuntimeError *>(&error)) {
+        event.native_domain = native->native_domain;
+        event.native_value = native->native_value;
+    }
+    return event;
+}
 
 inline bool errorIdentifier(std::string_view value, bool optional = false) {
     if (value.empty()) return optional;

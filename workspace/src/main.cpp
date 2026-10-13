@@ -433,8 +433,8 @@ void captureWorker(std::stop_token stopToken,
         }
     } catch (const std::exception &ex) {
         frameSlot.close();
-        runtimeState.setLastError(ex.what());
-        runtimeState.requestShutdown();
+        runtimeState.reportRuntimeFailure(aime::runtime::exceptionEvent(ex,
+            aime::runtime::ErrorModule::Capture, aime::runtime::ErrorStage::Capture, "CORE_CAPTURE_FAILED"));
         return;
     }
     frameSlot.close();
@@ -1102,8 +1102,8 @@ void inferenceTrackingWorker(std::stop_token stopToken,
         }
     } catch (const std::exception &ex) {
         frameSlot.close();
-        runtimeState.setLastError(ex.what());
-        runtimeState.requestShutdown();
+        runtimeState.reportRuntimeFailure(aime::runtime::exceptionEvent(ex,
+            aime::runtime::ErrorModule::Detection, aime::runtime::ErrorStage::Detect, "CORE_DETECTION_FAILED"));
     }
 }
 
@@ -2114,7 +2114,14 @@ void controlWorker(std::stop_token stopToken,
                     previousPixelSignX.reset();
                     previousPixelSignY.reset();
                     if (dispatchResult.status == TrackingDispatchStatus::DriverRejected)
-                        runtimeState.setLastError(std::string(dispatchResult.errorCode));
+                    {
+                        aime::runtime::ErrorEvent event;
+                        event.module = aime::runtime::ErrorModule::Input;
+                        event.stage = aime::runtime::ErrorStage::Dispatch;
+                        event.code = std::string(dispatchResult.errorCode);
+                        event.state = aime::runtime::ErrorState::Unavailable;
+                        runtimeState.reportInputFailure(std::move(event));
+                    }
                     if (acquisitionForCurrentTick.has_value() &&
                         acquisitionForCurrentTick->noOutputReason.empty()) {
                         acquisitionForCurrentTick->noOutputReason = dispatchResult.reason;
@@ -2252,8 +2259,8 @@ void controlWorker(std::stop_token stopToken,
         }
     } catch (const std::exception &ex) {
         frameSlot.close();
-        runtimeState.setLastError(ex.what());
-        runtimeState.requestShutdown();
+        runtimeState.reportRuntimeFailure(aime::runtime::exceptionEvent(ex,
+            aime::runtime::ErrorModule::Control, aime::runtime::ErrorStage::Dispatch, "CORE_CONTROL_WORKER_FAILED"));
     }
 }
 
@@ -2263,6 +2270,7 @@ int wmain(const int argc, const wchar_t *const *argv) {
     std::unique_ptr<aime::runtime::CoreInstance> instance;
     MouseController *input = nullptr;
     std::string failureStage = "CORE_CONTEXT_FAILED";
+    bool startupFailureLogged = false;
     try {
         for (int index = 1; index < argc; ++index)
             if (std::wstring_view(argv[index]) == L"--help" || std::wstring_view(argv[index]) == L"-h")
@@ -2333,6 +2341,7 @@ int wmain(const int argc, const wchar_t *const *argv) {
                                       args.ctHeadHotkey,
                                       args.tHeadHotkey,
                                   });
+        runtimeState.bindRuntimeLog(*runtimeLog);
         runtimeState.setPaused(context.start_paused);
         if (const auto desktop = context.components.find("desktop"); desktop != context.components.end())
             runtimeState.setKeyTrackingQueries(nativeKeyTrackingQueries(desktop->second.file.wstring()));
@@ -2398,6 +2407,7 @@ int wmain(const int argc, const wchar_t *const *argv) {
         } catch (const MouseLibraryError &error) {
             (void)inputEvent({false, aime::runtime::InputBackend::Logitech, error.what(),
                 error.native_domain, error.native_value}, context.instance_id + ".startup", {}, aime::runtime::ErrorStage::Load);
+            startupFailureLogged = true;
             throw;
         }
         const auto initialInput = input->initialize(aime::runtime::InputBackend::Logitech);
@@ -2625,9 +2635,19 @@ int wmain(const int argc, const wchar_t *const *argv) {
         controlServer.stop();
         hotkeyVoice.shutdown();
         input->close();
+        if (const auto failure = runtimeState.runtimeFailure()) {
+            instance->publish("failed", 0, failure->code);
+            return 1;
+        }
         return 0;
     } catch (const std::exception &ex) {
         if (input) input->close();
+        if (runtimeLog && !startupFailureLogged) {
+            auto event = aime::runtime::exceptionEvent(ex, aime::runtime::ErrorModule::Core,
+                aime::runtime::ErrorStage::Launch, failureStage);
+            event.event_id = "core-launch-failure";
+            (void)runtimeLog->writeEvent(event);
+        }
         if (instance) {
             try { instance->publish("failed", 0, aime::runtime::stableErrorCode(ex.what(), failureStage)); }
             catch (const std::exception &) { std::cerr << "CORE_FAILURE_STATE_WRITE_FAILED" << std::endl; }

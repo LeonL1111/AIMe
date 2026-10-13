@@ -882,10 +882,12 @@ private slots:
         window->bindRuntime(client, context, false, {}, {}, false);
         client.requestFailed(QStringLiteral("CONTROL_TIMEOUT"), QStringLiteral("request-one"), QStringLiteral("operation-one"));
         auto *history = window->findChild<QComboBox *>(QStringLiteral("diagnosticErrorHistory")); QVERIFY(history);
+        QTRY_COMPARE(history->count(), 1);
         const auto first = history->currentData().toMap().value(QStringLiteral("details")).toString();
         QVERIFY(first.contains(QString::fromStdString(context.instance_id)));
         QVERIFY(first.contains(QStringLiteral("请求：request-one"))); QVERIFY(first.contains(QStringLiteral("操作：operation-one")));
         client.requestFailed(QStringLiteral("CONTROL_TIMEOUT"), QStringLiteral("request-two"), QStringLiteral("operation-two"));
+        QTRY_COMPARE(history->count(), 2);
         const auto second = history->currentData().toMap().value(QStringLiteral("details")).toString();
         QVERIFY(second.contains(QStringLiteral("请求：request-two"))); QVERIFY(!second.contains(QStringLiteral("request-one")));
         history->setCurrentIndex(0);
@@ -903,6 +905,60 @@ private slots:
         QVERIFY(reentered); QVERIFY(!guard.isNull()); QCOMPARE(history->count(), 3);
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         QVERIFY(guard.isNull());
+    }
+    void runtimeFailureSourceSurvivesExitAndTimeoutExport() {
+        namespace rt = aime::runtime;
+        QTemporaryDir dir(QApplication::applicationDirPath() + QStringLiteral("/runtime-error-XXXXXX")); QVERIFY(dir.isValid());
+        rt::RuntimeContext context;
+        context.data_root = rt::fs::path(dir.path().toStdWString()) / "data";
+        context.package_root = rt::fs::path(dir.path().toStdWString()) / "payload";
+        context.mode = "test"; context.app_version = "v2.1.1"; context.runtime_id = "r2";
+        context.instance_id = "10000000-0000-4000-8000-000000000001";
+        aime::desktop::MainWindow window;
+        aime::desktop::ControlClient client(&window);
+        window.bindRuntime(client, context, false, {}, {}, false);
+        rt::ErrorEvent source;
+        source.event_id = "capture-first-source"; source.module = rt::ErrorModule::Capture; source.stage = rt::ErrorStage::Capture;
+        source.code = "CAPTURE_API_FAILED"; source.native_domain = rt::NativeErrorDomain::HRESULT; source.native_value = -2147024891LL;
+        const auto status = rt::detail::Json{{"last_error", source.code},
+            {"runtime_failure_event", rt::detail::Json::parse(rt::serializeErrorEvent(source))}}.dump();
+        client.statusReady(QByteArray::fromStdString(status));
+        auto *history = window.findChild<QComboBox *>(QStringLiteral("diagnosticErrorHistory")); QVERIFY(history);
+        QCOMPARE(history->count(), 1);
+        QVERIFY(history->currentData().toMap().value(QStringLiteral("details")).toString().contains(QStringLiteral("capture-first-source")));
+        aime::desktop::LogEntry record{{}, QStringLiteral("error"), QStringLiteral("capture"), QStringLiteral("core"),
+            QString::fromStdString(context.instance_id), QStringLiteral("CAPTURE_API_FAILED"), false, false};
+        record.event = source; record.sourceSchema = "aime.v2.log.v2";
+        window.findChild<aime::desktop::LogService *>()->batchReady({record});
+        QCOMPARE(history->count(), 1);
+        window.findChild<aime::desktop::AppController *>()->errorOccurred(QStringLiteral("CAPTURE_API_FAILED"), QStringLiteral("core-exit"));
+        client.requestFailed(QStringLiteral("CONTROL_TIMEOUT"), QStringLiteral("later-timeout"), QStringLiteral("get_status"));
+        QTRY_COMPARE(history->count(), 2);
+        QTest::qWait(550);
+        QCOMPARE(history->count(), 2);
+        rt::ErrorEvent rejected;
+        rejected.event_id = "configuration-source"; rejected.code = "HOTKEY_TRIGGER_REQUIRED";
+        rejected.module = rt::ErrorModule::Control; rejected.stage = rt::ErrorStage::Apply;
+        rejected.state = rt::ErrorState::Rejected; rejected.result = rt::ErrorResult::Rejected;
+        rejected.request_id = "configuration-request";
+        client.requestFailed(QStringLiteral("HOTKEY_TRIGGER_REQUIRED"), QStringLiteral("configuration-request"), QStringLiteral("configure_key_tracking"));
+        client.commandAck(QStringLiteral("configure_key_tracking"), QByteArray::fromStdString(rt::detail::Json{
+            {"ok", false}, {"control_event", rt::detail::Json::parse(rt::serializeErrorEvent(rejected))}}.dump()), false);
+        QCoreApplication::processEvents();
+        QCOMPARE(history->count(), 3);
+        window.findChild<QPushButton *>(QStringLiteral("exportDiagnosticsButton"))->click();
+        auto *label = window.findChild<QLabel *>(QStringLiteral("diagnosticState"));
+        QTRY_VERIFY_WITH_TIMEOUT(label->text().contains(QStringLiteral("诊断已保存")), 5000);
+        QDirIterator files(aime::desktop::storage::name(context.data_root / "diagnostics"),
+            {"diagnostic.json"}, QDir::Files, QDirIterator::Subdirectories);
+        QVERIFY(files.hasNext());
+        const auto bytes = aime::desktop::storage::read(context, rt::fs::path(files.next().toStdWString()));
+        const auto exported = rt::detail::Json::parse(bytes.toStdString()).at("errors");
+        QCOMPARE(exported.size(), std::size_t{3});
+        QCOMPARE(exported.at(0).at("event"), rt::detail::Json::parse(rt::serializeErrorEvent(source)));
+        QCOMPARE(exported.at(1).at("event").at("parent_event_id").get<std::string>(), source.event_id);
+        QCOMPARE(exported.at(1).at("event").at("request_id").get<std::string>(), std::string("later-timeout"));
+        QCOMPARE(exported.at(2).at("event"), rt::detail::Json::parse(rt::serializeErrorEvent(rejected)));
     }
     void diagnosticTechnicalDetailsKeepIdentityAndPathsLocal() {
         aime::desktop::MainWindow window;

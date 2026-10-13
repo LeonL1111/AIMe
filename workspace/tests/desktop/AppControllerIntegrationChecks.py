@@ -192,6 +192,14 @@ def run_peer(channel: str) -> dict:
                         assert type(status['runtime_log_overrun_count']) is int
                         assert type(status['runtime_log_error_count']) is int and status['runtime_log_error_count'] == 0
                     time.sleep(.05)
+                time.sleep(.5)
+                assert log.stat().st_size == before, 'Normal status polling must not produce per-request records'
+                packet['command'] = 'pause'
+                packet['request_id'] = 'control-' + uuid.uuid4().hex
+                with socket.create_connection(('127.0.0.1', identity['control_port']), timeout=5) as connection:
+                    connection.sendall(json.dumps(packet).encode('utf-8') + b'\n')
+                    paused = json.loads(connection.makefile('rb').readline(1048577))
+                    assert paused['ok'] and paused['paused'], 'No-op pause must preserve the safe independent Core state'
                 deadline = time.monotonic() + 5
                 while log.stat().st_size <= before and time.monotonic() < deadline:
                     time.sleep(.05)

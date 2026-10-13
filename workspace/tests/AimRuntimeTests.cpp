@@ -17,6 +17,9 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "HotkeyManager.hpp"
 #include "RawInputMonitor.hpp"
 #include "RuntimeControl.hpp"
+#include "RuntimeLog.hpp"
+#include "WindowsPath.hpp"
+#include <fstream>
 #include "Win32PreviewWindow.hpp"
 #include "HotkeyVoice.hpp"
 #include "RuntimeContext.hpp"
@@ -46,8 +49,9 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <opencv2/imgproc.hpp>
 
 struct ControlServerTestAccess {
-    static ControlServer make(RuntimeState &state, Detector &detector, unsigned short port) {
-        return ControlServer(state, detector, port, {}, nullptr);
+    static ControlServer make(RuntimeState &state, Detector &detector, unsigned short port,
+                              aime::runtime::RuntimeLog *log = nullptr) {
+        return ControlServer(state, detector, port, {}, nullptr, log);
     }
     static std::string request(ControlServer &server, const std::string &request) {
         return server.handleRequest(request);
@@ -4885,6 +4889,92 @@ void testAtomicHotkeyPreferencesDoNotEnableAutomaticOutput() {
         "incomplete full bundle should leave every setting intact");
 }
 
+void testRuntimeFailureKeepsTypedFirstCause() {
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    state.setInputBackendAvailable(true);
+    const auto revision = state.outputPermissionSnapshot().revision;
+    const aime::runtime::NativeRuntimeError source("CAPTURE_API_FAILED",
+        aime::runtime::NativeErrorDomain::HRESULT, static_cast<std::int64_t>(E_ACCESSDENIED));
+    state.reportRuntimeFailure(aime::runtime::exceptionEvent(source, aime::runtime::ErrorModule::Capture,
+        aime::runtime::ErrorStage::Capture, "CORE_CAPTURE_FAILED"));
+    const auto first = state.runtimeFailure();
+    require(first && first->native_domain == aime::runtime::NativeErrorDomain::HRESULT
+        && first->native_value == static_cast<std::int64_t>(E_ACCESSDENIED) && first->code == "CAPTURE_API_FAILED"
+        && first->stage == aime::runtime::ErrorStage::Capture && state.isShutdownRequested()
+        && !state.outputPermissionSnapshot().permitsTracking() && state.outputPermissionSnapshot().revision > revision,
+        "fatal capture must retain its actual HRESULT and revoke before shutdown");
+    state.setLastError("CONTROL_TIMEOUT"); state.clearLastError();
+    state.reportRuntimeFailure(aime::runtime::exceptionEvent(std::runtime_error("arbitrary exception text"),
+        aime::runtime::ErrorModule::Control, aime::runtime::ErrorStage::Connect, "CORE_CONTROL_SERVER_FAILED"));
+    require(state.runtimeFailure()->event_id == first->event_id && state.getLastError() == first->code
+        && state.runtimeFailure()->native_value == first->native_value, "secondary failure or clearing must not replace the first cause");
+    FakeDetector detector; auto server = ControlServerTestAccess::make(state, detector, 0);
+    const auto status = controlJson(server, {{"command", "get_status"}});
+    require(aime::runtime::parseErrorEvent(status.at("runtime_failure_event").dump()).event_id == first->event_id,
+        "GUI status must retain the same source failure event");
+    RuntimeState normal({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    normal.requestShutdown();
+    require(!normal.runtimeFailure(), "normal shutdown must not synthesize a failure event");
+    const auto unknown = aime::runtime::exceptionEvent(std::runtime_error("API failed HRESULT=0x80070005"),
+        aime::runtime::ErrorModule::Detection, aime::runtime::ErrorStage::Detect, "CORE_DETECTION_FAILED");
+    require(unknown.native_domain == aime::runtime::NativeErrorDomain::None && !unknown.native_value,
+        "exception text must never be reinterpreted as a claimed native result");
+}
+
+void testRuntimeDiagnosticSourceAndPolling() {
+    namespace rt = aime::runtime;
+    rt::RuntimeContext context;
+    context.mode = "dev"; context.namespace_id = "dev:runtime-diagnostic-tests";
+    context.instance_id = "runtime-diagnostic";
+    context.build_id = rt::sha256Text("runtime diagnostics");
+    context.package_root = rt::currentExecutable().parent_path();
+    context.data_root = context.package_root.parent_path() / "diagnostic-fixtures" /
+        (std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
+    context.logs_root = context.data_root / "logs"; context.state_root = context.data_root / "state";
+    context.credentials_file = context.state_root / "credentials.json";
+    rt::RuntimeLog log(context, "core");
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    state.bindRuntimeLog(log);
+    FakeDetector detector; auto server = ControlServerTestAccess::make(state, detector, 0, &log);
+    require(log.flush(), "diagnostic producer initial flush");
+    const auto before = rt::fs::file_size(log.file());
+    for (int i = 0; i < 8; ++i) {
+        require(controlJson(server, {{"command", "get_status"}}).at("ok") == true, "status fixture");
+        require(controlJson(server, {{"command", "get_tracking_parameters"}}).at("ok") == true, "parameter fixture");
+    }
+    require(log.flush() && rt::fs::file_size(log.file()) == before, "normal polling must not write per-request records");
+    const auto rejected = controlJson(server, {{"command", "configure_key_tracking"}, {"enabled", true},
+        {"trigger", "none"}, {"base_revision", state.outputPermissionSnapshot().keyTrackingRevision}});
+    require(rejected.at("ok") == false && rejected.contains("control_event"), "rejected transaction has source result");
+    state.reportMonitorFailure(ERROR_ACCESS_DENIED);
+    const auto monitor = state.monitorFailure();
+    require(monitor && monitor->native_domain == rt::NativeErrorDomain::Win32 &&
+        monitor->native_value == ERROR_ACCESS_DENIED, "monitor source carries actual Win32 domain");
+    state.reportMonitorFailure(ERROR_ACCESS_DENIED);
+    require(state.monitorFailure()->event_id == monitor->event_id && state.monitorFailure()->occurrence_count == 2,
+        "repeated monitor failure must reuse bounded canonical event");
+    state.reportRuntimeFailure(rt::exceptionEvent(rt::NativeRuntimeError("CAPTURE_API_FAILED",
+        rt::NativeErrorDomain::HRESULT, E_ACCESSDENIED), rt::ErrorModule::Capture, rt::ErrorStage::Capture, "CORE_CAPTURE_FAILED"));
+    const auto first = state.runtimeFailure();
+    state.reportRuntimeFailure(rt::exceptionEvent(std::runtime_error("CONTROL_TIMEOUT"), rt::ErrorModule::Control,
+        rt::ErrorStage::Connect, "CORE_CONTROL_SERVER_FAILED"));
+    require(log.flush(), "diagnostic source flush");
+    std::ifstream file(log.file(), std::ios::binary); std::string line;
+    bool foundFirst = false, foundParent = false, foundResult = false;
+    while (std::getline(file, line)) {
+        const auto record = TestJson::parse(line);
+        if (record.at("event").is_null()) continue;
+        const auto event = rt::parseErrorEvent(record.at("event").dump());
+        if (event.event_id == first->event_id) {
+            foundFirst = true;
+            require(rt::serializeErrorEvent(event) == rt::serializeErrorEvent(*first), "source/read/status event identity and native fields agree");
+        }
+        foundParent |= event.parent_event_id == first->event_id;
+        foundResult |= record.at("event") == rejected.at("control_event");
+    }
+    require(file.eof() && foundFirst && foundParent && foundResult, "source first cause, later timeout parent and control result retained");
+}
+
 void testBasicConfigurationProtectionPreservesPauseAndTracking() {
     RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
     state.setInputBackendAvailable(true);
@@ -4893,6 +4983,8 @@ void testBasicConfigurationProtectionPreservesPauseAndTracking() {
     FakeDetector detector; auto server = ControlServerTestAccess::make(state, detector, 0);
     require(controlJson(server, {{"command", "set_configuration_applying"}, {"value", true}})
         .at("configuration_applying") == true, "preference transaction must confirm output protection");
+    require(state.lockTrackingParameters("guarded-capture", GetCurrentProcessId(), 1000).errorCode == "configuration_busy",
+        "Benchmark must not freeze half-applied output conditions");
     auto permission = state.outputPermissionSnapshot();
     int calls = 0;
     const auto result = state.dispatchTrackingMovement(profile->revision(), token, permission.revision,
@@ -6451,6 +6543,8 @@ int main() {
         RUN_TEST(testHotkeyRecordingProtocolAndLease);
         RUN_TEST(testKeyTrackingConfigurationRevisionIsIndependentOfHold);
         RUN_TEST(testBasicConfigurationProtectionPreservesPauseAndTracking);
+        RUN_TEST(testRuntimeFailureKeepsTypedFirstCause);
+        RUN_TEST(testRuntimeDiagnosticSourceAndPolling);
         RUN_TEST(testKeyTrackingConfigurationProtocol);
         RUN_TEST(testProfileChangePreservesDispatchedCalibrationAndTiming);
         RUN_TEST(testPendingCommandsPruneIndependentTimingAcrossProfiles);
