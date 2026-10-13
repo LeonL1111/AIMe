@@ -4648,6 +4648,11 @@ void testTrackingOutputPermissionReasonsAndRevisions() {
     const auto dispatch = [&](std::uint64_t permission) {
         return state.dispatchTrackingMovement(config->revision(), generation, permission, 8, -9, sink);
     };
+    bool triggerDown = false;
+    state.setKeyTrackingQueries({[&](int key) { return key == VK_F10 && triggerDown; },
+        [](const CaptureRuntimeStatus &) { return KeyTrackingFocus{10, 20, true}; }});
+    state.setRawInputMonitorStatus(true, {});
+    state.setTriggerInputMonitorStatus(true, {});
     auto permission = state.outputPermissionSnapshot();
     auto result = dispatch(permission.revision);
     require(!permission.permitsTracking() && result.status == TrackingDispatchStatus::Blocked
@@ -4663,12 +4668,14 @@ void testTrackingOutputPermissionReasonsAndRevisions() {
     state.setInputBackendAvailable(true);
     require(state.outputPermissionSnapshot().revision == permission.revision,
         "unchanged permission state must not invalidate a plan");
-    state.setKeyTrackingOutputPermission(true, false);
+    require(state.configureKeyTracking(true, "F10"), "valid trigger configuration must succeed");
+    state.synchronizeKeyTracking();
     permission = state.outputPermissionSnapshot();
     result = dispatch(permission.revision);
     require(result.status == TrackingDispatchStatus::Blocked && result.reason == "trigger_not_held"
         && result.errorCode.empty() && calls == 1, "unheld trigger is a normal output block");
-    state.setKeyTrackingOutputPermission(true, true);
+    triggerDown = true;
+    state.onTrackingKeyEvent(VK_F10, true);
     permission = state.outputPermissionSnapshot();
     require(dispatch(permission.revision).dispatched() && calls == 2, "held permission must permit fresh output");
     state.setPreviewOutputSafe(false);
@@ -4679,7 +4686,7 @@ void testTrackingOutputPermissionReasonsAndRevisions() {
     result = dispatch(permission.revision);
     require(result.status == TrackingDispatchStatus::StalePlan && result.reason == "permission_revision_changed"
         && calls == 2, "revoked then restored permission must never replay an older plan");
-    state.setKeyTrackingOutputPermission(false, false);
+    require(state.configureKeyTracking(false, "none"), "key tracking disable must succeed");
     require(dispatch(state.outputPermissionSnapshot().revision).dispatched() && calls == 3,
         "turning off key tracking must restore the original output condition");
     const auto beforeFailure = state.outputPermissionSnapshot();
@@ -4701,7 +4708,7 @@ void testTrackingOutputRevocationsSerializeWithDispatch() {
     for (const auto revoke : std::array<Revoke, 5>{
             [](RuntimeState &state) { state.setInputBackendAvailable(false); },
             [](RuntimeState &state) { state.setPreviewOutputSafe(false); },
-            [](RuntimeState &state) { state.setKeyTrackingOutputPermission(true, false); },
+            [](RuntimeState &state) { (void)state.configureKeyTracking(true, "F10"); },
             [](RuntimeState &state) { state.setPaused(true); },
             [](RuntimeState &state) { state.requestShutdown(); }}) {
         RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");

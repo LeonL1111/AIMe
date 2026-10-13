@@ -521,6 +521,8 @@ RuntimeState::RuntimeState(std::vector<std::string> targets,
         throw std::invalid_argument("invalid hotkey configuration: " + validation.error);
     }
     m_hotkeyBindings = validation.normalized;
+    m_trackingChord = validation.chords[5];
+    m_keyTrackingQueries = nativeKeyTrackingQueries();
 }
 
 RuntimeState::~RuntimeState() {
@@ -598,8 +600,10 @@ OutputPermissionSnapshot RuntimeState::outputPermissionSnapshot() const {
 
 void RuntimeState::setInputBackendAvailable(const bool available) {
     std::scoped_lock lock(m_trackingParametersMutex);
-    if (m_outputPermission.inputBackendAvailable != available) {
-        m_outputPermission.inputBackendAvailable = available;
+    const bool effective = available && !isShutdownRequested();
+    if (m_outputPermission.inputBackendAvailable != effective) {
+        m_outputPermission.inputBackendAvailable = effective;
+        invalidateKeyTrackingLocked();
         ++m_outputPermission.revision;
     }
 }
@@ -612,13 +616,148 @@ void RuntimeState::setPreviewOutputSafe(const bool safe) {
     }
 }
 
-void RuntimeState::setKeyTrackingOutputPermission(const bool enabled, const bool held) {
-    std::scoped_lock lock(m_trackingParametersMutex);
-    if (m_outputPermission.keyTrackingEnabled != enabled || m_outputPermission.triggerHeld != held) {
-        m_outputPermission.keyTrackingEnabled = enabled;
-        m_outputPermission.triggerHeld = held;
+void RuntimeState::invalidateKeyTrackingLocked() {
+    m_keyTrackingPhase = KeyTrackingPhase::WaitingRelease;
+    m_trackingFocus = {};
+    if (m_outputPermission.triggerHeld) {
+        m_outputPermission.triggerHeld = false;
         ++m_outputPermission.revision;
     }
+}
+
+void RuntimeState::invalidateKeyTracking() {
+    std::scoped_lock lock(m_trackingParametersMutex);
+    invalidateKeyTrackingLocked();
+}
+
+bool RuntimeState::configureKeyTracking(const bool enabled, const std::string &binding,
+                                       std::string *error) {
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
+    std::scoped_lock stateLock(m_mutex);
+    HotkeyBindings proposed = m_hotkeyBindings;
+    proposed.trackingTrigger = binding;
+    const auto validation = validateHotkeyBindings(proposed);
+    if (!validation.valid || (enabled && !validation.chords[5].enabled())) {
+        if (error) *error = validation.valid ? "key tracking requires a trigger" : validation.error;
+        return false;
+    }
+    expireTrackingParametersLockLocked(std::chrono::steady_clock::now());
+    if (m_trackingParametersLock || isShutdownRequested()) {
+        if (error) *error = "key tracking configuration is protected";
+        return false;
+    }
+    if (m_hotkeyBindings.trackingTrigger == validation.normalized.trackingTrigger &&
+        m_outputPermission.keyTrackingEnabled == enabled) return true;
+    m_hotkeyBindings = validation.normalized;
+    m_trackingChord = validation.chords[5];
+    m_outputPermission.keyTrackingEnabled = enabled;
+    invalidateKeyTrackingLocked();
+    ++m_outputPermission.revision;
+    m_hotkeyGeneration.fetch_add(1, std::memory_order_release);
+    return true;
+}
+
+void RuntimeState::setKeyTrackingQueries(KeyTrackingQueries queries) {
+    std::scoped_lock lock(m_trackingParametersMutex);
+    invalidateKeyTrackingLocked();
+    m_keyTrackingQueries = std::move(queries);
+}
+
+void RuntimeState::synchronizeKeyTrackingLocked() {
+    if (!m_outputPermission.keyTrackingEnabled) return;
+    if (!m_trackingChord.enabled() || !m_keyTrackingQueries.keyDown || !m_keyTrackingQueries.focus ||
+        !isRawInputMonitorRegistered() || !isTriggerInputMonitorReady() || isPaused() || isShutdownRequested() ||
+        isHotkeyRecording() || !m_outputPermission.inputBackendAvailable) {
+        invalidateKeyTrackingLocked();
+        return;
+    }
+    CaptureRuntimeStatus capture;
+    {
+        std::scoped_lock stateLock(m_mutex);
+        capture = m_captureStatus;
+    }
+    const auto focus = m_keyTrackingQueries.focus(capture);
+    const bool trigger = m_keyTrackingQueries.keyDown(m_trackingChord.triggerVirtualKey);
+    const bool newPress = trigger && !m_trackingTriggerDown;
+    m_trackingTriggerDown = trigger;
+    if (!focus.eligible || !focus.window || !focus.processId ||
+        (m_keyTrackingPhase == KeyTrackingPhase::Held && focus != m_trackingFocus)) {
+        invalidateKeyTrackingLocked();
+        return;
+    }
+    const bool chordDown = trigger && std::all_of(m_trackingChord.modifiers.begin(),
+        m_trackingChord.modifiers.end(), m_keyTrackingQueries.keyDown);
+    if (!trigger) {
+        if (m_outputPermission.triggerHeld) {
+            m_outputPermission.triggerHeld = false;
+            ++m_outputPermission.revision;
+        }
+        m_keyTrackingPhase = KeyTrackingPhase::Released;
+        m_trackingFocus = {};
+    } else if (m_keyTrackingPhase == KeyTrackingPhase::Held && !chordDown) {
+        invalidateKeyTrackingLocked();
+    } else if (m_keyTrackingPhase == KeyTrackingPhase::Released && newPress && chordDown) {
+        m_keyTrackingPhase = KeyTrackingPhase::Held;
+        m_trackingFocus = focus;
+        m_outputPermission.triggerHeld = true;
+        ++m_outputPermission.revision;
+    }
+}
+
+void RuntimeState::synchronizeKeyTracking() {
+    std::scoped_lock lock(m_trackingParametersMutex);
+    synchronizeKeyTrackingLocked();
+}
+
+void RuntimeState::onTrackingKeyEvent(const int virtualKey, const bool down) {
+    std::scoped_lock lock(m_trackingParametersMutex);
+    if (!m_outputPermission.keyTrackingEnabled || !m_trackingChord.enabled()) return;
+    const auto modifierMatches = [virtualKey](const int modifier) {
+        return virtualKey == modifier ||
+            (modifier == VK_CONTROL && (virtualKey == VK_LCONTROL || virtualKey == VK_RCONTROL)) ||
+            (modifier == VK_MENU && (virtualKey == VK_LMENU || virtualKey == VK_RMENU)) ||
+            (modifier == VK_SHIFT && (virtualKey == VK_LSHIFT || virtualKey == VK_RSHIFT));
+    };
+    const bool main = virtualKey == m_trackingChord.triggerVirtualKey;
+    if (!main && !std::any_of(m_trackingChord.modifiers.begin(), m_trackingChord.modifiers.end(), modifierMatches)) return;
+    if (!down) {
+        invalidateKeyTrackingLocked();
+        if (main) {
+            m_trackingTriggerDown = false;
+            // Preserve a release shorter than the polling interval; key-down still checks all guards.
+            m_keyTrackingPhase = KeyTrackingPhase::Released;
+        }
+    } else if (main) {
+        synchronizeKeyTrackingLocked();
+    }
+}
+
+KeyTrackingPhase RuntimeState::keyTrackingPhase() const {
+    std::scoped_lock lock(m_trackingParametersMutex);
+    return m_keyTrackingPhase;
+}
+
+void RuntimeState::setHotkeyRecording(const bool recording) {
+    // Recording/action lock precedes dispatch and general-state locks.
+    std::scoped_lock actionLock(m_hotkeyActionMutex);
+    std::scoped_lock lock(m_trackingParametersMutex);
+    if (m_hotkeyRecording.exchange(recording, std::memory_order_acq_rel) != recording) {
+        m_outputPermission.hotkeyRecording = recording;
+        invalidateKeyTrackingLocked();
+        ++m_outputPermission.revision;
+        m_hotkeyGeneration.fetch_add(1, std::memory_order_release);
+    }
+}
+
+bool RuntimeState::isHotkeyRecording() const noexcept {
+    return m_hotkeyRecording.load(std::memory_order_acquire);
+}
+
+bool RuntimeState::performHotkeyAction(const std::function<void()> &action) {
+    std::scoped_lock lock(m_hotkeyActionMutex);
+    if (isHotkeyRecording() || !action) return false;
+    action();
+    return true;
 }
 
 TrackingDispatchResult RuntimeState::dispatchTrackingMovement(
@@ -634,8 +773,15 @@ TrackingDispatchResult RuntimeState::dispatchTrackingMovement(
     if (isPaused()) return {TrackingDispatchStatus::Blocked, "paused", {}};
     if (!m_outputPermission.inputBackendAvailable) return {TrackingDispatchStatus::Blocked, "input_backend_unavailable", {}};
     if (!m_outputPermission.previewSafe) return {TrackingDispatchStatus::Blocked, "preview_output_unsafe", {}};
-    if (m_outputPermission.keyTrackingEnabled && !m_outputPermission.triggerHeld)
-        return {TrackingDispatchStatus::Blocked, "trigger_not_held", {}};
+    if (isHotkeyRecording()) return {TrackingDispatchStatus::Blocked, "hotkey_recording", {}};
+    if (m_outputPermission.keyTrackingEnabled) {
+        const bool wasHeld = m_outputPermission.triggerHeld;
+        synchronizeKeyTrackingLocked();
+        if (!wasHeld || !m_outputPermission.triggerHeld)
+            return {TrackingDispatchStatus::Blocked, "trigger_not_held", {}};
+        if (m_outputPermission.revision != permissionRevision)
+            return {TrackingDispatchStatus::StalePlan, "permission_revision_changed", {}};
+    }
     if (!dispatch) return {TrackingDispatchStatus::Blocked, "dispatcher_unavailable", {}};
     if (!current->boolean("control.x_enabled")) dx = 0;
     if (!current->boolean("control.y_enabled")) dy = 0;
@@ -648,6 +794,7 @@ TrackingDispatchResult RuntimeState::dispatchTrackingMovement(
         return {TrackingDispatchStatus::Dispatched, {}, {}};
     }
     m_outputPermission.inputBackendAvailable = false;
+    invalidateKeyTrackingLocked();
     ++m_outputPermission.revision;
     {
         std::scoped_lock stateLock(m_mutex);
@@ -853,6 +1000,7 @@ void RuntimeState::setPaused(const bool value) {
     std::scoped_lock lock(m_trackingParametersMutex);
     const bool previous = m_paused.exchange(value, std::memory_order_acq_rel);
     if (previous != value) {
+        invalidateKeyTrackingLocked();
         m_resetToken.fetch_add(1, std::memory_order_release);
     }
 }
@@ -864,6 +1012,7 @@ bool RuntimeState::isPaused() const {
 bool RuntimeState::setHotkeyBinding(const HotkeyAction action,
                                     const std::string &binding,
                                     std::string *error) {
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
     std::scoped_lock lock(m_mutex);
     HotkeyBindings proposed = m_hotkeyBindings;
     switch (action) {
@@ -923,6 +1072,7 @@ void RuntimeState::requestShutdown() {
     std::scoped_lock lock(m_trackingParametersMutex);
     if (isShutdownRequested()) return;
     m_shutdownRequested.store(true, std::memory_order_release);
+    invalidateKeyTrackingLocked();
     m_outputPermission.inputBackendAvailable = false;
     ++m_outputPermission.revision;
     std::scoped_lock stateLock(m_mutex);
@@ -970,6 +1120,7 @@ void RuntimeState::initializeInputBackendState(const MouseInitializationResult &
     ++m_inputBackend.revision;
     m_driver = std::move(driver);
     m_outputPermission.inputBackendAvailable = result.ok && !isShutdownRequested();
+    invalidateKeyTrackingLocked();
     ++m_outputPermission.revision;
 }
 
@@ -1000,7 +1151,7 @@ std::string RuntimeState::queueInputBackendOperation(InputBackendOperation opera
     expireTrackingParametersLockLocked(std::chrono::steady_clock::now());
     if (m_trackingParametersLock) return "INPUT_BENCHMARK_LOCKED";
     if (operation.verification) {
-        if (!isPaused() || m_inputBackend.stage != "ready" ||
+        if (!isPaused() || isHotkeyRecording() || m_inputBackend.stage != "ready" ||
             !m_outputPermission.inputBackendAvailable || operation.backend != m_inputBackend.active ||
             !operation.diagnosticWindow || !operation.processId) return "INPUT_VERIFICATION_REJECTED";
         operation.trackingRevision = m_trackingConfig.snapshot()->revision();
@@ -1017,6 +1168,9 @@ std::string RuntimeState::queueInputBackendOperation(InputBackendOperation opera
     ++m_inputBackend.revision;
     m_outputPermission.inputBackendAvailable = false;
     m_outputPermission.triggerHeld = false;
+    invalidateKeyTrackingLocked();
+    if (!m_paused.exchange(true, std::memory_order_acq_rel))
+        m_resetToken.fetch_add(1, std::memory_order_release);
     ++m_outputPermission.revision;
     return {};
 }
@@ -1053,6 +1207,7 @@ bool RuntimeState::completeInputBackendOperation(const std::string &id,
     m_driver = std::move(driver);
     m_outputPermission.inputBackendAvailable = result.ok;
     m_outputPermission.triggerHeld = false;
+    invalidateKeyTrackingLocked();
     ++m_outputPermission.revision;
     return true;
 }
@@ -1082,7 +1237,7 @@ TrackingDispatchResult RuntimeState::dispatchInputVerification(const std::string
         std::scoped_lock stateLock(m_mutex);
         if (!m_inputBackend.operation || !m_inputBackend.operation->verification ||
             m_inputBackend.operation->id != id || m_inputBackend.operation->state != "running" ||
-            isShutdownRequested() || !isPaused()) return {TrackingDispatchStatus::Blocked, "verification_cancelled", {}};
+            isShutdownRequested() || !isPaused() || isHotkeyRecording()) return {TrackingDispatchStatus::Blocked, "verification_cancelled", {}};
         expireTrackingParametersLockLocked(std::chrono::steady_clock::now());
         if (m_trackingParametersLock || m_trackingConfig.snapshot()->revision() != m_inputBackend.operation->trackingRevision)
             return {TrackingDispatchStatus::Blocked, "verification_configuration_changed", {}};
@@ -1359,7 +1514,17 @@ AimRegionRuntimeStatus RuntimeState::getAimRegionStatus() const {
 }
 
 void RuntimeState::setCaptureStatus(CaptureRuntimeStatus status) {
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
     std::scoped_lock lock(m_mutex);
+    const auto &previous = m_captureStatus;
+    if (!status.configValid || !status.outputMatch || previous.requestedMode != status.requestedMode ||
+        previous.effectiveMode != status.effectiveMode || previous.windowHandle != status.windowHandle ||
+        previous.windowPid != status.windowPid ||
+        previous.outputDesktopRegion.left != status.outputDesktopRegion.left ||
+        previous.outputDesktopRegion.top != status.outputDesktopRegion.top ||
+        previous.outputDesktopRegion.width != status.outputDesktopRegion.width ||
+        previous.outputDesktopRegion.height != status.outputDesktopRegion.height)
+        invalidateKeyTrackingLocked();
     m_captureStatus = std::move(status);
 }
 
@@ -1901,7 +2066,11 @@ uint64_t RuntimeState::getRawInputTraceDroppedCount() const {
 
 void RuntimeState::setRawInputMonitorStatus(
     const bool registered, std::string error) {
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
+    if (!registered || registered != m_rawInputMonitorRegistered.load(std::memory_order_acquire))
+        invalidateKeyTrackingLocked();
     m_rawInputMonitorRegistered.store(registered, std::memory_order_release);
+    if (!registered) m_triggerInputMonitorReady.store(false, std::memory_order_release);
     std::scoped_lock lock(m_mutex);
     m_rawInputMonitorError = std::move(error);
 }
@@ -1913,6 +2082,24 @@ bool RuntimeState::isRawInputMonitorRegistered() const {
 std::string RuntimeState::getRawInputMonitorError() const {
     std::scoped_lock lock(m_mutex);
     return m_rawInputMonitorError;
+}
+
+void RuntimeState::setTriggerInputMonitorStatus(const bool ready, std::string error) {
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
+    if (!ready || ready != m_triggerInputMonitorReady.load(std::memory_order_acquire))
+        invalidateKeyTrackingLocked();
+    m_triggerInputMonitorReady.store(ready, std::memory_order_release);
+    std::scoped_lock stateLock(m_mutex);
+    m_triggerInputMonitorError = std::move(error);
+}
+
+bool RuntimeState::isTriggerInputMonitorReady() const noexcept {
+    return m_triggerInputMonitorReady.load(std::memory_order_acquire);
+}
+
+std::string RuntimeState::getTriggerInputMonitorError() const {
+    std::scoped_lock lock(m_mutex);
+    return m_triggerInputMonitorError;
 }
 
 std::uint64_t RuntimeState::getRawInputActivityRevision() const noexcept {
@@ -2099,6 +2286,7 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
         << ",\"preview_safe\":" << (outputPermission.previewSafe ? "true" : "false")
         << ",\"key_tracking_enabled\":" << (outputPermission.keyTrackingEnabled ? "true" : "false")
         << ",\"trigger_held\":" << (outputPermission.triggerHeld ? "true" : "false")
+        << ",\"hotkey_recording\":" << (outputPermission.hotkeyRecording ? "true" : "false")
         << ",\"allowed\":" << (outputPermission.permitsTracking() && !m_runtimeState.isPaused()
             && !m_runtimeState.isShutdownRequested() ? "true" : "false") << "}"
         << ",\"hotkey_pause\":\"" << escapeJson(hotkeys.pause) << "\""
@@ -2106,6 +2294,9 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
         << ",\"hotkey_ct_head\":\"" << escapeJson(hotkeys.ctHead) << "\""
         << ",\"hotkey_t_head\":\"" << escapeJson(hotkeys.tHead) << "\""
         << ",\"hotkey_head_body_adaptive\":\"" << escapeJson(hotkeys.headBodyAdaptive) << "\""
+        << ",\"hotkey_tracking_trigger\":\"" << escapeJson(hotkeys.trackingTrigger) << "\""
+        << ",\"trigger_monitor_available\":" << (m_runtimeState.isTriggerInputMonitorReady() ? "true" : "false")
+        << ",\"trigger_monitor_error\":\"" << escapeJson(m_runtimeState.getTriggerInputMonitorError()) << "\""
         << ",\"fps_1s\":" << m_runtimeState.getFps1s()
         << ",\"fps_5s\":" << m_runtimeState.getFps5s()
         << ",\"target\":\"" << escapeJson(m_runtimeState.getTarget()) << "\""

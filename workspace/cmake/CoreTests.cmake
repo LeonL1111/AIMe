@@ -40,6 +40,15 @@ target_link_libraries(AimRuntimeTests PRIVATE
 
 add_test(NAME AimRuntimeTests COMMAND AimRuntimeTests)
 
+get_target_property(key_tracking_test_sources AimRuntimeTests SOURCES)
+list(REMOVE_ITEM key_tracking_test_sources tests/AimRuntimeTests.cpp)
+add_executable(KeyTrackingTests tests/KeyTrackingTests.cpp ${key_tracking_test_sources})
+target_include_directories(KeyTrackingTests PRIVATE
+    ${PROJECT_SOURCE_DIR}/deps/IbInputSimulator ${OpenCV_INCLUDE_DIRS}
+    ${AIME_NLOHMANN_JSON_INCLUDE_DIR} ${PROJECT_SOURCE_DIR}/include ${AIME_GENERATED_INCLUDE_DIR})
+target_link_libraries(KeyTrackingTests PRIVATE ${OpenCV_LIBS} d3d11 dxgi Ws2_32 User32 Gdi32 Bcrypt)
+add_test(NAME KeyTrackingTests COMMAND KeyTrackingTests)
+
 add_executable(CoordinateTransformTests
         tests/CoordinateTransformTests.cpp
         src/CoordinateTransform.cpp
@@ -203,7 +212,7 @@ if(Python3_Interpreter_FOUND)
 endif()
 
 
-foreach(test_target IN ITEMS AimRuntimeTests CoordinateTransformTests DebugPreviewTests ModelContractTests TrackingConfigTests)
+foreach(test_target IN ITEMS AimRuntimeTests KeyTrackingTests CoordinateTransformTests DebugPreviewTests ModelContractTests TrackingConfigTests)
     target_link_libraries(${test_target} PRIVATE aime_config aime_runtime)
     aime_compile_options(${test_target})
     set_target_properties(${test_target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")

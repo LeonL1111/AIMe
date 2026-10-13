@@ -123,6 +123,8 @@ struct CaptureRuntimeStatus {
     int cropWidth{0};
     int cropHeight{0};
     DesktopRect desktopCaptureRegion{};
+    std::uintptr_t windowHandle{0};
+    DesktopRect outputDesktopRegion{};
 };
 
 struct AimRegionRuntimeStatus {
@@ -485,11 +487,29 @@ struct OutputPermissionSnapshot {
     bool previewSafe{true};
     bool keyTrackingEnabled{false};
     bool triggerHeld{false};
+    bool hotkeyRecording{false};
 
     [[nodiscard]] bool permitsTracking() const noexcept {
-        return inputBackendAvailable && previewSafe && (!keyTrackingEnabled || triggerHeld);
+        return inputBackendAvailable && previewSafe && !hotkeyRecording && (!keyTrackingEnabled || triggerHeld);
     }
 };
+
+enum class KeyTrackingPhase { WaitingRelease, Released, Held };
+
+struct KeyTrackingFocus {
+    std::uintptr_t window{0};
+    std::uint32_t processId{0};
+    bool eligible{false};
+    bool operator==(const KeyTrackingFocus &) const = default;
+};
+
+struct KeyTrackingQueries {
+    // Queries run under the dispatch lock and must not re-enter RuntimeState.
+    std::function<bool(int)> keyDown;
+    std::function<KeyTrackingFocus(const CaptureRuntimeStatus &)> focus;
+};
+
+[[nodiscard]] KeyTrackingQueries nativeKeyTrackingQueries(std::wstring desktopExecutable = {});
 
 enum class TrackingDispatchStatus { Dispatched, Blocked, StalePlan, DriverRejected };
 
@@ -731,6 +751,9 @@ public:
     void setRawInputMonitorStatus(bool registered, std::string error);
     [[nodiscard]] bool isRawInputMonitorRegistered() const;
     [[nodiscard]] std::string getRawInputMonitorError() const;
+    void setTriggerInputMonitorStatus(bool ready, std::string error);
+    [[nodiscard]] bool isTriggerInputMonitorReady() const noexcept;
+    [[nodiscard]] std::string getTriggerInputMonitorError() const;
     [[nodiscard]] std::uint64_t getRawInputActivityRevision() const noexcept;
 
     [[nodiscard]] const std::string &getBackend() const;
@@ -742,7 +765,17 @@ public:
     [[nodiscard]] OutputPermissionSnapshot outputPermissionSnapshot() const;
     void setInputBackendAvailable(bool available);
     void setPreviewOutputSafe(bool safe);
-    void setKeyTrackingOutputPermission(bool enabled, bool held);
+    [[nodiscard]] bool configureKeyTracking(bool enabled, const std::string &binding,
+                                           std::string *error = nullptr);
+    void setKeyTrackingQueries(KeyTrackingQueries queries);
+    void synchronizeKeyTracking();
+    void onTrackingKeyEvent(int virtualKey, bool down);
+    void invalidateKeyTracking();
+    [[nodiscard]] KeyTrackingPhase keyTrackingPhase() const;
+    void setHotkeyRecording(bool recording);
+    [[nodiscard]] bool isHotkeyRecording() const noexcept;
+    // Action callbacks may use normal state methods, but must not change recording state.
+    [[nodiscard]] bool performHotkeyAction(const std::function<void()> &action);
     // Callbacks must not re-enter parameter or output-permission methods under the dispatch lock.
     [[nodiscard]] TrackingDispatchResult dispatchTrackingMovement(
         std::uint64_t revision, std::uint64_t resetToken, std::uint64_t permissionRevision,
@@ -766,6 +799,8 @@ public:
     void expireTrackingParametersLock() noexcept;
 
 private:
+    void invalidateKeyTrackingLocked();
+    void synchronizeKeyTrackingLocked();
     void releaseTrackingParametersLockLocked() noexcept;
     void expireTrackingParametersLockLocked(
         std::chrono::steady_clock::time_point now) noexcept;
@@ -840,6 +875,7 @@ private:
     std::atomic<std::uint64_t> m_acquisitionTraceDroppedCount{0};
     std::atomic<std::uint64_t> m_rawInputTraceDroppedCount{0};
     std::atomic<bool> m_rawInputMonitorRegistered{false};
+    std::atomic<bool> m_triggerInputMonitorReady{false};
     std::atomic<std::uint64_t> m_rawInputActivityRevision{0};
 
     std::chrono::steady_clock::time_point m_startTime;
@@ -856,6 +892,13 @@ private:
     };
     mutable std::mutex m_trackingParametersMutex;
     OutputPermissionSnapshot m_outputPermission;
+    KeyTrackingQueries m_keyTrackingQueries;
+    HotkeyChord m_trackingChord;
+    KeyTrackingPhase m_keyTrackingPhase{KeyTrackingPhase::WaitingRelease};
+    KeyTrackingFocus m_trackingFocus;
+    bool m_trackingTriggerDown{false};
+    std::atomic<bool> m_hotkeyRecording{false};
+    std::mutex m_hotkeyActionMutex;
     InputBackendSnapshot m_inputBackend;
     std::optional<TrackingParametersLockState> m_trackingParametersLock;
     mutable std::mutex m_trackingTraceMutex;
@@ -866,6 +909,7 @@ private:
     CaptureRuntimeStatus m_captureStatus{};
     std::string m_settingsSource;
     std::string m_rawInputMonitorError;
+    std::string m_triggerInputMonitorError;
     HotkeyBindings m_hotkeyBindings;
 
     std::deque<double> m_inferFpsSamples;

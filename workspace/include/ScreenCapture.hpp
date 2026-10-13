@@ -41,6 +41,7 @@ struct CaptureWindowCandidate {
     bool clientRectValid{false};
     std::uint32_t processId{0};
     DesktopRect clientRect{};
+    std::uintptr_t windowHandle{0};
 };
 
 struct CaptureSelection {
@@ -78,6 +79,8 @@ struct CaptureInfo {
     int regionTop{0};
     int regionWidth{0};
     int regionHeight{0};
+    std::uintptr_t windowHandle{0};
+    DesktopRect outputDesktopRegion{};
 
     [[nodiscard]] DesktopRect desktopRegion() const noexcept {
         return {regionLeft, regionTop, regionWidth, regionHeight};

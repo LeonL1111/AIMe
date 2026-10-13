@@ -91,6 +91,7 @@ struct InspectedCs2Window {
     inspection.window = window;
     inspection.candidate.processWindowFound = true;
     inspection.candidate.processId = processId;
+    inspection.candidate.windowHandle = reinterpret_cast<std::uintptr_t>(window);
     if (!IsWindowVisible(window) || IsIconic(window)) return true;
 
     RECT client{};
@@ -607,6 +608,8 @@ void ScreenCapture::updateCaptureRegion(const bool force) {
     info.mode = info.effectiveMode;
     info.windowFound = selection.windowFound;
     info.windowPid = selection.windowPid;
+    info.windowHandle = selection.windowFound ? windowCandidate.windowHandle : 0;
+    info.outputDesktopRegion = selectedOutput;
     info.outputMatch = selection.outputMatch;
     info.fallbackReason = selection.fallbackReason;
     info.configValid = selection.configValid;

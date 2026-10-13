@@ -29,6 +29,7 @@ public:
         std::int64_t qpcFrequency,
         double steadyTimeMs,
         std::string device);
+    static void processTrackingPacket(RuntimeState &runtimeState, const RAWINPUT &raw);
 
 private:
     static LRESULT CALLBACK windowProcedure(

@@ -7,6 +7,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "HotkeyManager.hpp"
 
 #include "RuntimeControl.hpp"
+#include "WindowsPath.hpp"
 
 #include <Windows.h>
 
@@ -14,11 +15,14 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <array>
 #include <cctype>
 #include <chrono>
+#include <filesystem>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
 #include <unordered_set>
+#include <utility>
 
 namespace {
 constexpr std::chrono::milliseconds HOTKEY_POLL_INTERVAL{2};
@@ -242,6 +246,64 @@ void executeAction(RuntimeState &runtimeState, const HotkeyAction action) {
 }
 } // namespace
 
+KeyTrackingQueries nativeKeyTrackingQueries(std::wstring desktopExecutable) {
+    desktopExecutable = aime::runtime::detail::ordinaryWindowsPath(std::filesystem::path(desktopExecutable)).lexically_normal().wstring();
+    return {
+        [](const int key) {
+            if (key == VK_CONTROL) return isDown(VK_LCONTROL) || isDown(VK_RCONTROL);
+            if (key == VK_MENU) return isDown(VK_LMENU) || isDown(VK_RMENU);
+            if (key == VK_SHIFT) return isDown(VK_LSHIFT) || isDown(VK_RSHIFT);
+            return isDown(key);
+        },
+        [desktopExecutable = std::move(desktopExecutable), processHandle = std::shared_ptr<void>{},
+         checkedPid = DWORD{0}](const CaptureRuntimeStatus &capture) mutable {
+            KeyTrackingFocus focus;
+            const HWND window = GetForegroundWindow();
+            DWORD pid = 0;
+            if (!window || !IsWindow(window) || !IsWindowVisible(window) || IsIconic(window) ||
+                !GetWindowThreadProcessId(window, &pid) || !pid || pid == GetCurrentProcessId() ||
+                !capture.configValid || !capture.outputMatch) return focus;
+            if (desktopExecutable.empty()) return focus;
+            if (checkedPid != pid || !processHandle) {
+                processHandle.reset();
+                checkedPid = 0;
+                const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
+                if (!process) return focus;
+                const std::shared_ptr<void> candidate(process, [](void *handle) { CloseHandle(handle); });
+                std::wstring executable(32768, L'\0');
+                DWORD count = static_cast<DWORD>(executable.size());
+                if (!QueryFullProcessImageNameW(process, 0, executable.data(), &count)) return focus;
+                executable.resize(count);
+                const auto actual = aime::runtime::detail::ordinaryWindowsPath(std::filesystem::path(executable)).lexically_normal().wstring();
+                if (CompareStringOrdinal(actual.c_str(), -1, desktopExecutable.c_str(), -1, TRUE) == CSTR_EQUAL)
+                    return focus;
+                processHandle = candidate;
+                checkedPid = pid;
+            }
+            if (WaitForSingleObject(processHandle.get(), 0) != WAIT_TIMEOUT) {
+                processHandle.reset();
+                checkedPid = 0;
+                return focus;
+            }
+            if (capture.requestedMode == "cs2-window") {
+                if (capture.effectiveMode != "cs2-window" || !capture.windowFound ||
+                    capture.windowHandle != reinterpret_cast<std::uintptr_t>(window) ||
+                    capture.windowPid != pid) return focus;
+            } else if (capture.requestedMode == "primary-center") {
+                MONITORINFO info{};
+                info.cbSize = sizeof(info);
+                if (!GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONULL), &info)) return focus;
+                const DesktopRect monitor{info.rcMonitor.left, info.rcMonitor.top,
+                    info.rcMonitor.right - info.rcMonitor.left, info.rcMonitor.bottom - info.rcMonitor.top};
+                const auto &output = capture.outputDesktopRegion;
+                if (!output.valid() || monitor.left != output.left || monitor.top != output.top ||
+                    monitor.width != output.width || monitor.height != output.height) return focus;
+            } else return focus;
+            return KeyTrackingFocus{reinterpret_cast<std::uintptr_t>(window), pid, true};
+        }
+    };
+}
+
 HotkeyValidationResult validateHotkeyBindings(const HotkeyBindings &bindings) {
     HotkeyValidationResult result;
     try {
@@ -251,12 +313,14 @@ HotkeyValidationResult validateHotkeyBindings(const HotkeyBindings &bindings) {
             parseChord(bindings.ctHead),
             parseChord(bindings.tHead),
             parseChord(bindings.headBodyAdaptive),
+            parseChord(bindings.trackingTrigger),
         };
         result.normalized.pause = result.chords[0].normalized;
         result.normalized.resume = result.chords[1].normalized;
         result.normalized.ctHead = result.chords[2].normalized;
         result.normalized.tHead = result.chords[3].normalized;
         result.normalized.headBodyAdaptive = result.chords[4].normalized;
+        result.normalized.trackingTrigger = result.chords[5].normalized;
 
         for (std::size_t left = 0; left < result.chords.size(); ++left) {
             if (!result.chords[left].enabled()) continue;
@@ -301,7 +365,7 @@ void HotkeyManager::run(const std::stop_token stopToken) {
                 m_runtimeState.setLastError("invalid hotkey configuration: " + validation.error);
                 chords = {};
             } else {
-                chords = validation.chords;
+                std::copy_n(validation.chords.begin(), chords.size(), chords.begin());
             }
             for (std::size_t index = 0; index < chords.size(); ++index) {
                 armed[index] = !chords[index].enabled() ||
@@ -310,6 +374,12 @@ void HotkeyManager::run(const std::stop_token stopToken) {
             loadedGeneration = generation;
         }
 
+        m_runtimeState.synchronizeKeyTracking();
+        if (m_runtimeState.isHotkeyRecording()) {
+            armed.fill(false);
+            std::this_thread::sleep_for(HOTKEY_POLL_INTERVAL);
+            continue;
+        }
         for (std::size_t index = 0; index < chords.size(); ++index) {
             const HotkeyChord &chord = chords[index];
             if (!chord.enabled()) continue;
@@ -320,9 +390,12 @@ void HotkeyManager::run(const std::stop_token stopToken) {
             }
             if (armed[index] && isChordDown(chord)) {
                 armed[index] = false;
-                executeAction(m_runtimeState, ACTIONS[index]);
+                (void)m_runtimeState.performHotkeyAction([&] {
+                    executeAction(m_runtimeState, ACTIONS[index]);
+                });
             }
         }
         std::this_thread::sleep_for(HOTKEY_POLL_INTERVAL);
     }
+    m_runtimeState.invalidateKeyTracking();
 }

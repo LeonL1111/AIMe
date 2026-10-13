@@ -381,6 +381,8 @@ void captureWorker(std::stop_token stopToken,
                 captureInfo.regionWidth,
                 captureInfo.regionHeight,
                 captureInfo.desktopRegion(),
+                captureInfo.windowHandle,
+                captureInfo.outputDesktopRegion,
             });
         };
         publishCaptureStatus();
@@ -2284,6 +2286,8 @@ int wmain(const int argc, const wchar_t *const *argv) {
                                       args.tHeadHotkey,
                                   });
         runtimeState.setPaused(context.start_paused);
+        if (const auto desktop = context.components.find("desktop"); desktop != context.components.end())
+            runtimeState.setKeyTrackingQueries(nativeKeyTrackingQueries(desktop->second.file.wstring()));
         LatestFrameSlot frameSlot;
         LatestAimState aimState;
         LatestPreviewSlot previewSlot;
@@ -2372,7 +2376,7 @@ int wmain(const int argc, const wchar_t *const *argv) {
                     GetForegroundWindow() != window || pid != operation.processId ||
                     std::wstring_view(title) != L"AIMe 输入诊断" ||
                     !runtimeState.isRawInputMonitorRegistered() || !runtimeState.isPaused() ||
-                    runtimeState.isShutdownRequested()) return false;
+                    runtimeState.isShutdownRequested() || runtimeState.isHotkeyRecording()) return false;
                 for (const int key : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2})
                     if (GetAsyncKeyState(key) & 0x8000) return false;
                 return true;
