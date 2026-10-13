@@ -1993,6 +1993,12 @@ private slots:
             {"fields", {{"status", status}, {"tracking_trace", trace}, {"raw_input_trace", raw},
                 {"acquisition_trace", acquisition}, {"selection_candidates", candidates}}}};
         dt::BenchmarkCoordinator::validateCapabilities(frame(capabilities), frame(definition));
+        auto optional = capabilities;
+        for (const auto *field : {"output_permission_revision", "key_tracking_enabled", "trigger_held", "output_allowed"})
+            optional["fields"]["tracking_trace"].push_back(field);
+        dt::BenchmarkCoordinator::validateCapabilities(frame(optional), frame(definition));
+        auto futureOptional = optional; futureOptional["fields"]["tracking_trace"].push_back("future_unregistered");
+        QVERIFY_EXCEPTION_THROWN(dt::BenchmarkCoordinator::validateCapabilities(frame(futureOptional), frame(definition)), std::exception);
         for (const auto &[stream, fields] : capabilities.at("fields").items()) {
             auto missing = capabilities; missing["fields"][stream] = Json::array();
             QVERIFY_EXCEPTION_THROWN(dt::BenchmarkCoordinator::validateCapabilities(frame(missing), frame(definition)), std::exception);
