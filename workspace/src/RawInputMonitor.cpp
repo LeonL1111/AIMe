@@ -323,6 +323,8 @@ void RawInputMonitor::processTrackingPacket(RuntimeState &runtimeState, const RA
     if (raw.header.dwType != RIM_TYPEMOUSE) return;
     const auto flags = raw.data.mouse.usButtonFlags;
     for (const auto &[key, down, up] : {
+            std::tuple{VK_LBUTTON, RI_MOUSE_LEFT_BUTTON_DOWN, RI_MOUSE_LEFT_BUTTON_UP},
+            std::tuple{VK_RBUTTON, RI_MOUSE_RIGHT_BUTTON_DOWN, RI_MOUSE_RIGHT_BUTTON_UP},
             std::tuple{VK_MBUTTON, RI_MOUSE_MIDDLE_BUTTON_DOWN, RI_MOUSE_MIDDLE_BUTTON_UP},
             std::tuple{VK_XBUTTON1, RI_MOUSE_BUTTON_4_DOWN, RI_MOUSE_BUTTON_4_UP},
             std::tuple{VK_XBUTTON2, RI_MOUSE_BUTTON_5_DOWN, RI_MOUSE_BUTTON_5_UP}}) {

@@ -40,7 +40,7 @@ dt::CommittedSettings commit(const rt::RuntimeContext &ctx, const aimer::Trackin
     auto values = Json::parse(dt::SettingsStore::defaultValues()); values["game_sensitivity"] = 1.23456789;
     values["tracking_profile_name"] = "继承配置";
     values["hotkey_voice_enabled"] = true; values["key_tracking_enabled"] = true;
-    values["hotkey_tracking_trigger"] = "Ctrl+Mouse5";
+    values["hotkey_tracking_trigger"] = "Ctrl+Mouse2";
     return dt::SettingsStore(ctx, config).commit(profile, values.dump(), expected);
 }
 void write(const rt::RuntimeContext &ctx, const rt::fs::path &file, std::string_view text) {

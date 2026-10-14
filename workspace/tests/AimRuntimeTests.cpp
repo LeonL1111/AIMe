@@ -5227,13 +5227,20 @@ void testKeyTrackingConfigurationProtocol() {
     for (auto request : std::vector<nlohmann::json>{
             {{"command", "configure_key_tracking"}, {"enabled", true}, {"trigger", "none"}},
             {{"command", "configure_key_tracking"}, {"enabled", 1}, {"trigger", "F11"}},
-            {{"command", "configure_key_tracking"}, {"enabled", true}, {"trigger", "Mouse1"}},
+            {{"command", "configure_key_tracking"}, {"enabled", true}, {"trigger", "Mouse1+Mouse2"}},
             {{"command", "configure_key_tracking"}, {"enabled", true}},
             {{"command", "configure_key_tracking"}, {"enabled", false}, {"trigger", "none"}, {"unexpected", true}}}) {
         request["base_revision"] = state.outputPermissionSnapshot().keyTrackingRevision;
         require(!controlJson(server, request).at("ok").get<bool>() &&
             state.outputPermissionSnapshot().revision == committed &&
             state.getHotkeyBindings().trackingTrigger == "Ctrl+Mouse4", "malformed RPC must leave both fields unchanged");
+    }
+    for (const auto *binding : {"Mouse1", "Ctrl+Mouse2"}) {
+        const auto result = controlJson(server, {{"command", "configure_key_tracking"}, {"enabled", true},
+            {"trigger", binding}, {"base_revision", state.outputPermissionSnapshot().keyTrackingRevision}});
+        require(result.at("ok").get<bool>() && result.at("hotkey_tracking_trigger") == binding
+            && result.at("output_permission").at("phase") == "waiting_release",
+            "primary mouse trigger RPC must confirm the exact binding and await a fresh press");
     }
     require(controlJson(server, {{"command", "configure_key_tracking"}, {"enabled", false}, {"trigger", "none"},
         {"base_revision", state.outputPermissionSnapshot().keyTrackingRevision}})

@@ -90,6 +90,10 @@ struct TriggerKey {
         bool standaloneAllowed;
     };
     static constexpr std::array NAMED_KEYS{
+        NamedKey{"MOUSE1", VK_LBUTTON, "Mouse1", true},
+        NamedKey{"LBUTTON", VK_LBUTTON, "Mouse1", true},
+        NamedKey{"MOUSE2", VK_RBUTTON, "Mouse2", true},
+        NamedKey{"RBUTTON", VK_RBUTTON, "Mouse2", true},
         NamedKey{"MOUSE3", VK_MBUTTON, "Mouse3", true},
         NamedKey{"MBUTTON", VK_MBUTTON, "Mouse3", true},
         NamedKey{"MOUSE4", VK_XBUTTON1, "Mouse4", true},
@@ -135,7 +139,7 @@ struct TriggerKey {
     return std::nullopt;
 }
 
-[[nodiscard]] HotkeyChord parseChord(const std::string &raw) {
+[[nodiscard]] HotkeyChord parseChord(const std::string &raw, bool allowPrimaryMouse = false) {
     const std::string value = trim(raw);
     if (value.empty() || upper(value) == "NONE" || value == "未设置") {
         return {};
@@ -166,9 +170,9 @@ struct TriggerKey {
         if (token == "WIN" || token == "WINDOWS" || token == "META") {
             throw std::runtime_error("Windows-key combinations are reserved and not supported");
         }
-        if (token == "MOUSE1" || token == "LBUTTON" ||
-            token == "MOUSE2" || token == "RBUTTON") {
-            throw std::runtime_error("mouse left/right buttons cannot be used as AIMe hotkeys");
+        if (!allowPrimaryMouse && (token == "MOUSE1" || token == "LBUTTON" ||
+            token == "MOUSE2" || token == "RBUTTON")) {
+            throw std::runtime_error("mouse left/right buttons are only allowed for tracking trigger");
         }
         if (token == "ESC" || token == "ESCAPE") {
             throw std::runtime_error("Escape is reserved for canceling hotkey capture");
@@ -325,7 +329,7 @@ HotkeyValidationResult validateHotkeyBindings(const HotkeyBindings &bindings) {
             parseChord(bindings.ctHead),
             parseChord(bindings.tHead),
             parseChord(bindings.headBodyAdaptive),
-            parseChord(bindings.trackingTrigger),
+            parseChord(bindings.trackingTrigger, true),
         };
         result.normalized.pause = result.chords[0].normalized;
         result.normalized.resume = result.chords[1].normalized;

@@ -14,7 +14,7 @@ class HotkeyEditor final : public QLineEdit {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(HotkeyEditor)
 public:
-    explicit HotkeyEditor(QWidget *parent = nullptr);
+    explicit HotkeyEditor(QWidget *parent = nullptr, bool allowPrimaryMouse = false);
     bool beginCapture(const QStringList &otherBindings = {});
     void cancelCapture();
     bool isCapturing() const;
@@ -32,6 +32,7 @@ protected:
 private:
     void record(int virtualKey, Qt::KeyboardModifiers modifiers);
     bool capturing_ = false;
+    bool allow_primary_mouse_ = false;
     QString previous_;
     QStringList others_;
     QSet<int> ignored_;

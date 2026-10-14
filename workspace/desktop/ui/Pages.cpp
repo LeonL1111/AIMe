@@ -770,7 +770,7 @@ QWidget *createHotkeysPage(QWidget *parent) {
         auto *column = new QVBoxLayout(row);
         column->setContentsMargins(0, 0, 0, 0);
         auto *controls = new QHBoxLayout;
-        auto *editor = new HotkeyEditor(row);
+        auto *editor = new HotkeyEditor(row, name == QStringLiteral("hotkey_tracking_trigger"));
         editor->setObjectName(name + QStringLiteral("Editor"));
         editor->setAccessibleName(title + QObject::tr("热键"));
         editor->setProperty("requiresCore", true);

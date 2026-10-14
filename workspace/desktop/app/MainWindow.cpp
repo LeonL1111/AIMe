@@ -1368,10 +1368,11 @@ void MainWindow::renderHotkeys() {
     for (const auto &option : hotkeyOptions) {
         auto *editor = findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"));
         QString current;
+        const bool allowPrimaryMouse = std::string_view(option.field) == "hotkey_tracking_trigger";
         bool known = false;
         if (fresh && status->contains(option.field) && status->at(option.field).is_string()) {
             current = QString::fromStdString(status->at(option.field).get<std::string>());
-            try { known = normalizeHotkey(current) == current; }
+            try { known = normalizeHotkey(current, allowPrimaryMouse) == current; }
             catch (const std::invalid_argument &) { known = false; }
         }
         allKnown = allKnown && known;
@@ -1379,7 +1380,7 @@ void MainWindow::renderHotkeys() {
             && saved.at(option.field) == current.toStdString();
         submissionMatches = submissionMatches && known && current == (*submitted_hotkeys_)[hotkeyIndex];
         if (submissionMatches) {
-            try { submissionMatches = normalizeHotkey(editor->text()) == (*submitted_hotkeys_)[hotkeyIndex]; }
+            try { submissionMatches = normalizeHotkey(editor->text(), allowPrimaryMouse) == (*submitted_hotkeys_)[hotkeyIndex]; }
             catch (const std::invalid_argument &) { submissionMatches = false; }
         }
         ++hotkeyIndex;

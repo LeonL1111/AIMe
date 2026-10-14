@@ -731,13 +731,13 @@ private slots:
         QTRY_VERIFY(trigger->isCapturing()); QVERIFY(recording_);
         QTest::keyClick(trigger, Qt::Key_Escape);
         QTRY_VERIFY(!trigger->isCapturing()); QTRY_VERIFY(!recording_);
-        trigger->setFocus(); trigger->setText(QStringLiteral("Ctrl+Mouse4")); trigger->setProperty("draftDirty", true);
+        trigger->setFocus(); trigger->setText(QStringLiteral("Ctrl+Mouse2")); trigger->setProperty("draftDirty", true);
         voice->click();
         auto *apply = window.findChild<QPushButton *>(QStringLiteral("applyHotkeysButton"));
         QTRY_VERIFY(apply->isEnabled()); apply->click();
         QTRY_VERIFY(!operation->isBusy()); QTRY_VERIFY(!voice->property("draftDirty").toBool());
         QCOMPARE(preferences_.at("hotkey_voice_enabled"), Json(true));
-        QCOMPARE(preferences_.at("hotkey_tracking_trigger"), Json("Ctrl+Mouse4"));
+        QCOMPARE(preferences_.at("hotkey_tracking_trigger"), Json("Ctrl+Mouse2"));
         tabs->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("otherFeaturesPage")));
         hold->setFocus(); window.findChild<QLabel *>(QStringLiteral("keyTrackingState"))->setFocus();
         QTRY_VERIFY(hold->isEnabled()); hold->click();
@@ -754,7 +754,7 @@ private slots:
         QTRY_VERIFY(!operation->isBusy());
         QTRY_COMPARE(preferences_.at("key_tracking_enabled"), Json(false));
         QCOMPARE(preferences_.at("hotkey_tracking_trigger"), Json("none"));
-        trigger->setText(QStringLiteral("Ctrl+Mouse4")); trigger->setProperty("draftDirty", true);
+        trigger->setText(QStringLiteral("Mouse1")); trigger->setProperty("draftDirty", true);
         QTRY_VERIFY(apply->isEnabled()); apply->click(); QTRY_VERIFY(!operation->isBusy());
         tabs->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("otherFeaturesPage")));
         QTRY_VERIFY(hold->isEnabled()); hold->click(); QTRY_VERIFY(!operation->isBusy()); QTRY_VERIFY(hold->isChecked());
@@ -762,6 +762,7 @@ private slots:
         QTRY_VERIFY(reopened.findChild<dt::ProfileCoordinator *>()->isLoaded());
         QTRY_VERIFY(reopened.findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"))->isChecked());
         QTRY_VERIFY(reopened.findChild<QCheckBox *>(QStringLiteral("keyTrackingCheck"))->isChecked());
+        QTRY_COMPARE(reopened.findChild<dt::HotkeyEditor *>(QStringLiteral("hotkey_tracking_triggerEditor"))->text(), QStringLiteral("Mouse1"));
     }
     void hotkeyDraftValidationApplyAndReload() {
         aimer::TrackingConfig config; saved(config, config.snapshot()->values(), preferences_);

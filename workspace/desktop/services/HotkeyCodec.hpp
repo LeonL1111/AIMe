@@ -23,6 +23,6 @@ using HotkeyValues = std::array<QString, hotkeyOptions.size()>;
 struct HotkeyTrigger { int virtualKey; QString name; bool standalone; };
 const QList<HotkeyTrigger> &hotkeyTriggers();
 QString hotkeyTriggerName(int virtualKey);
-QString normalizeHotkey(const QString &value);
+QString normalizeHotkey(const QString &value, bool allowPrimaryMouse = false);
 HotkeyValues normalizeHotkeySet(const HotkeyValues &values);
 }

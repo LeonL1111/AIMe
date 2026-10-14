@@ -62,12 +62,13 @@ struct Fixture {
 };
 
 void combinationsAndEdges() {
-    for (int trigger : {VK_F10, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2}) {
+    for (int trigger : {VK_F10, VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2}) {
         for (int modifier : {VK_LCONTROL, VK_RCONTROL, VK_LSHIFT, VK_RSHIFT, VK_LMENU, VK_RMENU}) {
             Fixture f;
             const char *prefix = modifier == VK_LCONTROL || modifier == VK_RCONTROL ? "Ctrl+" :
                 (modifier == VK_LSHIFT || modifier == VK_RSHIFT ? "Shift+" : "Alt+");
-            const char *name = trigger == VK_F10 ? "F10" : trigger == VK_MBUTTON ? "Mouse3" :
+            const char *name = trigger == VK_F10 ? "F10" : trigger == VK_LBUTTON ? "Mouse1" :
+                trigger == VK_RBUTTON ? "Mouse2" : trigger == VK_MBUTTON ? "Mouse3" :
                 trigger == VK_XBUTTON1 ? "Mouse4" : "Mouse5";
             const std::string binding = std::string(prefix) + name;
             f.configure(binding.c_str());
@@ -97,9 +98,10 @@ void combinationsAndEdges() {
 }
 
 void guardTransitions() {
-    for (int guard = 0; guard != 9; ++guard) {
+    for (const auto &[binding, key] : {std::pair{"F10", VK_F10}, std::pair{"Mouse1", VK_LBUTTON}, std::pair{"Mouse2", VK_RBUTTON}}) {
+    for (int guard = 0; guard != 10; ++guard) {
         Fixture f;
-        f.configure(); f.arm();
+        f.configure(binding); f.arm(key);
         switch (guard) {
         case 0: f.state.setPaused(true); break;
         case 1: f.state.setInputBackendAvailable(false); break;
@@ -110,6 +112,7 @@ void guardTransitions() {
         case 6: f.focus.window = 11; f.state.synchronizeKeyTracking(); break;
         case 7: f.focus.processId = 21; f.state.synchronizeKeyTracking(); break;
         case 8: f.state.setTriggerInputMonitorStatus(false, "keyboard failed"); break;
+        case 9: require(f.state.setConfigurationApplying(true), "configuration guard rejected"); break;
         }
         require(!f.held() && !f.dispatch().dispatched(), "guard did not revoke");
         f.state.setPaused(false);
@@ -117,11 +120,13 @@ void guardTransitions() {
         f.state.setRawInputMonitorStatus(true, {});
         f.state.setTriggerInputMonitorStatus(true, {});
         f.state.setHotkeyRecording(false);
+        f.state.setConfigurationApplying(false);
         f.focus = {10, 20, true};
         f.state.synchronizeKeyTracking();
         require(!f.held(), "guard recovery armed a held key");
-        f.arm();
+        f.arm(key);
         require(f.dispatch().dispatched(), "release and fresh press must recover");
+    }
     }
     Fixture f;
     f.configure(); f.arm();
@@ -142,7 +147,7 @@ void configurationAndDisabledPath() {
     require(!f.state.configureKeyTracking(true, "none", &error), "none trigger accepted");
     require(f.state.setHotkeyBinding(HotkeyAction::Pause, "Ctrl+F10"), "action config failed");
     require(!f.state.configureKeyTracking(true, "F10", &error), "sixth-key conflict accepted");
-    require(!f.state.configureKeyTracking(true, "Mouse1") &&
+    require(!f.state.setHotkeyBinding(HotkeyAction::Resume, "Mouse1") &&
         !f.state.configureKeyTracking(true, "Esc") && !f.state.configureKeyTracking(true, "Win+F10"),
         "reserved input accepted");
     require(f.state.getHotkeyBindings().trackingTrigger == bindings.trackingTrigger &&
@@ -170,9 +175,10 @@ void configurationAndDisabledPath() {
 }
 
 void rawPacketsPreserveRelease() {
-    for (int key : {VK_F10, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2}) {
+    for (int key : {VK_F10, VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2}) {
         Fixture f;
-        f.configure(key == VK_F10 ? "F10" : key == VK_MBUTTON ? "Mouse3" : key == VK_XBUTTON1 ? "Mouse4" : "Mouse5");
+        f.configure(key == VK_F10 ? "F10" : key == VK_LBUTTON ? "Mouse1" : key == VK_RBUTTON ? "Mouse2"
+            : key == VK_MBUTTON ? "Mouse3" : key == VK_XBUTTON1 ? "Mouse4" : "Mouse5");
         f.arm(key);
         RAWINPUT packet{};
         if (key == VK_F10) {
@@ -181,7 +187,8 @@ void rawPacketsPreserveRelease() {
             packet.data.keyboard.Flags = RI_KEY_BREAK;
         } else {
             packet.header.dwType = RIM_TYPEMOUSE;
-            packet.data.mouse.usButtonFlags = key == VK_MBUTTON ? RI_MOUSE_MIDDLE_BUTTON_UP :
+            packet.data.mouse.usButtonFlags = key == VK_LBUTTON ? RI_MOUSE_LEFT_BUTTON_UP :
+                key == VK_RBUTTON ? RI_MOUSE_RIGHT_BUTTON_UP : key == VK_MBUTTON ? RI_MOUSE_MIDDLE_BUTTON_UP :
                 key == VK_XBUTTON1 ? RI_MOUSE_BUTTON_4_UP : RI_MOUSE_BUTTON_5_UP;
         }
         const auto revision = f.state.outputPermissionSnapshot().revision;

@@ -43,13 +43,15 @@ std::string text(const Json &object, const char *field, std::size_t limit = 512)
     if (result.size() > limit || result.find('\0') != std::string::npos) fail("SETTINGS_TEXT");
     return result;
 }
-std::string validateHotkey(std::string_view value) {
+std::string validateHotkey(std::string_view value, bool allowPrimaryMouse = false) {
     if (value == "none") return {};
     const auto binding = QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
     static const QRegularExpression expression(QStringLiteral(
-        "^(Ctrl\\+)?(Alt\\+)?(Shift\\+)?(Mouse[3-5]|F([1-9]|1[0-9]|2[0-4])|Numpad([0-9]|Add|Subtract|Multiply|Divide|Decimal)|[A-Z0-9]|Space|Tab|Enter|Backspace|Insert|Delete|Home|End|PageUp|PageDown|Up|Down|Left|Right|CapsLock)$"));
+        "^(Ctrl\\+)?(Alt\\+)?(Shift\\+)?(Mouse[1-5]|F([1-9]|1[0-9]|2[0-4])|Numpad([0-9]|Add|Subtract|Multiply|Divide|Decimal)|[A-Z0-9]|Space|Tab|Enter|Backspace|Insert|Delete|Home|End|PageUp|PageDown|Up|Down|Left|Right|CapsLock)$"));
     if (!expression.match(binding).hasMatch()) fail("SETTINGS_HOTKEY");
     const auto trigger = binding.section('+', -1);
+    if (!allowPrimaryMouse && (trigger == QStringLiteral("Mouse1") || trigger == QStringLiteral("Mouse2")))
+        fail("SETTINGS_HOTKEY");
     const bool modified = binding.contains('+');
     if (!modified && !trigger.startsWith("Mouse") && !(trigger.startsWith('F') && trigger.size() > 1)
             && !trigger.startsWith("Numpad"))
@@ -79,7 +81,7 @@ Json preferences(std::string_view bytes) {
     (void)text(value, "tracking_profile_name", 256);
     std::set<std::string> triggers;
     for (const auto *key : {"hotkey_pause", "hotkey_resume", "hotkey_ct_head", "hotkey_t_head", "hotkey_head_body_adaptive", "hotkey_tracking_trigger"}) {
-        const auto trigger = validateHotkey(text(value, key, 64));
+        const auto trigger = validateHotkey(text(value, key, 64), std::string_view(key) == "hotkey_tracking_trigger");
         if (!trigger.empty() && !triggers.insert(trigger).second) fail("SETTINGS_HOTKEY_CONFLICT");
     }
     if (value.at("key_tracking_enabled").get<bool>() && value.at("hotkey_tracking_trigger") == "none")

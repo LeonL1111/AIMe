@@ -71,6 +71,39 @@ private slots:
         QVERIFY(editor.beginCapture()); QTest::keyClick(&editor, Qt::Key_F23, Qt::ControlModifier | Qt::ShiftModifier);
         QCOMPARE(editor.text(), QStringLiteral("Ctrl+Shift+F23")); QCOMPARE(recorded.size(), 1); QVERIFY(!editor.isReadOnly());
     }
+    void primaryMouseIsScopedToTrackingTrigger() {
+        for (const auto &binding : {QStringLiteral("Mouse1"), QStringLiteral("Ctrl+Mouse2")}) {
+            QCOMPARE(dt::normalizeHotkey(binding, true), binding);
+            QVERIFY_EXCEPTION_THROWN(dt::normalizeHotkey(binding), std::invalid_argument);
+            dt::HotkeyValues values{};
+            values.back() = binding;
+            QCOMPARE(dt::normalizeHotkeySet(values).back(), binding);
+            values.front() = binding;
+            QVERIFY_EXCEPTION_THROWN(dt::normalizeHotkeySet(values), std::invalid_argument);
+        }
+        QCOMPARE(dt::normalizeHotkey(QStringLiteral("shift+rbutton"), true), QStringLiteral("Shift+Mouse2"));
+        QWidget panel; QVBoxLayout layout(&panel);
+        dt::HotkeyEditor trigger(&panel, true), action(&panel); QPushButton record("Record", &panel);
+        layout.addWidget(&trigger); layout.addWidget(&action); layout.addWidget(&record);
+        connect(&record, &QPushButton::clicked, &trigger, [&] { trigger.beginCapture(); });
+        panel.show(); QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        panel.activateWindow(); QVERIFY(QTest::qWaitForWindowActive(&panel));
+        QSignalSpy recorded(&trigger, &dt::HotkeyEditor::recorded);
+        QTest::mouseClick(&record, Qt::LeftButton);
+        QVERIFY(trigger.isCapturing()); QCOMPARE(recorded.size(), 0);
+        QTest::mouseClick(&trigger, Qt::LeftButton);
+        QCOMPARE(trigger.text(), QStringLiteral("Mouse1")); QCOMPARE(recorded.size(), 1);
+        QVERIFY(trigger.beginCapture()); QTest::mouseClick(&trigger, Qt::RightButton, Qt::ControlModifier);
+        QCOMPARE(trigger.text(), QStringLiteral("Ctrl+Mouse2")); QCOMPARE(recorded.size(), 2);
+        QVERIFY(trigger.beginCapture()); QTest::keyClick(&trigger, Qt::Key_Escape);
+        QCOMPARE(trigger.text(), QStringLiteral("Ctrl+Mouse2"));
+        QVERIFY(action.beginCapture({QStringLiteral("Mouse1")}));
+        QSignalSpy rejected(&action, &dt::HotkeyEditor::captureRejected);
+        QTest::mouseClick(&action, Qt::LeftButton);
+        QCOMPARE(rejected.size(), 1); QVERIFY(action.isCapturing());
+        QTest::keyClick(&action, Qt::Key_F20);
+        QCOMPARE(action.text(), QStringLiteral("F20"));
+    }
     void captureRejectsAndAllowsRetry() {
         dt::HotkeyEditor editor; editor.show(); QVERIFY(QTest::qWaitForWindowExposed(&editor));
         editor.activateWindow(); QVERIFY(QTest::qWaitForWindowActive(&editor));

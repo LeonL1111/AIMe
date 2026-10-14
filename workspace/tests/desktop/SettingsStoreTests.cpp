@@ -121,6 +121,15 @@ void SettingsStoreTests::strictSettingsAndDefaultCompatibility() {
     changed = json; changed["values"]["window"]["width"] = 0; invalid(changed, "SETTINGS_WINDOW");
     changed = json; changed["values"]["hotkey_pause"] = "F"; invalid(changed, "SETTINGS_HOTKEY");
     changed = json; changed["values"]["hotkey_pause"] = "Alt+F4"; invalid(changed, "SETTINGS_HOTKEY");
+    for (const auto *binding : {"Mouse1", "Ctrl+Mouse2"}) {
+        auto primary = json;
+        primary["values"]["hotkey_tracking_trigger"] = binding;
+        primary["values"]["key_tracking_enabled"] = true;
+        QCOMPARE(Json::parse(store.decode(primary.dump()).values_json), primary["values"]);
+        for (const auto *field : {"hotkey_pause", "hotkey_resume", "hotkey_ct_head", "hotkey_t_head", "hotkey_head_body_adaptive"}) {
+            changed = json; changed["values"][field] = binding; invalid(changed, "SETTINGS_HOTKEY");
+        }
+    }
     changed = json; changed["values"]["hotkey_pause"] = "Ctrl+A";
     changed["values"]["hotkey_resume"] = "Shift+A"; invalid(changed, "SETTINGS_HOTKEY_CONFLICT");
     for (const auto *key : {"hotkey_voice_enabled", "key_tracking_enabled", "hotkey_tracking_trigger"}) {
@@ -207,7 +216,7 @@ void SettingsStoreTests::priorDefinitionsKeepBytesAndAddDefaults() {
     rejects([&] { (void)store.decode(malformed.dump()); }, "SETTINGS_CONTRACT");
     values["hotkey_head_body_adaptive"] = "F12";
     values["hotkey_voice_enabled"] = true; values["key_tracking_enabled"] = true;
-    values["hotkey_tracking_trigger"] = "Ctrl+Mouse5";
+    values["hotkey_tracking_trigger"] = "Ctrl+Mouse2";
     const auto next = store.commit(loaded.current->settings.profile, values.dump(), before);
     QCOMPARE(Json::parse(next.settings.values_json), values);
     QCOMPARE(dt::storage::read(ctx, ctx.data_root / "history" / (before + ".settings.json")), bytes);
