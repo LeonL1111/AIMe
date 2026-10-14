@@ -131,6 +131,10 @@ void applyTheme(QApplication &app, bool systemTheme) {
 
 void applyTypography(QWidget &root) {
     const auto body = root.font();
+    if (auto *console = root.findChild<QWidget *>(QStringLiteral("logView"))) {
+        auto font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        font.setPointSizeF(body.pointSizeF()); console->setFont(font);
+    }
     const auto scaled = [&body](double ratio, QFont::Weight weight = QFont::Normal) {
         auto font = body;
         font.setPointSizeF(body.pointSizeF() * ratio);

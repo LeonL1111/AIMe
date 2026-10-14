@@ -36,6 +36,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <limits>
 #include <QGroupBox>
 #include <QFormLayout>
+#include <QFontDatabase>
 #include <QGridLayout>
 #include <QHeaderView>
 #include <QHBoxLayout>
@@ -816,136 +817,43 @@ QWidget *createDiagnosticsPage(QWidget *parent) {
     QWidget *content;
     QVBoxLayout *layout;
     auto *scroll = page(QStringLiteral("diagnosticsPage"), QObject::tr("诊断"), parent, content, layout);
-    layout->setSizeConstraint(QLayout::SetMinAndMaxSize);
-    QVBoxLayout *input;
-    auto *inputBox = group(QObject::tr("输入后端"), content, input);
-    inputBox->setObjectName(QStringLiteral("inputBackendGroup"));
-    auto *inputState = description(QObject::tr("输入后端：等待支持此功能的 Core 状态"), inputBox);
-    inputState->setObjectName(QStringLiteral("inputBackendState"));
-    inputState->setTextFormat(Qt::PlainText);
-    inputState->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-    inputState->setAccessibleName(QObject::tr("请求后端、实际后端与输入证据"));
-    input->addWidget(inputState);
-    for (const auto &[name, caption] : {std::pair{"retryLogitechButton", "重新检测 Logitech"},
-            std::pair{"switchWindowsInputButton", "切换至 Windows Standard Input"},
-            std::pair{"verifyCurrentInputButton", "验证当前输入"}}) {
-        auto *button = new QPushButton(QObject::tr(caption), inputBox);
-        button->setObjectName(QString::fromLatin1(name)); button->setAccessibleName(button->text());
-        button->setAccessibleDescription(QObject::tr("需连接并确认 Core 后执行；结果会保留真实后端和输入效果证据。"));
-        button->setProperty("requiresCore", true); button->setMinimumHeight(36); button->setEnabled(false);
-        input->addWidget(button, 0, Qt::AlignLeft);
-    }
-    input->addWidget(description(QObject::tr("验证需先暂停 Core，在独立诊断窗口内观察有限位移。请释放鼠标按钮并保持鼠标静止；关闭窗口可取消。"), inputBox));
-    input->addWidget(description(QObject::tr("观察到无法区分来源的鼠标活动时，结果为不确定；桌面观察不能确认游戏收到输入。"), inputBox));
-    layout->addWidget(inputBox);
-    QVBoxLayout *errors;
-    auto *errorBox = group(QObject::tr("近期错误"), content, errors);
-    errorBox->setObjectName(QStringLiteral("diagnosticErrorsGroup"));
-    auto *history = new QComboBox(errorBox);
-    history->setObjectName(QStringLiteral("diagnosticErrorHistory"));
-    history->setAccessibleName(QObject::tr("近期错误"));
-    history->setAccessibleDescription(QObject::tr("查看本窗口最近 64 个错误；默认跟随最新，选择旧错误后保持该选择。"));
-    history->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    history->setMinimumContentsLength(20);
-    errors->addWidget(history);
-    auto *errorActions = new QHBoxLayout;
-    auto *copyError = new QPushButton(QObject::tr("复制错误代码"), errorBox);
-    copyError->setObjectName(QStringLiteral("copyErrorCodeButton"));
-    copyError->setAccessibleName(copyError->text()); copyError->setProperty("requiresCore", false);
-    copyError->setAccessibleDescription(QObject::tr("只复制当前选中的错误代码，不复制实例、请求或日志内容。"));
-    copyError->setEnabled(false); errorActions->addWidget(copyError);
-    auto *showDetails = new QPushButton(QObject::tr("错误详情"), errorBox);
-    showDetails->setObjectName(QStringLiteral("errorDetailsButton"));
-    showDetails->setAccessibleName(showDetails->text()); showDetails->setProperty("requiresCore", false);
-    showDetails->setAccessibleDescription(QObject::tr("展开或收起当前所选错误的原因、处理建议和技术标识。"));
-    showDetails->setCheckable(true); showDetails->setEnabled(false); errorActions->addWidget(showDetails);
-    errors->addLayout(errorActions);
-    auto *details = description({}, errorBox);
-    details->setObjectName(QStringLiteral("diagnosticErrorDetails"));
-    details->setAccessibleName(QObject::tr("错误技术详情"));
-    details->setTextFormat(Qt::PlainText);
-    details->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-    details->setFocusPolicy(Qt::StrongFocus);
-    details->hide(); errors->addWidget(details);
-    errorBox->hide(); layout->addWidget(errorBox);
-    QVBoxLayout *logs;
-    auto *logBox = group(QObject::tr("诊断日志"), content, logs);
-    auto *logSummary = description(QObject::tr("等待日志来源"), logBox);
-    logSummary->setObjectName(QStringLiteral("logSummary"));
-    logs->addWidget(logSummary);
-    auto *diagnosticState = description(QObject::tr("诊断包含版本、依赖哈希、错误和主动选中的日志。"), logBox);
-    diagnosticState->setObjectName(QStringLiteral("diagnosticState"));
-    diagnosticState->setTextFormat(Qt::PlainText);
-    logs->addWidget(diagnosticState);
-    logs->addWidget(description(QObject::tr("显示最近 1000 条。轮转或长时间暂停后可能跳过历史；各进程独立保存磁盘日志。"), logBox));
-    auto *filters = new QFormLayout;
-    filters->setRowWrapPolicy(QFormLayout::WrapLongRows);
-    auto *producer = new QComboBox(logBox);
+    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *toolbar = new QWidget(content);
+    toolbar->setObjectName(QStringLiteral("diagnosticToolbar"));
+    auto *actions = new QGridLayout(toolbar);
+    actions->setObjectName(QStringLiteral("diagnosticActionsLayout"));
+    actions->setContentsMargins(0, 0, 0, 0);
+    actions->setHorizontalSpacing(8); actions->setVerticalSpacing(8);
+    auto *producer = new QComboBox(toolbar);
     producer->setObjectName(QStringLiteral("logProducerFilter"));
     producer->setAccessibleName(QObject::tr("日志来源筛选"));
     producer->addItem(QObject::tr("全部来源"), QString{});
     producer->addItem(QStringLiteral("GUI"), QStringLiteral("desktop"));
     producer->addItem(QStringLiteral("Core"), QStringLiteral("core"));
     producer->addItem(QStringLiteral("Worker"), QStringLiteral("benchmark"));
-    filters->addRow(QObject::tr("来源"), producer);
-    auto *level = new QComboBox(logBox);
-    level->setObjectName(QStringLiteral("logLevelFilter"));
-    level->setAccessibleName(QObject::tr("日志最低级别"));
-    level->addItems({QObject::tr("调试及以上"), QObject::tr("信息及以上"), QObject::tr("警告及以上"), QObject::tr("错误")});
-    level->setCurrentIndex(1);
-    filters->addRow(QObject::tr("最低级别"), level);
-    auto *module = new QLineEdit(logBox);
-    module->setObjectName(QStringLiteral("logModuleFilter")); module->setMaxLength(128);
-    module->setAccessibleName(QObject::tr("日志模块筛选")); module->setPlaceholderText(QObject::tr("模块名称包含…"));
-    for (auto *field : {static_cast<QWidget *>(producer), static_cast<QWidget *>(level), static_cast<QWidget *>(module)})
-        field->setMinimumHeight((std::max)(36, field->fontMetrics().height() + 12));
-    filters->addRow(QObject::tr("模块"), module);
-    logs->addLayout(filters);
-    auto *logActions = new QHBoxLayout;
-    auto *follow = new QCheckBox(QObject::tr("跟随最新"), logBox);
-    follow->setObjectName(QStringLiteral("logFollow")); follow->setChecked(true);
-    follow->setAccessibleName(follow->text()); logActions->addWidget(follow);
-    auto *pause = new QCheckBox(QObject::tr("暂停显示"), logBox);
-    pause->setObjectName(QStringLiteral("logPause")); pause->setAccessibleName(pause->text());
-    pause->setAccessibleDescription(QObject::tr("暂停文件读取，生产者仍持续写入磁盘。")); logActions->addWidget(pause);
-    auto *copy = new QPushButton(QObject::tr("复制所选"), logBox);
-    copy->setObjectName(QStringLiteral("copyLogButton")); copy->setEnabled(false); copy->setMinimumHeight(36);
-    copy->setAccessibleName(copy->text()); copy->setAccessibleDescription(QObject::tr("复制当前筛选结果中选中的脱敏日志。"));
-    copy->setProperty("requiresCore", false); logActions->addWidget(copy); logs->addLayout(logActions);
-    auto *exportSelected = new QPushButton(QObject::tr("导出诊断与所选日志"), logBox);
-    exportSelected->setObjectName(QStringLiteral("exportSelectedDiagnosticsButton"));
-    exportSelected->setAccessibleName(exportSelected->text());
-    exportSelected->setAccessibleDescription(QObject::tr("只导出当前主动选中的日志记录，并再次脱敏凭据和个人路径；保存到数据目录 diagnostics。"));
-    exportSelected->setProperty("requiresCore", false); exportSelected->setMinimumHeight(36); exportSelected->setEnabled(false);
-    logs->addWidget(exportSelected, 0, Qt::AlignLeft);
-    auto *list = new QListView(logBox);
+    actions->addWidget(producer, 0, 0);
+    for (const auto &[name, caption] : {std::pair{"copyLogButton", "复制所选"}, std::pair{"copyErrorCodeButton", "复制错误代码"},
+            std::pair{"errorDetailsButton", "错误详情"}, std::pair{"exportDiagnosticsButton", "导出全部"},
+            std::pair{"exportSelectedDiagnosticsButton", "导出所选"}}) {
+        auto *button = new QPushButton(QObject::tr(caption), toolbar);
+        button->setObjectName(QString::fromLatin1(name));
+        button->setAccessibleName(button->text()); button->setEnabled(false);
+        button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        button->setAccessibleDescription(QObject::tr("作用于当前实例的已加载日志与明确选择的记录。"));
+        button->setProperty("requiresCore", false);
+        actions->addWidget(button, 0, actions->count());
+    }
+    layout->addWidget(toolbar);
+    auto *list = new QListView(content);
     list->setObjectName(QStringLiteral("logView"));
     list->setAccessibleName(QObject::tr("运行日志"));
     list->setMinimumHeight(120);
     list->setSelectionMode(QAbstractItemView::ExtendedSelection);
     list->setWordWrap(true);
-    logs->addWidget(list);
-    layout->addWidget(logBox, 1);
-    auto *technicalToggle = new QPushButton(QObject::tr("技术详情"), content);
-    technicalToggle->setObjectName(QStringLiteral("diagnosticTechnicalButton"));
-    technicalToggle->setAccessibleName(technicalToggle->text());
-    technicalToggle->setAccessibleDescription(QObject::tr("展开或收起当前实例、数据位置、版本身份与日志健康计数。"));
-    technicalToggle->setProperty("requiresCore", false); technicalToggle->setCheckable(true); technicalToggle->setMinimumHeight(36);
-    layout->addWidget(technicalToggle, 0, Qt::AlignLeft);
-    auto *technical = new QWidget(content);
-    technical->setObjectName(QStringLiteral("diagnosticTechnicalContent"));
-    auto *technicalLayout = new QVBoxLayout(technical);
-    technicalLayout->setContentsMargins(0, 0, 0, 0);
-    for (const auto &name : {QStringLiteral("diagnosticInstance"), QStringLiteral("diagnosticDataLocation"),
-            QStringLiteral("diagnosticIdentity"), QStringLiteral("logState")}) {
-        auto *label = description({}, technical);
-        label->setObjectName(name); label->setAccessibleName(QObject::tr("运行与日志技术详情"));
-        label->setTextFormat(Qt::PlainText);
-        label->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-        label->setFocusPolicy(Qt::StrongFocus); technicalLayout->addWidget(label);
-    }
-    technical->hide(); layout->addWidget(technical);
-    QObject::connect(technicalToggle, &QPushButton::toggled, technical, &QWidget::setVisible);
+    list->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    list->setStyleSheet(QStringLiteral("QListView { border: 1px solid palette(mid); }"));
+    layout->addWidget(list, 1);
     return scroll;
 }
 }

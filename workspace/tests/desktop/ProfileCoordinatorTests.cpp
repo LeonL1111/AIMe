@@ -15,6 +15,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "../../desktop/ui/Theme.hpp"
 #include "../../desktop/app/MainWindow.hpp"
 #include "../../desktop/app/AppController.hpp"
+#include "../../desktop/models/LogModel.hpp"
 #include "CoreInstance.hpp"
 #include "JsonSupport.hpp"
 #include <QFile>
@@ -23,6 +24,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QSignalSpy>
 #include <QLineEdit>
 #include <QListView>
+#include <QItemSelectionModel>
 #include <QComboBox>
 #include <QCheckBox>
 #include <QLabel>
@@ -1126,6 +1128,20 @@ private slots:
         client.operationFailed(QStringLiteral("CORE_PROCESS_EXITED:7"));
         window.runtimeState()->setConnection(dt::RuntimeStateModel::Connection::ConnectionLost, QStringLiteral("CONTROL_TIMEOUT"));
         QVERIFY(!operation->text().contains(QStringLiteral("最近结果")));
+        auto *view = window.findChild<QListView *>(QStringLiteral("logView")); QVERIFY(view);
+        QModelIndex source;
+        const auto selectError = [&] {
+            for (int row = 0; row < view->model()->rowCount(); ++row) {
+                const auto index = view->model()->index(row, 0);
+                if (index.data(dt::LogModel::ErrorCodeRole).toString() == QStringLiteral("CORE_PROCESS_EXITED")) {
+                    source = index; return true;
+                }
+            }
+            return false;
+        };
+        QTRY_VERIFY(selectError());
+        view->selectionModel()->select(source, QItemSelectionModel::ClearAndSelect);
+        window.findChild<QPushButton *>(QStringLiteral("errorDetailsButton"))->click();
         auto *error = window.findChild<QLabel *>(QStringLiteral("diagnosticErrorDetails")); QVERIFY(error);
         QVERIFY(error->text().contains(QStringLiteral("CORE_PROCESS_EXITED")));
         QVERIFY(error->text().contains(QStringLiteral("ExitStatus:7")));

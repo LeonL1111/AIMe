@@ -125,6 +125,34 @@ private slots:
         const auto legacyDoc = Json::parse(dt::storage::read(ctx, rt::fs::path(legacyFile.toStdWString())).toStdString());
         QCOMPARE(legacyDoc.at("errors").at(0).at("native_domain").get<std::string>(), std::string("HRESULT"));
     }
+    void successfulEventsKeepTheirOperationMeaning() {
+        struct Case { const char *code; rt::ErrorStage stage; const char *reason; };
+        const Case cases[] = {
+            {"INPUT_BACKEND_READY", rt::ErrorStage::Initialize, "输入后端已初始化。"},
+            {"INPUT_BACKEND_READY", rt::ErrorStage::SwitchBackend, "输入后端已切换。"},
+            {"INPUT_BACKEND_READY", rt::ErrorStage::Connect, "输入后端已就绪。"},
+            {"INPUT_DESKTOP_OBSERVED", rt::ErrorStage::Verify, "受控输入验证已观察到预期桌面效果。"},
+            {"INPUT_DISPATCH_FAILED", rt::ErrorStage::Dispatch, "输入分发已恢复。"},
+            {"CORE_FUTURE_READY", rt::ErrorStage::Initialize, "操作已完成；当前事件代码尚无专用说明。"},
+            {"INPUT_DEVICE_OPEN_FAILED", rt::ErrorStage::Verify, "操作已完成；当前事件代码尚无专用说明。"}
+        };
+        rt::ErrorEvent event; event.event_id = "successful-event";
+        event.state = rt::ErrorState::Ready; event.result = rt::ErrorResult::Succeeded;
+        event.native_domain = rt::NativeErrorDomain::IbInputSimulator; event.native_value = -7;
+        for (const auto &value : cases) {
+            event.code = value.code; event.stage = value.stage;
+            const auto presented = dt::ErrorPresenter::describe(event, QStringLiteral("instance"));
+            QCOMPARE(presented.reason, QString::fromUtf8(value.reason)); QVERIFY(!presented.action.isEmpty());
+            QCOMPARE(presented.eventId, QString::fromStdString(event.event_id));
+            QCOMPARE(presented.nativeCode, QStringLiteral("-7"));
+            QVERIFY(presented.event->native_value == event.native_value);
+            QCOMPARE(presented.event->result, rt::ErrorResult::Succeeded);
+        }
+        event.code = "INPUT_DISPATCH_FAILED"; event.result = rt::ErrorResult::Failed; event.state = rt::ErrorState::Failed;
+        QCOMPARE(dt::ErrorPresenter::describe(event).reason, QStringLiteral("输入驱动拒绝本次派发，当前控制需求已停止。"));
+        event.code = "INPUT_EFFECT_INCONCLUSIVE"; event.result = rt::ErrorResult::Cancelled;
+        QCOMPARE(dt::ErrorPresenter::describe(event).reason, QStringLiteral("操作已取消。"));
+    }
     void catalogHasChineseActionsAndEventsRejectSecrets() {
         for (const auto *code : rt::errorCodeCatalog) {
             const auto error = dt::ErrorPresenter::describe(QString::fromLatin1(code), "initialize");

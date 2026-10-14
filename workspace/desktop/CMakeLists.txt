@@ -132,7 +132,8 @@ if(BUILD_TESTING)
     set_tests_properties(BenchmarkResultsViewTests PROPERTIES FIXTURES_REQUIRED AnalysisPackageFixtures)
     qt_add_executable(LogServiceTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/LogServiceTests.cpp"
-        services/LogService.cpp services/LogService.hpp models/LogModel.cpp models/LogModel.hpp)
+        services/LogService.cpp services/LogService.hpp models/LogModel.cpp models/LogModel.hpp
+        services/ErrorPresenter.cpp services/ErrorPresenter.hpp)
     target_link_libraries(LogServiceTests PRIVATE Qt6::Widgets Qt6::Test aime_runtime)
     target_include_directories(LogServiceTests PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     target_compile_definitions(LogServiceTests PRIVATE "AIME_LOG_GUI_FIXTURES=\"${CMAKE_BINARY_DIR}/log-gui-fixtures\"")

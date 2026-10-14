@@ -24,7 +24,7 @@ MainWindow composes existing Pages, RuntimeStateModel, ControlClient, Qt Widgets
 
 | Method | Behavior |
 | --- | --- |
-| `setDataLocation(path)` | Shows validated data location |
+| `setDataLocation(path)` | Retains the validated data location in the status bar's accessible description |
 | `bindRuntime(client, context, automaticPolling, contextFile, options, automaticConfiguration)` | Binds once; normally discovers/starts and confirms configuration; diagnostics can separately disable polling or automatic configuration |
 | `runtimeState()` | Returns owned model; const overload yields const access |
 | `parameterEditModel()` | Returns owned parameter model, with a const overload |
@@ -36,6 +36,10 @@ MainWindow composes existing Pages, RuntimeStateModel, ControlClient, Qt Widgets
 Resize reflows run-page cards or a compact run summary. The common header scrolls necessary error feedback and leaves the page viewport available. Pages retain titles and omit purpose captions; font/style changes update typography and sidebar row metrics. Initial show bounds the native frame to the available work area. Windows settings notifications and Qt contrast signals schedule a window-owned theme refresh; failures have an explicit UI error. Pending operations, protection and cancelled-close reasons appear conditionally. Normal command history and telemetry source footnotes are omitted; source information remains available in explicit details and accessible descriptions.
 
 ## Ownership and Lifecycle
+
+诊断页由六入口工具栏和等宽 Console 组成：来源、复制所选、复制错误代码、错误详情、导出全部及导出所选。单个 typed 事件才启用代码/详情；多选复制按可见顺序。详情保留事件/实例/请求/操作及原生错误，只在输入事件详情中提供重试、明确确认后切换和受控验证。普通后台初始化与轮询不产生成功弹窗；日志读写健康变化直接写入 Console，避免依赖故障日志写入造成递归。真实日志已加载的事件保留其原始时间和级别，不被即时提示覆盖。
+
+翻阅或选择时不强制滚到底部，底部且无选择时继续跟随；来源切换清除选择，实例变化清空模型及旧详情。输入操作仍遵守暂停、配置、Benchmark、录制及生命周期保护；验证窗口关闭/失焦沿用取消与位置恢复。窗口拥有异步回调上下文，关闭后不访问失效对象。
 
 QObject parenting owns widgets/models/timers/watcher/controller/coordinator. Client destruction stops timers and marks execution unknown. Closing waits for active configuration transactions; owned Core then receives shutdown, while an attached Core is disconnected. Permanent close intent blocks automatic start/resume and cancels a pending restart. Binding twice throws.
 

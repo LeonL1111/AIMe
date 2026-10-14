@@ -5,6 +5,8 @@ Complete license text located at workspace/LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "LogModel.hpp"
+#include "../services/ErrorPresenter.hpp"
+#include <QSet>
 #include <QThread>
 #include <stdexcept>
 #include <utility>
@@ -35,10 +37,14 @@ QVariant LogModel::data(const QModelIndex &index, int role) const {
     case EventIdRole: return entry.event ? QString::fromStdString(entry.event->event_id) : QString{};
     case ErrorCodeRole: return entry.event ? QString::fromStdString(entry.event->code) : QString{};
     case EntryRole: return QVariant::fromValue(entry);
-    case Qt::DisplayRole: case Qt::AccessibleTextRole:
+    case Qt::DisplayRole: case Qt::AccessibleTextRole: {
+        const auto message = entry.event
+            ? QString::fromStdString(entry.event->code) + QStringLiteral(" · ") + ErrorPresenter::describe(*entry.event, entry.instance).reason
+            : entry.message;
         return QStringLiteral("%1 · %2 · %3/%4").arg(entry.time).arg(entry.level).arg(entry.producer).arg(entry.module)
-            + QLatin1Char('\n') + entry.message + (entry.truncated ? tr(" [内容截断]") : QString{})
+            + QLatin1Char('\n') + message + (entry.truncated ? tr(" [内容截断]") : QString{})
             + (entry.encodingReplaced ? tr(" [编码已修复]") : QString{});
+    }
     case Qt::ToolTipRole: return tr("实例：%1").arg(entry.instance);
     }
     return {};
@@ -64,18 +70,53 @@ void LogModel::appendBatch(QList<LogEntry> entries) {
                     || entry.sourceSchema != QStringLiteral("aime.v2.log.v2")) throw std::invalid_argument("LOG_MODEL_EVENT");
         }
     }
-    if (entries.size() > maximumEntries) {
-        evicted_ += entries.size() - maximumEntries;
-        entries = entries.sliced(entries.size() - maximumEntries);
+    auto combined = entries_;
+    const auto oldSize = rowCount();
+    QHash<QString, qsizetype> eventRows;
+    QSet<int> changed;
+    const auto identity = [](const LogEntry &entry) {
+        return entry.instance + QChar(u'\0') + QString::fromStdString(entry.event->event_id);
+    };
+    for (qsizetype row = 0; row < combined.size(); ++row)
+        if (combined.at(row).event) eventRows.insert(identity(combined.at(row)), row);
+    for (auto &entry : entries) {
+        if (entry.event) {
+            const auto key = identity(entry);
+            const auto found = eventRows.constFind(key);
+            if (found != eventRows.cend()) {
+                const auto row = found.value();
+                entry.event->occurrence_count = (std::max)(entry.event->occurrence_count, combined.at(row).event->occurrence_count);
+                combined[row] = std::move(entry);
+                if (row < oldSize) changed.insert(static_cast<int>(row));
+                continue;
+            }
+            eventRows.insert(key, combined.size());
+        }
+        combined.append(std::move(entry));
     }
-    const auto remove = (std::max)(0, rowCount() + static_cast<int>(entries.size()) - maximumEntries);
-    if (remove > 0) {
-        const auto last = remove - 1;
-        beginRemoveRows({}, 0, last); entries_.remove(0, remove); evicted_ += remove; endRemoveRows();
+    const auto remove = (std::max)(qsizetype{0}, combined.size() - maximumEntries);
+    const auto removeExisting = static_cast<int>((std::min)(remove, qsizetype{oldSize}));
+    if (removeExisting > 0) {
+        beginRemoveRows({}, 0, removeExisting - 1); entries_.remove(0, removeExisting); endRemoveRows();
     }
-    const auto first = rowCount();
-    beginInsertRows({}, first, first + static_cast<int>(entries.size()) - 1);
-    entries_.append(std::move(entries)); endInsertRows();
+    evicted_ += static_cast<quint64>(remove);
+    for (const auto row : std::as_const(changed)) {
+        if (row < removeExisting) continue;
+        const auto current = row - removeExisting;
+        entries_[current] = std::move(combined[row]);
+        emit dataChanged(index(current), index(current));
+    }
+    auto added = combined.sliced((std::max)(remove, qsizetype{oldSize}));
+    if (!added.isEmpty()) {
+        const auto first = rowCount();
+        beginInsertRows({}, first, first + static_cast<int>(added.size()) - 1);
+        entries_.append(std::move(added)); endInsertRows();
+    }
+}
+void LogModel::clear() {
+    if (QThread::currentThread() != thread()) throw std::runtime_error("LOG_MODEL_THREAD");
+    if (entries_.isEmpty() && evicted_ == 0) return;
+    beginResetModel(); entries_.clear(); evicted_ = 0; endResetModel();
 }
 quint64 LogModel::evictedCount() const { return evicted_; }
 LogFilterModel::LogFilterModel(QObject *parent) : QSortFilterProxyModel(parent) {}

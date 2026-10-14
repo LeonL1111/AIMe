@@ -45,6 +45,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QDialog>
+#include <QDateTime>
 #include "../services/PreviewOptions.hpp"
 #include <QCheckBox>
 #include <QGridLayout>
@@ -266,19 +267,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
             "applyHotkeysButton", "startBenchmarkButton"})
         findChild<QPushButton *>(QString::fromLatin1(name))->setProperty("primaryAction", true);
     statusBar()->setSizeGripEnabled(true);
-    instanceLocation_ = findChild<QLabel *>(QStringLiteral("diagnosticInstance"));
-    setStatusText(instanceLocation_, tr("实例：未连接"));
-    dataLocation_ = findChild<QLabel *>(QStringLiteral("diagnosticDataLocation"));
-    setStatusText(dataLocation_, tr("数据位置：尚未加载"));
-    setStatusText(findChild<QLabel *>(QStringLiteral("diagnosticIdentity")), tr("运行身份：尚未加载"));
     statusBar()->addPermanentWidget(textLabel(QString::fromLatin1(aime::build::version().data()), this));
-    auto *diagnostics = new QPushButton(tr("诊断"), this);
-    diagnostics->setObjectName(QStringLiteral("exportDiagnosticsButton"));
-    diagnostics->setAccessibleName(tr("导出最小诊断"));
-    diagnostics->setAccessibleDescription(tr("导出版本、依赖哈希和已记录错误；日志须在诊断页主动选择。"));
-    diagnostics->setProperty("requiresCore", false);
-    diagnostics->setEnabled(false);
-    statusBar()->addPermanentWidget(diagnostics);
+    auto *diagnostics = findChild<QPushButton *>(QStringLiteral("exportDiagnosticsButton"));
     diagnostics_ = new DiagnosticService(this);
     connect(diagnostics, &QPushButton::clicked, this, [this] { exportDiagnostics(false); });
     connect(findChild<QPushButton *>(QStringLiteral("exportSelectedDiagnosticsButton")), &QPushButton::clicked,
@@ -286,13 +276,12 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     connect(diagnostics_, &DiagnosticService::changed, this, [this] {
         const bool enabled = context_.has_value() && !diagnostics_->busy();
         findChild<QPushButton *>(QStringLiteral("exportDiagnosticsButton"))->setEnabled(enabled);
-        findChild<QPushButton *>(QStringLiteral("exportSelectedDiagnosticsButton"))->setEnabled(enabled);
+        renderDiagnosticSelection();
     });
     connect(diagnostics_, &DiagnosticService::exported, this, [this](const QString &file) {
-        const auto text = tr("诊断已保存：%1").arg(file);
-        auto *label = findChild<QLabel *>(QStringLiteral("diagnosticState"));
-        setStatusText(label, text);
-        statusProperties(label, QStringLiteral("success"));
+        auto *dialog = new QMessageBox(QMessageBox::Information, tr("诊断已导出"), tr("保存位置：%1").arg(file), QMessageBox::Ok, this);
+        dialog->setObjectName(QStringLiteral("diagnosticExportResult"));
+        dialog->setTextFormat(Qt::PlainText); dialog->setAttribute(Qt::WA_DeleteOnClose); dialog->open();
     });
     connect(diagnostics_, &DiagnosticService::failed, this, [this](const QString &code) { presentError(code, QStringLiteral("diagnostic-export")); });
     connect(controller_, &AppController::errorOccurred, this, [this](const QString &code, const QString &stage) {
@@ -357,7 +346,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     });
     connect(instance_watcher_, &QFileSystemWatcher::directoryChanged, this, [this] { pollRuntime(); });
     connect(instance_watcher_, &QFileSystemWatcher::fileChanged, this, [this] { pollRuntime(); });
-    connectActions();
     connect(parameter_edit_model_, &ParameterEditModel::changed, this, [this] {
         if (profiles_) { renderProfile(); configureStartup(); }
     });
@@ -376,48 +364,55 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     connect(logs_, &LogService::changed, this, &MainWindow::renderLogs);
     connect(logs_, &LogService::errorOccurred, this,
         [this](const QString &code) { presentError(code, QStringLiteral("log-read")); });
-    auto *level = findChild<QComboBox *>(QStringLiteral("logLevelFilter"));
-    log_filter_->setMinimumLevel(level->currentIndex());
-    connect(level, &QComboBox::currentIndexChanged,
-        log_filter_, &LogFilterModel::setMinimumLevel);
+    log_filter_->setMinimumLevel(1);
     auto *producer = findChild<QComboBox *>(QStringLiteral("logProducerFilter"));
     connect(producer, &QComboBox::currentIndexChanged, this, [this, producer] {
+        findChild<QListView *>(QStringLiteral("logView"))->selectionModel()->clearSelection();
         log_filter_->setProducerFilter(producer->currentData().toString());
     });
-    connect(findChild<QLineEdit *>(QStringLiteral("logModuleFilter")), &QLineEdit::textChanged,
-        log_filter_, &LogFilterModel::setModuleFilter);
-    connect(findChild<QCheckBox *>(QStringLiteral("logPause")), &QCheckBox::toggled, logs_, &LogService::setPaused);
     const auto followLogs = [this, logView] {
-        if (findChild<QCheckBox *>(QStringLiteral("logFollow"))->isChecked()) logView->scrollToBottom();
+        if (log_following_ && logView->selectionModel()->selectedRows().isEmpty())
+            QTimer::singleShot(0, this, [this, logView] {
+                if (log_following_ && logView->selectionModel()->selectedRows().isEmpty()) logView->scrollToBottom();
+            });
     };
     connect(log_filter_, &QAbstractItemModel::rowsInserted, this, followLogs);
-    connect(findChild<QCheckBox *>(QStringLiteral("logFollow")), &QCheckBox::toggled, this, followLogs);
-    auto *copyLog = findChild<QPushButton *>(QStringLiteral("copyLogButton"));
-    connect(logView->selectionModel(), &QItemSelectionModel::selectionChanged, this, [copyLog, logView] {
-        copyLog->setEnabled(!logView->selectionModel()->selectedRows().isEmpty());
+    connect(logView->verticalScrollBar(), &QScrollBar::valueChanged, this, [this, logView](int value) {
+        log_following_ = value == logView->verticalScrollBar()->maximum();
     });
+    connect(logView->selectionModel(), &QItemSelectionModel::selectionChanged, this, &MainWindow::renderDiagnosticSelection);
+    connect(log_filter_, &QAbstractItemModel::rowsRemoved, this, &MainWindow::renderDiagnosticSelection);
+    connect(log_filter_, &QAbstractItemModel::modelReset, this, &MainWindow::renderDiagnosticSelection);
+    auto *copyLog = findChild<QPushButton *>(QStringLiteral("copyLogButton"));
     connect(copyLog, &QPushButton::clicked, this, [logView] {
         auto rows = logView->selectionModel()->selectedRows();
         std::sort(rows.begin(), rows.end(), [](const QModelIndex &left, const QModelIndex &right) { return left.row() < right.row(); });
         QStringList text; for (const auto &row : std::as_const(rows)) text.append(row.data().toString());
         if (!text.isEmpty()) QApplication::clipboard()->setText(text.join(QLatin1Char('\n')));
     });
-    auto *errorHistory = findChild<QComboBox *>(QStringLiteral("diagnosticErrorHistory"));
-    auto *copyError = findChild<QPushButton *>(QStringLiteral("copyErrorCodeButton"));
-    auto *errorDetails = findChild<QPushButton *>(QStringLiteral("errorDetailsButton"));
-    auto *detailText = findChild<QLabel *>(QStringLiteral("diagnosticErrorDetails"));
-    const auto errorSelection = [errorHistory, copyError, errorDetails, detailText] {
-        const auto selected = errorHistory->currentData().toMap();
-        copyError->setEnabled(!selected.isEmpty()); errorDetails->setEnabled(!selected.isEmpty());
-        setStatusText(detailText, selected.value(QStringLiteral("details")).toString());
-        detailText->setAccessibleDescription(detailText->text());
-    };
-    connect(errorHistory, &QComboBox::currentIndexChanged, this, errorSelection);
-    connect(errorDetails, &QPushButton::toggled, detailText, &QWidget::setVisible);
-    connect(copyError, &QPushButton::clicked, this, [errorHistory] {
-        const auto code = errorHistory->currentData().toMap().value(QStringLiteral("code")).toString();
-        if (!code.isEmpty()) QApplication::clipboard()->setText(code);
+    connect(findChild<QPushButton *>(QStringLiteral("copyErrorCodeButton")), &QPushButton::clicked, this, [this] {
+        if (const auto error = selectedDiagnosticError()) QApplication::clipboard()->setText(error->code);
     });
+    auto *details = new QDialog(this);
+    details->setObjectName(QStringLiteral("diagnosticDetailsDialog")); details->setWindowTitle(tr("错误详情"));
+    details->resize(680, 440);
+    auto *detailLayout = new QVBoxLayout(details);
+    auto *detailScroll = new QScrollArea(details); detailScroll->setWidgetResizable(true);
+    auto *detailText = textLabel({}, detailScroll); detailText->setObjectName(QStringLiteral("diagnosticErrorDetails"));
+    detailText->setFocusPolicy(Qt::StrongFocus); detailScroll->setWidget(detailText); detailLayout->addWidget(detailScroll, 1);
+    for (const auto &[name, caption] : {std::pair{"retryLogitechButton", "重新检测 Logitech"},
+            std::pair{"switchWindowsInputButton", "切换至 Windows Standard Input"}, std::pair{"verifyCurrentInputButton", "验证当前输入"}}) {
+        auto *button = new QPushButton(tr(caption), details); button->setObjectName(QString::fromLatin1(name));
+        button->setAccessibleName(button->text()); button->setAccessibleDescription(button->text());
+        button->setEnabled(false); detailLayout->addWidget(button, 0, Qt::AlignLeft);
+    }
+    auto *closeDetails = new QPushButton(tr("关闭"), details);
+    closeDetails->setObjectName(QStringLiteral("closeDiagnosticDetailsButton"));
+    closeDetails->setAccessibleName(closeDetails->text()); closeDetails->setAccessibleDescription(tr("关闭当前错误详情"));
+    detailLayout->addWidget(closeDetails, 0, Qt::AlignRight);
+    connect(closeDetails, &QPushButton::clicked, details, &QDialog::reject);
+    connect(findChild<QPushButton *>(QStringLiteral("errorDetailsButton")), &QPushButton::clicked, this, &MainWindow::showDiagnosticDetails);
+    connectActions();
     applyTypography(*this);
     renderBodyHeight();
     renderAxisControls();
@@ -682,6 +677,9 @@ void MainWindow::connectActions() {
     });
     connect(controller_, &AppController::instanceChanged, this, [this] {
         input_failure_events_.clear(); pending_input_failure_.clear();
+        if (log_model_) log_model_->clear();
+        errors_.clear(); log_health_message_.clear(); log_following_ = true;
+        findChild<QDialog *>(QStringLiteral("diagnosticDetailsDialog"))->reject();
         if (input_dialog_) input_dialog_->close();
         if (input_verification_window_) input_verification_window_->close();
         QPointer<MainWindow> guard(this);
@@ -743,7 +741,7 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
             (void)client_->sendCommand(QStringLiteral("set_hotkey_recording"), false);
     });
     findChild<QPushButton *>(QStringLiteral("exportDiagnosticsButton"))->setEnabled(true);
-    findChild<QPushButton *>(QStringLiteral("exportSelectedDiagnosticsButton"))->setEnabled(true);
+    renderDiagnosticSelection();
     if (!context.logs_root.empty()) {
         try {
             log_writer_ = std::make_unique<runtime::RuntimeLog>(context, "desktop");
@@ -1054,14 +1052,24 @@ void MainWindow::presentError(const PresentedError &error) {
     const auto &stage = error.stage;
     if (errors_.size() == 64) errors_.removeFirst();
     errors_.append(error);
-    const auto text = ErrorPresenter::text(error);
-    auto detail = text + tr("\n事件：%1").arg(error.eventId);
-    if (!error.instanceId.isEmpty()) detail += tr("\n实例：%1").arg(error.instanceId);
-    if (!error.requestId.isEmpty()) detail += tr("\n请求：%1").arg(error.requestId);
-    if (!error.operationId.isEmpty()) detail += tr("\n操作：%1").arg(error.operationId);
-    auto *label = findChild<QLabel *>(QStringLiteral("diagnosticState"));
-    setStatusText(label, tr("%1 · %2\n%3\n下一步：%4").arg(error.stage).arg(error.code).arg(error.reason).arg(error.action));
-    statusProperties(label, QStringLiteral("error"));
+    bool alreadyLoaded = false;
+    if (log_model_ && error.event) {
+        for (int row = 0; row < log_model_->rowCount(); ++row) {
+            const auto index = log_model_->index(row);
+            if (index.data(LogModel::InstanceRole).toString() == error.instanceId
+                    && index.data(LogModel::EventIdRole).toString() == error.eventId) { alreadyLoaded = true; break; }
+        }
+    }
+    if (log_model_ && error.event && !alreadyLoaded) {
+        LogEntry entry;
+        entry.time = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+        entry.level = QStringLiteral("error");
+        entry.module = QString::fromLatin1(runtime::errorName(error.event->module));
+        entry.producer = error.event->module == runtime::ErrorModule::Desktop ? QStringLiteral("desktop") : QStringLiteral("core");
+        entry.instance = error.instanceId; entry.message = error.code;
+        entry.event = error.event; entry.sourceSchema = QStringLiteral("aime.v2.log.v2");
+        log_model_->appendBatch({entry});
+    }
     if (stage == QStringLiteral("core-startup") || code.startsWith(QStringLiteral("STATE_"))
             || code == QStringLiteral("CONTROL_AUTHENTICATION")
             || code.startsWith(QStringLiteral("CTRL_AUTH")) || code.startsWith(QStringLiteral("CTRL_PROTOCOL"))) {
@@ -1070,16 +1078,36 @@ void MainWindow::presentError(const PresentedError &error) {
         statusProperties(banner, QStringLiteral("error")); banner->show();
         findChild<QScrollArea *>(QStringLiteral("summaryArea"))->ensureWidgetVisible(banner);
     }
-    QPointer<MainWindow> guard(this);
-    QPointer<QComboBox> history(findChild<QComboBox *>(QStringLiteral("diagnosticErrorHistory")));
-    const bool follow = history->currentIndex() == history->count() - 1;
-    if (history->count() == 64) history->removeItem(0);
-    if (!guard || !history) return;
-    history->addItem(tr("%1 · %2").arg(error.code).arg(error.reason),
-        QVariantMap{{QStringLiteral("code"), error.code}, {QStringLiteral("details"), detail}});
-    if (!guard || !history) return;
-    if (follow) history->setCurrentIndex(history->count() - 1);
-    if (guard) findChild<QWidget *>(QStringLiteral("diagnosticErrorsGroup"))->show();
+}
+std::optional<PresentedError> MainWindow::selectedDiagnosticError() const {
+    const auto rows = findChild<QListView *>(QStringLiteral("logView"))->selectionModel()->selectedRows();
+    if (rows.size() != 1) return std::nullopt;
+    const auto entry = rows.first().data(LogModel::EntryRole).value<LogEntry>();
+    return entry.event ? std::optional{ErrorPresenter::describe(*entry.event, entry.instance)} : std::nullopt;
+}
+void MainWindow::renderDiagnosticSelection() {
+    const bool selected = !findChild<QListView *>(QStringLiteral("logView"))->selectionModel()->selectedRows().isEmpty();
+    findChild<QPushButton *>(QStringLiteral("copyLogButton"))->setEnabled(selected);
+    findChild<QPushButton *>(QStringLiteral("copyErrorCodeButton"))->setEnabled(selectedDiagnosticError().has_value());
+    findChild<QPushButton *>(QStringLiteral("errorDetailsButton"))->setEnabled(selectedDiagnosticError().has_value());
+    findChild<QPushButton *>(QStringLiteral("exportSelectedDiagnosticsButton"))->setEnabled(selected && context_ && !diagnostics_->busy());
+}
+void MainWindow::showDiagnosticDetails() {
+    const auto error = selectedDiagnosticError();
+    if (!error) return;
+    auto text = ErrorPresenter::text(*error) + tr("\n事件：%1\n实例：%2").arg(error->eventId, error->instanceId);
+    if (!error->requestId.isEmpty()) text += tr("\n请求：%1").arg(error->requestId);
+    if (!error->operationId.isEmpty()) text += tr("\n操作：%1").arg(error->operationId);
+    if (error->event && !error->event->parent_event_id.empty())
+        text += tr("\n关联事件：%1").arg(QString::fromStdString(error->event->parent_event_id));
+    auto *label = findChild<QLabel *>(QStringLiteral("diagnosticErrorDetails"));
+    setStatusText(label, text);
+    label->setAccessibleDescription(text);
+    auto *dialog = findChild<QDialog *>(QStringLiteral("diagnosticDetailsDialog"));
+    for (const auto *name : {"retryLogitechButton", "switchWindowsInputButton", "verifyCurrentInputButton"})
+        findChild<QPushButton *>(QString::fromLatin1(name))->setVisible(error->event && error->event->module == runtime::ErrorModule::Input);
+    renderInputBackend();
+    dialog->show(); dialog->raise(); dialog->activateWindow();
 }
 void MainWindow::exportDiagnostics(bool includeSelectedLogs) {
     if (!context_ || diagnostics_->busy()) return;
@@ -1097,8 +1125,16 @@ void MainWindow::exportDiagnostics(bool includeSelectedLogs) {
 }
 void MainWindow::renderInputBackend() {
     const auto snapshot = controller_->inputBackendJson();
-    const auto text = DiagnosticService::inputBackendText(snapshot);
-    setStatusText(findChild<QLabel *>(QStringLiteral("inputBackendState")), text);
+    auto text = tr("等待验证结果");
+    if (!snapshot.isEmpty()) {
+        const auto value = runtime::detail::objectFromJson(snapshot.toStdString());
+        if (value.contains("event") && !value.at("event").is_null()) {
+            const auto event = runtime::parseErrorEvent(value.at("event").dump());
+            const auto error = ErrorPresenter::describe(event);
+            text = error.code + QStringLiteral(" · ") + error.reason;
+        } else if (value.at("effect") == "desktop_observed") text = tr("已观察到桌面位移；游戏接收仍待验证。");
+        else if (value.at("stage") == "ready") text = tr("输入后端已初始化，实际效果尚未确认。");
+    }
     if (input_verification_window_ && !input_verification_window_->property("operationId").toString().isEmpty())
         input_verification_window_->findChild<QLabel *>(QStringLiteral("inputVerificationResult"))->setText(text);
     const bool available = client_ && client_->canWrite() && client_->supportsInputBackend() && state_->isFresh()
@@ -1129,8 +1165,8 @@ void MainWindow::promptWindowsInput(const QString &eventId) {
                 || value.at("event").at("event_id") != eventId.toStdString()) return;
     }
     auto *dialog = new QMessageBox(QMessageBox::Question, tr("输入后端选择"),
-        DiagnosticService::inputBackendText(controller_->inputBackendJson())
-            + tr("\n\n是否切换至 Windows Standard Input？本次选择只作用于当前实例，切换后保持原暂停状态。"),
+        tr("是否切换至 Windows Standard Input？本次选择只作用于当前实例，暂停状态保持。")
+            + (eventId.isEmpty() ? QString{} : tr("\nLogitech 初始化未完成，请核对所选事件的错误详情。")),
         QMessageBox::NoButton, this);
     dialog->setObjectName(QStringLiteral("inputBackendConfirmation"));
     dialog->setTextFormat(Qt::PlainText); dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -2155,40 +2191,42 @@ void MainWindow::pollRuntime() {
 }
 void MainWindow::renderLogs() {
     if (!logs_) return;
-    auto text = logs_->stateText() + tr("；界面已移出 %1 条").arg(log_model_->evictedCount());
-    if (!log_error_.isEmpty()) text += tr("；%1").arg(log_error_);
+    QStringList issues;
+    if (!log_error_.isEmpty()) issues.append(log_error_);
+    if (logs_->stateText().startsWith(tr("读取失败"))) issues.append(tr("日志文件读取失败"));
     const auto health = log_writer_ ? log_writer_->health() : runtime::LogHealth{};
     if (log_writer_) {
-        text += tr("；GUI 丢弃 %1 / IO 错误 %2").arg(health.overrun).arg(health.errors);
-        if (!health.last_error.empty()) text += tr("；%1").arg(QString::fromStdString(health.last_error));
+        if (health.overrun) issues.append(tr("GUI日志曾发生丢弃"));
+        if (health.errors || health.critical) issues.append(tr("GUI日志写入异常"));
+        if (!health.last_error.empty()) issues.append(QString::fromStdString(health.last_error));
     }
     const auto status = state_->snapshot();
-    bool coreLogIssue = false;
     if (state_->isFresh() && status && status->contains("runtime_log_overrun_count")
             && status->at("runtime_log_overrun_count").is_number_unsigned()
             && status->contains("runtime_log_error_count") && status->at("runtime_log_error_count").is_number_unsigned()) {
-        coreLogIssue = status->at("runtime_log_overrun_count").get<std::uint64_t>() != 0
-            || status->at("runtime_log_error_count").get<std::uint64_t>() != 0;
-        text += tr("；Core 丢弃 %1 / IO 错误 %2")
-            .arg(status->at("runtime_log_overrun_count").get<std::uint64_t>())
-            .arg(status->at("runtime_log_error_count").get<std::uint64_t>());
+        if (status->at("runtime_log_overrun_count").get<std::uint64_t>()) issues.append(tr("Core日志曾发生丢弃"));
+        if (status->at("runtime_log_error_count").get<std::uint64_t>()) issues.append(tr("Core日志写入异常"));
         for (const auto *key : {"runtime_log_last_error", "runtime_log_last_critical_error"}) {
             if (status->contains(key) && status->at(key).is_string()) {
                 const auto value = QString::fromStdString(status->at(key).get<std::string>()).left(1024);
-                if (!value.isEmpty()) { coreLogIssue = true; text += tr("；%1").arg(value); }
+                if (!value.isEmpty()) issues.append(value);
             }
         }
-    } else text += tr("；Core 日志健康状态未知");
-    auto *label = findChild<QLabel *>(QStringLiteral("logState"));
-    label->setTextFormat(Qt::PlainText);
-    if (label->text() != text) { label->setText(text); label->setAccessibleDescription(text); }
-    const bool recordedErrors = logs_->errorCount() || health.errors || health.overrun || health.critical
-        || !log_error_.isEmpty() || coreLogIssue;
-    const auto summary = recordedErrors ? tr("日志服务有诊断记录，请展开技术详情")
-        : !log_writer_ ? tr("等待日志来源") : logs_->isPaused() ? tr("显示已暂停；各进程继续保存日志")
-        : tr("最近日志实时更新；各进程独立保存");
-    auto *overview = findChild<QLabel *>(QStringLiteral("logSummary"));
-    setStatusText(overview, summary); statusProperties(overview, recordedErrors ? QStringLiteral("warning") : QString{});
+    }
+    const auto text = issues.join(QStringLiteral("；"));
+    if (text != log_health_message_) {
+        const bool recovering = text.isEmpty() && !log_health_message_.isEmpty();
+        log_health_message_ = text;
+        if (text.isEmpty() && !recovering) return;
+        LogEntry entry;
+        entry.time = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+        entry.level = recovering ? QStringLiteral("info") : QStringLiteral("warning"); entry.module = QStringLiteral("diagnostic");
+        entry.producer = QStringLiteral("desktop"); entry.instance = context_ ? QString::fromStdString(context_->instance_id) : QString{};
+        entry.message = recovering ? tr("LOG_SERVICE_RECOVERED · 当前日志读写异常已解除")
+            : tr("LOG_SERVICE_DEGRADED · 日志读写异常；%1").arg(text);
+        entry.message = ErrorPresenter::redact(entry.message);
+        log_model_->appendBatch({entry});
+    }
 }
 void MainWindow::renderRuntime() {
     renderLogs();
@@ -2271,15 +2309,6 @@ void MainWindow::renderRuntime() {
     const auto compact = tr("性能 %1 · 延迟 %2 · GPU/Runtime %3 · 捕获/跟踪 %4")
         .arg(state_->cardValue(0), state_->cardValue(1), state_->cardValue(2), state_->cardValue(3));
     if (compactSummary_->text() != compact) compactSummary_->setText(compact);
-    if (instanceLocation_->text() != state_->instanceText()) instanceLocation_->setText(state_->instanceText());
-    instanceLocation_->setAccessibleDescription(instanceLocation_->text());
-    auto *identity = findChild<QLabel *>(QStringLiteral("diagnosticIdentity"));
-    const auto identityText = !context_ ? tr("运行身份：尚未加载")
-        : tr("应用：%1\nRuntime：%2\n发行：%3\n构建：%4\n数据域：%5")
-            .arg(QString::fromStdString(context_->app_version)).arg(QString::fromStdString(context_->runtime_id))
-            .arg(QString::fromStdString(context_->release_id)).arg(QString::fromStdString(context_->build_id))
-            .arg(QString::fromStdString(context_->namespace_id));
-    setStatusText(identity, identityText); identity->setAccessibleDescription(identity->text());
     updatePollingBudget();
     renderControls();
 }
@@ -2302,8 +2331,7 @@ void MainWindow::resizeEvent(QResizeEvent *event) {
 }
 
 void MainWindow::setDataLocation(const QString &path) {
-    dataLocation_->setText(tr("数据位置：%1").arg(path));
-    dataLocation_->setAccessibleDescription(dataLocation_->text());
+    statusBar()->setAccessibleDescription(tr("数据位置：%1").arg(path));
 }
 
 void MainWindow::showEvent(QShowEvent *event) {
@@ -2322,7 +2350,7 @@ void MainWindow::showEvent(QShowEvent *event) {
 }
 
 void MainWindow::updateSummary() {
-    if (!cards_ || !compactSummary_ || !dataLocation_)
+    if (!cards_ || !compactSummary_)
         return;
     auto *runPage = findChild<QScrollArea *>(QStringLiteral("runPage"));
     const auto runMargins = runPage->widget()->layout()->contentsMargins();
@@ -2470,6 +2498,10 @@ void MainWindow::updateSummary() {
             previous = widget;
         }
     QWidget::setTabOrder(previous, findChild<QWidget *>(QStringLiteral("applyHotkeysButton")));
+    reflow("diagnosticActionsLayout",
+        {QStringLiteral("logProducerFilter"), QStringLiteral("copyLogButton"), QStringLiteral("copyErrorCodeButton"),
+            QStringLiteral("errorDetailsButton"), QStringLiteral("exportDiagnosticsButton"), QStringLiteral("exportSelectedDiagnosticsButton")},
+        6, findChild<QScrollArea *>(QStringLiteral("diagnosticsPage"))->viewport()->width() - 32);
     auto *benchmarkPage = findChild<QScrollArea *>(QStringLiteral("benchmarkPage"));
     const bool compactBenchmark = compact || benchmarkPage->viewport()->height() < benchmarkPage->fontMetrics().height() * 16;
     findChild<QLabel *>(QStringLiteral("benchmarkPageTitle"))->setVisible(!compactBenchmark);

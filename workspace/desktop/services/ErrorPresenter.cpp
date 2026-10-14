@@ -159,7 +159,26 @@ PresentedError ErrorPresenter::describe(const runtime::ErrorEvent &event, const 
     result.eventId = QString::fromStdString(event.event_id);
     result.nativeDomain = event.native_domain == runtime::NativeErrorDomain::None ? QString{} : QString::fromLatin1(runtime::errorName(event.native_domain));
     result.nativeCode = event.native_value ? QString::fromStdString(std::to_string(*event.native_value)) : QString{};
-    result.event = event; return result;
+    result.event = event;
+    if (event.result == runtime::ErrorResult::Cancelled) {
+        result.reason = tr("操作已取消。");
+        result.action = tr("按需重新发起操作；原事件证据可在详情中查看。");
+    } else if (event.result == runtime::ErrorResult::Succeeded) {
+        result.reason = tr("操作已完成；当前事件代码尚无专用说明。");
+        result.action = tr("核对当前状态；必要时导出诊断了解事件详情。");
+        if (event.code == "INPUT_BACKEND_READY") {
+            result.reason = event.stage == runtime::ErrorStage::Initialize ? tr("输入后端已初始化。")
+                : event.stage == runtime::ErrorStage::SwitchBackend ? tr("输入后端已切换。") : tr("输入后端已就绪。");
+            result.action = tr("核对当前输入后端，再按需进行受控验证。");
+        } else if (event.code == "INPUT_DESKTOP_OBSERVED" && event.stage == runtime::ErrorStage::Verify) {
+            result.reason = tr("受控输入验证已观察到预期桌面效果。");
+            result.action = tr("核对验证结果，再按需继续操作。");
+        } else if (event.code == "INPUT_DISPATCH_FAILED" && event.state == runtime::ErrorState::Ready) {
+            result.reason = tr("输入分发已恢复。");
+            result.action = tr("核对输入状态，再按需继续操作。");
+        }
+    }
+    return result;
 }
 QString ErrorPresenter::text(const PresentedError &error) {
     return tr("阶段：%1 · %2%3\n%4\n下一步：%5").arg(error.stage, error.code,
