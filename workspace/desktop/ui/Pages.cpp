@@ -61,7 +61,7 @@ QLabel *description(const QString &text, QWidget *parent) {
     return label;
 }
 
-QScrollArea *page(const QString &name, const QString &title, const QString &subtitle,
+QScrollArea *page(const QString &name, const QString &title,
                   QWidget *parent, QWidget *&content, QVBoxLayout *&layout) {
     auto *scroll = new QScrollArea(parent);
     scroll->setObjectName(name);
@@ -77,9 +77,6 @@ QScrollArea *page(const QString &name, const QString &title, const QString &subt
     auto font = heading->font(); font.setPointSizeF(font.pointSizeF() * 1.25); font.setWeight(QFont::DemiBold);
     heading->setFont(font);
     layout->addWidget(heading);
-    auto *caption = description(subtitle, content);
-    caption->setObjectName(name + QStringLiteral("Subtitle"));
-    layout->addWidget(caption);
     scroll->setWidget(content);
     return scroll;
 }
@@ -117,11 +114,8 @@ QPushButton *unavailableAction(const QString &text, QWidget *parent) {
 QWidget *createRunPage(QWidget *parent) {
     QWidget *content;
     QVBoxLayout *layout;
-    auto *scroll = page(QStringLiteral("runPage"), QObject::tr("运行"), QObject::tr("目标与运行控制"), parent, content, layout);
+    auto *scroll = page(QStringLiteral("runPage"), QObject::tr("运行"), parent, content, layout);
     layout->setSizeConstraint(QLayout::SetMinAndMaxSize);
-    auto *runtimeSummary = description(QObject::tr("Core 未连接。运行状态与当前设置尚未确认，运行操作暂不可用。"), content);
-    runtimeSummary->setObjectName(QStringLiteral("runStateSummary"));
-    layout->addWidget(runtimeSummary);
     auto *issue = description({}, content);
     issue->setObjectName(QStringLiteral("runIssueSummary"));
     issue->setAccessibleName(QObject::tr("运行问题与下一步"));
@@ -179,7 +173,6 @@ QWidget *createRunPage(QWidget *parent) {
     auto *strength = numeric(QStringLiteral("trackingStrengthEditor"), QObject::tr("跟踪强度"), 0.5, 1.5);
     form->addRow(QObject::tr("跟踪强度"), strength);
     settings->addLayout(form);
-    settings->addWidget(description(QObject::tr("参数提交等待 Core 确认；未确认时保留 Pending，启动后的默认状态保持暂停。"), settingsBox));
     layout->addWidget(settingsBox);
     auto *showDetails = new QPushButton(QObject::tr("运行环境与状态详情"), content);
     showDetails->setObjectName(QStringLiteral("runDetailsButton"));
@@ -216,12 +209,12 @@ QWidget *createRunPage(QWidget *parent) {
 QWidget *createPreviewPage(QWidget *parent) {
     QWidget *content;
     QVBoxLayout *layout;
-    auto *scroll = page(QStringLiteral("previewPage"), QObject::tr("实时预览"), QObject::tr("在独立原生窗口中查看检测与跟踪"), parent, content, layout);
+    auto *scroll = page(QStringLiteral("previewPage"), QObject::tr("实时预览"), parent, content, layout);
     QVBoxLayout *options;
-    auto *box = group(QObject::tr("原生实时预览"), content, options);
-    auto *state = description(QObject::tr("Core 未连接，预览状态未知。"), box);
-    state->setObjectName(QStringLiteral("previewState"));
-    state->setToolTip(QObject::tr("预览在 Core 的独立窗口显示。开关和选项以 Core 确认为准；直接关闭原生窗口后可重新打开。"));
+    auto *box = group({}, content, options);
+    auto *state = description({}, box);
+    state->setObjectName(QStringLiteral("previewFeedback"));
+    state->hide();
     options->addWidget(state);
     auto *buttons = new QHBoxLayout;
     for (const auto &[name, text] : {std::pair{"openPreviewButton", "打开预览窗口"}, std::pair{"closePreviewButton", "关闭预览窗口"}}) {
@@ -280,7 +273,7 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     if (!model) throw std::invalid_argument("parameter edit model is required");
     QWidget *content;
     QVBoxLayout *layout;
-    auto *scroll = page(QStringLiteral("trackingPage"), QObject::tr("跟踪参数"), QObject::tr("核对当前运行值，编辑并应用参数草稿"), parent, content, layout);
+    auto *scroll = page(QStringLiteral("trackingPage"), QObject::tr("跟踪参数"), parent, content, layout);
     auto *fixedContent = content;
     auto *fixedLayout = layout;
     scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -390,7 +383,7 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     actionRow->addWidget(restore, 0, 2);
     actionRow->addWidget(discard, 0, 3);
     actionRow->setColumnStretch(4, 1);
-    fixedLayout->insertLayout(2, actionRow);
+    fixedLayout->insertLayout(1, actionRow);
     auto *adoptDefaults = new QPushButton(QObject::tr("明确采用默认配置"), content);
     adoptDefaults->setObjectName(QStringLiteral("adoptDefaultConfigurationButton"));
     adoptDefaults->setAccessibleName(adoptDefaults->text());
@@ -615,7 +608,7 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
 QWidget *createBenchmarkPage(QWidget *parent) {
     QWidget *content;
     QVBoxLayout *layout;
-    auto *scroll = page(QStringLiteral("benchmarkPage"), QObject::tr("性能测试"), QObject::tr("配置测试、管理会话并查看报告"), parent, content, layout);
+    auto *scroll = page(QStringLiteral("benchmarkPage"), QObject::tr("性能测试"), parent, content, layout);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff); scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     layout->setSizeConstraint(QLayout::SetMinAndMaxSize);
     layout->addWidget(new BenchmarkPage(content), 1);
@@ -625,7 +618,7 @@ QWidget *createBenchmarkPage(QWidget *parent) {
 QWidget *createOtherFeaturesPage(QWidget *parent) {
     QWidget *content;
     QVBoxLayout *layout;
-    auto *scroll = page(QStringLiteral("otherFeaturesPage"), QObject::tr("其它功能"), QObject::tr("身体瞄点与独立跟踪控制"), parent, content, layout);
+    auto *scroll = page(QStringLiteral("otherFeaturesPage"), QObject::tr("其它功能"), parent, content, layout);
     QVBoxLayout *settings;
     auto *box = group(QObject::tr("头身自适应"), content, settings);
     auto *adaptive = new QCheckBox(QObject::tr("头身自适应"), box);
@@ -650,10 +643,6 @@ QWidget *createOtherFeaturesPage(QWidget *parent) {
     percent->setEnabled(false); heightLabel->setBuddy(percent);
     heightRow->addWidget(height, 1); heightRow->addWidget(percent);
     settings->addLayout(heightRow);
-    auto *current = description(QObject::tr("运行高度：未知"), box);
-    current->setObjectName(QStringLiteral("bodyHeightCurrent")); settings->addWidget(current);
-    auto *aim = description(QObject::tr("当前瞄点：未知"), box);
-    aim->setObjectName(QStringLiteral("currentAimPoint")); settings->addWidget(aim);
     auto *feedback = description(QObject::tr("请先连接并确认当前运行配置。"), box);
     feedback->setObjectName(QStringLiteral("bodyHeightFeedback")); settings->addWidget(feedback);
     auto *buttons = new QHBoxLayout;
@@ -678,7 +667,6 @@ QWidget *createOtherFeaturesPage(QWidget *parent) {
     layout->addWidget(box);
     QVBoxLayout *axes;
     auto *axisBox = group(QObject::tr("水平 / 垂直辅助"), content, axes);
-    axes->addWidget(description(QObject::tr("比例作用于校准后的跟踪需求，范围0.5～1.5，默认1.0。两轴共用原带宽、阻尼及二维安全保护；关闭辅助轴不停止检测。"), axisBox));
     for (const auto &[axis, label] : {std::pair{"X", "水平辅助"}, std::pair{"Y", "垂直辅助"}}) {
         const auto prefix = QStringLiteral("axis") + QString::fromLatin1(axis);
         auto *enabled = new QCheckBox(QObject::tr(label), axisBox);
@@ -688,9 +676,6 @@ QWidget *createOtherFeaturesPage(QWidget *parent) {
         enabled->setProperty("requiresCore", true);
         enabled->setTristate(true); enabled->setCheckState(Qt::PartiallyChecked); enabled->setEnabled(false);
         axes->addWidget(enabled, 0, Qt::AlignLeft);
-        auto *currentRatio = description(QObject::tr("运行跟踪需求比例：未知"), axisBox);
-        currentRatio->setObjectName(prefix + QStringLiteral("RatioCurrent"));
-        axes->addWidget(currentRatio);
         auto *form = new QFormLayout;
         form->setRowWrapPolicy(QFormLayout::WrapLongRows);
         form->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
@@ -740,7 +725,7 @@ QWidget *createOtherFeaturesPage(QWidget *parent) {
 QWidget *createHotkeysPage(QWidget *parent) {
     QWidget *content;
     QVBoxLayout *layout;
-    auto *scroll = page(QStringLiteral("hotkeysPage"), QObject::tr("热键"), QObject::tr("先录制草稿，再应用并保存"), parent, content, layout);
+    auto *scroll = page(QStringLiteral("hotkeysPage"), QObject::tr("热键"), parent, content, layout);
     QVBoxLayout *voiceOptions;
     auto *voiceBox = group(QObject::tr("语音提示"), content, voiceOptions);
     auto *voice = new QCheckBox(QObject::tr("语音提示"), voiceBox);
@@ -789,9 +774,6 @@ QWidget *createHotkeysPage(QWidget *parent) {
         }
         controls->addStretch();
         column->addLayout(controls);
-        auto *current = description(QObject::tr("当前 Core：未知"), row);
-        current->setObjectName(name + QStringLiteral("Runtime"));
-        column->addWidget(current);
         auto *label = new QLabel(title, hotkeyBox);
         label->setBuddy(editor);
         form->addRow(label, row);
@@ -819,7 +801,7 @@ QWidget *createHotkeysPage(QWidget *parent) {
 QWidget *createDiagnosticsPage(QWidget *parent) {
     QWidget *content;
     QVBoxLayout *layout;
-    auto *scroll = page(QStringLiteral("diagnosticsPage"), QObject::tr("诊断"), QObject::tr("筛选运行消息，查看详情并导出诊断"), parent, content, layout);
+    auto *scroll = page(QStringLiteral("diagnosticsPage"), QObject::tr("诊断"), parent, content, layout);
     layout->setSizeConstraint(QLayout::SetMinAndMaxSize);
     QVBoxLayout *input;
     auto *inputBox = group(QObject::tr("输入后端"), content, input);

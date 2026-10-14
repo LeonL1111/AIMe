@@ -1050,24 +1050,24 @@ private slots:
         QVERIFY(client.refreshStatus()); QTRY_VERIFY(open->isEnabled()); QVERIFY(!close->isEnabled());
         open->click(); QTRY_VERIFY(close->isEnabled()); close->click(); QTRY_VERIFY(open->isEnabled());
     }
-    void operationSummaryRetainsPendingAndRecentErrors() {
+    void operationFeedbackRetainsPendingAndErrorsWithoutNormalHistory() {
         dt::MainWindow window; dt::ControlClient client;
         window.bindRuntime(client, context_, false, {}, {}, false);
         QVERIFY(client.attach(context_)); QTRY_VERIFY(window.runtimeState()->isFresh());
         auto *operation = window.findChild<QLabel *>(QStringLiteral("operationState")); QVERIFY(operation);
         client.commandPending(QStringLiteral("pause"));
-        QVERIFY(operation->text().contains(QStringLiteral("Pending")));
+        QVERIFY(operation->text().contains(QStringLiteral("待确认")));
         QVERIFY(!operation->text().contains(QStringLiteral("最近结果")));
         QVERIFY(operation->property("pending").toBool());
         client.commandAck(QStringLiteral("pause"), QByteArray("{}"), true);
-        QVERIFY(operation->text().contains(QStringLiteral("最近结果")));
+        QVERIFY(operation->text().isEmpty()); QVERIFY(operation->isHidden());
         QVERIFY(!operation->property("pending").toBool());
         client.operationFailed(QStringLiteral("CORE_PROCESS_EXITED:7"));
         window.runtimeState()->setConnection(dt::RuntimeStateModel::Connection::ConnectionLost, QStringLiteral("CONTROL_TIMEOUT"));
-        QVERIFY(operation->text().contains(QStringLiteral("尚未确认")));
-        QVERIFY(operation->text().contains(QStringLiteral("CORE_PROCESS_EXITED")));
-        QVERIFY(operation->text().contains(QStringLiteral("ExitStatus:7")));
-        QVERIFY(operation->text().contains(QStringLiteral("最近结果")));
+        QVERIFY(!operation->text().contains(QStringLiteral("最近结果")));
+        auto *error = window.findChild<QLabel *>(QStringLiteral("diagnosticErrorDetails")); QVERIFY(error);
+        QVERIFY(error->text().contains(QStringLiteral("CORE_PROCESS_EXITED")));
+        QVERIFY(error->text().contains(QStringLiteral("ExitStatus:7")));
     }
     void previewDraftAndRejectedAck() {
         dt::MainWindow window; dt::ControlClient client;
@@ -1107,8 +1107,8 @@ private slots:
         preview_.erase("preview_show_raw_aim"); preview_["preview_state"] = "error"; preview_["preview_error"] = "WINDOW_CREATE_FAILED";
         preview_["preview_fps"] = -1.0; preview_["preview_publish_count"] = "invalid";
         QVERIFY(client.refreshStatus()); QTRY_COMPARE(check->checkState(), Qt::PartiallyChecked); QVERIFY(!check->isEnabled());
-        auto *label = window.findChild<QLabel *>("previewState"); QVERIFY(label);
-        QVERIFY(label->text().contains("WINDOW_CREATE_FAILED")); QVERIFY(label->text().contains(QStringLiteral("帧率 未知")));
+        auto *label = window.findChild<QLabel *>("previewFeedback"); QVERIFY(label);
+        QVERIFY(label->text().contains("WINDOW_CREATE_FAILED")); QVERIFY(!label->text().contains(QStringLiteral("帧率")));
         auto *counters = window.findChild<QLabel *>("previewCounters"); QVERIFY(counters);
         QVERIFY(counters->text().contains(QStringLiteral("发布 未知")));
         QVERIFY(!label->text().contains(QStringLiteral("发布")));
@@ -1126,11 +1126,11 @@ private slots:
         preview_["preview_state"] = "rendering"; preview_["preview_error"] = "";
         preview_["capture_config_valid"] = false; preview_["capture_fallback_reason"] = "cs2_window_not_found_or_invalid";
         QVERIFY(client.attach(context_)); QTRY_VERIFY(window.runtimeState()->isFresh());
-        auto *label = window.findChild<QLabel *>(QStringLiteral("previewState")); QVERIFY(label);
+        auto *label = window.findChild<QLabel *>(QStringLiteral("previewFeedback")); QVERIFY(label);
         auto *details = window.findChild<QWidget *>(QStringLiteral("previewDetails")); QVERIFY(details && details->isHidden());
         QVERIFY(label->text().contains(QStringLiteral("捕获配置无效")));
         QVERIFY(label->text().contains(QStringLiteral("核对目标窗口")));
-        QVERIFY(label->text().contains(QStringLiteral("cs2_window_not_found_or_invalid")));
+        QVERIFY(!label->text().contains(QStringLiteral("cs2_window_not_found_or_invalid")));
         preview_["capture_config_valid"] = true; QVERIFY(client.refreshStatus());
         QTRY_VERIFY(!label->text().contains(QStringLiteral("捕获配置无效")));
         preview_["capture_config_valid"] = "invalid"; QVERIFY(client.refreshStatus()); QTest::qWait(50);
@@ -2427,7 +2427,8 @@ private slots:
             + QStringLiteral(" / canApply=%1 fresh=%2 connected=%3").arg(operation->canApply())
                 .arg(window.runtimeState()->isFresh()).arg(window.parameterEditModel()->runtimeConnected())));
         QCOMPARE(percent->value(), 28);
-        QVERIFY(window.findChild<QLabel *>(QStringLiteral("bodyHeightCurrent"))->text().contains(QStringLiteral("27.8766")));
+        QVERIFY(!window.findChild<QLabel *>(QStringLiteral("bodyHeightCurrent")));
+        QCOMPARE(std::get<double>(*window.parameterEditModel()->currentValue("control.body_anchor_offset_ratio")), 0.221234);
         QVERIFY(!apply->isEnabled()); QVERIFY(client.refreshParameters()); QTest::qWait(100);
         QVERIFY(runtime_->snapshot()->values() == values); QCOMPARE(commands_.count("apply_tracking_parameters"), 0);
         for (int selected : {10, 90, 28, 29}) {

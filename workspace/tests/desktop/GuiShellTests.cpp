@@ -1320,7 +1320,8 @@ private slots:
         QCOMPARE(window.findChild<QLabel *>(QStringLiteral("saveState"))->text(), saved);
         window.resize(760, 460); QCoreApplication::processEvents();
         auto *compact = window.findChild<QLabel *>(QStringLiteral("compactSummary"));
-        QVERIFY(compact->isVisible()); QVERIFY(compact->text().contains(QStringLiteral("Core get_status")));
+        QVERIFY(compact->isVisible()); QVERIFY(!compact->text().contains(QStringLiteral("Core get_status")));
+        QVERIFY(window.findChild<QLabel *>(QStringLiteral("statusDataSource"))->text().contains(QStringLiteral("Core get_status")));
         for (const auto *button : window.findChildren<QPushButton *>())
             if (button->text() == QStringLiteral("停止") || button->text() == QStringLiteral("暂停")) QVERIFY(button->isVisibleTo(&window));
         model->setConnection(aime::desktop::RuntimeStateModel::Connection::ConnectionLost, QStringLiteral("CONTROL_TIMEOUT"));
@@ -1337,6 +1338,10 @@ private slots:
         auto *start = window.findChild<QPushButton *>(QStringLiteral("startCoreButton")); QVERIFY(run->isAncestorOf(start));
         auto *summary = window.findChild<QScrollArea *>(QStringLiteral("summaryArea")); QVERIFY(summary);
         QVERIFY(!summary->isAncestorOf(window.findChild<QWidget *>(QStringLiteral("summaryCards"))));
+        QVERIFY(run->isAncestorOf(window.findChild<QLabel *>(QStringLiteral("coreState"))));
+        QVERIFY(run->isAncestorOf(window.findChild<QLabel *>(QStringLiteral("saveState"))));
+        for (int index = 0; index < tabs->count(); ++index)
+            QVERIFY(!window.findChild<QLabel *>(tabs->widget(index)->objectName() + QStringLiteral("Subtitle")));
         tabs->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("trackingPage")));
         QVERIFY(!start->isVisibleTo(&window));
         QVERIFY(summary->height() < window.height() / 3);
@@ -1346,8 +1351,8 @@ private slots:
         operation->setText(QStringLiteral("无法暂停：尚未确认的旧操作"));
         window.runtimeState()->setConnection(aime::desktop::RuntimeStateModel::Connection::ConnectionLost, QStringLiteral("CONTROL_TIMEOUT"));
         QVERIFY(!operation->text().contains(QStringLiteral("无法暂停")));
-        QVERIFY(operation->text().contains(QStringLiteral("尚未确认")));
-        QVERIFY(operation->isVisible());
+        QVERIFY(operation->text().isEmpty()); QVERIFY(operation->isHidden());
+        QVERIFY(!window.findChild<QPushButton *>(QStringLiteral("pauseCoreButton"))->isEnabled());
     }
     void runIssuesAndEnvironmentDetailsFollowFreshTelemetry() {
         using Json = aime::runtime::detail::Json;
@@ -1819,7 +1824,7 @@ private slots:
         QCOMPARE(height->minimum(), 10); QCOMPARE(height->maximum(), 90); QCOMPARE(height->value(), 28);
         QCOMPARE(percent->minimum(), 10); QCOMPARE(percent->maximum(), 90); QCOMPARE(percent->value(), 28);
         QCOMPARE(percent->singleStep(), 1); QVERIFY(!percent->isEnabled()); QVERIFY(!height->isEnabled());
-        QVERIFY(window.findChild<QLabel *>(QStringLiteral("currentAimPoint"))->text().contains(QStringLiteral("未知")));
+        QVERIFY(!window.findChild<QLabel *>(QStringLiteral("currentAimPoint")));
         auto *page = window.findChild<QWidget *>(QStringLiteral("otherFeaturesPage"));
         QVERIFY(page->isAncestorOf(percent)); QVERIFY(!percent->accessibleName().isEmpty());
         QCOMPARE(adaptive->parentWidget(), percent->parentWidget());
@@ -2243,7 +2248,10 @@ private slots:
             auto *accessible = QAccessible::queryAccessibleInterface(editor); QVERIFY(accessible);
             QCOMPARE(accessible->role(), QAccessible::EditableText);
             page->ensureWidgetVisible(editor); QCoreApplication::processEvents();
-            QVERIFY(page->viewport()->rect().contains(QRect(editor->mapTo(page->viewport(), QPoint{}), editor->size())));
+            QTRY_VERIFY2(page->viewport()->rect().contains(QRect(editor->mapTo(page->viewport(), QPoint{}), editor->size())),
+                qPrintable(QStringLiteral("%1 bounds %2,%3 %4x%5; viewport %6x%7")
+                    .arg(name).arg(editor->mapTo(page->viewport(), QPoint{}).x()).arg(editor->mapTo(page->viewport(), QPoint{}).y())
+                    .arg(editor->width()).arg(editor->height()).arg(page->viewport()->width()).arg(page->viewport()->height())));
         }
         for (const auto *name : {"applyHotkeysButton", "cancelHotkeysButton"}) {
             auto *button = window.findChild<QPushButton *>(QString::fromLatin1(name)); QVERIFY(button);

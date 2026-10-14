@@ -99,10 +99,6 @@ QFrame *statusCard(const QString &name, const QString &value, const QString &rea
     metric->setToolTip(value + QLatin1Char('\n') + reason);
     metric->setAccessibleDescription(metric->toolTip());
     layout->addWidget(metric);
-    auto *source = textLabel(reason, card, "secondary");
-    source->setObjectName(QStringLiteral("metricSource"));
-    source->hide();
-    layout->addWidget(source);
     return card;
 }
 }
@@ -151,8 +147,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     auto *saved = textLabel(tr("尚未加载设置"), root, "secondary");
     saved->setObjectName(QStringLiteral("saveState"));
     header->addWidget(connection, 0, 1);
-    header->addWidget(core, 0, 2);
-    header->addWidget(saved, 0, 3);
     header->setColumnStretch(1, 1);
     summaryLayout->addLayout(header);
     layout->addWidget(summaryScroll);
@@ -178,8 +172,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
         button->setObjectName(objectName);
         actions->addWidget(button, actions->count(), 0);
     }
-    auto *operation = textLabel(tr("等待连接 Core；启动保持暂停"), root, "secondary");
+    auto *operation = textLabel({}, root, "secondary");
     operation->setObjectName(QStringLiteral("operationState"));
+    operation->hide();
     summaryLayout->addWidget(operation);
     cards_ = new QWidget(root);
     cards_->setObjectName(QStringLiteral("summaryCards"));
@@ -206,7 +201,11 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     tabs->addTab(createHotkeysPage(tabs), tr("热键"));
     tabs->addTab(createDiagnosticsPage(tabs), tr("诊断"));
     auto *runControls = findChild<QWidget *>(QStringLiteral("runControls"));
-    qobject_cast<QVBoxLayout *>(runControls->layout())->insertLayout(0, actions);
+    auto *runControlsLayout = qobject_cast<QVBoxLayout *>(runControls->layout());
+    runControlsLayout->insertWidget(0, core);
+    runControlsLayout->insertLayout(1, actions);
+    findChild<QWidget *>(QStringLiteral("runBasicSettings"))->layout()->addWidget(saved);
+    saved->hide();
     auto *runPage = qobject_cast<QScrollArea *>(tabs->widget(0));
     runPage->viewport()->installEventFilter(this);
     findChild<QScrollArea *>(QStringLiteral("previewPage"))->viewport()->installEventFilter(this);
@@ -214,9 +213,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     findChild<QTableView *>(QStringLiteral("parameterTable"))->viewport()->installEventFilter(this);
     auto *runLayout = qobject_cast<QVBoxLayout *>(runPage->widget()->layout());
     runLayout->insertWidget(runLayout->count() - 1, cards_);
-    auto *cardsSource = textLabel(tr("暂无 Core 遥测"), runPage->widget(), "secondary");
-    cardsSource->setObjectName(QStringLiteral("statusCardsSource"));
-    runLayout->insertWidget(runLayout->count() - 1, cardsSource);
     runLayout->insertWidget(runLayout->count() - 1, compactSummary_);
     tabs->tabBar()->hide();
     tabs->tabBar()->setFocusPolicy(Qt::NoFocus);
@@ -1196,6 +1192,7 @@ void MainWindow::renderProfile() {
     if (state == ProfileCoordinator::State::Idle) close_save_failed_ = false;
     const bool unsaved = state == ProfileCoordinator::State::AppliedUnsaved || state == ProfileCoordinator::State::DraftUnsaved;
     const bool error = state == ProfileCoordinator::State::Conflict || state == ProfileCoordinator::State::RecoveryRequired;
+    label->setVisible(error || unsaved || profiles_->isBusy() || parameter_edit_model_->hasDraft());
     statusProperties(label, error ? QStringLiteral("error") : unsaved || profiles_->isBusy() || parameter_edit_model_->hasDraft()
         ? QStringLiteral("warning") : QString{}, profiles_->isBusy(), unsaved || parameter_edit_model_->hasDraft());
     findChild<QPushButton *>(QStringLiteral("retrySettingsButton"))->setEnabled(profiles_->canRetrySave() && !closing_ && !close_waiting_);
@@ -1316,8 +1313,7 @@ void MainWindow::renderFeaturePreferences() {
         && !hotkeyCaptureActive() && !recording_pending_);
     QString voiceText = tr("等待 Core 确认。");
     if (client_ && client_->isConnected() && !client_->supportsHotkeyVoice()) voiceText = tr("当前 Core 不支持语音提示。");
-    else if (voiceKnown && status->at("hotkey_voice_enabled") == false) voiceText = tr("语音提示已关闭。");
-    else if (voiceKnown && status->value("hotkey_voice_available", false)) voiceText = tr("中文语音可用。");
+    else if (voiceKnown && (status->at("hotkey_voice_enabled") == false || status->value("hotkey_voice_available", false))) voiceText.clear();
     else if (voiceKnown) {
         const auto code = status->value("hotkey_voice_error_code", std::string{});
         voiceText = code == "VOICE_ZH_CN_UNAVAILABLE" ? tr("未找到可用中文语音；启用偏好已保留。")
@@ -1327,6 +1323,7 @@ void MainWindow::renderFeaturePreferences() {
     }
     if (voice->property("draftDirty").toBool()) voiceText += tr(" 语音偏好未保存。");
     voiceState->setText(voiceText); voiceState->setAccessibleDescription(voiceText);
+    voiceState->setVisible(!voiceText.isEmpty());
 
     auto *hold = findChild<QCheckBox *>(QStringLiteral("keyTrackingCheck"));
     auto *holdState = findChild<QLabel *>(QStringLiteral("keyTrackingState"));
@@ -1338,19 +1335,19 @@ void MainWindow::renderFeaturePreferences() {
         && (triggerSet || status->at("key_tracking_enabled") == true));
     QString holdText = !known ? tr("等待 Core 确认。") : !client_ || !client_->supportsKeyTracking() ? tr("当前 Core 不支持按键跟踪。")
         : !triggerSet ? tr("请先在热键页设置并保存跟踪触发键。")
-        : status->at("key_tracking_enabled") == false ? tr("按键跟踪已关闭；保留原自动跟踪条件。")
-        : tr("按键跟踪已开启；等待完整触发组合及其它安全条件。");
+        : QString{};
     if (known && status->at("key_tracking_enabled") == true && status->contains("output_permission")) {
         const auto phase = status->at("output_permission").value("phase", std::string{});
         if (phase == "waiting_release") holdText = tr("请先释放触发键，再重新按住。");
-        else if (phase == "held") holdText = tr("触发组合已按住；辅助输出仍须满足全部安全条件。");
     }
     if (profiles_ && profiles_->state() == ProfileCoordinator::State::AppliedUnsaved) holdText += tr(" 当前配置已应用，等待重试保存。");
     holdState->setText(holdText); holdState->setAccessibleDescription(holdText);
+    holdState->setVisible(!holdText.isEmpty());
     auto *protection = findChild<QLabel *>(QStringLiteral("previewOutputProtection"));
     protection->setText(fresh ? QString::fromStdString(status->value("preview_output_message", std::string{}))
         : tr("辅助输出保护等待 Core 确认。"));
     protection->setAccessibleDescription(protection->text());
+    protection->setVisible(!protection->text().isEmpty());
 }
 
 void MainWindow::renderHotkeys() {
@@ -1396,14 +1393,9 @@ void MainWindow::renderHotkeys() {
             if (!editor->hasFocus() && !editor->isCapturing() && !editor->property("draftDirty").toBool())
                 editor->setText(current == QStringLiteral("none") ? tr("未设置") : current);
         }
-        auto *label = findChild<QLabel *>(QString::fromLatin1(option.field) + QStringLiteral("Runtime"));
-        label->setText(known ? tr("当前 Core：%1").arg(current == QStringLiteral("none") ? tr("未设置") : current)
-            : tr("当前 Core：未知或状态已过期"));
-        label->setToolTip(known ? current : QString{});
-        label->setAccessibleDescription(label->text());
     }
     if (hotkey_apply_pending_ && savedMatches && submissionMatches && !profiles_->isBusy()) {
-        hotkey_apply_pending_ = false; hotkey_message_ = tr("热键已确认并保存。");
+        hotkey_apply_pending_ = false; hotkey_message_.clear();
         submitted_hotkeys_.reset();
         voiceCheck->setProperty("draftDirty", false);
         for (const auto &option : hotkeyOptions) {
@@ -1460,9 +1452,10 @@ void MainWindow::renderHotkeys() {
         : dirty ? tr("热键未保存")
         : !allKnown ? tr("等待热键确认")
         : !savedMatches ? tr("当前绑定尚未保存")
-        : tr("热键已确认并保存");
+        : QString{};
     auto *label = findChild<QLabel *>(QStringLiteral("hotkeyDraftState"));
     label->setText(text); label->setAccessibleDescription(text);
+    label->setVisible(!text.isEmpty());
 }
 void MainWindow::applyHotkeys() {
     if (!canEditHotkeys() || hotkeyCaptureActive() || !profiles_->canApply() || parameter_edit_model_->hasDraft()) return;
@@ -1507,7 +1500,7 @@ void MainWindow::cancelHotkeyDraft() {
         editor->setProperty("draftDirty", false);
     }
     hotkey_apply_pending_ = false; submitted_hotkeys_.reset();
-    hotkey_message_ = tr("热键草稿已恢复为最近确认值。"); renderControls();
+    hotkey_message_.clear(); renderControls();
 }
 void MainWindow::changePreview(const QString &command, bool enabled) {
     const auto *option = previewOption(command.toStdString());
@@ -1559,38 +1552,26 @@ void MainWindow::renderPreview() {
             : !enabledKnown ? tr("等待 Core 确认预览开关") : tr("当前状态或待确认请求不允许此操作");
         button->setToolTip(reason); button->setAccessibleDescription(reason);
     }
-    QString lifecycle = tr("未知");
-    if (fresh && status->contains("preview_state") && status->at("preview_state").is_string()) {
-        const auto value = status->at("preview_state").get<std::string>();
-        if (value == "disabled") lifecycle = tr("已关闭");
-        else if (value == "opening") lifecycle = tr("正在打开");
-        else if (value == "waiting_frame") lifecycle = tr("等待画面");
-        else if (value == "rendering") lifecycle = tr("正在渲染");
-        else if (value == "error") lifecycle = tr("预览错误");
-        else lifecycle = tr("未知状态：%1").arg(QString::fromStdString(value));
-    }
-    const auto metric = [&status, fresh](const char *field, bool floating = false) {
+    const auto metric = [&status, fresh](const char *field) {
         if (!fresh || !status->contains(field)) return QStringLiteral("未知");
         const auto &value = status->at(field);
         if (value.is_number_unsigned()) return QString::number(value.get<std::uint64_t>());
         if (value.is_number_integer() && value.get<std::int64_t>() >= 0) return QString::number(value.get<std::int64_t>());
-        if (floating && value.is_number_float() && std::isfinite(value.get<double>()) && value.get<double>() >= 0.0)
-            return QString::number(value.get<double>(), 'f', 1);
         return QStringLiteral("未知");
     };
-    auto text = tr("原生窗口：%1 · 帧率 %2 FPS").arg(lifecycle, metric("preview_fps", true));
+    QStringList issues;
     if (fresh && status->contains("preview_error") && status->at("preview_error").is_string()
             && !status->at("preview_error").get_ref<const std::string &>().empty())
-        text += tr("\n错误：%1").arg(QString::fromStdString(status->at("preview_error").get<std::string>()));
+        issues.push_back(tr("%1：预览异常，请查看诊断。").arg(QString::fromStdString(status->at("preview_error").get<std::string>()).left(512)));
     if (fresh && status->contains("capture_config_valid") && status->at("capture_config_valid").is_boolean()
             && !status->at("capture_config_valid").get<bool>()) {
-        text += tr("\n捕获配置无效：请核对目标窗口和捕获输出。");
-        if (status->contains("capture_fallback_reason") && status->at("capture_fallback_reason").is_string())
-            text += tr(" 回退原因：%1").arg(QString::fromStdString(status->at("capture_fallback_reason").get<std::string>()).left(512));
+        issues.push_back(tr("捕获配置无效，请核对目标窗口和捕获输出；详情见诊断。"));
     }
-    if (!fresh) text += tr("\n预览控制不可用：%1；等待已验证连接和新鲜状态。").arg(state_->sourceText());
-    else if (!ready) text += tr("\n预览控制不可用：等待运行操作或关闭流程结束。");
-    updateLabel("previewState", text);
+    if (!fresh) issues.push_back(state_->connection() == RuntimeStateModel::Connection::Connected
+        ? tr("状态已过期，请刷新。") : tr("未连接，预览操作不可用。"));
+    else if (!ready) issues.push_back(tr("操作待确认，预览暂不可操作。"));
+    updateLabel("previewFeedback", issues.join(QLatin1Char('\n')));
+    findChild<QLabel *>(QStringLiteral("previewFeedback"))->setVisible(!issues.isEmpty());
     updateLabel("previewCaptureState", tr("捕获状态：%1").arg(state_->groupText(5)));
     updateLabel("previewCounters", tr("发布 %1 · 覆盖 %2 · 克隆 %3\n%4")
         .arg(metric("preview_publish_count"), metric("preview_overwrite_count"), metric("preview_clone_count"), state_->sourceText()));
@@ -1601,7 +1582,7 @@ void MainWindow::renderAxisControls() {
         const auto *value = parameter_edit_model_->currentValue(axis_request_->first);
         const bool confirmed = fresh && value && *value == axis_request_->second;
         axis_message_ = confirmed
-            ? tr("本轴运行值已确认。") : tr("修改尚未确认，请核对配置状态。");
+            ? QString{} : tr("修改尚未确认，请核对配置状态。");
         if (confirmed)
             for (const auto *axis : {"X", "Y"})
                 if (axis_request_->first == "control." + QString::fromLatin1(axis).toLower().toStdString() + "_tracking_ratio")
@@ -1627,10 +1608,6 @@ void MainWindow::renderAxisControls() {
             : tr("需要确认运行配置，且没有草稿、活动编辑或测试保护。");
         check->setToolTip(help); check->setAccessibleDescription(help);
         const auto *ratioValue = parameter_edit_model_->currentValue(parameter + "_tracking_ratio");
-        auto *ratio = findChild<QLabel *>(prefix + QStringLiteral("RatioCurrent"));
-        setStatusText(ratio, ratioValue ? tr("%1跟踪需求比例：%2")
-            .arg(fresh ? tr("运行") : tr("上次"), parameter_edit_model_->valueText(parameter + "_tracking_ratio", *ratioValue))
-            : tr("运行跟踪需求比例：未知"));
         auto *editor = findChild<QLineEdit *>(prefix + QStringLiteral("RatioEditor"));
         const auto *currentRatio = ratioValue ? std::get_if<double>(ratioValue) : nullptr;
         if (editor->property("draftDirty").toBool() && close_save_pending_ && profiles_ && !profiles_->isBusy()
@@ -1671,7 +1648,6 @@ void MainWindow::renderBodyHeight() {
     auto *adaptive = findChild<QCheckBox *>(QStringLiteral("headBodyAdaptiveCheck"));
     auto *height = findChild<QSlider *>(QStringLiteral("bodyHeightSlider"));
     auto *percent = findChild<QSpinBox *>(QStringLiteral("bodyHeightPercent"));
-    auto *current = findChild<QLabel *>(QStringLiteral("bodyHeightCurrent"));
     auto *feedback = findChild<QLabel *>(QStringLiteral("bodyHeightFeedback"));
     const auto *value = parameter_edit_model_->currentValue("control.body_anchor_offset_ratio");
     const auto *offset = value ? std::get_if<double>(value) : nullptr;
@@ -1679,7 +1655,7 @@ void MainWindow::renderBodyHeight() {
     if (body_height_request_ && profiles_ && !profiles_->isBusy()) {
         const bool confirmed = validCurrent && parameter_edit_model_->runtimeConnected() && *offset == *body_height_request_;
         if (confirmed) body_height_dirty_ = false;
-        body_height_message_ = confirmed ? tr("运行值已确认。") : tr("本次修改尚未确认，选择值已保留，请核对配置状态。");
+        body_height_message_ = confirmed ? QString{} : tr("本次修改尚未确认，选择值已保留，请核对配置状态。");
         body_height_request_.reset();
     }
     if (!body_height_dirty_) {
@@ -1692,7 +1668,7 @@ void MainWindow::renderBodyHeight() {
     const auto *enabled = adaptiveValue ? std::get_if<bool>(adaptiveValue) : nullptr;
     if (head_body_request_ && profiles_ && !profiles_->isBusy()) {
         const bool confirmed = fresh && enabled && *enabled == *head_body_request_;
-        body_height_message_ = confirmed ? tr("运行值已确认。") : tr("修改尚未确认，请核对配置状态。");
+        body_height_message_ = confirmed ? QString{} : tr("修改尚未确认，请核对配置状态。");
         head_body_request_.reset();
     }
     {
@@ -1700,12 +1676,6 @@ void MainWindow::renderBodyHeight() {
         adaptive->setTristate(!fresh || !enabled);
         adaptive->setCheckState(fresh && enabled ? *enabled ? Qt::Checked : Qt::Unchecked : Qt::PartiallyChecked);
     }
-    setStatusText(current, validCurrent ? tr("%1：%2%")
-        .arg(fresh ? tr("运行高度") : tr("上次高度"), QString::number((0.5 - *offset) * 100.0, 'g', 6)) : tr("运行高度：未知"));
-    current->setToolTip(validCurrent ? tr("身体偏移比例：%1；精确值可在跟踪参数中查看。")
-        .arg(parameter_edit_model_->valueText("control.body_anchor_offset_ratio", *value)) : QString{});
-    current->setAccessibleDescription(current->toolTip());
-    setStatusText(findChild<QLabel *>(QStringLiteral("currentAimPoint")), tr("当前瞄点：%1").arg(state_->aimPointText()));
     const bool available = profiles_ && profiles_->canApply() && fresh && validCurrent && !controller_->hasPending()
         && !controller_->isBusy() && !parameter_edit_model_->hasDraft() && !basicDraftActive(false)
         && !startup_pending_ && !closing_ && !close_requested_ && !close_waiting_ && !body_height_request_ && !head_body_request_;
@@ -1814,14 +1784,12 @@ void MainWindow::renderControls() {
         }
     }
     auto *operation = findChild<QLabel *>(QStringLiteral("operationState"));
-    const auto text = controller_->operationText();
     const bool pendingOperation = controller_->isBusy() || controller_->hasPending();
-    auto operationSummary = protectedSession ? tr("性能测试保护中：请等待收尾，或明确选择后台继续")
-        : !ready ? tr("运行状态尚未确认，请查看运行页状态") : tr("运行状态已确认，可在运行页操作");
-    if (!text.isEmpty()) operationSummary += tr(" · 最近结果：%1").arg(text);
+    auto operationSummary = pendingOperation ? tr("操作待确认，请稍候")
+        : protectedSession ? tr("性能测试保护中，请等待收尾") : QString{};
     if (close_save_failed_) operationSummary += tr(" · 关闭已取消：配置尚未保存");
     if (close_benchmark_failed_) operationSummary += tr(" · 关闭已取消：测试收尾未确认");
-    setStatusText(operation, pendingOperation ? text : operationSummary);
+    setStatusText(operation, operationSummary);
     statusProperties(operation, pendingOperation || protectedSession ? QStringLiteral("warning") : QString{}, pendingOperation);
     updateSummary();
     renderAxisControls();
@@ -2259,7 +2227,6 @@ void MainWindow::renderRuntime() {
     }
     findChild<QProgressBar *>(QStringLiteral("connectingProgress"))->setVisible(connecting);
     if (connecting || connected) findChild<QLabel *>(QStringLiteral("instanceErrorBanner"))->hide();
-    update(QStringLiteral("runStateSummary"), state_->connectionText() + tr(" · ") + state_->coreText() + tr("。新启动的 Core 在配置确认后运行；编辑或恢复冲突时保持暂停。"));
     QStringList runIssues;
     bool runError = false;
     if (state_->isFresh() && snapshot) {
@@ -2288,16 +2255,12 @@ void MainWindow::renderRuntime() {
     for (int index = 0; index < 8; ++index) update(QStringLiteral("statusDetail%1").arg(index), index == 0
         ? state_->connectionText() + tr(" · ") + state_->coreText() : state_->groupText(index));
     update(QStringLiteral("statusDataSource"), source);
-    update(QStringLiteral("statusCardsSource"), source);
     bool typographyChanged = false;
     for (int index = 0; index < 4; ++index) {
         auto *value = statusCards_.at(index)->findChild<QLabel *>(QStringLiteral("metricValue"));
-        auto *origin = statusCards_.at(index)->findChild<QLabel *>(QStringLiteral("metricSource"));
-        if (!value || !origin) throw std::runtime_error("WINDOW_STATE_CARD");
+        if (!value) throw std::runtime_error("WINDOW_STATE_CARD");
         const auto text = state_->cardValue(index);
         if (value->text() != text) value->setText(text);
-        if (origin->text() != source) origin->setText(source);
-        origin->hide();
         value->setToolTip(text + QLatin1Char('\n') + source);
         value->setAccessibleDescription(value->toolTip());
         const bool unavailable = !state_->isFresh() || text.contains(tr("未获取"));
@@ -2307,8 +2270,8 @@ void MainWindow::renderRuntime() {
         }
     }
     if (typographyChanged) applyTypography(*cards_);
-    const auto compact = tr("性能 %1 · 延迟 %2 · GPU/Runtime %3 · 捕获/跟踪 %4 · %5")
-        .arg(state_->cardValue(0), state_->cardValue(1), state_->cardValue(2), state_->cardValue(3), source);
+    const auto compact = tr("性能 %1 · 延迟 %2 · GPU/Runtime %3 · 捕获/跟踪 %4")
+        .arg(state_->cardValue(0), state_->cardValue(1), state_->cardValue(2), state_->cardValue(3));
     if (compactSummary_->text() != compact) compactSummary_->setText(compact);
     if (instanceLocation_->text() != state_->instanceText()) instanceLocation_->setText(state_->instanceText());
     instanceLocation_->setAccessibleDescription(instanceLocation_->text());
@@ -2410,12 +2373,10 @@ void MainWindow::updateSummary() {
     const bool compact = height() < 600;
     auto *summary = findChild<QScrollArea *>(QStringLiteral("summaryArea"));
     auto *operation = findChild<QLabel *>(QStringLiteral("operationState"));
-    operation->setVisible(!operation->text().isEmpty() && operation->text() != tr("等待连接 Core；启动保持暂停")
-        && operation->text() != tr("运行状态已确认，可在运行页操作"));
+    operation->setVisible(!operation->text().isEmpty());
     auto *header = findChild<QGridLayout *>(QStringLiteral("summaryHeaderLayout"));
-    const QStringList headerNames = {QStringLiteral("windowTitleLabel"), QStringLiteral("connectionState"),
-        QStringLiteral("coreState"), QStringLiteral("saveState")};
-    int headerWidth = header->horizontalSpacing() * 3;
+    const QStringList headerNames = {QStringLiteral("windowTitleLabel"), QStringLiteral("connectionState")};
+    int headerWidth = header->horizontalSpacing();
     for (const auto &name : headerNames) headerWidth += findChild<QLabel *>(name)->sizeHint().width();
     const bool wrapHeader = headerWidth > width() - 24;
     if (!header->property("wrapped").isValid() || header->property("wrapped").toBool() != wrapHeader) {
@@ -2424,7 +2385,6 @@ void MainWindow::updateSummary() {
             header->removeWidget(label); header->addWidget(label, wrapHeader ? index / 2 : 0, wrapHeader ? index % 2 : index);
         }
         header->setColumnStretch(1, 1);
-        header->setColumnStretch(3, wrapHeader ? 0 : 1);
         header->setProperty("wrapped", wrapHeader);
     }
     auto *summaryLayout = summary->widget()->layout();
@@ -2436,7 +2396,6 @@ void MainWindow::updateSummary() {
     layout->setSpacing(compact ? 8 : 12);
     cards_->setVisible(!compact);
     compactSummary_->setVisible(compact);
-    findChild<QLabel *>(QStringLiteral("statusCardsSource"))->setVisible(!compact);
     auto *navigation = findChild<QListWidget *>(QStringLiteral("pageNavigation"));
     navigation->setFixedWidth((std::max)(136, navigation->fontMetrics().horizontalAdvance(tr("实时预览")) + 32));
     for (int row = 0; row < navigation->count(); ++row)
@@ -2444,12 +2403,10 @@ void MainWindow::updateSummary() {
     for (const auto *name : {"runPage", "previewPage", "otherFeaturesPage", "hotkeysPage", "diagnosticsPage"}) {
         auto *page = findChild<QScrollArea *>(QString::fromLatin1(name));
         const bool small = compact || page->viewport()->height() < page->fontMetrics().height() * 16;
-        for (const auto *suffix : {"Title", "Subtitle"})
-            findChild<QLabel *>(page->objectName() + QString::fromLatin1(suffix))->setVisible(!small);
+        findChild<QLabel *>(page->objectName() + QStringLiteral("Title"))->setVisible(!small);
         page->widget()->layout()->setContentsMargins(small ? 8 : 12, small ? 8 : 12, small ? 8 : 12, small ? 8 : 12);
         page->widget()->layout()->setSpacing(small ? 8 : 10);
     }
-    findChild<QLabel *>(QStringLiteral("runStateSummary"))->setVisible(!compact && !state_->isFresh());
     auto *previewGrid = findChild<QGridLayout *>(QStringLiteral("previewOptionsLayout"));
     int optionWidth = 0;
     for (const auto &option : previewOptions)
@@ -2472,15 +2429,13 @@ void MainWindow::updateSummary() {
     }
     auto *benchmarkPage = findChild<QScrollArea *>(QStringLiteral("benchmarkPage"));
     const bool compactBenchmark = compact || benchmarkPage->viewport()->height() < benchmarkPage->fontMetrics().height() * 16;
-    for (const auto *name : {"benchmarkPageTitle", "benchmarkPageSubtitle"})
-        findChild<QLabel *>(QString::fromLatin1(name))->setVisible(!compactBenchmark);
+    findChild<QLabel *>(QStringLiteral("benchmarkPageTitle"))->setVisible(!compactBenchmark);
     benchmarkPage->widget()->layout()->setContentsMargins(compactBenchmark ? 8 : 16, compactBenchmark ? 8 : 16,
         compactBenchmark ? 8 : 16, compactBenchmark ? 8 : 16);
     benchmarkPage->widget()->layout()->setSpacing(compactBenchmark ? 8 : 16);
     auto *tracking = findChild<QScrollArea *>(QStringLiteral("trackingPage"));
     const bool compactTracking = compact || tracking->viewport()->height() < tracking->fontMetrics().height() * 16;
-    for (const auto *name : {"trackingPageTitle", "trackingPageSubtitle"})
-        findChild<QLabel *>(QString::fromLatin1(name))->setVisible(!compactTracking);
+    findChild<QLabel *>(QStringLiteral("trackingPageTitle"))->setVisible(!compactTracking);
     auto *trackingLayout = tracking->widget()->layout();
     trackingLayout->setContentsMargins(compactTracking ? 8 : 16, compactTracking ? 8 : 16,
         compactTracking ? 8 : 16, compactTracking ? 8 : 16);
