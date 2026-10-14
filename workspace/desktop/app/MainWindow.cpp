@@ -27,6 +27,10 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QApplication>
 #include <QAccessibilityHints>
 #include <QClipboard>
+#include <QDesktopServices>
+#include <QDir>
+#include <QUrl>
+#include <QSet>
 #include <QListView>
 #include <QListWidget>
 #include <QItemSelectionModel>
@@ -279,9 +283,39 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
         renderDiagnosticSelection();
     });
     connect(diagnostics_, &DiagnosticService::exported, this, [this](const QString &file) {
-        auto *dialog = new QMessageBox(QMessageBox::Information, tr("诊断已导出"), tr("保存位置：%1").arg(file), QMessageBox::Ok, this);
+        auto *dialog = new QDialog(this);
         dialog->setObjectName(QStringLiteral("diagnosticExportResult"));
-        dialog->setTextFormat(Qt::PlainText); dialog->setAttribute(Qt::WA_DeleteOnClose); dialog->open();
+        dialog->setWindowTitle(tr("诊断已导出")); dialog->setAttribute(Qt::WA_DeleteOnClose);
+        auto *layout = new QVBoxLayout(dialog);
+        const auto path = QDir::toNativeSeparators(file);
+        layout->addWidget(textLabel(tr("保存位置"), dialog));
+        auto *location = textLabel(path, dialog);
+        location->setObjectName(QStringLiteral("diagnosticExportPath"));
+        location->setAccessibleName(tr("保存位置"));
+        location->setAccessibleDescription(location->text()); location->setFocusPolicy(Qt::StrongFocus);
+        layout->addWidget(location);
+        auto *feedback = textLabel({}, dialog); feedback->setObjectName(QStringLiteral("diagnosticExportFeedback"));
+        feedback->hide(); layout->addWidget(feedback);
+        auto *actions = new QHBoxLayout;
+        auto *copy = new QPushButton(tr("复制路径"), dialog); copy->setObjectName(QStringLiteral("copyDiagnosticPathButton"));
+        auto *open = new QPushButton(tr("打开所在文件夹"), dialog); open->setObjectName(QStringLiteral("openDiagnosticDirectoryButton"));
+        auto *close = new QPushButton(tr("关闭"), dialog); close->setObjectName(QStringLiteral("closeDiagnosticExportButton"));
+        for (auto *button : {copy, open, close}) {
+            button->setAccessibleName(button->text()); button->setAccessibleDescription(button->text());
+            actions->addWidget(button);
+        }
+        layout->addLayout(actions);
+        connect(copy, &QPushButton::clicked, dialog, [path] { QApplication::clipboard()->setText(path); });
+        connect(open, &QPushButton::clicked, dialog, [this, path, feedback] {
+            const auto directory = QFileInfo(path).absolutePath();
+            if (!QFileInfo(directory).isDir() || !QDesktopServices::openUrl(QUrl::fromLocalFile(directory))) {
+                setStatusText(feedback, tr("无法打开文件夹，请复制路径后手动打开。"));
+                feedback->setAccessibleDescription(feedback->text()); feedback->show();
+                presentError(QStringLiteral("DIAGNOSTIC_OPEN_DIRECTORY_FAILED"), QStringLiteral("diagnostic-open"));
+            }
+        });
+        connect(close, &QPushButton::clicked, dialog, &QDialog::accept);
+        dialog->open();
     });
     connect(diagnostics_, &DiagnosticService::failed, this, [this](const QString &code) { presentError(code, QStringLiteral("diagnostic-export")); });
     connect(controller_, &AppController::errorOccurred, this, [this](const QString &code, const QString &stage) {
@@ -1114,14 +1148,28 @@ void MainWindow::exportDiagnostics(bool includeSelectedLogs) {
     QList<LogEntry> selected;
     if (includeSelectedLogs) {
         const auto *view = findChild<QListView *>(QStringLiteral("logView"));
-        const auto rows = view->selectionModel()->selectedRows();
+        auto rows = view->selectionModel()->selectedRows();
+        if (rows.isEmpty()) return;
+        std::sort(rows.begin(), rows.end(), [](const QModelIndex &left, const QModelIndex &right) { return left.row() < right.row(); });
         for (const auto &row : rows) {
-            auto entry = row.data(LogModel::EntryRole).value<LogEntry>();
-            if (log_writer_) entry.message = QString::fromStdString(log_writer_->redact(entry.message.toUtf8().toStdString()));
-            selected.append(std::move(entry));
+            selected.append(row.data(LogModel::EntryRole).value<LogEntry>());
         }
+    } else {
+        for (int row = 0; row < log_model_->rowCount(); ++row)
+            selected.append(log_model_->index(row).data(LogModel::EntryRole).value<LogEntry>());
     }
-    (void)diagnostics_->exportSelected(controller_->context(), errors_, selected);
+    QList<PresentedError> associated;
+    QSet<QString> identities;
+    for (auto &entry : selected) {
+        if (log_writer_) entry.message = QString::fromStdString(log_writer_->redact(entry.message.toUtf8().toStdString()));
+        if (!entry.event) continue;
+        const auto identity = entry.instance + QChar(u'\0') + QString::fromStdString(entry.event->event_id);
+        if (identities.contains(identity)) continue;
+        identities.insert(identity);
+        associated.append(ErrorPresenter::describe(*entry.event, entry.instance));
+    }
+    const DiagnosticRange range{includeSelectedLogs, log_model_->rowCount(), log_model_->evictedCount()};
+    (void)diagnostics_->exportSelected(controller_->context(), associated, selected, range);
 }
 void MainWindow::renderInputBackend() {
     const auto snapshot = controller_->inputBackendJson();

@@ -41,6 +41,8 @@ Resize reflows run-page cards or a compact run summary. The common header scroll
 
 翻阅或选择时不强制滚到底部，底部且无选择时继续跟随；来源切换清除选择，实例变化清空模型及旧详情。输入操作仍遵守暂停、配置、Benchmark、录制及生命周期保护；验证窗口关闭/失焦沿用取消与位置恢复。窗口拥有异步回调上下文，关闭后不访问失效对象。
 
+导出全部冻结源模型已加载全集，不受来源、默认显示级别或选择影响；导出所选冻结代理可见顺序的明确选择及其关联事件，不混入近期错误缓存。实例/集合/移出计数在点击时固定，后续日志、筛选和实例变化不改本次内容。结果使用diagnosticExportResult对话框交付真实路径，复制路径与打开所在文件夹只由用户点击触发，操作后对话框保持可用；目录不存在或打开请求被拒绝时显示反馈并记录DIAGNOSTIC_OPEN_DIRECTORY_FAILED，已保存事实保持。
+
 QObject parenting owns widgets/models/timers/watcher/controller/coordinator. Client destruction stops timers and marks execution unknown. Closing waits for active configuration transactions; owned Core then receives shutdown, while an attached Core is disconnected. Permanent close intent blocks automatic start/resume and cancels a pending restart. Binding twice throws.
 
 普通 X/Alt+F4 在所有运行模式下默认停止本窗口受管 Core，并等待 `stopped` 的真实进程终态。只有明确选择后台继续才调用 `detachCoreForBackground`；该入口要求已确认实例且没有未确认控制请求或配置草稿。Benchmark准备/采集/收尾期间显示“结束测试并退出”“后台继续”“取消”，默认取消，Esc取消。结束仅适用于已确认control_panel会话，等待原授权stop、worker真实退出、lease释放及报告读取，再停受管Core；准备失败、停止超时、身份/结果失败保持窗口并允许恢复。外部会话只允许后台或取消。后台选择等待正在准备的worker启动确认后关闭，不终止Core或worker。停止未开始或失败时保留窗口并恢复可操作状态；正在外部附接时取消连接，外部进程保持。

@@ -75,11 +75,11 @@ private slots:
         const auto error = dt::ErrorPresenter::describe(event, QString::fromStdString(ctx.instance_id));
         dt::LogEntry entry{{}, "error", "input", "core", {}, "INPUT_DISPATCH_FAILED"};
         entry.event = event; entry.sourceSchema = "aime.v2.log.v2";
-        const auto path = dt::DiagnosticService::write(ctx, {error}, {entry});
+        const auto path = dt::DiagnosticService::write(ctx, {error}, {entry}, {false, 1, 0});
         const auto document = Json::parse(dt::storage::read(ctx, rt::fs::path(path.toStdWString())).toStdString());
         const auto record = Json::parse(dt::storage::read(ctx, source.file()).toStdString());
         QVERIFY(record.at("event").at("event_id") == document.at("errors").at(0).at("event_id"));
-        QVERIFY(record.at("event").at("event_id") == document.at("selected_logs").at(0).at("event").at("event_id"));
+        QVERIFY(record.at("event").at("event_id") == document.at("logs").at(0).at("event").at("event_id"));
     }
     void eventIdentityNativeDomainsAndLegacyExport() {
         QTemporaryDir dir; QVERIFY(dir.isValid()); const auto ctx = context(dir.path());
@@ -102,11 +102,11 @@ private slots:
             entry.event = event; entry.sourceSchema = "aime.v2.log.v2"; selected.append(entry);
         }
         selected.append({"2026-10-13T01:00:00Z", "info", "legacy", "core", {}, "old record"});
-        const auto file = dt::DiagnosticService::write(ctx, errors, selected);
+        const auto file = dt::DiagnosticService::write(ctx, errors, selected, {false, selected.size(), 0});
         const auto doc = Json::parse(dt::storage::read(ctx, rt::fs::path(file.toStdWString())).toStdString());
-        QCOMPARE(doc.at("schema").get<std::string>(), std::string("aime.v2.diagnostic.v2"));
+        QCOMPARE(doc.at("schema").get<std::string>(), std::string("aime.v2.diagnostic.v3"));
         for (std::size_t index = 0; index < 4; ++index) {
-            const auto &error = doc.at("errors").at(index); const auto &log = doc.at("selected_logs").at(index);
+            const auto &error = doc.at("errors").at(index); const auto &log = doc.at("logs").at(index);
             QVERIFY(error.at("event_id") == log.at("event").at("event_id"));
             QVERIFY(error.at("event") == log.at("event"));
             QVERIFY(error.at("native_domain") == log.at("event").at("native_domain"));
@@ -114,14 +114,14 @@ private slots:
             QVERIFY(log.at("truncated") == true && log.at("encoding_replaced") == true);
             QVERIFY(rt::serializeErrorEvent(rt::parseErrorEvent(log.at("event").dump())) == log.at("event").dump());
         }
-        QVERIFY(doc.at("selected_logs").back().at("event").is_null());
-        QCOMPARE(doc.at("selected_logs").back().at("source_schema").get<std::string>(), std::string("aime.v2.log.v1"));
+        QVERIFY(doc.at("logs").back().at("event").is_null());
+        QCOMPARE(doc.at("logs").back().at("source_schema").get<std::string>(), std::string("aime.v2.log.v1"));
         auto invalid = selected.front(); invalid.sourceSchema = "aime.v2.log.v1";
-        rejects([&] { dt::DiagnosticService::write(ctx, {}, {invalid}); }, "DIAGNOSTIC_LOG_EVENT");
+        rejects([&] { dt::DiagnosticService::write(ctx, {}, {invalid}, {false, 1, 0}); }, "DIAGNOSTIC_LOG_EVENT");
         invalid = selected.front(); invalid.event->event_id = "C:/Users/Private";
-        rejects([&] { dt::DiagnosticService::write(ctx, {}, {invalid}); }, "ERROR_EVENT_FIELDS");
+        rejects([&] { dt::DiagnosticService::write(ctx, {}, {invalid}, {false, 1, 0}); }, "ERROR_EVENT_FIELDS");
         auto legacy = dt::ErrorPresenter::describe("CORE_PROCESS_EXITED:5", "core-exit"); legacy.nativeDomain = "HRESULT";
-        const auto legacyFile = dt::DiagnosticService::write(ctx, {legacy}, {});
+        const auto legacyFile = dt::DiagnosticService::write(ctx, {legacy}, {}, {false, 0, 0});
         const auto legacyDoc = Json::parse(dt::storage::read(ctx, rt::fs::path(legacyFile.toStdWString())).toStdString());
         QCOMPARE(legacyDoc.at("errors").at(0).at("native_domain").get<std::string>(), std::string("HRESULT"));
     }
@@ -164,7 +164,7 @@ private slots:
             {"namespace_id", ctx.namespace_id}, {"instance_id", ctx.instance_id}, {"auth_token", "diagnostic-event-secret"}}.dump()), "TEST");
         rt::ErrorEvent event; event.event_id = "diagnostic-event-secret"; event.code = "INPUT_DEVICE_NOT_FOUND";
         const auto error = dt::ErrorPresenter::describe(event);
-        rejects([&] { dt::DiagnosticService::write(ctx, {error}, {}); }, "DIAGNOSTIC_EVENT_SECRET");
+        rejects([&] { dt::DiagnosticService::write(ctx, {error}, {}, {false, 0, 0}); }, "DIAGNOSTIC_EVENT_SECRET");
     }
     void faultMatrix() {
         const QList<std::pair<QString, QString>> cases = {
@@ -217,18 +217,18 @@ private slots:
             QString::fromStdString(token) + " auth_token=abc-secret private_key=key-secret password=pw-secret"},
             {{}, "error", "module", "core", {}, "opened C:/Users/Private Name/private/file.txt"},
             {{}, "warning", "module", "benchmark", {}, "Bearer bearer-secret\n-----BEGIN PRIVATE KEY-----\npem-secret\n-----END PRIVATE KEY-----"}};
-        const auto file = dt::DiagnosticService::write(ctx, {error}, logs);
+        const auto file = dt::DiagnosticService::write(ctx, {error}, logs, {false, logs.size(), 0});
         const auto bytes = dt::storage::read(ctx, rt::fs::path(file.toStdWString()));
         const auto doc = Json::parse(bytes.toStdString());
-        rt::detail::keysExactly(doc, {"schema", "event_id", "created_at", "identity", "components", "dependency_hashes", "errors", "selected_logs"});
-        QCOMPARE(doc.at("selected_logs").size(), std::size_t{3}); QCOMPARE(doc.at("errors").size(), std::size_t{1});
+        rt::detail::keysExactly(doc, {"schema", "event_id", "created_at", "identity", "components", "dependency_hashes", "errors", "logs", "scope"});
+        QCOMPARE(doc.at("logs").size(), std::size_t{3}); QCOMPARE(doc.at("errors").size(), std::size_t{1});
         QCOMPARE(doc.at("errors").at(0).at("request_id").get<std::string>(), std::string("request-one"));
         QCOMPARE(doc.at("components").at("desktop").at("sha256").get<std::string>(), std::string(64, 'a'));
         for (const auto *secret : {token.c_str(), "abc-secret", "key-secret", "pw-secret", "bearer-secret", "pem-secret", "Private Name", "C:/Users", "arbitrary injected"})
             QVERIFY2(!bytes.contains(secret), secret);
-        const auto plain = dt::DiagnosticService::write(ctx, {}, {});
+        const auto plain = dt::DiagnosticService::write(ctx, {}, {}, {false, 0, 0});
         const auto empty = Json::parse(dt::storage::read(ctx, rt::fs::path(plain.toStdWString())).toStdString());
-        QVERIFY(empty.at("selected_logs").empty()); QVERIFY(empty.at("errors").empty());
+        QVERIFY(empty.at("logs").empty()); QVERIFY(empty.at("errors").empty());
         QDirIterator files(QString::fromStdWString((ctx.data_root / "diagnostics").native()), QDir::Files, QDirIterator::Subdirectories);
         int count = 0; while (files.hasNext()) { files.next(); QCOMPARE(files.fileName(), QStringLiteral("diagnostic.json")); ++count; }
         QCOMPARE(count, 2);
@@ -238,20 +238,20 @@ private slots:
         QTemporaryDir dir; QVERIFY(dir.isValid()); auto ctx = context(dir.path());
         const auto obstruction = ctx.data_root / "diagnostics";
         dt::storage::atomicWrite(ctx, obstruction, "obstruction", "TEST");
-        rejects([&] { dt::DiagnosticService::write(ctx, {}, {}); }, "CTX_DIRECTORY_MISSING");
+        rejects([&] { dt::DiagnosticService::write(ctx, {}, {}, {false, 0, 0}); }, "CTX_DIRECTORY_MISSING");
         QVERIFY(QFile::remove(dt::storage::name(obstruction)));
         auto protectedCtx = ctx; protectedCtx.protected_roots.push_back(ctx.data_root);
-        rejects([&] { dt::DiagnosticService::write(protectedCtx, {}, {}); }, "CTX_PROTECTED_ROOT");
+        rejects([&] { dt::DiagnosticService::write(protectedCtx, {}, {}, {false, 0, 0}); }, "CTX_PROTECTED_ROOT");
         const auto cancel = [](std::string_view phase, QSaveFile *file) {
             if (phase == "DIAGNOSTIC_written") file->cancelWriting();
         };
-        rejects([&] { dt::DiagnosticService::write(ctx, {}, {}, cancel); }, "STORE_WRITE_COMMIT");
+        rejects([&] { dt::DiagnosticService::write(ctx, {}, {}, {false, 0, 0}, cancel); }, "STORE_WRITE_COMMIT");
         QDirIterator files(dt::storage::name(obstruction), {"diagnostic.json"}, QDir::Files, QDirIterator::Subdirectories);
         QVERIFY(!files.hasNext());
         const auto diskFull = [](std::string_view phase, QSaveFile *) {
             if (phase == "DIAGNOSTIC_partial") throw std::runtime_error("STORE_WRITE:4"); // QFileDevice::ResourceError fault seam.
         };
-        rejects([&] { dt::DiagnosticService::write(ctx, {}, {}, diskFull); }, "STORE_WRITE:4");
+        rejects([&] { dt::DiagnosticService::write(ctx, {}, {}, {false, 0, 0}, diskFull); }, "STORE_WRITE:4");
         QDirIterator after(dt::storage::name(obstruction), {"diagnostic.json"}, QDir::Files, QDirIterator::Subdirectories);
         QVERIFY(!after.hasNext());
     }
@@ -259,20 +259,78 @@ private slots:
         QTemporaryDir dir; QVERIFY(dir.isValid()); auto ctx = context(dir.path());
         ctx.credentials_file = ctx.data_root / "credentials.json";
         dt::storage::atomicWrite(ctx, ctx.credentials_file, "{}", "TEST");
-        rejects([&] { dt::DiagnosticService::write(ctx, {}, {}); }, "DIAGNOSTIC_CREDENTIALS");
+        rejects([&] { dt::DiagnosticService::write(ctx, {}, {}, {false, 0, 0}); }, "DIAGNOSTIC_CREDENTIALS");
         QVERIFY(!rt::fs::exists(ctx.data_root / "diagnostics"));
     }
     void boundedAndAsync() {
         QTemporaryDir dir; QVERIFY(dir.isValid()); const auto ctx = context(dir.path());
-        QList<dt::PresentedError> errors; for (int i = 0; i < 65; ++i) errors.append(dt::ErrorPresenter::describe("STORE_READ", "load"));
-        rejects([&] { dt::DiagnosticService::write(ctx, errors, {}); }, "DIAGNOSTIC_LIMIT");
+        QList<dt::PresentedError> errors; for (int i = 0; i <= dt::LogModel::maximumEntries; ++i) errors.append(dt::ErrorPresenter::describe("STORE_READ", "load"));
+        rejects([&] { dt::DiagnosticService::write(ctx, errors, {}, {false, 0, 0}); }, "DIAGNOSTIC_LIMIT");
         dt::DiagnosticService service; QSignalSpy done(&service, &dt::DiagnosticService::exported);
         QSignalSpy failed(&service, &dt::DiagnosticService::failed);
-        QVERIFY(service.exportSelected(ctx, {}, {})); QVERIFY(service.busy()); QVERIFY(!service.exportSelected(ctx, {}, {}));
+        QVERIFY(service.exportSelected(ctx, {}, {}, {false, 0, 0})); QVERIFY(service.busy()); QVERIFY(!service.exportSelected(ctx, {}, {}, {false, 0, 0}));
         QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 5000); QVERIFY(!service.busy()); QCOMPARE(failed.size(), 0);
         auto broken = ctx; broken.protected_roots.push_back(ctx.data_root);
-        QVERIFY(service.exportSelected(broken, {}, {})); QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 5000);
+        QVERIFY(service.exportSelected(broken, {}, {}, {false, 0, 0})); QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 5000);
         QVERIFY(!service.busy()); QCOMPARE(done.size(), 1);
+    }
+    void legalFullBatchUsesBoundedReadbackAndKeepsDefaultStoreLimit() {
+        QTemporaryDir dir; QVERIFY(dir.isValid()); const auto ctx = context(dir.path());
+        QList<dt::LogEntry> logs; QList<dt::PresentedError> errors;
+        for (int index = 0; index < dt::LogModel::maximumEntries; ++index) {
+            rt::ErrorEvent event;
+            const auto suffix = std::to_string(index);
+            event.event_id = std::string(128 - suffix.size(), 'e') + suffix;
+            event.parent_event_id = std::string(128, 'p'); event.request_id = std::string(128, 'r');
+            event.operation_id = std::string(128, 'o'); event.code = "INPUT_EFFECT_INCONCLUSIVE";
+            event.module = rt::ErrorModule::Input; event.stage = rt::ErrorStage::Verify;
+            event.result = rt::ErrorResult::Inconclusive;
+            event.native_domain = rt::NativeErrorDomain::HRESULT; event.native_value = INT64_MIN;
+            dt::LogEntry entry{QString(64, QLatin1Char('t')), "warning", "input", "core", QString(128, QLatin1Char('i')),
+                QString(65536, QChar(u'测')), false, index % 2 == 0};
+            entry.event = event; entry.sourceSchema = "aime.v2.log.v2";
+            errors.append(dt::ErrorPresenter::describe(event, entry.instance)); logs.append(std::move(entry));
+        }
+        const auto file = dt::DiagnosticService::write(ctx, errors, logs, {false, logs.size(), 123});
+        const auto path = rt::fs::path(file.toStdWString());
+        const auto bytes = dt::storage::read(ctx, path, dt::DiagnosticService::maximumOutputBytes);
+        QVERIFY(bytes.size() > 1024 * 1024); QVERIFY(bytes.size() <= dt::DiagnosticService::maximumOutputBytes);
+        const auto doc = Json::parse(bytes.toStdString());
+        QCOMPARE(doc.at("logs").size(), std::size_t{1000}); QCOMPARE(doc.at("errors").size(), std::size_t{1000});
+        const auto &scope = doc.at("scope");
+        rt::detail::keysExactly(scope, {"kind", "loaded_count", "exported_count", "evicted_count", "truncated_count", "encoding_replaced_count", "disk_history_complete"});
+        QCOMPARE(scope.at("kind").get<std::string>(), std::string("loaded_all"));
+        QCOMPARE(scope.at("loaded_count").get<int>(), 1000); QCOMPARE(scope.at("exported_count").get<int>(), 1000);
+        QCOMPARE(scope.at("evicted_count").get<int>(), 123); QCOMPARE(scope.at("truncated_count").get<int>(), 1000);
+        QCOMPARE(scope.at("encoding_replaced_count").get<int>(), 500); QVERIFY(scope.at("disk_history_complete") == false);
+        QCOMPARE(doc.at("logs").at(0).at("summary").get<std::string>(),
+            (QStringLiteral("INPUT_EFFECT_INCONCLUSIVE · ") + dt::ErrorPresenter::describe(*logs.first().event).reason).toStdString());
+        QVERIFY(doc.at("logs").at(0).at("event").at("native_value") == std::to_string(INT64_MIN));
+        rejects([&] { dt::storage::read(ctx, path); }, "STORE_READ");
+        rejects([&] { dt::storage::read(ctx, path, 0); }, "STORE_LIMIT");
+        rejects([&] { dt::storage::read(ctx, path, dt::storage::maximumFileBytes + 1); }, "STORE_LIMIT");
+        const auto settings = ctx.data_root / "settings-limit.json";
+        rejects([&] { dt::storage::atomicWrite(ctx, settings, QByteArray(1024 * 1024 + 1, 'x'), "TEST"); }, "STORE_SIZE");
+        QVERIFY(!rt::fs::exists(settings));
+        rejects([&] { dt::storage::atomicWrite(ctx, settings, "x", "TEST", {}, -1); }, "STORE_LIMIT");
+        rejects([&] { dt::DiagnosticService::write(ctx, {}, {}, {true, 0, 0}); }, "DIAGNOSTIC_RANGE");
+        rejects([&] { dt::DiagnosticService::write(ctx, {}, {logs.first()}, {false, 2, 0}); }, "DIAGNOSTIC_RANGE");
+        auto invalid = logs.first(); invalid.message += QLatin1Char('x');
+        rejects([&] { dt::DiagnosticService::write(ctx, {}, {invalid}, {false, 1, 0}); }, "DIAGNOSTIC_LOG_ENTRY");
+        logs.append(logs.first());
+        rejects([&] { dt::DiagnosticService::write(ctx, {}, logs, {false, logs.size(), 0}); }, "DIAGNOSTIC_LIMIT");
+    }
+    void readbackMismatchAndDirectoryFailureKeepAccurateMeaning() {
+        QTemporaryDir dir; QVERIFY(dir.isValid()); const auto ctx = context(dir.path());
+        const auto corrupt = [&](std::string_view phase, QSaveFile *) {
+            if (phase != "DIAGNOSTIC_committed") return;
+            QDirIterator files(dt::storage::name(ctx.data_root / "diagnostics"), {"diagnostic.json"}, QDir::Files, QDirIterator::Subdirectories);
+            QVERIFY(files.hasNext());
+            dt::storage::atomicWrite(ctx, rt::fs::path(files.next().toStdWString()), "corrupted", "TEST");
+        };
+        rejects([&] { dt::DiagnosticService::write(ctx, {}, {}, {false, 0, 0}, corrupt); }, "DIAGNOSTIC_READBACK");
+        const auto error = dt::ErrorPresenter::describe("DIAGNOSTIC_OPEN_DIRECTORY_FAILED", "diagnostic-open");
+        QVERIFY(error.reason.contains(QStringLiteral("已保存"))); QVERIFY(error.action.contains(QStringLiteral("复制保存路径")));
     }
 };
 QTEST_GUILESS_MAIN(DiagnosticServiceTests)
