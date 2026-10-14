@@ -619,8 +619,13 @@ QWidget *createOtherFeaturesPage(QWidget *parent) {
     QWidget *content;
     QVBoxLayout *layout;
     auto *scroll = page(QStringLiteral("otherFeaturesPage"), QObject::tr("其它功能"), parent, content, layout);
+    auto *modules = new QGridLayout;
+    modules->setObjectName(QStringLiteral("otherFeatureModulesLayout"));
+    modules->setHorizontalSpacing(12); modules->setVerticalSpacing(12);
+    layout->addLayout(modules);
     QVBoxLayout *settings;
     auto *box = group(QObject::tr("头身自适应"), content, settings);
+    box->setObjectName(QStringLiteral("headBodyGroup"));
     auto *adaptive = new QCheckBox(QObject::tr("头身自适应"), box);
     adaptive->setObjectName(QStringLiteral("headBodyAdaptiveCheck"));
     adaptive->setAccessibleName(adaptive->text());
@@ -664,22 +669,32 @@ QWidget *createOtherFeaturesPage(QWidget *parent) {
         settings->addWidget(button, 0, Qt::AlignLeft);
         button->hide();
     }
-    layout->addWidget(box);
+    modules->addWidget(box, 0, 0);
     QVBoxLayout *axes;
     auto *axisBox = group(QObject::tr("水平 / 垂直辅助"), content, axes);
+    axisBox->setObjectName(QStringLiteral("axisControlsGroup"));
+    auto *axisGrid = new QGridLayout;
+    axisGrid->setObjectName(QStringLiteral("axisControlsLayout"));
+    axisGrid->setHorizontalSpacing(16);
+    axes->addLayout(axisGrid);
     for (const auto &[axis, label] : {std::pair{"X", "水平辅助"}, std::pair{"Y", "垂直辅助"}}) {
         const auto prefix = QStringLiteral("axis") + QString::fromLatin1(axis);
-        auto *enabled = new QCheckBox(QObject::tr(label), axisBox);
+        auto *axisContent = new QWidget(axisBox);
+        axisContent->setObjectName(prefix + QStringLiteral("Controls"));
+        auto *axisLayout = new QVBoxLayout(axisContent);
+        axisLayout->setContentsMargins(0, 0, 0, 0);
+        axisGrid->addWidget(axisContent, 0, axisGrid->count());
+        auto *enabled = new QCheckBox(QObject::tr(label), axisContent);
         enabled->setObjectName(prefix + QStringLiteral("Enabled"));
         enabled->setAccessibleName(enabled->text());
         enabled->setAccessibleDescription(QObject::tr("开关只改变本轴辅助输出；等待 Core 确认并保存，另一轴保持原值。"));
         enabled->setProperty("requiresCore", true);
         enabled->setTristate(true); enabled->setCheckState(Qt::PartiallyChecked); enabled->setEnabled(false);
-        axes->addWidget(enabled, 0, Qt::AlignLeft);
+        axisLayout->addWidget(enabled, 0, Qt::AlignLeft);
         auto *form = new QFormLayout;
         form->setRowWrapPolicy(QFormLayout::WrapLongRows);
         form->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
-        auto *ratio = new QLineEdit(axisBox);
+        auto *ratio = new QLineEdit(axisContent);
         ratio->setObjectName(prefix + QStringLiteral("RatioEditor"));
         ratio->setPlaceholderText(QStringLiteral("0.5～1.5"));
         ratio->setAccessibleName(QObject::tr(label) + QObject::tr("跟踪需求比例"));
@@ -688,28 +703,25 @@ QWidget *createOtherFeaturesPage(QWidget *parent) {
         auto *validator = new QDoubleValidator(0.5, 1.5, 323, ratio);
         validator->setLocale(QLocale::c()); validator->setNotation(QDoubleValidator::ScientificNotation);
         ratio->setValidator(validator); ratio->setEnabled(false); ratio->setProperty("requiresCore", true);
-        form->addRow(QObject::tr("跟踪需求比例"), ratio); axes->addLayout(form);
+        form->addRow(QObject::tr("跟踪需求比例"), ratio); axisLayout->addLayout(form);
         auto *buttons = new QHBoxLayout;
         for (const auto &[suffix, text] : {std::pair{"ApplyButton", "应用本轴比例"}, std::pair{"DiscardButton", "恢复当前比例"}}) {
-            auto *button = unavailableAction(QObject::tr(text), axisBox);
+            auto *button = unavailableAction(QObject::tr(text), axisContent);
             button->setObjectName(prefix + QString::fromLatin1(suffix));
             button->setAccessibleDescription(QObject::tr("明确应用本轴比例，或只取消本轴输入；另一轴与其它参数保持。"));
             button->setToolTip(button->accessibleDescription());
             buttons->addWidget(button, 0, Qt::AlignLeft);
         }
-        buttons->addStretch(); axes->addLayout(buttons);
+        buttons->addStretch(); axisLayout->addLayout(buttons);
     }
     auto *axisFeedback = description(QObject::tr("请先连接并确认当前运行配置。"), axisBox);
     axisFeedback->setObjectName(QStringLiteral("axisControlFeedback")); axes->addWidget(axisFeedback);
     auto *axisRetry = unavailableAction(QObject::tr("重试保存"), axisBox);
     axisRetry->setObjectName(QStringLiteral("retryAxisSaveButton")); axisRetry->hide(); axes->addWidget(axisRetry, 0, Qt::AlignLeft);
-    layout->addWidget(axisBox);
-    auto *holdDivider = new QFrame(content);
-    holdDivider->setObjectName(QStringLiteral("keyTrackingSectionDivider"));
-    holdDivider->setFixedHeight(1); holdDivider->setStyleSheet(QStringLiteral("background-color: palette(mid);"));
-    layout->addWidget(holdDivider);
+    modules->addWidget(axisBox, 1, 0, 1, 3);
     QVBoxLayout *holdOptions;
     auto *holdBox = group(QObject::tr("按键跟踪"), content, holdOptions);
+    holdBox->setObjectName(QStringLiteral("keyTrackingGroup"));
     auto *hold = new QCheckBox(QObject::tr("按键跟踪"), holdBox);
     hold->setObjectName(QStringLiteral("keyTrackingCheck"));
     hold->setAccessibleName(hold->text());
@@ -717,7 +729,18 @@ QWidget *createOtherFeaturesPage(QWidget *parent) {
     hold->setProperty("requiresCore", true); hold->setEnabled(false); holdOptions->addWidget(hold);
     auto *holdState = description(QObject::tr("默认关闭；等待 Core 确认。"), holdBox);
     holdState->setObjectName(QStringLiteral("keyTrackingState")); holdOptions->addWidget(holdState);
-    layout->addWidget(holdBox);
+    modules->addWidget(holdBox, 0, 1);
+    QVBoxLayout *voiceOptions;
+    auto *voiceBox = group(QObject::tr("语音提示"), content, voiceOptions);
+    voiceBox->setObjectName(QStringLiteral("hotkeyVoiceGroup"));
+    auto *voice = new QCheckBox(QObject::tr("语音提示"), voiceBox);
+    voice->setObjectName(QStringLiteral("hotkeyVoiceCheck"));
+    voice->setAccessibleName(voice->text());
+    voice->setAccessibleDescription(QObject::tr("默认关闭。启用后仅为成功且改变状态的热键动作播放简短中文提示，应用并保存后生效。"));
+    voice->setProperty("requiresCore", true); voice->setEnabled(false); voiceOptions->addWidget(voice);
+    auto *voiceState = description(QObject::tr("默认关闭；等待 Core 确认。"), voiceBox);
+    voiceState->setObjectName(QStringLiteral("hotkeyVoiceState")); voiceOptions->addWidget(voiceState);
+    modules->addWidget(voiceBox, 0, 2);
     layout->addStretch();
     return scroll;
 }
@@ -726,40 +749,32 @@ QWidget *createHotkeysPage(QWidget *parent) {
     QWidget *content;
     QVBoxLayout *layout;
     auto *scroll = page(QStringLiteral("hotkeysPage"), QObject::tr("热键"), parent, content, layout);
-    QVBoxLayout *voiceOptions;
-    auto *voiceBox = group(QObject::tr("语音提示"), content, voiceOptions);
-    auto *voice = new QCheckBox(QObject::tr("语音提示"), voiceBox);
-    voice->setObjectName(QStringLiteral("hotkeyVoiceCheck"));
-    voice->setAccessibleName(voice->text());
-    voice->setAccessibleDescription(QObject::tr("默认关闭。启用后仅为成功且改变状态的热键动作播放简短中文提示，应用并保存后生效。"));
-    voice->setProperty("requiresCore", true); voice->setEnabled(false); voiceOptions->addWidget(voice);
-    auto *voiceState = description(QObject::tr("默认关闭；等待 Core 确认。"), voiceBox);
-    voiceState->setObjectName(QStringLiteral("hotkeyVoiceState")); voiceOptions->addWidget(voiceState);
-    layout->addWidget(voiceBox);
-    auto *voiceDivider = new QFrame(content);
-    voiceDivider->setObjectName(QStringLiteral("voiceSectionDivider"));
-    voiceDivider->setFixedHeight(1); voiceDivider->setStyleSheet(QStringLiteral("background-color: palette(mid);"));
-    layout->addWidget(voiceDivider);
     QVBoxLayout *hotkeys;
     auto *hotkeyBox = group(QObject::tr("热键"), content, hotkeys);
     hotkeyBox->setToolTip(QObject::tr("支持组合键、F1–F24、Mouse3/4/5和数字小键盘；Esc取消录制。"));
     auto *draftState = description(QObject::tr("等待热键确认"), hotkeyBox);
     draftState->setObjectName(QStringLiteral("hotkeyDraftState"));
     hotkeys->addWidget(draftState);
-    auto *form = new QFormLayout;
-    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
-    for (const auto &option : hotkeyOptions) {
+    auto *bindings = new QGridLayout;
+    bindings->setObjectName(QStringLiteral("hotkeyBindingsLayout"));
+    bindings->setHorizontalSpacing(16); bindings->setVerticalSpacing(12);
+    for (const auto index : hotkeyDisplayOrder) {
+        const auto &option = hotkeyOptions[index];
         const auto name = QString::fromLatin1(option.field);
         const auto title = QString::fromUtf8(option.label);
         auto *row = new QWidget(hotkeyBox);
+        row->setObjectName(name + QStringLiteral("Row"));
         auto *column = new QVBoxLayout(row);
         column->setContentsMargins(0, 0, 0, 0);
+        auto *label = new QLabel(title, row);
+        column->addWidget(label);
         auto *controls = new QHBoxLayout;
         auto *editor = new HotkeyEditor(row, name == QStringLiteral("hotkey_tracking_trigger"));
         editor->setObjectName(name + QStringLiteral("Editor"));
         editor->setAccessibleName(title + QObject::tr("热键"));
         editor->setProperty("requiresCore", true);
         editor->setEnabled(false);
+        label->setBuddy(editor);
         controls->addWidget(editor, 1);
         for (const auto &[suffix, text] : {std::pair{"RecordButton", QObject::tr("录制")},
                                           std::pair{"ClearButton", QObject::tr("清除")}}) {
@@ -774,11 +789,10 @@ QWidget *createHotkeysPage(QWidget *parent) {
         }
         controls->addStretch();
         column->addLayout(controls);
-        auto *label = new QLabel(title, hotkeyBox);
-        label->setBuddy(editor);
-        form->addRow(label, row);
+        const int position = bindings->count();
+        bindings->addWidget(row, position / 2, position % 2);
     }
-    hotkeys->addLayout(form);
+    hotkeys->addLayout(bindings);
     auto *buttons = new QHBoxLayout;
     for (const auto &[name, title, needsCore] : {
             std::tuple{"applyHotkeysButton", QObject::tr("应用并保存热键"), true},

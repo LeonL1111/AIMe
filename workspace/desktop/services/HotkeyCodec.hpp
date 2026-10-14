@@ -21,6 +21,7 @@ inline constexpr std::array<HotkeyOption, 7> hotkeyOptions = {{
     {"hotkey_tracking_trigger", "configure_key_tracking", "跟踪触发"},
 }};
 inline constexpr std::size_t trackingTriggerIndex = 6;
+inline constexpr std::array<std::size_t, 7> hotkeyDisplayOrder = {0, 1, 2, 3, 5, 6, 4};
 using HotkeyValues = std::array<QString, hotkeyOptions.size()>;
 struct HotkeyTrigger { int virtualKey; QString name; bool standalone; };
 const QList<HotkeyTrigger> &hotkeyTriggers();

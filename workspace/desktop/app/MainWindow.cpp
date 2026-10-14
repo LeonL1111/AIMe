@@ -209,6 +209,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     auto *runPage = qobject_cast<QScrollArea *>(tabs->widget(0));
     runPage->viewport()->installEventFilter(this);
     findChild<QScrollArea *>(QStringLiteral("previewPage"))->viewport()->installEventFilter(this);
+    findChild<QScrollArea *>(QStringLiteral("otherFeaturesPage"))->viewport()->installEventFilter(this);
+    findChild<QScrollArea *>(QStringLiteral("hotkeysPage"))->viewport()->installEventFilter(this);
     findChild<QScrollArea *>(QStringLiteral("trackingContentScroll"))->viewport()->installEventFilter(this);
     findChild<QTableView *>(QStringLiteral("parameterTable"))->viewport()->installEventFilter(this);
     auto *runLayout = qobject_cast<QVBoxLayout *>(runPage->widget()->layout());
@@ -585,9 +587,10 @@ void MainWindow::connectActions() {
             finishHotkeyRecording();
         }
     });
-    connect(findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck")), &QCheckBox::clicked, this, [this] {
-        findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"))->setProperty("draftDirty", true);
-        hotkey_message_.clear(); renderControls();
+    connect(findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck")), &QCheckBox::clicked, this, [this](bool enabled) {
+        if (canEditHotkeys() && client_->supportsHotkeyVoice() && !hotkeyCaptureActive() && !recording_pending_)
+            changePreference("hotkey_voice_enabled", enabled);
+        renderControls();
     });
     connect(findChild<QCheckBox *>(QStringLiteral("keyTrackingCheck")), &QCheckBox::clicked, this, [this](bool enabled) {
         const auto status = state_->snapshot();
@@ -995,7 +998,7 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
     if (automaticPolling) { poll_timer_->start(); QTimer::singleShot(0, this, &MainWindow::pollRuntime); }
 }
 void MainWindow::changePreference(const char *key, const QVariant &value) {
-    if (!profiles_ || controller_->inputOperationActive()) return;
+    if (!profiles_ || !state_->isFresh() || !client_ || !client_->canWrite() || controller_->inputOperationActive()) return;
     auto preferences = runtime::detail::objectFromJson(profiles_->preferences().toStdString());
     const auto status = state_->snapshot();
     if (!status) return;
@@ -1261,7 +1264,7 @@ bool MainWindow::hotkeyCaptureActive() const {
     return false;
 }
 bool MainWindow::hotkeyDraftActive() const {
-    if (recording_pending_ || findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"))->property("draftDirty").toBool()) return true;
+    if (recording_pending_) return true;
     for (const auto &option : hotkeyOptions) {
         const auto *editor = findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"));
         if (editor->isCapturing() || editor->hasFocus() || editor->property("draftDirty").toBool()) return true;
@@ -1306,11 +1309,14 @@ void MainWindow::renderFeaturePreferences() {
     auto *voice = findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"));
     auto *voiceState = findChild<QLabel *>(QStringLiteral("hotkeyVoiceState"));
     const bool voiceKnown = fresh && status->contains("hotkey_voice_enabled") && status->at("hotkey_voice_enabled").is_boolean();
-    if (voiceKnown && !voice->property("draftDirty").toBool()) {
+    if (voiceKnown) {
         QSignalBlocker blocker(voice); voice->setChecked(status->at("hotkey_voice_enabled").get<bool>());
     }
     voice->setEnabled(voiceKnown && canEditHotkeys() && client_->supportsHotkeyVoice()
+        && profiles_->canApply() && !parameter_edit_model_->hasDraft()
         && !hotkeyCaptureActive() && !recording_pending_);
+    voice->setToolTip(voice->isEnabled() ? tr("确认后保存语音偏好")
+        : tr("请先处理参数草稿、配置事务或运行保护；热键草稿保持"));
     QString voiceText = tr("等待 Core 确认。");
     if (client_ && client_->isConnected() && !client_->supportsHotkeyVoice()) voiceText = tr("当前 Core 不支持语音提示。");
     else if (voiceKnown && (status->at("hotkey_voice_enabled") == false || status->value("hotkey_voice_available", false))) voiceText.clear();
@@ -1321,7 +1327,9 @@ void MainWindow::renderFeaturePreferences() {
             : code == "VOICE_PLAYBACK_FAILED" ? tr("语音输出设备或播放失败；启用偏好已保留。")
             : tr("正在确认中文语音可用状态。");
     }
-    if (voice->property("draftDirty").toBool()) voiceText += tr(" 语音偏好未保存。");
+    if (profiles_ && profiles_->state() == ProfileCoordinator::State::AppliedUnsaved)
+        voiceText += tr(" 当前配置已应用，保存失败，可重试保存。");
+    else if (profiles_ && profiles_->isBusy()) voiceText = tr("正在确认并保存设置…");
     voiceState->setText(voiceText); voiceState->setAccessibleDescription(voiceText);
     voiceState->setVisible(!voiceText.isEmpty());
 
@@ -1358,11 +1366,6 @@ void MainWindow::renderHotkeys() {
         ? runtime::detail::objectFromJson(profiles_->preferences().toStdString()) : runtime::detail::Json::object();
     bool allKnown = fresh;
     bool savedMatches = fresh && profiles_ && profiles_->state() == ProfileCoordinator::State::Idle;
-    auto *voiceCheck = findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"));
-    const bool voiceKnown = fresh && status->contains("hotkey_voice_enabled") && status->at("hotkey_voice_enabled").is_boolean();
-    if (voiceKnown) savedMatches = savedMatches && saved.contains("hotkey_voice_enabled")
-        && saved.at("hotkey_voice_enabled") == status->at("hotkey_voice_enabled")
-        && (!voiceCheck->property("draftDirty").toBool() || voiceCheck->isChecked() == status->at("hotkey_voice_enabled").get<bool>());
     bool submissionMatches = hotkey_apply_pending_ && submitted_hotkeys_.has_value();
     std::size_t hotkeyIndex = 0;
     for (const auto &option : hotkeyOptions) {
@@ -1397,7 +1400,6 @@ void MainWindow::renderHotkeys() {
     if (hotkey_apply_pending_ && savedMatches && submissionMatches && !profiles_->isBusy()) {
         hotkey_apply_pending_ = false; hotkey_message_.clear();
         submitted_hotkeys_.reset();
-        voiceCheck->setProperty("draftDirty", false);
         for (const auto &option : hotkeyOptions) {
             auto *editor = findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"));
             editor->setProperty("draftDirty", false);
@@ -1417,7 +1419,7 @@ void MainWindow::renderHotkeys() {
         return;
     }
     const bool capturing = hotkeyCaptureActive();
-    bool dirty = voiceCheck->property("draftDirty").toBool();
+    bool dirty = false;
     HotkeyValues values;
     for (std::size_t index = 0; index < hotkeyOptions.size(); ++index) {
         const auto name = QString::fromLatin1(hotkeyOptions[index].field);
@@ -1476,7 +1478,7 @@ void MainWindow::applyHotkeys() {
         }
         for (std::size_t index = 0; index < hotkeyOptions.size(); ++index)
             preferences[hotkeyOptions[index].field] = values[index].toStdString();
-        preferences["hotkey_voice_enabled"] = findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"))->isChecked();
+        preferences["hotkey_voice_enabled"] = status->value("hotkey_voice_enabled", false);
         preferences["key_tracking_enabled"] = status->value("key_tracking_enabled", false) && values[trackingTriggerIndex] != QStringLiteral("none");
         if (profiles_->applyPreferences(QByteArray::fromStdString(preferences.dump()))) {
             submitted_hotkeys_ = values; hotkey_apply_pending_ = true; hotkey_message_.clear();
@@ -1489,8 +1491,6 @@ void MainWindow::cancelHotkeyDraft() {
     const auto saved = profiles_ && profiles_->isLoaded()
         ? runtime::detail::objectFromJson(profiles_->preferences().toStdString()) : runtime::detail::Json::object();
     finishHotkeyRecording();
-    auto *voice = findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"));
-    voice->setProperty("draftDirty", false);
     for (const auto &option : hotkeyOptions) {
         auto *editor = findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"));
         editor->cancelCapture();
@@ -2072,9 +2072,7 @@ QByteArray MainWindow::closeDraftPreferences() const {
     }
     hotkeys = normalizeHotkeySet(hotkeys);
     for (std::size_t index = 0; index < hotkeyOptions.size(); ++index) values[hotkeyOptions[index].field] = hotkeys[index].toStdString();
-    const auto *voice = findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"));
-    values["hotkey_voice_enabled"] = voice->property("draftDirty").toBool()
-        ? voice->isChecked() : status->value("hotkey_voice_enabled", false);
+    values["hotkey_voice_enabled"] = status->value("hotkey_voice_enabled", false);
     values["key_tracking_enabled"] = status->value("key_tracking_enabled", false) && hotkeys[trackingTriggerIndex] != QStringLiteral("none");
     return QByteArray::fromStdString(SettingsStore::validateValues(values.dump()));
 }
@@ -2288,7 +2286,7 @@ void MainWindow::renderRuntime() {
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
     if (event->type() == QEvent::Resize) {
-        for (const auto *name : {"runPage", "previewPage", "trackingContentScroll", "parameterTable"}) {
+        for (const auto *name : {"runPage", "previewPage", "otherFeaturesPage", "hotkeysPage", "trackingContentScroll", "parameterTable"}) {
             auto *page = findChild<QAbstractScrollArea *>(QString::fromLatin1(name));
             if (page && watched == page->viewport()) {
                 QTimer::singleShot(0, this, &MainWindow::updateSummary);
@@ -2427,6 +2425,51 @@ void MainWindow::updateSummary() {
         auto *editor = findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"));
         editor->setMaximumWidth(editor->fontMetrics().horizontalAdvance(QStringLiteral("Ctrl+Shift+NumPadEnter")) + 32);
     }
+    const auto reflow = [this](const char *layoutName, const QStringList &names, int maximumColumns, int availableWidth) {
+        auto *grid = findChild<QGridLayout *>(QString::fromLatin1(layoutName));
+        int columns = 1;
+        for (int candidate = maximumColumns; candidate > 1; --candidate) {
+            QList<int> widths(candidate, 0);
+            for (int index = 0; index < names.size(); ++index)
+                widths[index % candidate] = (std::max)(widths[index % candidate],
+                    findChild<QWidget *>(names[index])->sizeHint().width());
+            int required = (candidate - 1) * grid->horizontalSpacing();
+            for (int width : widths) required += width;
+            if (required <= availableWidth) { columns = candidate; break; }
+        }
+        if (grid->property("columns").toInt() != columns) {
+            for (int index = 0; index < names.size(); ++index) {
+                auto *widget = findChild<QWidget *>(names[index]);
+                grid->removeWidget(widget); grid->addWidget(widget, index / columns, index % columns);
+            }
+            for (int column = 0; column < maximumColumns; ++column)
+                grid->setColumnStretch(column, column < columns ? 1 : 0);
+            grid->setProperty("columns", columns);
+        }
+        return columns;
+    };
+    auto *otherPage = findChild<QScrollArea *>(QStringLiteral("otherFeaturesPage"));
+    const int moduleColumns = reflow("otherFeatureModulesLayout",
+        {QStringLiteral("headBodyGroup"), QStringLiteral("keyTrackingGroup"), QStringLiteral("hotkeyVoiceGroup")},
+        3, otherPage->viewport()->width() - 32);
+    auto *modules = findChild<QGridLayout *>(QStringLiteral("otherFeatureModulesLayout"));
+    auto *axes = findChild<QWidget *>(QStringLiteral("axisControlsGroup"));
+    modules->removeWidget(axes); modules->addWidget(axes, (3 + moduleColumns - 1) / moduleColumns, 0, 1, moduleColumns);
+    reflow("axisControlsLayout", {QStringLiteral("axisXControls"), QStringLiteral("axisYControls")},
+        2, otherPage->viewport()->width() - 64);
+    QStringList bindingRows;
+    for (auto index : hotkeyDisplayOrder)
+        bindingRows.push_back(QString::fromLatin1(hotkeyOptions[index].field) + QStringLiteral("Row"));
+    reflow("hotkeyBindingsLayout", bindingRows, 2,
+        findChild<QScrollArea *>(QStringLiteral("hotkeysPage"))->viewport()->width() - 64);
+    QWidget *previous = nullptr;
+    for (auto index : hotkeyDisplayOrder)
+        for (const auto *suffix : {"Editor", "RecordButton", "ClearButton"}) {
+            auto *widget = findChild<QWidget *>(QString::fromLatin1(hotkeyOptions[index].field) + QString::fromLatin1(suffix));
+            if (previous) QWidget::setTabOrder(previous, widget);
+            previous = widget;
+        }
+    QWidget::setTabOrder(previous, findChild<QWidget *>(QStringLiteral("applyHotkeysButton")));
     auto *benchmarkPage = findChild<QScrollArea *>(QStringLiteral("benchmarkPage"));
     const bool compactBenchmark = compact || benchmarkPage->viewport()->height() < benchmarkPage->fontMetrics().height() * 16;
     findChild<QLabel *>(QStringLiteral("benchmarkPageTitle"))->setVisible(!compactBenchmark);

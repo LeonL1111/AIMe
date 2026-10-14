@@ -732,7 +732,12 @@ private slots:
         QTest::keyClick(trigger, Qt::Key_Escape);
         QTRY_VERIFY(!trigger->isCapturing()); QTRY_VERIFY(!recording_);
         trigger->setFocus(); trigger->setText(QStringLiteral("Ctrl+Mouse2")); trigger->setProperty("draftDirty", true);
+        tabs->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("otherFeaturesPage")));
         voice->click();
+        QTRY_VERIFY(!operation->isBusy()); QTRY_VERIFY(voice->isChecked());
+        QCOMPARE(preferences_.at("hotkey_tracking_trigger"), Json("none"));
+        QCOMPARE(trigger->text(), QStringLiteral("Ctrl+Mouse2")); QVERIFY(trigger->property("draftDirty").toBool());
+        tabs->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("hotkeysPage")));
         auto *apply = window.findChild<QPushButton *>(QStringLiteral("applyHotkeysButton"));
         QTRY_VERIFY(apply->isEnabled()); apply->click();
         QTRY_VERIFY(!operation->isBusy()); QTRY_VERIFY(!voice->property("draftDirty").toBool());
@@ -763,6 +768,62 @@ private slots:
         QTRY_VERIFY(reopened.findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"))->isChecked());
         QTRY_VERIFY(reopened.findChild<QCheckBox *>(QStringLiteral("keyTrackingCheck"))->isChecked());
         QTRY_COMPARE(reopened.findChild<dt::HotkeyEditor *>(QStringLiteral("hotkey_tracking_triggerEditor"))->text(), QStringLiteral("Mouse1"));
+    }
+    void voicePreferencePreservesDraftsAndRetriesSave_data() {
+        QTest::addColumn<bool>("saveFails");
+        QTest::newRow("saved") << false;
+        QTest::newRow("save-retry") << true;
+    }
+    void voicePreferencePreservesDraftsAndRetriesSave() {
+        QFETCH(bool, saveFails);
+        aimer::TrackingConfig config;
+        preferences_["hotkey_tracking_trigger"] = "Mouse1";
+        preferences_["key_tracking_enabled"] = true;
+        if (!saveFails) saved(config, config.defaultValues(), preferences_);
+        dt::MainWindow window; dt::ControlClient client; window.show();
+        window.bindRuntime(client, context_);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        auto *voice = window.findChild<QCheckBox *>("hotkeyVoiceCheck"); QVERIFY(voice);
+        auto *pause = window.findChild<dt::HotkeyEditor *>("hotkey_pauseEditor"); QVERIFY(pause);
+        auto *tabs = window.findChild<QTabWidget *>("pageTabs");
+        tabs->setCurrentWidget(window.findChild<QWidget *>("hotkeysPage"));
+        QTRY_VERIFY(voice->isEnabled() && pause->isEnabled());
+        pause->setText(QStringLiteral("F17")); pause->setProperty("draftDirty", true);
+        auto *model = window.parameterEditModel();
+        QVERIFY(model->setDraftValue("motion.ocm_history_capacity", std::int64_t{12}));
+        tabs->setCurrentWidget(window.findChild<QWidget *>("otherFeaturesPage"));
+        QTRY_VERIFY(!voice->isEnabled()); QVERIFY(model->hasDraft());
+        QCOMPARE(pause->text(), QStringLiteral("F17")); QCOMPARE(preferences_.at("hotkey_voice_enabled"), Json(false));
+        model->discardDraft(); QTRY_VERIFY(voice->isEnabled());
+        const auto blocked = context_.data_root / "settings.json";
+        auto injected = std::make_shared<bool>(false);
+        connect(operation, &dt::ProfileCoordinator::changed, &window, [operation, blocked, injected, saveFails] {
+            if (saveFails && !*injected && operation->state() == dt::ProfileCoordinator::State::Saving) {
+                *injected = true; QVERIFY(rt::fs::create_directory(blocked));
+            }
+        });
+        voice->click();
+        QTRY_COMPARE(operation->state(), saveFails ? dt::ProfileCoordinator::State::AppliedUnsaved : dt::ProfileCoordinator::State::Idle);
+        QTRY_VERIFY(voice->isChecked());
+        QCOMPARE(preferences_.at("hotkey_pause"), Json("none"));
+        QCOMPARE(preferences_.at("key_tracking_enabled"), Json(true));
+        QCOMPARE(pause->text(), QStringLiteral("F17")); QVERIFY(pause->property("draftDirty").toBool());
+        if (saveFails) {
+            QVERIFY(!voice->isEnabled()); QVERIFY(operation->canRetrySave());
+            QVERIFY(window.findChild<QLabel *>("hotkeyVoiceState")->text().contains(QStringLiteral("保存失败")));
+            QVERIFY(rt::fs::remove(blocked));
+            window.findChild<QPushButton *>("retrySettingsButton")->click();
+            QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+        }
+        const auto stored = dt::SettingsStore(context_, config).inspect().current; QVERIFY(stored);
+        QCOMPARE(Json::parse(stored->settings.values_json).at("hotkey_voice_enabled"), Json(true));
+        QCOMPARE(Json::parse(stored->settings.values_json).at("hotkey_pause"), Json("none"));
+        QCOMPARE(runtime_->snapshot()->values(), config.defaultValues()); QVERIFY(paused_);
+        tabs->setCurrentWidget(window.findChild<QWidget *>("hotkeysPage"));
+        window.findChild<QPushButton *>("cancelHotkeysButton")->click();
+        QVERIFY(voice->isChecked()); QVERIFY(!pause->property("draftDirty").toBool());
+        dt::MainWindow reopened; dt::ControlClient next; reopened.show(); reopened.bindRuntime(next, context_);
+        QTRY_VERIFY(reopened.findChild<QCheckBox *>("hotkeyVoiceCheck")->isChecked());
     }
     void modeBindingPersistsAndRuntimeToggleDoesNotAutoSave() {
         aimer::TrackingConfig config;

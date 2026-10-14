@@ -103,6 +103,8 @@ private slots:
         QCOMPARE(hold->text(), QStringLiteral("按键跟踪"));
         QVERIFY(!voice->accessibleDescription().isEmpty());
         QVERIFY(!hold->accessibleDescription().isEmpty());
+        QVERIFY(window.findChild<QWidget *>("otherFeaturesPage")->isAncestorOf(voice));
+        QVERIFY(!window.findChild<QWidget *>("hotkeysPage")->isAncestorOf(voice));
         for (const auto &[page, file] : {std::pair{"hotkeysPage", "T14-hotkeys.png"},
                                        std::pair{"otherFeaturesPage", "T14-other-features.png"}}) {
             tabs->setCurrentWidget(window.findChild<QWidget *>(QString::fromLatin1(page)));
@@ -120,6 +122,47 @@ private slots:
         QVERIFY(scroll->viewport()->rect().contains(trigger->mapTo(scroll->viewport(), trigger->rect().center())));
         QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + QStringLiteral("/T14-hotkeys-scaled-bottom.png")));
         QVERIFY(trigger->minimumHeight() >= 32);
+    }
+    void settingsModulesAndBindingsReflowInReadingOrder() {
+        aime::desktop::MainWindow window; window.resize(1440, 900); window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *tabs = window.findChild<QTabWidget *>("pageTabs");
+        auto *other = window.findChild<QScrollArea *>("otherFeaturesPage");
+        tabs->setCurrentWidget(other);
+        auto *body = window.findChild<QWidget *>("headBodyGroup");
+        auto *hold = window.findChild<QWidget *>("keyTrackingGroup");
+        QTRY_VERIFY(window.findChild<QGridLayout *>("otherFeatureModulesLayout")->property("columns").toInt() >= 2);
+        QTRY_COMPARE(body->y(), hold->y()); QVERIFY(body->x() < hold->x());
+        auto *axes = window.findChild<QWidget *>("axisControlsGroup");
+        QTRY_VERIFY(axes->y() >= body->y() + body->height());
+        auto *x = window.findChild<QWidget *>("axisXControls");
+        auto *y = window.findChild<QWidget *>("axisYControls");
+        QTRY_COMPARE(x->y(), y->y()); QVERIFY(x->x() < y->x());
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + "/T05-other-wide.png"));
+        auto *hotkeys = window.findChild<QScrollArea *>("hotkeysPage");
+        tabs->setCurrentWidget(hotkeys);
+        auto *grid = window.findChild<QGridLayout *>("hotkeyBindingsLayout");
+        QTRY_COMPARE(grid->property("columns").toInt(), 2);
+        auto *firstRow = window.findChild<QWidget *>("hotkey_pauseRow");
+        auto *secondRow = window.findChild<QWidget *>("hotkey_resumeRow");
+        QTRY_COMPARE(firstRow->y(), secondRow->y()); QVERIFY(firstRow->x() < secondRow->x());
+        QTRY_COMPARE(hotkeys->horizontalScrollBar()->maximum(), 0);
+        for (std::size_t position = 0; position < aime::desktop::hotkeyDisplayOrder.size(); ++position) {
+            const auto index = aime::desktop::hotkeyDisplayOrder[position];
+            auto *row = window.findChild<QWidget *>(QString::fromLatin1(aime::desktop::hotkeyOptions[index].field) + "Row");
+            int r, c, rs, cs; grid->getItemPosition(grid->indexOf(row), &r, &c, &rs, &cs);
+            QCOMPARE(r, static_cast<int>(position / 2)); QCOMPARE(c, static_cast<int>(position % 2));
+        }
+        QTest::qWait(100);
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + "/T05-hotkeys-wide.png"));
+        window.resize(760, 600); auto font = window.font(); font.setPointSizeF(font.pointSizeF() * 1.5); window.setFont(font);
+        QTRY_COMPARE(grid->property("columns").toInt(), 1);
+        for (const auto index : aime::desktop::hotkeyDisplayOrder) {
+            auto *editor = window.findChild<QWidget *>(QString::fromLatin1(aime::desktop::hotkeyOptions[index].field) + "Editor");
+            hotkeys->ensureWidgetVisible(editor);
+            QTRY_VERIFY(hotkeys->viewport()->rect().contains(QRect(editor->mapTo(hotkeys->viewport(), QPoint{}), editor->size())));
+        }
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + "/T05-hotkeys-narrow-scaled.png"));
     }
     void inputFailurePreservesNativeEvidenceAndOnlyPresentsEachEventOnce() {
         aime::desktop::MainWindow window; aime::desktop::ControlClient client;
@@ -194,10 +237,11 @@ private slots:
             }
         tabs->setCurrentIndex(3); QCoreApplication::processEvents();
         const auto sections = tabs->widget(3)->findChildren<QGroupBox *>();
-        QCOMPARE(sections.size(), 3);
+        QCOMPARE(sections.size(), 4);
         QCOMPARE(sections[0]->title(), QStringLiteral("头身自适应"));
         QCOMPARE(sections[1]->title(), QStringLiteral("水平 / 垂直辅助"));
         QCOMPARE(sections[2]->title(), QStringLiteral("按键跟踪"));
+        QCOMPARE(sections[3]->title(), QStringLiteral("语音提示"));
         QVERIFY(sections[2]->isAncestorOf(window.findChild<QCheckBox *>(QStringLiteral("keyTrackingCheck"))));
         QVERIFY(sections[0]->isAncestorOf(window.findChild<QSlider *>(QStringLiteral("bodyHeightSlider"))));
         for (const auto *name : {"axisXEnabled", "axisYEnabled"})

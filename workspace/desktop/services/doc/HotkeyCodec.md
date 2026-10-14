@@ -1,5 +1,7 @@
 # HotkeyCodec
 
+`hotkeyDisplayOrder` 仅定义热键页面的配对阅读顺序；字段数组和 `trackingTriggerIndex` 仍定义事务及持续触发身份。布局可换行，不能用显示位置推断执行动作或触发索引。
+
 原生热键规范化接口，依赖Qt Core，复用v1.23前端按键、none及同主键冲突规则。SettingsStore校验保存格式，Core HotkeyManager负责全局检测。
 
 | API / 类型 | 行为 |
