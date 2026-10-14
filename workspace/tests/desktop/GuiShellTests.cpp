@@ -173,7 +173,7 @@ private slots:
     }
     void windowVersionMatchesBuildIdentity() {
         aime::desktop::MainWindow window;
-        QCOMPARE(window.windowTitle(), QStringLiteral("AIMe v2.1.1"));
+        QCOMPARE(window.windowTitle(), QStringLiteral("AIMe v2.1.2"));
         auto *title = window.findChild<QLabel *>(QStringLiteral("windowTitleLabel"));
         QVERIFY(title);
         QCOMPARE(title->text(), window.windowTitle());

@@ -61,7 +61,7 @@ Fixture fixture(const std::string &mode, const std::string &origin, const std::w
     write(package / "core/AIMeCore.exe", "core fixture");
     write(package / "tools/benchmark/source-manifest.json", "benchmark source fixture");
     write(model, "fixed synthetic model fixture");
-    writeJson(developer / "AIMe.json", {{"application_id", "AIMe2"}, {"version", "v2.1.1"},
+    writeJson(developer / "AIMe.json", {{"application_id", "AIMe2"}, {"version", "v2.1.2"},
         {"runtime", "r2"}, {"workspace_id", workspaceId}});
     Json records;
     Json componentIds;
@@ -77,10 +77,10 @@ Fixture fixture(const std::string &mode, const std::string &origin, const std::w
         {"model_sha256", modelHash}, {"contracts", {{"model", rt::sha256Text("model contract")},
         {"parameters", rt::sha256Text("parameter contract")}, {"settings", rt::sha256Text("settings contract")}}}};
     const auto buildId = rt::sha256Text(snapshot.dump());
-    const Json release = origin == "dev" ? Json(nullptr) : Json("v2.1.1-b" + buildId.substr(0, 16));
+    const Json release = origin == "dev" ? Json(nullptr) : Json("v2.1.2-b" + buildId.substr(0, 16));
     value.manifestFile = package / (origin == "dev" ? "dev-manifest.json" : "release.json");
     value.options.consumer_file = package / "AIMe.exe";
-    value.manifest = {{"application_id", "AIMe2"}, {"app_version", "v2.1.1"}, {"runtime_id", "r2"},
+    value.manifest = {{"application_id", "AIMe2"}, {"app_version", "v2.1.2"}, {"runtime_id", "r2"},
         {"workspace_id", workspaceId}, {"release_id", release}, {"build_id", buildId},
         {"build_snapshot", snapshot}, {"components", records},
         {"paths", {{"core_exe", "core/AIMeCore.exe"},
@@ -109,7 +109,7 @@ Fixture fixture(const std::string &mode, const std::string &origin, const std::w
     const auto cache = mode == "release" ? data / "cache/r2" / modelHash : data / "cache";
     value.file = state / "launch-context.json";
     value.context = {{"schema", "aime.v2.runtime-context.v1"}, {"mode", mode}, {"artifact_origin", origin},
-        {"application_id", "AIMe2"}, {"app_version", "v2.1.1"}, {"runtime_id", "r2"}, {"workspace_id", workspaceId},
+        {"application_id", "AIMe2"}, {"app_version", "v2.1.2"}, {"runtime_id", "r2"}, {"workspace_id", workspaceId},
         {"dev_channel", origin == "dev" ? Json("default") : Json(nullptr)},
         {"test_run_id", mode == "test" ? Json("test-001") : Json(nullptr)}, {"release_id", release},
         {"build_id", buildId}, {"build_snapshot", snapshot}, {"namespace_id", space}, {"instance_id", instanceId},

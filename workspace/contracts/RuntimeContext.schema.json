@@ -24,7 +24,7 @@
       "const": "AIMe2"
     },
     "app_version": {
-      "const": "v2.1.1"
+      "const": "v2.1.2"
     },
     "runtime_id": {
       "const": "r2"
@@ -62,7 +62,7 @@
       "anyOf": [
         {
           "type": "string",
-          "pattern": "^v2\\.1\\.1-b[0-9a-f]{16}$"
+          "pattern": "^v2\\.1\\.2-b[0-9a-f]{16}$"
         },
         {
           "type": "null"
