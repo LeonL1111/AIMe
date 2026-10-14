@@ -228,7 +228,7 @@ class ProfileCoordinatorTests final : public QObject {
         }
         do { server_.close(); QVERIFY(server_.listen(QHostAddress::LocalHost, 0)); } while (server_.serverPort() == 47639);
         core_ = std::make_unique<rt::CoreInstance>(context_, context_.components.at("core").component_id,
-            R"({"schema":"aime.v2.capture-capabilities.v1","features":["key_tracking_hold.v1","hotkey_voice.v1"]})");
+            R"({"schema":"aime.v2.capture-capabilities.v1","features":["key_tracking_hold.v1","key_tracking_toggle.v1","hotkey_voice.v1"]})");
         core_->publish("ready", server_.serverPort());
     }
     void attach(dt::ControlClient &client, dt::ParameterEditModel &model) {
@@ -764,6 +764,38 @@ private slots:
         QTRY_VERIFY(reopened.findChild<QCheckBox *>(QStringLiteral("keyTrackingCheck"))->isChecked());
         QTRY_COMPARE(reopened.findChild<dt::HotkeyEditor *>(QStringLiteral("hotkey_tracking_triggerEditor"))->text(), QStringLiteral("Mouse1"));
     }
+    void modeBindingPersistsAndRuntimeToggleDoesNotAutoSave() {
+        aimer::TrackingConfig config;
+        preferences_["hotkey_tracking_trigger"] = "Mouse1";
+        saved(config, config.defaultValues(), preferences_);
+        dt::MainWindow window; dt::ControlClient client;
+        window.show(); window.bindRuntime(client, context_);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        auto *toggle = window.findChild<dt::HotkeyEditor *>("hotkey_key_tracking_toggleEditor"); QVERIFY(toggle);
+        auto *apply = window.findChild<QPushButton *>("applyHotkeysButton"); QVERIFY(apply);
+        auto *tabs = window.findChild<QTabWidget *>("pageTabs");
+        tabs->setCurrentWidget(window.findChild<QWidget *>("hotkeysPage"));
+        QTRY_VERIFY(operation->isLoaded() && toggle->isEnabled() && operation->canApply());
+        QCOMPARE(toggle->accessibleName(), QStringLiteral("按键跟踪热键"));
+        toggle->setFocus(); toggle->setText(QStringLiteral("F20")); toggle->setProperty("draftDirty", true);
+        QTRY_VERIFY(apply->isEnabled()); apply->click();
+        QTRY_VERIFY(!operation->isBusy()); QTRY_VERIFY(!toggle->property("draftDirty").toBool());
+        QCOMPARE(preferences_.at("hotkey_key_tracking_toggle"), Json("F20"));
+        const auto confirmed = dt::SettingsStore(context_, config).inspect().current; QVERIFY(confirmed);
+        QCOMPARE(Json::parse(confirmed->settings.values_json).at("key_tracking_enabled"), Json(false));
+        preferences_["key_tracking_enabled"] = true; ++key_revision_;
+        QVERIFY(client.refreshStatus());
+        QTRY_VERIFY(window.findChild<QCheckBox *>("keyTrackingCheck")->isChecked());
+        QTest::qWait(100);
+        QCOMPARE(dt::SettingsStore(context_, config).inspect().current->document_sha256, confirmed->document_sha256);
+        tabs->setCurrentWidget(window.findChild<QWidget *>("otherFeaturesPage"));
+        auto *hold = window.findChild<QCheckBox *>("keyTrackingCheck");
+        QTRY_VERIFY(hold->isEnabled()); hold->click();
+        QTRY_VERIFY(!operation->isBusy()); QTRY_VERIFY(!hold->isChecked());
+        QCOMPARE(preferences_.at("hotkey_key_tracking_toggle"), Json("F20"));
+        dt::MainWindow reopened; dt::ControlClient next; reopened.show(); reopened.bindRuntime(next, context_);
+        QTRY_COMPARE(reopened.findChild<dt::HotkeyEditor *>("hotkey_key_tracking_toggleEditor")->text(), QStringLiteral("F20"));
+    }
     void hotkeyDraftValidationApplyAndReload() {
         aimer::TrackingConfig config; saved(config, config.snapshot()->values(), preferences_);
         dt::MainWindow window; dt::ControlClient client; window.show(); window.bindRuntime(client, context_);
@@ -1149,7 +1181,7 @@ private slots:
         auto document = Json::parse(dt::storage::read(source, source.data_root / "settings.json").toStdString());
         document["data_contract"]["settings_definition_sha256"] =
             "30f7ba7480163880a47dfbfa5a226b0a82b225225af8c6fd6787e80fbb99fb4e";
-        for (const auto *key : {"hotkey_voice_enabled", "key_tracking_enabled", "hotkey_tracking_trigger"})
+        for (const auto *key : {"hotkey_voice_enabled", "key_tracking_enabled", "hotkey_tracking_trigger", "hotkey_key_tracking_toggle"})
             document["values"].erase(key);
         dt::storage::atomicWrite(source, source.data_root / "settings.json", frame(document), "fixture");
         const auto sourceHash = rt::sha256File(source.data_root / "settings.json");

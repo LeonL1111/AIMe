@@ -74,7 +74,7 @@ class ControlClientTests final : public QObject {
         }
         do { server_.close(); QVERIFY(server_.listen(QHostAddress::LocalHost, 0)); } while (server_.serverPort() == 47639);
         core_ = std::make_unique<rt::CoreInstance>(context_, context_.components.at("core").component_id,
-                                                  R"({"schema":"aime.v2.capture-capabilities.v1","features":["input_backend_choice.v1","key_tracking_hold.v1","hotkey_voice.v1"]})");
+                                                  R"({"schema":"aime.v2.capture-capabilities.v1","features":["input_backend_choice.v1","key_tracking_hold.v1","key_tracking_toggle.v1","hotkey_voice.v1"]})");
         core_->publish("ready", server_.serverPort());
     }
     void reply(QTcpSocket *socket, const QByteArray &request) {
@@ -219,7 +219,7 @@ private slots:
         QSignalSpy status(&client, &dt::ControlClient::statusReady);
         QSignalSpy ack(&client, &dt::ControlClient::commandAck);
         QVERIFY(client.attach(context_)); QTRY_VERIFY(!status.isEmpty());
-        QVERIFY(client.supportsKeyTracking()); QVERIFY(client.supportsHotkeyVoice());
+        QVERIFY(client.supportsKeyTracking()); QVERIFY(client.supportsKeyTrackingToggle()); QVERIFY(client.supportsHotkeyVoice());
         QVERIFY(!client.sendCommand(QStringLiteral("set_hotkey_voice_enabled"), 1));
         QVERIFY(!client.configureKeyTracking(true, QStringLiteral("none")));
         QVERIFY(client.sendCommand(QStringLiteral("set_hotkey_voice_enabled"), true));

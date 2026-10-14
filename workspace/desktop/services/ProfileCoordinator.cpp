@@ -19,33 +19,36 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 namespace aime::desktop {
 namespace {
 using runtime::detail::Json;
-constexpr std::array<const char *, 11> basicKeys = {"target", "game_sensitivity", "tracking_strength",
+constexpr std::array<const char *, 12> basicKeys = {"target", "game_sensitivity", "tracking_strength",
     "hotkey_pause", "hotkey_ct_head", "hotkey_t_head", "hotkey_resume", "hotkey_head_body_adaptive",
-    "key_tracking_enabled", "hotkey_tracking_trigger", "hotkey_voice_enabled"};
-constexpr std::array<const char *, 5> clearKeys = {"hotkey_pause", "hotkey_ct_head", "hotkey_t_head", "hotkey_resume", "hotkey_head_body_adaptive"};
-constexpr int basicSteps = 17;
+    "hotkey_key_tracking_toggle", "key_tracking_enabled", "hotkey_tracking_trigger", "hotkey_voice_enabled"};
+constexpr std::array<const char *, 6> clearKeys = {"hotkey_pause", "hotkey_ct_head", "hotkey_t_head", "hotkey_resume", "hotkey_head_body_adaptive", "hotkey_key_tracking_toggle"};
+constexpr int clearEnd = 2 + static_cast<int>(clearKeys.size());
+constexpr int modeStep = clearEnd + 3 + static_cast<int>(clearKeys.size());
+constexpr int voiceStep = modeStep + 1;
+constexpr int basicSteps = voiceStep + 1;
 const char *keyFor(int index) {
-    if (index == 0 || index == 16) return "hotkey_voice_enabled";
-    if (index == 1 || index == 15) return "key_tracking_enabled";
-    return index < 7 ? clearKeys.at(index - 2) : basicKeys.at(index - 7);
+    if (index == 0 || index == voiceStep) return "hotkey_voice_enabled";
+    if (index == 1 || index == modeStep) return "key_tracking_enabled";
+    return index < clearEnd ? clearKeys.at(index - 2) : basicKeys.at(index - clearEnd);
 }
 QString commandFor(int index) {
-    return index == 1 || index == 15 ? QStringLiteral("configure_key_tracking")
+    return index == 1 || index == modeStep ? QStringLiteral("configure_key_tracking")
         : QStringLiteral("set_") + QString::fromLatin1(keyFor(index));
 }
 Json expectedBasicValue(int index, const Json &desired) {
     if (index < 2) return false;
-    return index < 7 ? Json("none") : desired.at(keyFor(index));
+    return index < clearEnd ? Json("none") : desired.at(keyFor(index));
 }
 bool confirmsBasic(int index, const Json &value, const Json &desired) {
     const auto expected = expectedBasicValue(index, desired);
     const auto key = keyFor(index);
     const bool equal = expected.is_number()
         ? value.at(key).get<float>() == expected.get<float>() : value.at(key) == expected;
-    if (!equal || ((index == 1 || index == 15) &&
+    if (!equal || ((index == 1 || index == modeStep) &&
         value.at("hotkey_tracking_trigger") != (index == 1 ? Json("none") : desired.at("hotkey_tracking_trigger")))) return false;
-    if (index == 15)
-        for (const auto *key : clearKeys) if (value.at(key) != desired.at(key)) return false;
+    if (index == modeStep)
+        for (const auto *key : clearKeys) if (value.value(key, Json("none")) != desired.at(key)) return false;
     return true;
 }
 bool pausedStatus(const QByteArray &response) {
@@ -439,6 +442,7 @@ bool ProfileCoordinator::begin(const aimer::TrackingConfig::Values &values, cons
         if (proposed.at("key_tracking_enabled") == true && proposed.at("hotkey_tracking_trigger") == "none")
             throw std::runtime_error("HOTKEY_TRIGGER_REQUIRED");
         if ((!client_->supportsKeyTracking() && (proposed.at("key_tracking_enabled") != false || proposed.at("hotkey_tracking_trigger") != "none"))
+            || (!client_->supportsKeyTrackingToggle() && proposed.at("hotkey_key_tracking_toggle") != "none")
             || (!client_->supportsHotkeyVoice() && proposed.at("hotkey_voice_enabled") != false))
             throw std::runtime_error("CONTROL_CAPABILITY_UNAVAILABLE");
         submitted_preferences_ = proposed.dump();
@@ -488,6 +492,7 @@ bool ProfileCoordinator::applyValues(const aimer::TrackingConfig::Values &values
             else if (std::string_view(key) == "hotkey_voice_enabled" && !client_->supportsHotkeyVoice()) preferences[key] = false;
             else if (std::string_view(key) == "key_tracking_enabled" && !client_->supportsKeyTracking()) preferences[key] = false;
             else if (std::string_view(key) == "hotkey_tracking_trigger" && !client_->supportsKeyTracking()) preferences[key] = "none";
+            else if (std::string_view(key) == "hotkey_key_tracking_toggle" && !client_->supportsKeyTrackingToggle()) preferences[key] = "none";
             else throw std::runtime_error("PROFILE_STATUS_INCOMPLETE");
         }
         return begin(values, preferences.dump(), false);
@@ -667,10 +672,11 @@ void ProfileCoordinator::parameters(const QByteArray &response) {
     } catch (const std::exception &) { fail(QStringLiteral("PROFILE_CONFIRM_INVALID")); }
 }
 void ProfileCoordinator::sendBasic() {
-    while (basic_index_ < basicSteps && (((basic_index_ == 0 || basic_index_ == 16) && !client_->supportsHotkeyVoice())
-        || ((basic_index_ == 1 || basic_index_ == 15) && !client_->supportsKeyTracking())
-        || (client_->supportsKeyTracking() && ((basic_index_ >= 1 && basic_index_ < 7)
-            || (basic_index_ >= 10 && basic_index_ < 15))))) ++basic_index_;
+    while (basic_index_ < basicSteps && (((basic_index_ == 0 || basic_index_ == voiceStep) && !client_->supportsHotkeyVoice())
+        || ((basic_index_ == 1 || basic_index_ == modeStep) && !client_->supportsKeyTracking())
+        || (std::string_view(keyFor(basic_index_)) == "hotkey_key_tracking_toggle" && !client_->supportsKeyTrackingToggle())
+        || (client_->supportsKeyTracking() && ((basic_index_ >= 1 && basic_index_ < clearEnd)
+            || (basic_index_ >= clearEnd + 3 && basic_index_ < modeStep))))) ++basic_index_;
     if (basic_index_ == basicSteps) {
         if (restoring_basics_) {
             mutation_started_ = false; error_ = rollback_error_; deadline_->stop();
@@ -684,15 +690,18 @@ void ProfileCoordinator::sendBasic() {
     }
     const auto desired = Json::parse(submitted_preferences_);
     const auto value = expectedBasicValue(basic_index_, desired);
-    if (basic_index_ == 1 || basic_index_ == 15) {
+    if (basic_index_ == 1 || basic_index_ == modeStep) {
         const auto trigger = basic_index_ == 1 ? QStringLiteral("none")
             : QString::fromStdString(desired.at("hotkey_tracking_trigger").get<std::string>());
         Json keys;
-        if (basic_index_ == 15) {
-            for (const auto *key : clearKeys) keys[std::string(key).substr(7)] = desired.at(key);
+        if (basic_index_ == modeStep) {
+            for (const auto *key : clearKeys) {
+                if (std::string_view(key) == "hotkey_key_tracking_toggle" && !client_->supportsKeyTrackingToggle()) continue;
+                keys[std::string(key).substr(7)] = desired.at(key);
+            }
         }
         if (!client_ || !client_->configureKeyTracking(value.get<bool>(), trigger,
-            basic_index_ == 15 ? QByteArray::fromStdString(keys.dump()) : QByteArray{})) fail(QStringLiteral("PROFILE_BASIC_UNAVAILABLE"));
+            basic_index_ == modeStep ? QByteArray::fromStdString(keys.dump()) : QByteArray{})) fail(QStringLiteral("PROFILE_BASIC_UNAVAILABLE"));
         return;
     }
     const auto variant = value.is_string() ? QVariant(QString::fromStdString(value.get<std::string>()))
@@ -707,7 +716,8 @@ bool ProfileCoordinator::matchingPreferences(const QByteArray &response) const {
             if (!value.contains(key)) {
                 if ((std::string_view(key) == "hotkey_voice_enabled" && !client_->supportsHotkeyVoice() && desired.at(key) == false)
                     || (std::string_view(key) == "key_tracking_enabled" && !client_->supportsKeyTracking() && desired.at(key) == false)
-                    || (std::string_view(key) == "hotkey_tracking_trigger" && !client_->supportsKeyTracking() && desired.at(key) == "none")) continue;
+                    || (std::string_view(key) == "hotkey_tracking_trigger" && !client_->supportsKeyTracking() && desired.at(key) == "none")
+                    || (std::string_view(key) == "hotkey_key_tracking_toggle" && !client_->supportsKeyTrackingToggle() && desired.at(key) == "none")) continue;
                 return false;
             }
             if (desired.at(key).is_number()) { if (value.at(key).get<float>() != desired.at(key).get<float>()) return false; }

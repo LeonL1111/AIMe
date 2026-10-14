@@ -617,6 +617,7 @@ public:
                                         std::string *error = nullptr);
     [[nodiscard]] HotkeyBindings getHotkeyBindings() const;
     [[nodiscard]] bool toggleHeadBodyAdaptive(bool *enabledAfter = nullptr);
+    [[nodiscard]] bool toggleKeyTracking(std::string *error = nullptr);
     void bindHotkeyVoice(HotkeyVoice &voice);
     [[nodiscard]] bool configureHotkeyVoice(bool enabled, std::string *error = nullptr);
     [[nodiscard]] HotkeyVoiceStatus hotkeyVoiceStatus() const;

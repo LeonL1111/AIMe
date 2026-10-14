@@ -257,6 +257,12 @@ bool executeHotkeyAction(RuntimeState &runtimeState, const HotkeyAction action) 
         }
         phrase = changed && enabled ? L"开" : L"关";
         break;
+    case HotkeyAction::ToggleKeyTracking: {
+        std::string error;
+        changed = runtimeState.toggleKeyTracking(&error);
+        if (!changed) runtimeState.setLastError(error);
+        return changed;
+    }
     }
     if (changed) runtimeState.announceHotkeyAction(phrase);
     return changed;
@@ -329,6 +335,7 @@ HotkeyValidationResult validateHotkeyBindings(const HotkeyBindings &bindings) {
             parseChord(bindings.ctHead),
             parseChord(bindings.tHead),
             parseChord(bindings.headBodyAdaptive),
+            parseChord(bindings.keyTrackingToggle),
             parseChord(bindings.trackingTrigger, true),
         };
         result.normalized.pause = result.chords[0].normalized;
@@ -336,7 +343,8 @@ HotkeyValidationResult validateHotkeyBindings(const HotkeyBindings &bindings) {
         result.normalized.ctHead = result.chords[2].normalized;
         result.normalized.tHead = result.chords[3].normalized;
         result.normalized.headBodyAdaptive = result.chords[4].normalized;
-        result.normalized.trackingTrigger = result.chords[5].normalized;
+        result.normalized.keyTrackingToggle = result.chords[static_cast<std::size_t>(HotkeyAction::ToggleKeyTracking)].normalized;
+        result.normalized.trackingTrigger = result.chords[HOTKEY_TRACKING_TRIGGER_INDEX].normalized;
 
         for (std::size_t left = 0; left < result.chords.size(); ++left) {
             if (!result.chords[left].enabled()) continue;
@@ -362,14 +370,15 @@ HotkeyManager::HotkeyManager(RuntimeState &runtimeState)
 
 void HotkeyManager::run(const std::stop_token stopToken) {
     std::uint64_t loadedGeneration = 0;
-    std::array<HotkeyChord, 5> chords{};
-    std::array<bool, 5> armed{};
-    static constexpr std::array ACTIONS{
+    std::array<HotkeyChord, HOTKEY_ACTION_COUNT> chords{};
+    std::array<bool, HOTKEY_ACTION_COUNT> armed{};
+    static constexpr std::array<HotkeyAction, HOTKEY_ACTION_COUNT> ACTIONS{
         HotkeyAction::Pause,
         HotkeyAction::Resume,
         HotkeyAction::SelectCtHead,
         HotkeyAction::SelectTHead,
         HotkeyAction::ToggleHeadBodyAdaptive,
+        HotkeyAction::ToggleKeyTracking,
     };
 
     while (!stopToken.stop_requested() && !m_runtimeState.isShutdownRequested()) {

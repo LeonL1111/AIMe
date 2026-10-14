@@ -205,6 +205,75 @@ void rawPacketsPreserveRelease() {
     require(!f.held(), "generic right-control Raw release must revoke");
 }
 
+void modeTogglePreservesRuntimeAndRequiresFreshPress() {
+    Fixture f;
+    const auto empty = f.state.outputPermissionSnapshot();
+    require(!executeHotkeyAction(f.state, HotkeyAction::ToggleKeyTracking) &&
+        f.state.outputPermissionSnapshot().keyTrackingRevision == empty.keyTrackingRevision,
+        "mode toggle without a configured trigger must not mutate state");
+    const HotkeyBindings bindings{"F8", "F9", "none", "none", "none", "Mouse1", "Ctrl+F10"};
+    const auto validation = validateHotkeyBindings(bindings);
+    require(validation.valid && validation.chords[HOTKEY_TRACKING_TRIGGER_INDEX].triggerVirtualKey == VK_LBUTTON &&
+        validation.chords[static_cast<std::size_t>(HotkeyAction::ToggleKeyTracking)].triggerVirtualKey == VK_F10,
+        "mode action and hold trigger indices must remain distinct");
+    require(f.state.configureKeyTracking(false, bindings.trackingTrigger, nullptr, &bindings), "toggle fixture");
+    require(!f.state.setHotkeyBinding(HotkeyAction::ToggleKeyTracking, "Mouse1") &&
+        !f.state.setHotkeyBinding(HotkeyAction::ToggleKeyTracking, "Mouse2") &&
+        !f.state.setHotkeyBinding(HotkeyAction::ToggleKeyTracking, "Alt+F8") &&
+        !f.state.configureKeyTracking(false, "F10"), "mode action must reject primary buttons and shared main keys");
+    const auto profile = f.state.trackingConfig().snapshot();
+    const auto token = f.state.getResetToken();
+    const auto source = f.state.getSettingsSource();
+    f.keys[VK_LBUTTON] = true;
+    require(executeHotkeyAction(f.state, HotkeyAction::ToggleKeyTracking) &&
+        f.state.outputPermissionSnapshot().keyTrackingEnabled && !f.state.isPaused() &&
+        f.state.keyTrackingPhase() == KeyTrackingPhase::WaitingRelease, "mode action must enable and await release");
+    f.state.synchronizeKeyTracking();
+    require(!f.held(), "enabling must not inherit an already held trigger");
+    f.arm(VK_LBUTTON);
+    const auto held = f.state.outputPermissionSnapshot();
+    require(f.state.lockTrackingParameters("held-mode.lock", GetCurrentProcessId(), 1000).ok, "held mode lock fixture");
+    require(!executeHotkeyAction(f.state, HotkeyAction::ToggleKeyTracking) && f.held() &&
+        f.state.outputPermissionSnapshot().keyTrackingRevision == held.keyTrackingRevision,
+        "Benchmark rejection must preserve an existing hold and mode");
+    require(f.state.unlockTrackingParameters("held-mode.lock").ok, "held mode unlock");
+    require(executeHotkeyAction(f.state, HotkeyAction::ToggleKeyTracking) && !f.held() &&
+        !f.state.outputPermissionSnapshot().keyTrackingEnabled && f.dispatch().dispatched() &&
+        f.state.outputPermissionSnapshot().keyTrackingRevision == held.keyTrackingRevision + 1,
+        "disable must revoke hold and restore the existing automatic output conditions");
+    require(f.state.getHotkeyBindings() == bindings && f.state.getSettingsSource() == source &&
+        f.state.getResetToken() == token && f.state.trackingConfig().snapshot() == profile,
+        "mode actions must preserve bindings, settings source and algorithm state");
+    f.state.setPaused(true);
+    require(executeHotkeyAction(f.state, HotkeyAction::ToggleKeyTracking) && f.state.isPaused() &&
+        executeHotkeyAction(f.state, HotkeyAction::ToggleKeyTracking) && f.state.isPaused(),
+        "both mode transitions must preserve an existing pause");
+    for (bool enabled : {false, true}) {
+        for (int guard = 0; guard != 3; ++guard) {
+            require(f.state.configureKeyTracking(enabled, bindings.trackingTrigger), "protected mode fixture");
+            if (guard == 0) require(f.state.setHotkeyRecording(true), "recording fixture");
+            if (guard == 1) require(f.state.setConfigurationApplying(true), "configuration fixture");
+            if (guard == 2) require(f.state.lockTrackingParameters("mode.lock", GetCurrentProcessId(), 1000).ok, "mode lock fixture");
+            const auto before = f.state.outputPermissionSnapshot();
+            require(!executeHotkeyAction(f.state, HotkeyAction::ToggleKeyTracking) &&
+                f.state.outputPermissionSnapshot().revision == before.revision &&
+                f.state.outputPermissionSnapshot().keyTrackingRevision == before.keyTrackingRevision &&
+                f.state.outputPermissionSnapshot().keyTrackingEnabled == before.keyTrackingEnabled &&
+                f.state.isPaused() && f.state.getHotkeyBindings() == bindings,
+                "protected mode action must leave all runtime conditions intact");
+            if (guard == 0) f.state.setHotkeyRecording(false);
+            if (guard == 1) f.state.setConfigurationApplying(false);
+            if (guard == 2) require(f.state.unlockTrackingParameters("mode.lock").ok, "mode unlock");
+        }
+    }
+    f.state.requestShutdown();
+    const auto stopped = f.state.outputPermissionSnapshot();
+    require(!executeHotkeyAction(f.state, HotkeyAction::ToggleKeyTracking) &&
+        f.state.outputPermissionSnapshot().revision == stopped.revision &&
+        f.state.outputPermissionSnapshot().keyTrackingRevision == stopped.keyTrackingRevision,
+        "shutdown must reject mode changes without further mutation");
+}
+
 void backendOperationsAndRecording() {
     using aime::runtime::InputBackend;
     const MouseInitializationResult ready{true, InputBackend::Logitech, {},
@@ -339,6 +408,7 @@ int main() {
     try {
         combinationsAndEdges(); guardTransitions(); configurationAndDisabledPath(); rawPacketsPreserveRelease();
         backendOperationsAndRecording();
+        modeTogglePreservesRuntimeAndRequiresFreshPress();
         rawMonitorLifecycle();
         recordingGuardsInputVerification();
         releaseSerializesWithDispatchAndThreadStops();

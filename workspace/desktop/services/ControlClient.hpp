@@ -32,6 +32,7 @@ public:
     bool refreshBenchmarkCapabilities();
     bool supportsInputBackend() const;
     bool supportsKeyTracking() const;
+    bool supportsKeyTrackingToggle() const;
     bool supportsHotkeyVoice() const;
     bool configureKeyTracking(bool enabled, const QString &trigger, const QByteArray &hotkeys = {});
     bool setInputBackend(const QString &backend, std::uint64_t baseRevision, const QString &operationId, bool confirmed);

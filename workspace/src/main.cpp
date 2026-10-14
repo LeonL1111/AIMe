@@ -2290,7 +2290,7 @@ int wmain(const int argc, const wchar_t *const *argv) {
         auto capabilities = aime::runtime::detail::objectFromJson(aime::core::adopted::captureCapabilities);
         capabilities["execution_mode"] = args.controlSmoke ? "control-smoke" : args.inferenceSmoke ? "inference-smoke" : "normal";
         if (!args.controlSmoke && !args.inferenceSmoke)
-            capabilities["features"] = nlohmann::json::array({"input_backend_choice.v1", "key_tracking_hold.v1", "hotkey_voice.v1"});
+            capabilities["features"] = nlohmann::json::array({"input_backend_choice.v1", "key_tracking_hold.v1", "key_tracking_toggle.v1", "hotkey_voice.v1"});
         instance = std::make_unique<aime::runtime::CoreInstance>(context, aime::core::adopted::componentId, capabilities.dump());
         if (!runtimeLog->refreshSecrets()) throw std::runtime_error("CORE_LOG_CREDENTIALS");
         logBridge = std::make_unique<aime::runtime::ConsoleLogBridge>(*runtimeLog, args.controlSmoke || args.inferenceSmoke);

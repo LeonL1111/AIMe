@@ -83,7 +83,9 @@ class BenchmarkResultTests(unittest.TestCase):
         validate_runtime_metadata({'status': 'complete'})
         self.assertEqual(runtime_conditions_markdown({'status': 'complete'}), '')
         status = self.runtime_status_fixture()
+        status['hotkey_key_tracking_toggle'] = 'F20'
         conditions = runtime_conditions_from_status(status)
+        self.assertEqual(conditions['hotkey_key_tracking_toggle'], 'F20')
         self.assertNotIn('auth_token', conditions)
         self.assertNotIn('operation', conditions['input_backend'])
         self.assertEqual(conditions['input_backend']['effect'], 'api_accepted')
@@ -92,7 +94,7 @@ class BenchmarkResultTests(unittest.TestCase):
         self.assertFalse(conditions['output_permission']['allowed'])
         for path, value in [
             (('key_tracking_enabled',), 1), (('key_tracking_revision',), True),
-            (('hotkey_tracking_trigger',), False), (('output_permission_revision',), -1),
+            (('hotkey_tracking_trigger',), False), (('hotkey_key_tracking_toggle',), False), (('output_permission_revision',), -1),
             (('output_permission_revision',), 1 << 64),
             (('input_backend', 'requested_backend'), 'none'),
             (('input_backend', 'active_backend'), 'unknown'),

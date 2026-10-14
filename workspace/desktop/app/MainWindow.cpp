@@ -1004,9 +1004,10 @@ void MainWindow::changePreference(const char *key, const QVariant &value) {
     const auto status = state_->snapshot();
     if (!status) return;
     for (const auto *field : {"target", "game_sensitivity", "tracking_strength", "hotkey_pause", "hotkey_resume", "hotkey_ct_head", "hotkey_t_head", "hotkey_head_body_adaptive",
-                            "key_tracking_enabled", "hotkey_tracking_trigger", "hotkey_voice_enabled"}) {
+                            "hotkey_key_tracking_toggle", "key_tracking_enabled", "hotkey_tracking_trigger", "hotkey_voice_enabled"}) {
         if (!status->contains(field) && (std::string_view(field) == "key_tracking_enabled"
-            || std::string_view(field) == "hotkey_tracking_trigger" || std::string_view(field) == "hotkey_voice_enabled")) continue;
+            || std::string_view(field) == "hotkey_tracking_trigger" || std::string_view(field) == "hotkey_voice_enabled"
+            || std::string_view(field) == "hotkey_key_tracking_toggle")) continue;
         if (!status->contains(field)) return;
         preferences[field] = status->at(field);
     }
@@ -1285,6 +1286,8 @@ bool MainWindow::canEditHotkeys() const {
     HotkeyValues values;
     for (std::size_t index = 0; index < hotkeyOptions.size(); ++index) {
         const auto *field = hotkeyOptions[index].field;
+        if (std::string_view(field) == "hotkey_key_tracking_toggle" && !client_->supportsKeyTrackingToggle()
+            && !status->contains(field)) { values[index] = QStringLiteral("none"); continue; }
         if (!status->contains(field) || !status->at(field).is_string()) return false;
         values[index] = QString::fromStdString(status->at(field).get<std::string>());
     }
@@ -1370,6 +1373,10 @@ void MainWindow::renderHotkeys() {
         QString current;
         const bool allowPrimaryMouse = std::string_view(option.field) == "hotkey_tracking_trigger";
         bool known = false;
+        if (fresh && std::string_view(option.field) == "hotkey_key_tracking_toggle"
+            && client_ && !client_->supportsKeyTrackingToggle() && !status->contains(option.field)) {
+            current = QStringLiteral("none"); known = true;
+        }
         if (fresh && status->contains(option.field) && status->at(option.field).is_string()) {
             current = QString::fromStdString(status->at(option.field).get<std::string>());
             try { known = normalizeHotkey(current, allowPrimaryMouse) == current; }
@@ -1423,7 +1430,8 @@ void MainWindow::renderHotkeys() {
     for (std::size_t index = 0; index < hotkeyOptions.size(); ++index) {
         const auto name = QString::fromLatin1(hotkeyOptions[index].field);
         auto *editor = findChild<HotkeyEditor *>(name + QStringLiteral("Editor"));
-        const bool supported = index + 1 != hotkeyOptions.size() || (client_ && client_->supportsKeyTracking());
+        const bool supported = client_ && (name == QStringLiteral("hotkey_tracking_trigger") ? client_->supportsKeyTracking()
+            : name == QStringLiteral("hotkey_key_tracking_toggle") ? client_->supportsKeyTrackingToggle() : true);
         dirty = dirty || editor->property("draftDirty").toBool(); values[index] = editor->text();
         editor->setEnabled(ready && supported && !recording_pending_ && (!capturing || editor->isCapturing()));
         findChild<QPushButton *>(name + QStringLiteral("RecordButton"))->setEnabled(ready && supported && client_->supportsKeyTracking() && !capturing && !recording_pending_);
@@ -1476,7 +1484,7 @@ void MainWindow::applyHotkeys() {
         for (std::size_t index = 0; index < hotkeyOptions.size(); ++index)
             preferences[hotkeyOptions[index].field] = values[index].toStdString();
         preferences["hotkey_voice_enabled"] = findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"))->isChecked();
-        preferences["key_tracking_enabled"] = status->value("key_tracking_enabled", false) && values.back() != QStringLiteral("none");
+        preferences["key_tracking_enabled"] = status->value("key_tracking_enabled", false) && values[trackingTriggerIndex] != QStringLiteral("none");
         if (profiles_->applyPreferences(QByteArray::fromStdString(preferences.dump()))) {
             submitted_hotkeys_ = values; hotkey_apply_pending_ = true; hotkey_message_.clear();
         } else hotkey_message_ = tr("热键未提交，请核对状态或草稿冲突。");
@@ -2091,14 +2099,15 @@ QByteArray MainWindow::closeDraftPreferences() const {
         const auto *field = hotkeyOptions[index].field;
         const auto *editor = findChild<HotkeyEditor *>(QString::fromLatin1(field) + QStringLiteral("Editor"));
         hotkeys[index] = editor->property("draftDirty").toBool() ? editor->text()
-            : QString::fromStdString(status->at(field).get<std::string>());
+            : QString::fromStdString(std::string_view(field) == "hotkey_key_tracking_toggle" && client_ && !client_->supportsKeyTrackingToggle()
+                && !status->contains(field) ? std::string("none") : status->at(field).get<std::string>());
     }
     hotkeys = normalizeHotkeySet(hotkeys);
     for (std::size_t index = 0; index < hotkeyOptions.size(); ++index) values[hotkeyOptions[index].field] = hotkeys[index].toStdString();
     const auto *voice = findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"));
     values["hotkey_voice_enabled"] = voice->property("draftDirty").toBool()
         ? voice->isChecked() : status->value("hotkey_voice_enabled", false);
-    values["key_tracking_enabled"] = status->value("key_tracking_enabled", false) && hotkeys.back() != QStringLiteral("none");
+    values["key_tracking_enabled"] = status->value("key_tracking_enabled", false) && hotkeys[trackingTriggerIndex] != QStringLiteral("none");
     return QByteArray::fromStdString(SettingsStore::validateValues(values.dump()));
 }
 

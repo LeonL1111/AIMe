@@ -29,7 +29,7 @@
     },
     "values": {
       "type": "object", "additionalProperties": false,
-      "required": ["target", "game_sensitivity", "tracking_strength", "hotkey_pause", "hotkey_resume", "hotkey_ct_head", "hotkey_t_head", "hotkey_voice_enabled", "key_tracking_enabled", "hotkey_tracking_trigger", "tracking_profile_name", "benchmark_draft", "window"],
+      "required": ["target", "game_sensitivity", "tracking_strength", "hotkey_pause", "hotkey_resume", "hotkey_ct_head", "hotkey_t_head", "hotkey_head_body_adaptive", "hotkey_voice_enabled", "key_tracking_enabled", "hotkey_tracking_trigger", "hotkey_key_tracking_toggle", "tracking_profile_name", "benchmark_draft", "window"],
       "properties": {
         "target": {"enum": ["ct", "ct_head", "t", "t_head"]},
         "game_sensitivity": {"type": "number", "minimum": 0.001, "maximum": 3.4028234663852886e38},
@@ -40,6 +40,7 @@
         "hotkey_voice_enabled": {"type": "boolean", "default": false},
         "key_tracking_enabled": {"type": "boolean", "default": false},
         "hotkey_tracking_trigger": {"$ref": "#/$defs/hotkey", "default": "none"},
+        "hotkey_key_tracking_toggle": {"$ref": "#/$defs/hotkey", "default": "none"},
         "tracking_profile_name": {"type": "string", "maxLength": 256},
         "benchmark_draft": {
           "type": "object", "additionalProperties": false,

@@ -17,6 +17,7 @@
     "hotkey_voice_enabled": false,
     "key_tracking_enabled": false,
     "hotkey_tracking_trigger": "none",
+    "hotkey_key_tracking_toggle": "none",
     "tracking_profile_name": "默认参数",
     "benchmark_draft": {
       "scenario": "实战观察",

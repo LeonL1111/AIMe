@@ -25,9 +25,12 @@ namespace {
 using runtime::detail::Json;
 constexpr std::string_view fourHotkeyDefinition = "cc2f6e78197d8e0e0e1ebf9bb7de485f5c862eb3bcb52524fe2538947ce7c805";
 constexpr std::string_view fiveHotkeyDefinition = "30f7ba7480163880a47dfbfa5a226b0a82b225225af8c6fd6787e80fbb99fb4e";
+constexpr std::string_view v211Definition = "00a75252e584d6597bb6d083b2f744caa3d0bfba7257d6c43c9c4133b9c74809";
+constexpr std::string_view v211SourceDefinition = "619b183229b4c4a68b49be8312ae8ad7ab0ad55daaa70404d09038fdbb52ac63";
 [[noreturn]] void fail(const char *code) { throw std::runtime_error(code); }
 bool readableContract(const Json &supplied, Json expected) {
-    for (const auto definition : {std::string_view(AIME_SETTINGS_DEFINITION_SHA256), fiveHotkeyDefinition, fourHotkeyDefinition}) {
+    for (const auto definition : {std::string_view(AIME_SETTINGS_DEFINITION_SHA256), v211Definition,
+            v211SourceDefinition, fiveHotkeyDefinition, fourHotkeyDefinition}) {
         expected["settings_definition_sha256"] = definition;
         if (supplied == expected) return true;
     }
@@ -63,10 +66,9 @@ std::string validateHotkey(std::string_view value, bool allowPrimaryMouse = fals
 }
 Json preferences(std::string_view bytes) {
     auto value = runtime::detail::objectFromJson(bytes, "SETTINGS");
-    if (!value.contains("hotkey_head_body_adaptive")) value["hotkey_head_body_adaptive"] = "none";
     runtime::detail::keysExactly(value, {"target", "game_sensitivity", "tracking_strength", "hotkey_pause",
         "hotkey_resume", "hotkey_ct_head", "hotkey_t_head", "hotkey_head_body_adaptive", "hotkey_voice_enabled",
-        "key_tracking_enabled", "hotkey_tracking_trigger", "tracking_profile_name", "benchmark_draft", "window"});
+        "key_tracking_enabled", "hotkey_tracking_trigger", "hotkey_key_tracking_toggle", "tracking_profile_name", "benchmark_draft", "window"});
     for (const auto *key : {"hotkey_voice_enabled", "key_tracking_enabled"})
         if (!value.at(key).is_boolean()) fail("SETTINGS_TYPE");
     const auto target = text(value, "target");
@@ -80,7 +82,8 @@ Json preferences(std::string_view bytes) {
     }
     (void)text(value, "tracking_profile_name", 256);
     std::set<std::string> triggers;
-    for (const auto *key : {"hotkey_pause", "hotkey_resume", "hotkey_ct_head", "hotkey_t_head", "hotkey_head_body_adaptive", "hotkey_tracking_trigger"}) {
+    for (const auto *key : {"hotkey_pause", "hotkey_resume", "hotkey_ct_head", "hotkey_t_head", "hotkey_head_body_adaptive",
+            "hotkey_tracking_trigger", "hotkey_key_tracking_toggle"}) {
         const auto trigger = validateHotkey(text(value, key, 64), std::string_view(key) == "hotkey_tracking_trigger");
         if (!trigger.empty() && !triggers.insert(trigger).second) fail("SETTINGS_HOTKEY_CONFLICT");
     }
@@ -151,6 +154,7 @@ std::string SettingsStore::defaultValues() {
         {"hotkey_pause", "none"}, {"hotkey_resume", "none"}, {"hotkey_ct_head", "none"}, {"hotkey_t_head", "none"},
         {"hotkey_head_body_adaptive", "none"},
         {"hotkey_voice_enabled", false}, {"key_tracking_enabled", false}, {"hotkey_tracking_trigger", "none"},
+        {"hotkey_key_tracking_toggle", "none"},
         {"tracking_profile_name", "默认参数"}, {"benchmark_draft", {{"scenario", "实战观察"}, {"target", "CT Head"},
             {"duration_minutes", "30"}, {"map_name", ""}, {"weapon", ""}, {"distance_m", ""}, {"game_fps_cap", "100"},
             {"resolution", "2048x1536"}, {"msaa", "4x"}, {"fsr_profile", "关闭"}}},
@@ -184,13 +188,20 @@ DesktopSettings SettingsStore::decodeDocument(std::string_view bytes, bool inher
     if (text(document, "schema") != desktopSettingsSchema || !readable) fail("SETTINGS_CONTRACT");
     auto values = runtime::detail::objectFromJson(document.at("values").dump(), "SETTINGS");
     const auto definition = contract.at("settings_definition_sha256").get<std::string>();
-    if (definition == fourHotkeyDefinition && values.contains("hotkey_head_body_adaptive")) fail("SETTINGS_CONTRACT");
-    if (definition != AIME_SETTINGS_DEFINITION_SHA256) {
+    if (definition == fourHotkeyDefinition) {
+        if (values.contains("hotkey_head_body_adaptive")) fail("SETTINGS_CONTRACT");
+        values["hotkey_head_body_adaptive"] = "none";
+    }
+    if (definition == fourHotkeyDefinition || definition == fiveHotkeyDefinition) {
         for (const auto *key : {"hotkey_voice_enabled", "key_tracking_enabled", "hotkey_tracking_trigger"})
             if (values.contains(key)) fail("SETTINGS_CONTRACT");
         values["hotkey_voice_enabled"] = false;
         values["key_tracking_enabled"] = false;
         values["hotkey_tracking_trigger"] = "none";
+    }
+    if (definition != AIME_SETTINGS_DEFINITION_SHA256) {
+        if (values.contains("hotkey_key_tracking_toggle")) fail("SETTINGS_CONTRACT");
+        values["hotkey_key_tracking_toggle"] = "none";
     }
     const auto &profile = document.at("profile");
     runtime::detail::keysExactly(profile, {"relative_profile_path", "document_sha256", "profile_sha256", "manifest_sha256"});
