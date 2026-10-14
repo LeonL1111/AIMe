@@ -900,10 +900,9 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
             }
             renderProfile(); configureStartup(); pollRuntime();
         });
-        connect(profiles_, &ProfileCoordinator::startupFinished, this, [this](bool confirmed) {
+        connect(profiles_, &ProfileCoordinator::startupFinished, this, [this](bool) {
             startup_pending_ = false;
             renderProfile();
-            if (confirmed && !close_requested_ && state_->isFresh() && !basicDraftActive()) controller_->resume();
         });
         const auto profileAction = [this](const char *name, auto method) {
             connect(findChild<QPushButton *>(QString::fromLatin1(name)), &QPushButton::clicked, this,

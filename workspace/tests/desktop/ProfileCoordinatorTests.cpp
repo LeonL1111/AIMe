@@ -2905,6 +2905,21 @@ private slots:
         QVERIFY(dt::SettingsStore(context_, config).inspect().current);
         QCOMPARE(std::get<std::int64_t>(*model.currentValue("motion.ocm_history_capacity")), std::int64_t{15});
     }
+    void successfulWindowStartupRemainsPausedUntilExplicitResume() {
+        dt::MainWindow window; dt::ControlClient client; window.show();
+        window.bindRuntime(client, context_);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        QTRY_VERIFY(operation->isLoaded() && window.parameterEditModel()->runtimeConnected());
+        QVERIFY(operation->configureStartup(context_));
+        QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+        QTest::qWait(100);
+        QVERIFY(paused_); QVERIFY(!commands_.contains("resume"));
+        auto *resume = window.findChild<QPushButton *>("resumeCoreButton"); QVERIFY(resume);
+        QTRY_VERIFY(resume->isEnabled()); resume->click();
+        QTRY_VERIFY(!paused_);
+        QCOMPARE(commands_.count("resume"), 1);
+        window.close(); QTRY_VERIFY(!window.isVisible());
+    }
     void unfocusedInvalidBasicDraftKeepsStartupPaused() {
         dt::MainWindow window; dt::ControlClient client; window.show();
         window.bindRuntime(client, context_);
