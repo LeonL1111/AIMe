@@ -115,6 +115,8 @@ private:
     LogModel *log_model_ = nullptr;
     LogFilterModel *log_filter_ = nullptr;
     std::unique_ptr<runtime::RuntimeLog> log_writer_;
+    QString desktop_instance_id_;
+    QString diagnostic_export_summary_;
     QString log_error_;
     QString log_health_message_;
     bool log_following_ = true;

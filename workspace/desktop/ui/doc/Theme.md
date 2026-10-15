@@ -2,6 +2,8 @@
 
 `aime::desktop` 的 Qt Widgets 主题、字体和状态呈现函数。依赖 Qt 6.11.3 的 QApplication、QAccessibilityHints、QStyleHints、QFontDatabase 与 Windows 系统颜色；在 QApplication 创建后、GUI 线程调用。
 
+普通主题用轻量分隔线标识功能分组，其它功能的并列模块使用完整边框；系统高对比度仍使用原生主题。标记 `metricDetail` 的技术指标使用正文字号，避免长运行环境标识压过运行状态。
+
 ## 函数
 
 | 签名 | 行为 |

@@ -16,6 +16,7 @@ namespace {
 QString tr(const char *source) { return QCoreApplication::translate("ErrorPresenter", source); }
 struct Explanation { const char *code, *reason, *action; };
 constexpr Explanation eventExplanations[] = {
+    {"IMPORT_JSON_INVALID", "所选文件不是有效的 JSON 配置，导入未完成。", "选择有效的 v1 settings.json 后重试；当前配置已保留。"},
     {"DIAGNOSTIC_OPEN_DIRECTORY_FAILED", "诊断文件已保存，但无法打开所在文件夹。", "复制保存路径，在文件管理器中打开。"},
     {"CORE_INPUT_LIBRARY_SHA256", "输入库完整性校验失败，输入输出已关闭。", "使用完整且匹配的当前版本载荷，核对输入库完整性后重试。"},
     {"INPUT_LIBRARY_LOAD_FAILED", "输入库加载失败，输入输出已关闭。", "检查输入库、依赖和原生加载错误，再重新检查输入后端。"},
@@ -95,7 +96,7 @@ PresentedError ErrorPresenter::describe(const QString &raw, const QString &stage
     } else if (c.contains(QStringLiteral("CREDENTIAL")) || c.contains(QStringLiteral("AUTHENTICATION")) || c.contains(QStringLiteral("AUTHORIZATION"))) {
         result.reason = tr("当前实例的凭据不可用或授权校验失败。");
         result.action = tr("重新连接同一版本的已验证实例；不要复制或手动编辑凭据文件。");
-    } else if (c.contains(QStringLiteral("HARDWARE_BUSY")) || c.contains(QStringLiteral("PORT")) || c.contains(QStringLiteral("ENDPOINT"))) {
+    } else if (c.contains(QStringLiteral("HARDWARE_BUSY")) || c.split(QLatin1Char('_')).contains(QStringLiteral("PORT")) || c.contains(QStringLiteral("ENDPOINT"))) {
         result.reason = tr("硬件资源或控制端口已被占用，或端点不符合当前协议。");
         result.action = tr("正常停止占用资源的 AIMe 实例，再通过当前面板启动或重新连接。");
     } else if (c.contains(QStringLiteral("GPU")) || c.contains(QStringLiteral("CUDA")) || c.contains(QStringLiteral("DRIVER")) || c.contains(QStringLiteral("HARDWARE"))) {

@@ -39,6 +39,16 @@ template<class F> void rejects(F operation, const std::string &code) {
 class DiagnosticServiceTests final : public QObject {
     Q_OBJECT
 private slots:
+    void knownSummaryAndRawRecordAreExportedTogether() {
+        QTemporaryDir directory; QVERIFY(directory.isValid()); const auto ctx = context(directory.path());
+        dt::LogEntry entry; entry.time = QStringLiteral("2026-10-15T01:00:00Z"); entry.level = QStringLiteral("info");
+        entry.module = QStringLiteral("core.control"); entry.producer = QStringLiteral("core");
+        entry.instance = QString::fromStdString(ctx.instance_id); entry.message = QStringLiteral("set_target succeeded elapsed_ms=2");
+        const auto path = dt::DiagnosticService::write(ctx, {}, {entry}, {false, 1, 0});
+        const auto document = rt::detail::objectFromFile(rt::fs::path(path.toStdWString()));
+        QCOMPARE(document.at("logs").at(0).at("message").get<std::string>(), entry.message.toStdString());
+        QCOMPARE(document.at("logs").at(0).at("summary").get<std::string>(), dt::LogModel::summary(entry).toStdString());
+    }
     void inputEvidenceDoesNotClaimGameEffectAndPreservesNativeStatus() {
         Json input = {{"schema", "aime.v2.input-backend.v1"}, {"revision", std::uint64_t{3}}, {"supported", true},
             {"requested_backend", "logitech"}, {"active_backend", "logitech"}, {"stage", "ready"},
@@ -202,6 +212,17 @@ private slots:
         QVERIFY(!unknown.reason.isEmpty()); QVERIFY(!unknown.action.isEmpty());
         QCOMPARE(rt::stableErrorCode("CORE_DLL_LOAD:126", "UNKNOWN_ERROR"), std::string("CORE_DLL_LOAD:126"));
         QCOMPARE(rt::stableErrorCode("DLL missing: C:/Users/Alice", "CORE_LOADER_FAILED"), std::string("CORE_LOADER_FAILED"));
+    }
+    void importAndExportAreNotPortErrors() {
+        const auto invalid = dt::ErrorPresenter::describe("IMPORT_JSON_INVALID", "apply");
+        QCOMPARE(invalid.code, QStringLiteral("IMPORT_JSON_INVALID"));
+        QCOMPARE(invalid.reason, QStringLiteral("所选文件不是有效的 JSON 配置，导入未完成。"));
+        QVERIFY(invalid.action.contains(QStringLiteral("当前配置已保留")));
+        for (const auto &code : {"CONFIG_IMPORT_SCHEMA", "PROFILE_EXPORT_NO_SAVED", "FUTURE_EXPORT_ERROR"}) {
+            const auto error = dt::ErrorPresenter::describe(QString::fromLatin1(code), "apply");
+            QVERIFY2(!error.reason.contains(QStringLiteral("控制端口")), qPrintable(error.reason));
+        }
+        QVERIFY(dt::ErrorPresenter::describe("CORE_PORT_BUSY", "connect").reason.contains(QStringLiteral("控制端口")));
     }
     void allowlistAndSecrets() {
         try {

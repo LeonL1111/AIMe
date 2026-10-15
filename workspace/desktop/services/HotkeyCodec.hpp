@@ -17,8 +17,8 @@ inline constexpr std::array<HotkeyOption, 7> hotkeyOptions = {{
     {"hotkey_ct_head", "set_hotkey_ct_head", "CT 头部"},
     {"hotkey_t_head", "set_hotkey_t_head", "T 头部"},
     {"hotkey_head_body_adaptive", "set_hotkey_head_body_adaptive", "切换头身自适应"},
-    {"hotkey_key_tracking_toggle", "set_hotkey_key_tracking_toggle", "按键跟踪"},
-    {"hotkey_tracking_trigger", "configure_key_tracking", "跟踪触发"},
+    {"hotkey_key_tracking_toggle", "set_hotkey_key_tracking_toggle", "切换按键跟踪"},
+    {"hotkey_tracking_trigger", "configure_key_tracking", "跟踪触发（按住）"},
 }};
 inline constexpr std::size_t trackingTriggerIndex = 6;
 inline constexpr std::array<std::size_t, 7> hotkeyDisplayOrder = {0, 1, 2, 3, 5, 6, 4};

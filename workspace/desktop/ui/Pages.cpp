@@ -233,6 +233,7 @@ QWidget *createPreviewPage(QWidget *parent) {
     auto *displayBox = group(QObject::tr("显示选项"), content, display);
     auto *displayGrid = new QGridLayout;
     displayGrid->setObjectName(QStringLiteral("previewOptionsLayout"));
+    displayGrid->setAlignment(Qt::AlignLeft);
     displayGrid->setHorizontalSpacing(12); displayGrid->setVerticalSpacing(4);
     display->addLayout(displayGrid);
     for (const auto &option : previewOptions) {
@@ -730,6 +731,7 @@ QWidget *createOtherFeaturesPage(QWidget *parent) {
     hold->setProperty("requiresCore", true); hold->setEnabled(false); holdOptions->addWidget(hold);
     auto *holdState = description(QObject::tr("默认关闭；等待 Core 确认。"), holdBox);
     holdState->setObjectName(QStringLiteral("keyTrackingState")); holdOptions->addWidget(holdState);
+    holdOptions->addStretch();
     modules->addWidget(holdBox, 0, 1);
     QVBoxLayout *voiceOptions;
     auto *voiceBox = group(QObject::tr("语音提示"), content, voiceOptions);
@@ -741,6 +743,7 @@ QWidget *createOtherFeaturesPage(QWidget *parent) {
     voice->setProperty("requiresCore", true); voice->setEnabled(false); voiceOptions->addWidget(voice);
     auto *voiceState = description(QObject::tr("默认关闭；等待 Core 确认。"), voiceBox);
     voiceState->setObjectName(QStringLiteral("hotkeyVoiceState")); voiceOptions->addWidget(voiceState);
+    voiceOptions->addStretch();
     modules->addWidget(voiceBox, 0, 2);
     layout->addStretch();
     return scroll;
@@ -751,7 +754,7 @@ QWidget *createHotkeysPage(QWidget *parent) {
     QVBoxLayout *layout;
     auto *scroll = page(QStringLiteral("hotkeysPage"), QObject::tr("热键"), parent, content, layout);
     QVBoxLayout *hotkeys;
-    auto *hotkeyBox = group(QObject::tr("热键"), content, hotkeys);
+    auto *hotkeyBox = group(QObject::tr("绑定设置"), content, hotkeys);
     hotkeyBox->setToolTip(QObject::tr("支持组合键、F1–F24、Mouse3/4/5和数字小键盘；Esc取消录制。"));
     auto *draftState = description(QObject::tr("等待热键确认"), hotkeyBox);
     draftState->setObjectName(QStringLiteral("hotkeyDraftState"));

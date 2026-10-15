@@ -6,7 +6,9 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "LogModel.hpp"
 #include "../services/ErrorPresenter.hpp"
+#include <QFont>
 #include <QSet>
+#include <QRegularExpression>
 #include <QThread>
 #include <stdexcept>
 #include <utility>
@@ -23,6 +25,34 @@ int severity(const QString &level) {
 }
 }
 LogModel::LogModel(QObject *parent) : QAbstractListModel(parent) {}
+QString LogModel::summary(const LogEntry &entry) {
+    if (entry.event) return QString::fromStdString(entry.event->code) + QStringLiteral(" · ")
+        + ErrorPresenter::describe(*entry.event, entry.instance).reason;
+    if (entry.producer == QStringLiteral("core") && entry.level == QStringLiteral("info")) {
+        if (entry.module == QStringLiteral("lifecycle") && entry.message == QStringLiteral("Core logger initialized"))
+            return tr("Core 日志已初始化。");
+        if (entry.module == QStringLiteral("core.stdout")) {
+            if (entry.message.startsWith(QStringLiteral("ModelContract:"))) return tr("模型合同信息已记录。");
+            if (entry.message.startsWith(QStringLiteral("ScreenCapture:"))) return tr("捕获配置信息已记录。");
+            static const QRegularExpression listening(QStringLiteral("\\AControlServer: listening on 127\\.0\\.0\\.1:[0-9]+\\z"));
+            if (listening.match(entry.message).hasMatch()) return tr("本机控制通道已启动。");
+        }
+        if (entry.module == QStringLiteral("core.control")) {
+            static const QRegularExpression completed(QStringLiteral("\\A([a-z_]+) succeeded elapsed_ms=[0-9]+\\z"));
+            static const QHash<QString, QString> labels = {
+                {QStringLiteral("set_configuration_applying"), tr("配置保护状态已更新。")},
+                {QStringLiteral("apply_tracking_parameters"), tr("跟踪参数已更新。")},
+                {QStringLiteral("configure_key_tracking"), tr("按键跟踪配置已更新。")},
+                {QStringLiteral("set_hotkey_voice_enabled"), tr("语音偏好已更新。")},
+                {QStringLiteral("set_target"), tr("跟踪目标已更新。")},
+                {QStringLiteral("set_game_sensitivity"), tr("游戏灵敏度已更新。")},
+                {QStringLiteral("set_tracking_strength"), tr("跟踪强度已更新。")}};
+            const auto match = completed.match(entry.message);
+            if (match.hasMatch() && labels.contains(match.captured(1))) return labels.value(match.captured(1));
+        }
+    }
+    return entry.message;
+}
 int LogModel::rowCount(const QModelIndex &parent) const { return parent.isValid() ? 0 : static_cast<int>(entries_.size()); }
 QVariant LogModel::data(const QModelIndex &index, int role) const {
     if (!index.isValid() || index.model() != this || index.column() != 0 || index.row() < 0 || index.row() >= entries_.size()) return {};
@@ -37,12 +67,15 @@ QVariant LogModel::data(const QModelIndex &index, int role) const {
     case EventIdRole: return entry.event ? QString::fromStdString(entry.event->event_id) : QString{};
     case ErrorCodeRole: return entry.event ? QString::fromStdString(entry.event->code) : QString{};
     case EntryRole: return QVariant::fromValue(entry);
+    case Qt::FontRole: {
+        if (entry.level != QStringLiteral("error")) return {};
+        QFont font; font.setBold(true); return font;
+    }
     case Qt::DisplayRole: case Qt::AccessibleTextRole: {
-        const auto message = entry.event
-            ? QString::fromStdString(entry.event->code) + QStringLiteral(" · ") + ErrorPresenter::describe(*entry.event, entry.instance).reason
-            : entry.message;
-        return QStringLiteral("%1 · %2 · %3/%4").arg(entry.time).arg(entry.level).arg(entry.producer).arg(entry.module)
-            + QLatin1Char('\n') + message + (entry.truncated ? tr(" [内容截断]") : QString{})
+        const auto message = summary(entry);
+        return (entry.level == QStringLiteral("error") ? tr("[错误] ") : QString{})
+            + QStringLiteral("%1 · %2 · %3/%4").arg(entry.time).arg(entry.level).arg(entry.producer).arg(entry.module)
+            + QStringLiteral(" · ") + message + (entry.truncated ? tr(" [内容截断]") : QString{})
             + (entry.encodingReplaced ? tr(" [编码已修复]") : QString{});
     }
     case Qt::ToolTipRole: return tr("实例：%1").arg(entry.instance);

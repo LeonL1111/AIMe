@@ -53,6 +53,7 @@ def run_case(case: str) -> dict:
         aime.write(output, report)
         if result.returncode or report.get('result') != 'passed':
             raise RuntimeError(f'Benchmark harness exited {result.returncode}; {output}')
+        assert report['startup_paused']
         assert report['gui_reopened'] == (case != 'close-stop')
         assert report['report_loaded'] and report['settings_preserved']
         assert report['state'] == ('complete' if case == 'complete' else 'interrupted')

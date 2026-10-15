@@ -105,6 +105,18 @@ private slots:
         model.beginConnecting(QStringLiteral("new-instance")); QVERIFY(!model.snapshot());
         QVERIFY(!model.acceptStatus(encoded(fixture_.at("status"))));
     }
+    void trackingCardUsesKnownChineseStates() {
+        dt::RuntimeStateModel model; connectModel(model);
+        auto status = fixture_.at("status");
+        status["capture_effective_mode"] = "primary-center";
+        for (const auto &[state, label] : {std::pair{"searching", "搜索中"}, std::pair{"locked", "已锁定"},
+                std::pair{"lost", "已丢失"}, std::pair{"future-lock-state", "future-lock-state"}}) {
+            status["lock_state"] = state;
+            QVERIFY(model.acceptStatus(encoded(status)));
+            QCOMPARE(model.cardValue(3), QStringLiteral("主屏中心 / ") + QString::fromUtf8(label));
+            QCOMPARE(model.snapshot()->at("lock_state"), Json(state));
+        }
+    }
     void wrongRouteAndTypesRejected() {
         dt::RuntimeStateModel model; connectModel(model); QSignalSpy failed(&model, &dt::RuntimeStateModel::validationFailed);
         auto status = fixture_.at("status"); status["aim_anchor_revision"] = 1.5;

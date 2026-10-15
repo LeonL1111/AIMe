@@ -94,10 +94,11 @@ if(BUILD_TESTING)
     find_package(Qt6 6.11.3 EXACT REQUIRED COMPONENTS Test)
     qt_add_executable(DiagnosticServiceTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/DiagnosticServiceTests.cpp"
+        models/LogModel.cpp models/LogModel.hpp
         services/ErrorPresenter.cpp services/ErrorPresenter.hpp
         services/DiagnosticService.cpp services/DiagnosticService.hpp
         services/StoreFiles.cpp services/StoreFiles.hpp)
-    target_link_libraries(DiagnosticServiceTests PRIVATE Qt6::Core Qt6::Test aime_runtime)
+    target_link_libraries(DiagnosticServiceTests PRIVATE Qt6::Gui Qt6::Test aime_runtime)
     target_include_directories(DiagnosticServiceTests PRIVATE services "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     set_target_properties(DiagnosticServiceTests PROPERTIES WIN32_EXECUTABLE FALSE
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")

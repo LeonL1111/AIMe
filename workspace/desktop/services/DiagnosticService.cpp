@@ -174,8 +174,7 @@ QString DiagnosticService::write(const runtime::RuntimeContext &context, const Q
             throw std::runtime_error("DIAGNOSTIC_LOG_SCHEMA");
         if (entry.event && (schema != QStringLiteral("aime.v2.log.v2")
                 || entry.module != QString::fromLatin1(runtime::errorName(entry.event->module)))) throw std::runtime_error("DIAGNOSTIC_LOG_EVENT");
-        const auto summary = entry.event ? QString::fromStdString(entry.event->code) + QStringLiteral(" · ")
-            + ErrorPresenter::describe(*entry.event, entry.instance).reason : entry.message;
+        const auto summary = LogModel::summary(entry);
         const bool truncated = entry.truncated || entry.message.size() > 2048 || summary.size() > 2048;
         if (truncated) document["scope"]["truncated_count"] = document["scope"]["truncated_count"].get<int>() + 1;
         if (entry.encodingReplaced) document["scope"]["encoding_replaced_count"] = document["scope"]["encoding_replaced_count"].get<int>() + 1;

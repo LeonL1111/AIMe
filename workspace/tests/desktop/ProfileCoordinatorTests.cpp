@@ -839,7 +839,7 @@ private slots:
         auto *tabs = window.findChild<QTabWidget *>("pageTabs");
         tabs->setCurrentWidget(window.findChild<QWidget *>("hotkeysPage"));
         QTRY_VERIFY(operation->isLoaded() && toggle->isEnabled() && operation->canApply());
-        QCOMPARE(toggle->accessibleName(), QStringLiteral("按键跟踪热键"));
+        QCOMPARE(toggle->accessibleName(), QStringLiteral("切换按键跟踪热键"));
         toggle->setFocus(); toggle->setText(QStringLiteral("F20")); toggle->setProperty("draftDirty", true);
         QTRY_VERIFY(apply->isEnabled()); apply->click();
         QTRY_VERIFY(!operation->isBusy()); QTRY_VERIFY(!toggle->property("draftDirty").toBool());

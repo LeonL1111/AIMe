@@ -191,6 +191,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
         statusCard(tr("延迟"), QStringLiteral("—"), tr("尚无延迟测量"), cards_),
         statusCard(QStringLiteral("GPU / Runtime"), tr("未知"), tr("尚未获取运行环境"), cards_),
         statusCard(tr("捕获 / 跟踪"), tr("未知"), tr("暂无捕获与跟踪状态"), cards_)};
+    statusCards_.at(2)->findChild<QLabel *>(QStringLiteral("metricValue"))->setProperty("metricDetail", true);
     compactSummary_ = textLabel(tr("性能 —  ·  延迟 —  ·  GPU / Runtime 未知  ·  捕获 / 跟踪 未知"), root, "secondary");
     compactSummary_->setObjectName(QStringLiteral("compactSummary"));
     auto *tabs = new QTabWidget(root);
@@ -283,11 +284,17 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
         renderDiagnosticSelection();
     });
     connect(diagnostics_, &DiagnosticService::exported, this, [this](const QString &file) {
+        const auto summary = diagnostic_export_summary_;
+        diagnostic_export_summary_.clear();
         auto *dialog = new QDialog(this);
         dialog->setObjectName(QStringLiteral("diagnosticExportResult"));
         dialog->setWindowTitle(tr("诊断已导出")); dialog->setAttribute(Qt::WA_DeleteOnClose);
         auto *layout = new QVBoxLayout(dialog);
         const auto path = QDir::toNativeSeparators(file);
+        auto *result = textLabel(summary.isEmpty() ? tr("诊断已导出") : summary, dialog, "pageTitle");
+        result->setObjectName(QStringLiteral("diagnosticExportSummary"));
+        result->setAccessibleDescription(result->text());
+        layout->addWidget(result);
         layout->addWidget(textLabel(tr("保存位置"), dialog));
         auto *location = textLabel(path, dialog);
         location->setObjectName(QStringLiteral("diagnosticExportPath"));
@@ -315,9 +322,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
             }
         });
         connect(close, &QPushButton::clicked, dialog, &QDialog::accept);
+        applyTypography(*dialog);
         dialog->open();
     });
-    connect(diagnostics_, &DiagnosticService::failed, this, [this](const QString &code) { presentError(code, QStringLiteral("diagnostic-export")); });
+    connect(diagnostics_, &DiagnosticService::failed, this, [this](const QString &code) {
+        diagnostic_export_summary_.clear();
+        presentError(code, QStringLiteral("diagnostic-export"));
+    });
     connect(controller_, &AppController::errorOccurred, this, [this](const QString &code, const QString &stage) {
         if (closing_) {
             closing_ = false; close_requested_ = false; close_waiting_ = false; close_save_discarded_ = false;
@@ -432,8 +443,17 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     details->resize(680, 440);
     auto *detailLayout = new QVBoxLayout(details);
     auto *detailScroll = new QScrollArea(details); detailScroll->setWidgetResizable(true);
-    auto *detailText = textLabel({}, detailScroll); detailText->setObjectName(QStringLiteral("diagnosticErrorDetails"));
-    detailText->setFocusPolicy(Qt::StrongFocus); detailScroll->setWidget(detailText); detailLayout->addWidget(detailScroll, 1);
+    auto *detailContent = new QWidget(detailScroll);
+    auto *detailContentLayout = new QVBoxLayout(detailContent);
+    detailContentLayout->setContentsMargins(0, 0, 0, 0);
+    auto *reason = textLabel({}, detailContent, "pageTitle"); reason->setObjectName(QStringLiteral("diagnosticErrorReason"));
+    auto *action = textLabel({}, detailContent); action->setObjectName(QStringLiteral("diagnosticErrorAction"));
+    auto *divider = new QFrame(detailContent); divider->setFrameShape(QFrame::HLine);
+    auto *detailText = textLabel({}, detailContent, "secondary"); detailText->setObjectName(QStringLiteral("diagnosticErrorDetails"));
+    for (auto *label : {reason, action, detailText}) label->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    detailContentLayout->addWidget(reason); detailContentLayout->addWidget(action);
+    detailContentLayout->addWidget(divider); detailContentLayout->addWidget(detailText); detailContentLayout->addStretch();
+    detailText->setFocusPolicy(Qt::StrongFocus); detailScroll->setWidget(detailContent); detailLayout->addWidget(detailScroll, 1);
     for (const auto &[name, caption] : {std::pair{"retryLogitechButton", "重新检测 Logitech"},
             std::pair{"switchWindowsInputButton", "切换至 Windows Standard Input"}, std::pair{"verifyCurrentInputButton", "验证当前输入"}}) {
         auto *button = new QPushButton(tr(caption), details); button->setObjectName(QString::fromLatin1(name));
@@ -738,6 +758,7 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
                              const QString &contextFile, const runtime::LoadOptions &options, bool automaticConfiguration) {
     if (client_) throw std::runtime_error("WINDOW_RUNTIME_ALREADY_BOUND");
     client_ = &client; context_ = context; automatic_polling_ = automaticPolling;
+    desktop_instance_id_ = QString::fromStdString(context.instance_id);
     connect(&client, &ControlClient::commandAck, this, [this](const QString &command, const QByteArray &response, bool accepted) {
         if (command != QStringLiteral("set_hotkey_recording")) return;
         const auto value = runtime::detail::objectFromJson(response.toStdString());
@@ -1049,10 +1070,11 @@ void MainWindow::changePreference(const char *key, const QVariant &value) {
         findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("设置未提交，请先处理跟踪草稿、冲突或输入"));
 }
 void MainWindow::presentError(const QString &code, const QString &stage, const QString &request, const QString &operation) {
-    const auto instance = context_ ? QString::fromStdString(controller_->context().instance_id) : QString{};
+    const auto instance = desktop_instance_id_;
+    const auto coreInstance = context_ ? QString::fromStdString(controller_->context().instance_id) : QString{};
     auto error = ErrorPresenter::describe(code, stage, instance, request, operation);
     if (stage == QStringLiteral("core-exit") && std::any_of(errors_.begin(), errors_.end(),
-            [&](const PresentedError &source) { return source.instanceId == instance && source.event && source.code == error.code; })) return;
+            [&](const PresentedError &source) { return source.instanceId == coreInstance && source.event && source.code == error.code; })) return;
     runtime::ErrorEvent event;
     event.event_id = error.eventId.toStdString();
     event.module = runtime::ErrorModule::Desktop;
@@ -1072,7 +1094,7 @@ void MainWindow::presentError(const QString &code, const QString &stage, const Q
     }
     event.request_id = error.requestId.toStdString(); event.operation_id = error.operationId.toStdString();
     for (auto it = errors_.crbegin(); it != errors_.crend(); ++it) {
-        if (it->instanceId == instance && it->event && it->event->module != runtime::ErrorModule::Desktop) {
+        if (it->instanceId == coreInstance && it->event && it->event->module != runtime::ErrorModule::Desktop) {
             event.parent_event_id = it->eventId.toStdString(); break;
         }
     }
@@ -1129,7 +1151,13 @@ void MainWindow::renderDiagnosticSelection() {
 void MainWindow::showDiagnosticDetails() {
     const auto error = selectedDiagnosticError();
     if (!error) return;
-    auto text = ErrorPresenter::text(*error) + tr("\n事件：%1\n实例：%2").arg(error->eventId, error->instanceId);
+    for (const auto &[name, text] : {std::pair{QStringLiteral("diagnosticErrorReason"), error->reason},
+            std::pair{QStringLiteral("diagnosticErrorAction"), tr("下一步：%1").arg(error->action)}}) {
+        auto *label = findChild<QLabel *>(name);
+        setStatusText(label, text); label->setAccessibleDescription(text);
+    }
+    auto text = ErrorPresenter::text(*error).section(QLatin1Char('\n'), 0, 0)
+        + tr("\n事件：%1\n实例：%2").arg(error->eventId, error->instanceId);
     if (!error->requestId.isEmpty()) text += tr("\n请求：%1").arg(error->requestId);
     if (!error->operationId.isEmpty()) text += tr("\n操作：%1").arg(error->operationId);
     if (error->event && !error->event->parent_event_id.empty())
@@ -1169,6 +1197,8 @@ void MainWindow::exportDiagnostics(bool includeSelectedLogs) {
         associated.append(ErrorPresenter::describe(*entry.event, entry.instance));
     }
     const DiagnosticRange range{includeSelectedLogs, log_model_->rowCount(), log_model_->evictedCount()};
+    diagnostic_export_summary_ = (includeSelectedLogs ? tr("所选记录：%1 条 · 关联事件：%2 个")
+        : tr("全部已加载记录：%1 条 · 关联事件：%2 个")).arg(selected.size()).arg(associated.size());
     (void)diagnostics_->exportSelected(controller_->context(), associated, selected, range);
 }
 void MainWindow::renderInputBackend() {
@@ -1649,7 +1679,7 @@ void MainWindow::renderPreview() {
         issues.push_back(tr("%1：预览异常，请查看诊断。").arg(QString::fromStdString(status->at("preview_error").get<std::string>()).left(512)));
     if (fresh && status->contains("capture_config_valid") && status->at("capture_config_valid").is_boolean()
             && !status->at("capture_config_valid").get<bool>()) {
-        issues.push_back(tr("捕获配置无效，请核对目标窗口和捕获输出；详情见诊断。"));
+        issues.push_back(tr("捕获配置无效；请核对目标窗口和输出，原因见捕获与帧详情。"));
     }
     if (!fresh) issues.push_back(state_->connection() == RuntimeStateModel::Connection::Connected
         ? tr("状态已过期，请刷新。") : tr("未连接，预览操作不可用。"));
@@ -2245,7 +2275,7 @@ void MainWindow::renderLogs() {
     const auto health = log_writer_ ? log_writer_->health() : runtime::LogHealth{};
     if (log_writer_) {
         if (health.overrun) issues.append(tr("GUI日志曾发生丢弃"));
-        if (health.errors || health.critical) issues.append(tr("GUI日志写入异常"));
+        if (health.errors) issues.append(tr("GUI日志写入异常"));
         if (!health.last_error.empty()) issues.append(QString::fromStdString(health.last_error));
     }
     const auto status = state_->snapshot();
@@ -2254,7 +2284,7 @@ void MainWindow::renderLogs() {
             && status->contains("runtime_log_error_count") && status->at("runtime_log_error_count").is_number_unsigned()) {
         if (status->at("runtime_log_overrun_count").get<std::uint64_t>()) issues.append(tr("Core日志曾发生丢弃"));
         if (status->at("runtime_log_error_count").get<std::uint64_t>()) issues.append(tr("Core日志写入异常"));
-        for (const auto *key : {"runtime_log_last_error", "runtime_log_last_critical_error"}) {
+        for (const auto *key : {"runtime_log_last_error"}) {
             if (status->contains(key) && status->at(key).is_string()) {
                 const auto value = QString::fromStdString(status->at(key).get<std::string>()).left(1024);
                 if (!value.isEmpty()) issues.append(value);
@@ -2326,7 +2356,7 @@ void MainWindow::renderRuntime() {
         const auto fallback = textField("capture_fallback_reason");
         if ((!requested.isEmpty() && !effective.isEmpty() && requested != effective)
                 || (!fallback.isEmpty() && fallback != QStringLiteral("none")))
-            runIssues.push_back(tr("捕获已回退；请核对目标窗口和输出，在运行环境详情查看原因。"));
+            runIssues.push_back(tr("捕获已回退；原因见运行环境与状态详情。"));
         const auto error = textField("last_error");
         if (!error.isEmpty()) { runError = true; runIssues.push_back(tr("Core 报告错误：%1；请查看诊断。").arg(error.left(512))); }
     }
@@ -2531,13 +2561,19 @@ void MainWindow::updateSummary() {
     auto *modules = findChild<QGridLayout *>(QStringLiteral("otherFeatureModulesLayout"));
     auto *axes = findChild<QWidget *>(QStringLiteral("axisControlsGroup"));
     modules->removeWidget(axes); modules->addWidget(axes, (3 + moduleColumns - 1) / moduleColumns, 0, 1, moduleColumns);
-    reflow("axisControlsLayout", {QStringLiteral("axisXControls"), QStringLiteral("axisYControls")},
+    const int axisColumns = reflow("axisControlsLayout", {QStringLiteral("axisXControls"), QStringLiteral("axisYControls")},
         2, otherPage->viewport()->width() - 64);
+    auto *axisGrid = findChild<QGridLayout *>(QStringLiteral("axisControlsLayout"));
+    for (int column = 0; column <= 2; ++column)
+        axisGrid->setColumnStretch(column, column == axisColumns ? 1 : 0);
     QStringList bindingRows;
     for (auto index : hotkeyDisplayOrder)
         bindingRows.push_back(QString::fromLatin1(hotkeyOptions[index].field) + QStringLiteral("Row"));
-    reflow("hotkeyBindingsLayout", bindingRows, 2,
+    const int bindingColumns = reflow("hotkeyBindingsLayout", bindingRows, 2,
         findChild<QScrollArea *>(QStringLiteral("hotkeysPage"))->viewport()->width() - 64);
+    auto *bindingGrid = findChild<QGridLayout *>(QStringLiteral("hotkeyBindingsLayout"));
+    for (int column = 0; column <= 2; ++column)
+        bindingGrid->setColumnStretch(column, column == bindingColumns ? 1 : 0);
     QWidget *previous = nullptr;
     for (auto index : hotkeyDisplayOrder)
         for (const auto *suffix : {"Editor", "RecordButton", "ClearButton"}) {

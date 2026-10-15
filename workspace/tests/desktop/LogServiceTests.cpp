@@ -12,6 +12,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QAbstractItemModelTester>
 #include <QDir>
 #include <QFile>
+#include <QFont>
 #include <QPointer>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -49,6 +50,18 @@ void append(const rt::fs::path &path, const QByteArray &bytes) {
 class LogServiceTests final : public QObject {
     Q_OBJECT
 private slots:
+    void knownControlSummaryPreservesUnknownRecords() {
+        dt::LogEntry entry; entry.producer = QStringLiteral("core"); entry.level = QStringLiteral("info"); entry.module = QStringLiteral("core.control");
+        entry.message = QStringLiteral("set_target succeeded elapsed_ms=2");
+        QCOMPARE(dt::LogModel::summary(entry), QStringLiteral("跟踪目标已更新。"));
+        QCOMPARE(entry.message, QStringLiteral("set_target succeeded elapsed_ms=2"));
+        for (const auto &message : {QStringLiteral("set_target rejected elapsed_ms=2"),
+                QStringLiteral("unknown_command succeeded elapsed_ms=2"), QStringLiteral("set_target succeeded elapsed_ms=2 extra")}) {
+            entry.message = message; QCOMPARE(dt::LogModel::summary(entry), message);
+        }
+        entry.message = QStringLiteral("set_target succeeded elapsed_ms=2"); entry.producer = QStringLiteral("benchmark");
+        QCOMPARE(dt::LogModel::summary(entry), entry.message);
+    }
     void initTestCase() { QVERIFY(QDir().mkpath(QString::fromUtf8(AIME_LOG_GUI_FIXTURES))); }
     void structuredAndLegacyRecordsAreStrict() {
         QTemporaryDir directory(QString::fromUtf8(AIME_LOG_GUI_FIXTURES) + QStringLiteral("/events-XXXXXX")); QVERIFY(directory.isValid());
@@ -122,6 +135,8 @@ private slots:
             false, false, event, "aime.v2.log.v2"};
         model.appendBatch({entry});
         const auto display = model.index(0).data().toString();
+        QVERIFY(display.startsWith(QStringLiteral("[错误] ")));
+        QVERIFY(model.index(0).data(Qt::FontRole).value<QFont>().bold());
         QVERIFY(display.contains(QStringLiteral("2026-10-14T12:00:00Z · error · core/voice")));
         QVERIFY(display.contains(QStringLiteral("VOICE_PLAYBACK_FAILED · 语音提示播放失败。")));
         QVERIFY(!display.contains(entry.message));
@@ -147,7 +162,8 @@ private slots:
         const dt::LogEntry plain{"time", "warning", "voice", "core", "instance-one", "普通原文 INPUT_DEVICE_NOT_FOUND"};
         model.appendBatch({entry, plain, plain});
         QCOMPARE(model.rowCount(), 5); QCOMPARE(model.evictedCount(), 0u);
-        QCOMPARE(model.index(3).data().toString(), QStringLiteral("time · warning · core/voice\n普通原文 INPUT_DEVICE_NOT_FOUND"));
+        QCOMPARE(model.index(3).data().toString(), QStringLiteral("time · warning · core/voice · 普通原文 INPUT_DEVICE_NOT_FOUND"));
+        QVERIFY(!model.index(3).data(Qt::FontRole).isValid());
         QCOMPARE(model.index(4).data(dt::LogModel::MessageRole).toString(), plain.message);
         QVERIFY(model.index(3).data(dt::LogModel::ErrorCodeRole).toString().isEmpty());
         proxy.setMinimumLevel(3); QCOMPARE(proxy.rowCount(), 3);

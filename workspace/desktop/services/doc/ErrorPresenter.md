@@ -18,6 +18,8 @@
 
 QFileDevice statuses from storage writes remain numeric library errors; process API errors remain Win32 statuses, and process exit values use `ExitStatus`. Recovery text describes user actions and does not automatically restart, overwrite drafts, terminate foreign processes or upload diagnostics.
 
+Port classification matches the complete underscore-delimited `PORT` token. Import/export codes do not imply a port failure. `IMPORT_JSON_INVALID` explains that the selected JSON is invalid and the current configuration is retained.
+
 Control authentication failures identify the failed verification without inferring its cause. The main-window error banner retains the stage/code and directs users to Diagnostics (`Ctrl+7`), where the complete recovery guidance and event identifiers remain available.
 
 AppController, ProfileCoordinator, BenchmarkCoordinator, ControlClient and BenchmarkResultsView publish failures through MainWindow. DiagnosticService reconstructs reason/action prose from codes at export, rather than trusting arbitrary DTO text.

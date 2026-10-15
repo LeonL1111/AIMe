@@ -31,6 +31,7 @@ public:
     void appendBatch(QList<LogEntry> entries);
     void clear();
     quint64 evictedCount() const;
+    static QString summary(const LogEntry &entry);
     static constexpr int maximumEntries = 1000;
 private:
     QList<LogEntry> entries_;
