@@ -207,6 +207,9 @@ void rawPacketsPreserveRelease() {
 
 void modeTogglePreservesRuntimeAndRequiresFreshPress() {
     Fixture f;
+    bool enabledAfter = true;
+    require(!f.state.toggleKeyTracking(nullptr, &enabledAfter) && enabledAfter,
+        "rejected mode toggle must not publish a successful mode value");
     const auto empty = f.state.outputPermissionSnapshot();
     require(!executeHotkeyAction(f.state, HotkeyAction::ToggleKeyTracking) &&
         f.state.outputPermissionSnapshot().keyTrackingRevision == empty.keyTrackingRevision,
@@ -217,6 +220,9 @@ void modeTogglePreservesRuntimeAndRequiresFreshPress() {
         validation.chords[static_cast<std::size_t>(HotkeyAction::ToggleKeyTracking)].triggerVirtualKey == VK_F10,
         "mode action and hold trigger indices must remain distinct");
     require(f.state.configureKeyTracking(false, bindings.trackingTrigger, nullptr, &bindings), "toggle fixture");
+    require(f.state.toggleKeyTracking(nullptr, &enabledAfter) && enabledAfter &&
+        f.state.toggleKeyTracking(nullptr, &enabledAfter) && !enabledAfter,
+        "mode toggle must return its own committed mode value");
     require(!f.state.setHotkeyBinding(HotkeyAction::ToggleKeyTracking, "Mouse1") &&
         !f.state.setHotkeyBinding(HotkeyAction::ToggleKeyTracking, "Mouse2") &&
         !f.state.setHotkeyBinding(HotkeyAction::ToggleKeyTracking, "Alt+F8") &&

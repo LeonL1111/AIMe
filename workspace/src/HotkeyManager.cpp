@@ -259,9 +259,11 @@ bool executeHotkeyAction(RuntimeState &runtimeState, const HotkeyAction action) 
         break;
     case HotkeyAction::ToggleKeyTracking: {
         std::string error;
-        changed = runtimeState.toggleKeyTracking(&error);
+        bool enabled = false;
+        changed = runtimeState.toggleKeyTracking(&error, &enabled);
         if (!changed) runtimeState.setLastError(error);
-        return changed;
+        phrase = enabled ? L"开" : L"关";
+        break;
     }
     }
     if (changed) runtimeState.announceHotkeyAction(phrase);

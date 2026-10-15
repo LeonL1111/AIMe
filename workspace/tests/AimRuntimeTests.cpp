@@ -5111,19 +5111,28 @@ void testHotkeyVoiceUsesConfirmedActionChanges() {
     const bool adaptive = state.trackingConfig().snapshot()->boolean("selection.body_first_head_fallback_enabled");
     require(executeHotkeyAction(state, HotkeyAction::ToggleHeadBodyAdaptive), "adaptive commit");
     waitFor(5);
+    require(state.configureKeyTracking(false, "none") &&
+        !executeHotkeyAction(state, HotkeyAction::ToggleKeyTracking), "mode without trigger must not announce success");
     require(state.configureKeyTracking(false, "F10") &&
-        executeHotkeyAction(state, HotkeyAction::ToggleKeyTracking) &&
-        executeHotkeyAction(state, HotkeyAction::ToggleKeyTracking), "mode action voice fixture");
-    { std::scoped_lock lock(speech.mutex);
-      require(speech.phrases.size() == 5, "mode actions must not submit a speech phrase"); }
+        executeHotkeyAction(state, HotkeyAction::ToggleKeyTracking), "enable mode action");
+    waitFor(6);
+    require(executeHotkeyAction(state, HotkeyAction::ToggleKeyTracking), "disable mode action");
+    waitFor(7);
+    require(controlJson(server, {{"command", "set_configuration_applying"}, {"value", true}}).at("ok").get<bool>() &&
+        !executeHotkeyAction(state, HotkeyAction::ToggleKeyTracking), "configuration guard must suppress mode action speech");
+    require(controlJson(server, {{"command", "set_configuration_applying"}, {"value", false}}).at("ok").get<bool>(),
+        "release voice fixture configuration guard");
     require(state.lockTrackingParameters("voice-action-lock", GetCurrentProcessId(), 1000).ok, "voice lock");
     require(!executeHotkeyAction(state, HotkeyAction::ToggleHeadBodyAdaptive) &&
+        !executeHotkeyAction(state, HotkeyAction::ToggleKeyTracking) &&
         !controlJson(server, {{"command", "set_hotkey_voice_enabled"}, {"value", false}}).at("ok").get<bool>(),
         "Benchmark must reject voice changes and adaptive speech");
     require(state.unlockTrackingParameters("voice-action-lock").ok, "voice lock release");
     state.setHotkeyRecording(true);
     require(!state.performHotkeyAction([&] { (void)executeHotkeyAction(state, HotkeyAction::Pause); }) &&
         !state.isPaused(), "recording must suppress both action and speech");
+    require(!state.performHotkeyAction([&] { (void)executeHotkeyAction(state, HotkeyAction::ToggleKeyTracking); }),
+        "recording must suppress mode action and speech");
     state.setHotkeyRecording(false);
     RuntimeState unavailable({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
     unavailable.bindHotkeyVoice(voice);
@@ -5135,9 +5144,11 @@ void testHotkeyVoiceUsesConfirmedActionChanges() {
         status.at("hotkey_voice_stage") == "ready", "voice status projection");
     require(controlJson(server, {{"command", "set_hotkey_voice_enabled"}, {"value", false}})
         .at("ok").get<bool>(), "disable voice RPC");
+    require(executeHotkeyAction(state, HotkeyAction::ToggleKeyTracking) &&
+        executeHotkeyAction(state, HotkeyAction::ToggleKeyTracking), "disabled voice must not block mode actions");
     voice.shutdown();
     std::scoped_lock lock(speech.mutex);
-    require(speech.phrases == std::vector<std::wstring>{L"关", L"开", L"T头部", L"CT头部", adaptive ? L"关" : L"开"},
+    require(speech.phrases == std::vector<std::wstring>{L"关", L"开", L"T头部", L"CT头部", adaptive ? L"关" : L"开", L"开", L"关"},
         "speech must reflect only the exact committed actions");
 }
 

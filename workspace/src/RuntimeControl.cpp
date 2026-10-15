@@ -1194,7 +1194,7 @@ bool RuntimeState::toggleHeadBodyAdaptive(bool *enabledAfter) {
     return applied;
 }
 
-bool RuntimeState::toggleKeyTracking(std::string *error) {
+bool RuntimeState::toggleKeyTracking(std::string *error, bool *enabledAfter) {
     std::scoped_lock dispatchLock(m_trackingParametersMutex);
     std::scoped_lock stateLock(m_mutex);
     expireTrackingParametersLockLocked(std::chrono::steady_clock::now());
@@ -1211,6 +1211,7 @@ bool RuntimeState::toggleKeyTracking(std::string *error) {
     ++m_outputPermission.keyTrackingRevision;
     invalidateKeyTrackingLocked();
     ++m_outputPermission.revision;
+    if (enabledAfter) *enabledAfter = m_outputPermission.keyTrackingEnabled;
     return true;
 }
 
