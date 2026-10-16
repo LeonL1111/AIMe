@@ -93,10 +93,11 @@ bool MouseController::loadDll() {
 
 bool MouseController::selectDriver() {
     const std::vector<std::pair<Send::SendType, const char *>> drivers{
+        // Legacy virtual drivers can acknowledge movement without delivering input.
+        {Send::SendType::SendInput, "Windows Standard Input"},
         {Send::SendType::Logitech, "Logitech Gaming Software"},
         {Send::SendType::Razer, "Razer Gaming Software"},
         {Send::SendType::AnyDriver, "Any Driver"},
-        {Send::SendType::SendInput, "Windows Standard Input"},
         {Send::SendType::DD, "Direct Input"},
         {Send::SendType::MouClassInputInjection, "Mouse Class Input Injection"},
     };

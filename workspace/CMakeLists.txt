@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28...3.31)
-project(AIMe VERSION 2.0 LANGUAGES C CXX RC)
+project(AIMe VERSION 2.1 LANGUAGES C CXX RC)
 if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "AIMe v2 requires Windows x64 and the locked MSVC toolchain")
 endif()
@@ -46,9 +46,9 @@ file(READ "${AIME_PROJECT_ROOT}/AIMe.json" AIME_PROJECT_JSON)
 string(JSON AIME_VERSION GET "${AIME_PROJECT_JSON}" version)
 string(JSON AIME_RUNTIME_ID GET "${AIME_PROJECT_JSON}" runtime)
 string(JSON AIME_APPLICATION_ID GET "${AIME_PROJECT_JSON}" application_id)
-if(NOT AIME_VERSION STREQUAL "v2.0" OR NOT AIME_RUNTIME_ID STREQUAL "r2"
+if(NOT AIME_VERSION STREQUAL "v2.1" OR NOT AIME_RUNTIME_ID STREQUAL "r2"
         OR NOT AIME_APPLICATION_ID STREQUAL "AIMe2")
-    message(FATAL_ERROR "This source graph requires the v2.0/r2 project identity")
+    message(FATAL_ERROR "This source graph requires the v2.1/r2 project identity")
 endif()
 if(DEFINED AIME_RELEASE_WORKSPACE_ROOT)
     foreach(field IN ITEMS application_id version runtime workspace_id)
@@ -197,9 +197,13 @@ if(BUILD_TESTING)
     target_link_libraries(ProfileCodecTests PRIVATE aime_config)
     target_include_directories(ProfileCodecTests PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     target_compile_definitions(ProfileCodecTests PRIVATE
-        "AIME_PROFILE_DEFAULT_FIXTURE=\"${AIME_PROJECT_ROOT}/docs/baseline/fixtures/default_profile.json\""
+        "AIME_PROFILE_DEFAULT_FIXTURE=\"${PROJECT_SOURCE_DIR}/defaults/profile.template.json\""
+        "AIME_PROFILE_LEGACY_FIXTURE=\"${AIME_PROJECT_ROOT}/docs/baseline/fixtures/default_profile.json\""
+        "AIME_PROFILE_LEGACY_VECTORS=\"${AIME_PROJECT_ROOT}/docs/baseline/fixtures/profile_vectors.json\""
+        "AIME_PROFILE_LEGACY_MANIFEST=\"${AIME_PROJECT_ROOT}/docs/baseline/fixtures/TRACKING_PARAMETERS.json\""
+        "AIME_PROFILE_CURRENT_MANIFEST=\"${PROJECT_SOURCE_DIR}/TRACKING_PARAMETERS.json\""
         "AIME_PROFILE_CANONICAL_FIXTURE=\"${AIME_PROJECT_ROOT}/docs/baseline/fixtures/default_profile.canonical.txt\""
-        "AIME_PROFILE_VECTORS_FIXTURE=\"${AIME_PROJECT_ROOT}/docs/baseline/fixtures/profile_vectors.json\"")
+        "AIME_PROFILE_VECTORS_FIXTURE=\"${PROJECT_SOURCE_DIR}/tests/fixtures/v2.1/profile_vectors.json\"")
     set_target_properties(ProfileCodecTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
     aime_compile_options(ProfileCodecTests)
     add_test(NAME ProfileCodecTests COMMAND ProfileCodecTests)

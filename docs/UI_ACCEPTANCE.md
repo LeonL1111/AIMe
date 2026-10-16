@@ -31,6 +31,6 @@ Qt 的 `QAccessibilityHints` 是实际系统对比度来源；MainWindow 监听�
 
 ## 回归
 
-现有 Widgets 回归继续验证 129 参数精度、代理过滤、选择/复制、草稿与焦点保留、状态正文未变时的文字选择、热键捕获/Escape、Profile 事务和原主要操作。真实 Core/worker Benchmark 集成检查保护期的 10 秒轮询，并覆盖启动、停止、关闭 GUI 后继续及会话恢复。
+现有 Widgets 回归继续验证当前133参数精度、代理过滤、选择/复制、草稿与焦点保留、状态正文未变时的文字选择、热键捕获/Escape、Profile 事务和原主要操作。真实 Core/worker Benchmark 集成检查保护期的 10 秒轮询，并覆盖启动、停止、关闭 GUI 后继续及会话恢复。
 
 [Qt 高 DPI](https://doc.qt.io/qt-6/highdpi.html)；[Qt 对比度偏好](https://doc.qt.io/qt-6.11/qaccessibilityhints.html)；[Windows DPI 查询](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getdpiforsystem)。

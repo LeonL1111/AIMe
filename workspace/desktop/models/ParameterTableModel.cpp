@@ -5,6 +5,9 @@ Complete license text located at workspace/LICENSE
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "ParameterTableModel.hpp"
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonParseError>
 #include <QLocale>
 #include <QPalette>
 #include <QFont>
@@ -12,6 +15,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <algorithm>
 #include <cmath>
 #include <charconv>
+#include <stdexcept>
 
 namespace aime::desktop {
 namespace {
@@ -22,6 +26,24 @@ QString fromUtf8(const std::string_view value) {
 
 ParameterTableModel::ParameterTableModel(ParameterEditModel &editModel, QObject *parent)
     : QAbstractTableModel(parent), edit_model_(editModel), validation_(editModel.validateDraft()) {
+    QFile resource(QStringLiteral(":/aime/resources/tracking-parameters.zh-CN.json"));
+    if (!resource.open(QIODevice::ReadOnly)) throw std::runtime_error("PARAMETER_PRESENTATION_RESOURCE");
+    QJsonParseError error;
+    const auto document = QJsonDocument::fromJson(resource.readAll(), &error);
+    if (error.error != QJsonParseError::NoError || !document.isObject())
+        throw std::runtime_error("PARAMETER_PRESENTATION_JSON");
+    const auto catalog = document.object();
+    parameter_labels_ = catalog.value(QStringLiteral("parameters")).toObject();
+    module_labels_ = catalog.value(QStringLiteral("modules")).toObject();
+    unit_labels_ = catalog.value(QStringLiteral("units")).toObject();
+    if (parameter_labels_.size() != static_cast<qsizetype>(edit_model_.definitions().size())
+            || module_labels_.size() != static_cast<qsizetype>(edit_model_.modules().size()))
+        throw std::runtime_error("PARAMETER_PRESENTATION_COVERAGE");
+    for (const auto &definition : edit_model_.definitions()) {
+        if (presentationText(definition, "name").isEmpty() || presentationText(definition, "description").isEmpty()
+                || unitLabel(definition.unit).isEmpty() || moduleLabel(fromUtf8(definition.module)).isEmpty())
+            throw std::runtime_error("PARAMETER_PRESENTATION_ENTRY");
+    }
     connect(&edit_model_, &ParameterEditModel::changed, this, &ParameterTableModel::refreshAll);
 }
 
@@ -40,17 +62,23 @@ const TrackingParameterDefinition *ParameterTableModel::definitionAt(const int r
 }
 
 QString ParameterTableModel::moduleLabel(const QString &moduleId) const {
-    const auto &modules = edit_model_.modules();
-    const auto found = std::find_if(modules.cbegin(), modules.cend(), [&moduleId](const auto &module) {
-        return fromUtf8(module.id) == moduleId;
-    });
-    return found == modules.cend() ? moduleId : fromUtf8(found->labelZh);
+    return module_labels_.value(moduleId).toString();
+}
+
+QString ParameterTableModel::presentationText(const TrackingParameterDefinition &definition, const char *field) const {
+    return parameter_labels_.value(fromUtf8(definition.name)).toObject().value(QString::fromLatin1(field)).toString();
+}
+
+QString ParameterTableModel::unitLabel(const std::string_view unit) const {
+    return unit_labels_.value(fromUtf8(unit)).toString();
 }
 
 QString ParameterTableModel::formatValue(const std::string_view name, const TrackingParameterValue *value) const {
     if (!value) return QStringLiteral("—");
     if (const auto *boolean = std::get_if<bool>(value))
         return *boolean ? tr("启用") : tr("关闭");
+    if (const auto *real = std::get_if<double>(value))
+        return QLocale::c().toString(*real, 'g', 6);
     return edit_model_.valueText(name, *value);
 }
 
@@ -62,7 +90,8 @@ QVariant ParameterTableModel::valueVariant(const TrackingParameterValue &value) 
 }
 
 QString ParameterTableModel::rowSearchText(const TrackingParameterDefinition &definition) const {
-    QStringList values = {fromUtf8(definition.name), fromUtf8(definition.labelZh),
+    QStringList values = {fromUtf8(definition.name), presentationText(definition, "name"),
+                       presentationText(definition, "description"), unitLabel(definition.unit), fromUtf8(definition.labelZh),
                        moduleLabel(fromUtf8(definition.module)), fromUtf8(definition.module),
                        fromUtf8(definition.unit), fromUtf8(definition.coordinateSpace),
                        fromUtf8(definition.source), fromUtf8(definition.conversionReason)};
@@ -71,13 +100,23 @@ QString ParameterTableModel::rowSearchText(const TrackingParameterDefinition &de
 }
 
 QString ParameterTableModel::rowTooltip(const TrackingParameterDefinition &definition) const {
-    QStringList lines = {tr("参数名：%1").arg(fromUtf8(definition.name)),
+    QStringList lines = {tr("名称：%1").arg(presentationText(definition, "name")),
+                      tr("技术 ID：%1").arg(fromUtf8(definition.name)),
                       tr("模块：%1").arg(moduleLabel(fromUtf8(definition.module))),
-                      tr("类型：%1").arg(fromUtf8(toString(definition.type)))};
-    if (!definition.unit.empty()) lines.push_back(tr("单位：%1").arg(fromUtf8(definition.unit)));
+                      tr("类型：%1").arg(definition.type == TrackingParameterType::Boolean ? tr("开关")
+                          : definition.type == TrackingParameterType::Integer ? tr("整数") : tr("实数")),
+                      tr("说明：%1").arg(presentationText(definition, "description")),
+                      tr("默认值：%1").arg(edit_model_.valueText(definition.name, definition.defaultValue))};
+    if (!definition.unit.empty()) lines.push_back(tr("单位：%1（%2）").arg(unitLabel(definition.unit), fromUtf8(definition.unit)));
+    if (definition.minimum && definition.maximum)
+        lines.push_back(tr("范围：%1～%2").arg(QLocale::c().toString(*definition.minimum, 'g', QLocale::FloatingPointShortest),
+            QLocale::c().toString(*definition.maximum, 'g', QLocale::FloatingPointShortest)));
+    if (definition.step) lines.push_back(tr("建议步进：%1").arg(QLocale::c().toString(*definition.step, 'g', QLocale::FloatingPointShortest)));
+    lines.push_back(definition.derived ? tr("状态：派生，只读；根据关联参数自动计算")
+        : definition.readOnly ? tr("状态：固定契约，只读")
+        : definition.hotReload ? tr("生效：编辑草稿后应用运行；保存当前运行为默认后可在下次启动恢复")
+        : tr("生效：按 Core 确认的配置流程执行"));
     if (!definition.source.empty()) lines.push_back(tr("来源：%1").arg(fromUtf8(definition.source)));
-    if (!definition.conversionReason.empty())
-        lines.push_back(tr("说明：%1").arg(fromUtf8(definition.conversionReason)));
     if (!definition.constraints.empty()) {
         QStringList constraints;
         for (const auto &constraint : definition.constraints) constraints.push_back(fromUtf8(constraint));
@@ -93,6 +132,15 @@ QVariant ParameterTableModel::data(const QModelIndex &index, const int role) con
     const auto key = std::string_view(definition->name);
     const auto *current = edit_model_.currentValue(key);
     const auto *draft = edit_model_.draftValue(key);
+    const auto exact = [this, key](const TrackingParameterValue *value) {
+        return value ? edit_model_.valueText(key, *value) : QStringLiteral("—");
+    };
+    const auto draftText = [&] { return edit_model_.hasInvalidText(key) ? edit_model_.invalidText(key) : exact(draft); };
+    if (role == ExactTextRole) {
+        if (index.column() == CurrentColumn) return exact(current);
+        if (index.column() == DraftColumn) return draftText();
+        return data(index, Qt::DisplayRole);
+    }
     QString validationMessage;
     if (role == ValidationErrorRole ||
         (role == Qt::DisplayRole && index.column() == StateColumn)) {
@@ -121,10 +169,12 @@ QVariant ParameterTableModel::data(const QModelIndex &index, const int role) con
     if (role == MaximumRole) return definition->maximum ? QVariant(*definition->maximum) : QVariant{};
     if (role == StepRole) return definition->step ? QVariant(*definition->step) : QVariant{};
     if (role == ValidationErrorRole) return validationMessage;
-    if (role == Qt::ToolTipRole || role == Qt::AccessibleDescriptionRole) return rowTooltip(*definition);
+    if (role == Qt::ToolTipRole || role == Qt::AccessibleDescriptionRole)
+        return rowTooltip(*definition) + tr("\n当前精确值：%1\n草稿精确值：%2\n表格实数显示六位有效数字；编辑与复制保留精确文本。")
+            .arg(exact(current)).arg(draftText());
     if (role == Qt::AccessibleTextRole)
         return tr("%1，当前运行值 %2，草稿 %3，%4")
-            .arg(fromUtf8(definition->labelZh), formatValue(key, current),
+            .arg(presentationText(*definition, "name"), formatValue(key, current),
                  edit_model_.hasInvalidText(key) ? edit_model_.invalidText(key) : formatValue(key, draft),
                  edit_model_.hasInvalidText(key) ? tr("输入错误") : definition->readOnly ? tr("只读") : tr("可编辑"));
     if (role == Qt::TextAlignmentRole && index.column() != NameColumn && index.column() != DetailsColumn)
@@ -134,11 +184,11 @@ QVariant ParameterTableModel::data(const QModelIndex &index, const int role) con
     }
     if (role == Qt::DisplayRole) {
         switch (index.column()) {
-        case NameColumn: return fromUtf8(definition->labelZh);
+        case NameColumn: return presentationText(*definition, "name");
         case CurrentColumn: return formatValue(key, current);
         case DraftColumn: return edit_model_.hasInvalidText(key) ? edit_model_.invalidText(key) : formatValue(key, draft);
         case DetailsColumn:
-            return !definition->unit.empty() ? fromUtf8(definition->unit) :
+            return !definition->unit.empty() ? unitLabel(definition->unit) :
                 fromUtf8(definition->coordinateSpace);
         case StateColumn:
             if (edit_model_.hasInvalidText(key)) return tr("输入错误");
@@ -243,8 +293,8 @@ void ParameterTableModel::refreshAll() {
     validation_ = edit_model_.validateDraft();
     if (rowCount() == 0) return;
     emit dataChanged(index(0, 0), index(rowCount() - 1, ColumnCount - 1),
-        {Qt::DisplayRole, Qt::EditRole, Qt::FontRole, Qt::AccessibleTextRole,
-         DirtyRole, ConflictRole, CurrentValueRole, DraftValueRole, ValidationErrorRole});
+        {Qt::DisplayRole, Qt::EditRole, Qt::FontRole, Qt::AccessibleTextRole, Qt::ToolTipRole, Qt::AccessibleDescriptionRole,
+         DirtyRole, ConflictRole, CurrentValueRole, DraftValueRole, ValidationErrorRole, ExactTextRole});
 }
 
 ParameterFilterProxyModel::ParameterFilterProxyModel(QObject *parent) : QSortFilterProxyModel(parent) {

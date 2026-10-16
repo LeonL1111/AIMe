@@ -11,32 +11,49 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QThreadPool>
 #include <QPointer>
 #include <QTimer>
+#include <chrono>
+#include <atomic>
+#include <memory>
+#include <utility>
 
 namespace aime::desktop {
 class ProfileCoordinator final : public QObject {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(ProfileCoordinator)
 public:
-    enum class State { Loading, Idle, Preparing, Applying, Confirming, Basics, Saving, AppliedUnsaved, DraftUnsaved, Conflict, RecoveryRequired };
+    enum class State { Loading, Idle, Refreshing, Preparing, Applying, Confirming, Basics, Saving, AppliedUnsaved, DraftUnsaved, Conflict, RecoveryRequired };
     Q_ENUM(State)
     explicit ProfileCoordinator(ParameterEditModel &model, const aimer::TrackingConfig &config,
         QObject *parent = nullptr, storage::WriteObserver observer = {});
     ~ProfileCoordinator() override;
     void bind(ControlClient &client, const runtime::RuntimeContext &context);
     bool applyDraft();
+    bool applyDraftAndPreferences(const QByteArray &values);
+    bool applySingleParameter(std::string_view name, aimer::TrackingParameterValue value);
     bool applyPreferences(const QByteArray &values);
     bool saveBenchmarkDraft(const QByteArray &draft);
     bool restoreSaved();
     bool importV1(const runtime::fs::path &settingsFile);
+    bool importTrackingDraft(const runtime::fs::path &profileFile);
+    bool cancelTrackingImport();
+    bool restoreTrackingDefaults();
+    bool exportSavedProfile(const runtime::fs::path &destination);
     bool retrySave();
     bool configureStartup(const runtime::RuntimeContext &context);
+    bool adoptDefaultConfiguration();
     [[nodiscard]] State state() const;
     [[nodiscard]] bool isBusy() const;
     [[nodiscard]] bool isLoaded() const;
     [[nodiscard]] bool canApply() const;
     [[nodiscard]] bool canRetrySave() const;
+    [[nodiscard]] bool canRestoreSaved() const;
     [[nodiscard]] bool canResume() const;
+    [[nodiscard]] bool canAdoptDefaultConfiguration() const;
+    [[nodiscard]] bool needsDefaultConfigurationChoice() const;
     [[nodiscard]] bool canImport() const;
+    [[nodiscard]] bool canLoadTrackingDraft() const;
+    [[nodiscard]] bool canCancelTrackingImport() const;
+    [[nodiscard]] bool canExportSavedProfile() const;
     [[nodiscard]] QByteArray preferences() const;
     [[nodiscard]] QString stateText() const;
 signals:
@@ -44,8 +61,12 @@ signals:
     void changed();
     void loaded(bool valid);
     void startupFinished(bool confirmed);
+    void profileConverted(const QString &identity);
+    void trackingProfileExported(const QString &path, const QString &documentSha256);
+    void trackingDraftLoaded(const QString &path);
+    void trackingImportCancelled();
 private:
-    enum class FileJob { Load, Prepare, Save, Import, BenchmarkDraft };
+    enum class FileJob { Load, Prepare, Save, Import, BenchmarkDraft, TrackingImport, Export };
     struct FileResult {
         std::optional<CommittedSettings> settings = std::nullopt;
         std::optional<ProfileReference> reference = std::nullopt;
@@ -60,6 +81,7 @@ private:
     void requireThread() const;
     bool begin(const aimer::TrackingConfig::Values &values, const std::string &preferences, bool basics,
         const std::string &profileDocument = {});
+    bool applyValues(const aimer::TrackingConfig::Values &values);
     void files(FileJob job);
     void fileFinished(const FileResult &result);
     void ack(const QString &command, const QByteArray &response, bool accepted);
@@ -77,11 +99,14 @@ private:
     std::optional<runtime::RuntimeContext> context_ = std::nullopt;
     QThreadPool *pool_;
     bool file_running_ = false;
+    std::shared_ptr<std::atomic_bool> file_cancelled_;
     QTimer *deadline_;
     FileJob file_job_ = FileJob::Load;
+    State file_return_state_ = State::Idle;
     State state_ = State::Loading;
     bool loaded_ = false;
     bool startup_ = false;
+    bool default_adoption_ = false;
     bool apply_basics_ = false;
     bool saving_confirmed_ = false;
     bool snapshot_confirmed_ = false;
@@ -93,6 +118,8 @@ private:
     runtime::fs::path import_file_;
     std::string imported_document_;
     QString instance_;
+    std::optional<std::pair<std::string, aimer::TrackingParameterValue>> quick_change_ = std::nullopt;
+    std::chrono::steady_clock::time_point quick_refresh_started_ = {};
     std::uint64_t base_revision_ = 0;
     std::uint64_t expected_revision_ = 0;
     std::optional<CommittedSettings> saved_ = std::nullopt;

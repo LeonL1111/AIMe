@@ -17,6 +17,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "HotkeyManager.hpp"
 #include "RawInputMonitor.hpp"
 #include "RuntimeControl.hpp"
+#include "RuntimeContext.hpp"
 #include "detector/EndToEndTopK300Adapter.hpp"
 
 #include <nlohmann/json.hpp>
@@ -30,6 +31,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <iostream>
 #include <limits>
 #include <initializer_list>
+#include <future>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -2217,16 +2219,15 @@ void testTrackingConfigFrameRevisionResetTrackAndPauseBoundaries() {
                 controllerUpdate.snapshot->pendingResetScopes(),
                 aimer::TrackingResetScope::Controller)) {
             controller.reset();
-            predictor.reset();
         }
         const auto afterReset = predictor.predict(
             {20.0f, 0.0f}, {}, 0.0f, 0.0f, 16.0,
             t0 + std::chrono::milliseconds(5), settings, 1.0f,
             2560.0f, 1600.0f, AimMappingMode::AdaptiveResolution);
         require(controller.desiredRate() == cv::Point2f{} &&
-                    afterReset.pendingCommandEffectPx == cv::Point2f{} &&
+                    afterReset.pendingCommandEffectPx.x > 0.0f &&
                     std::abs(controller.rateLimit() - 5900.0f) < 1.0e-6f,
-                "controller-scope reset must cancel plans and predictor history under the new revision");
+                "profile controller reset must cancel plans while retaining successful physical events");
     }
 
     const std::set<aimer::TrackingResetScope> allScope{
@@ -3570,7 +3571,7 @@ void testTrackingParameterControlProtocolAndLockLifecycle() {
         server, TestJson{{"command", "get_tracking_parameters"}});
     require(initial.value("ok", false) && initial.contains("parameters") &&
                 initial["parameters"].is_object() &&
-                initial["parameters"].size() == 129,
+                initial["parameters"].size() == 133,
             "get_tracking_parameters must return the complete parameter object");
     for (const char *field : {"revision", "manifest_sha256", "profile_sha256",
                               "changed_parameters", "reset_scope", "errors",
@@ -4213,6 +4214,355 @@ void testTrackAgeAndControllerGainEligibility() {
                 !invalidGmc.fireGainEligible &&
                 invalidGmc.gmcVelocityWeight == 0.0f,
             "invalid GMC must disable fire velocity enhancement without disabling position reacquire");
+}
+
+void testDefaultControllerTrajectoryGolden() {
+    ContinuousAimController controller;
+    controller.reset();
+    cv::Point2f position{40.0f, -25.0f};
+    std::string trace;
+    for (int tick = 0; tick < 500; ++tick) {
+        const cv::Point2f velocity = tick < 250
+            ? cv::Point2f{80.0f, -35.0f} : cv::Point2f{-120.0f, 50.0f};
+        if (tick % 5 == 0)
+            controller.begin(static_cast<std::uint64_t>(tick / 5 + 1),
+                position, velocity, std::hypot(position.x, position.y),
+                0.85f, 0.7f, tick == 250, tick == 250);
+        const double dt = tick % 3 == 0 ? 0.004 : 0.002;
+        const auto result = controller.step(dt);
+        position += velocity * static_cast<float>(dt)
+            - cv::Point2f{static_cast<float>(result.dx), static_cast<float>(result.dy)};
+        trace += TestJson::array({result.dx, result.dy, result.currentRateX,
+            result.currentRateY, result.positionServoTermX, result.positionServoTermY,
+            result.velocityServoTermX, result.velocityServoTermY,
+            result.directionBrakeTickX, result.directionBrakeTickY,
+            result.rateLimited, result.accelerationLimited}).dump();
+    }
+    require(aime::runtime::sha256Text(trace) ==
+                "ff0350a086a1bbe59ffea9702d439860b92647c1c17bc9a6b9e30edb8336e610",
+            "default axis settings must preserve every original controller tick");
+}
+
+void testAxisDemandRatiosAndIndependentDisable() {
+    for (const bool xEnabled : {false, true}) {
+        for (const bool yEnabled : {false, true}) {
+            for (const float ratio : {0.5f, 1.0f, 1.5f}) {
+                for (const float sign : {-1.0f, 1.0f}) {
+                    ContinuousAimController reference;
+                    ContinuousAimController axes;
+                    reference.reset();
+                    axes.reset();
+                    ContinuousAimController::Tuning tuning;
+                    tuning.xEnabled = xEnabled;
+                    tuning.yEnabled = yEnabled;
+                    tuning.xTrackingRatio = ratio;
+                    tuning.yTrackingRatio = 2.0f - ratio;
+                    const cv::Point2f position{1.5f * sign, -1.25f * sign};
+                    const cv::Point2f velocity{-2.0f * sign, 3.0f * sign};
+                    reference.begin(1, position, velocity, 8.0f, 0.8f, 0.7f);
+                    axes.begin(1, position, velocity, 8.0f, 0.8f, 0.7f,
+                        false, false, true, tuning);
+                    require(axes.bandwidth() == reference.bandwidth() &&
+                                axes.dampingRatio() == reference.dampingRatio(),
+                            "axis controls must retain the shared bandwidth and damping");
+                    for (int tick = 0; tick < 200; ++tick) {
+                        const auto expected = reference.step(0.002);
+                        const auto actual = axes.step(0.002);
+                        require(!actual.rateLimited && !actual.accelerationLimited,
+                                "linear ratio fixture must remain below shared safety limits");
+                        require(std::abs(actual.currentRateX -
+                                    (xEnabled ? expected.currentRateX * ratio : 0.0f)) < 0.005f &&
+                                    std::abs(actual.currentRateY -
+                                    (yEnabled ? expected.currentRateY * (2.0f - ratio) : 0.0f)) < 0.005f,
+                                "ratios must scale calibrated position and velocity demand once");
+                        require((xEnabled || (actual.dx == 0 && actual.positionServoTermX == 0.0f &&
+                                    actual.velocityServoTermX == 0.0f)) &&
+                                    (yEnabled || (actual.dy == 0 && actual.positionServoTermY == 0.0f &&
+                                    actual.velocityServoTermY == 0.0f)),
+                                "disabled axes must have zero output and servo state");
+                    }
+                }
+            }
+        }
+    }
+    ContinuousAimController controller;
+    controller.reset();
+    controller.begin(1, {100.0f, -100.0f}, {}, 140.0f, 1.0f, 0.8f);
+    for (int tick = 0; tick < 8; ++tick) static_cast<void>(controller.step(0.002));
+    const auto reversal = controller.begin(
+        2, {-100.0f, 100.0f}, {}, 140.0f, 1.0f, 0.8f, true, true);
+    require(reversal.x.brakeTriggered && reversal.y.brakeTriggered,
+            "disable test must begin with real direction brake state");
+    ContinuousAimController::Tuning disabled;
+    disabled.xEnabled = false;
+    controller.updateTuning(disabled);
+    const auto oneAxis = controller.step(0.002);
+    require(oneAxis.dx == 0 && oneAxis.currentRateX == 0.0f &&
+                !oneAxis.directionBrakeTickX && oneAxis.directionBrakeTickY &&
+                oneAxis.currentRateY != 0.0f,
+            "disabling one axis must not clear the other axis's rate or brake state");
+    disabled.yEnabled = false;
+    controller.updateTuning(disabled);
+    for (int tick = 0; tick < 20; ++tick) {
+        const auto output = controller.step(0.002);
+        require(output.dx == 0 && output.dy == 0 &&
+                    output.currentRateX == 0.0f && output.currentRateY == 0.0f &&
+                    !output.directionBrakeTickX && !output.directionBrakeTickY,
+                "disable must clear braking, rate and sub-count residuals immediately");
+    }
+    controller.updateTuning({});
+    const auto restored = controller.step(0.002);
+    require(restored.dx == 0 && restored.dy == 0 &&
+                restored.currentRateX == 0.0f && restored.currentRateY == 0.0f,
+            "reenabling without a fresh sample must not replay disabled demand");
+    controller.begin(3, {100.0f, -100.0f}, {}, 140.0f, 1.0f, 0.8f);
+    const auto fresh = controller.step(0.002);
+    require(fresh.dx > 0 && fresh.dy < 0, "fresh demand must restore both enabled axes");
+    controller.cancel();
+    const auto cancelled = controller.step(0.002);
+    require(cancelled.dx == 0 && cancelled.dy == 0,
+            "pause, stale target and failed dispatch cancellation must retain zero output");
+    for (int tick = 0; tick < 40; ++tick) {
+        ContinuousAimController::Tuning switching;
+        switching.xEnabled = tick % 2 != 0;
+        switching.yEnabled = tick % 4 >= 2;
+        controller.begin(static_cast<std::uint64_t>(tick + 4),
+            {100.0f, -100.0f}, {-50.0f, 75.0f}, 140.0f, 1.0f, 0.8f,
+            true, true, true, switching);
+        const auto output = controller.step(0.002);
+        require((switching.xEnabled || (output.dx == 0 && output.currentRateX == 0.0f)) &&
+                    (switching.yEnabled || (output.dy == 0 && output.currentRateY == 0.0f)),
+                "rapid axis switching must not replay a disabled residual");
+    }
+}
+
+void testTrackingDispatchUsesCurrentCommittedAxes() {
+    RuntimeState state({"head", "body"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    const auto original = state.trackingConfig().snapshot();
+    int calls = 0;
+    cv::Point dispatched{};
+    const auto sink = [&](const int dx, const int dy) {
+        ++calls;
+        dispatched = {dx, dy};
+        return true;
+    };
+    require(state.dispatchTrackingMovement(original->revision(), state.getResetToken(), 8, -9, sink)
+                && calls == 1 && dispatched == cv::Point(8, -9),
+            "default dispatch must preserve actual signed coordinates");
+    auto values = original->values();
+    values["control.x_enabled"] = false;
+    auto changed = state.applyTrackingParameters(values, original->revision());
+    require(changed.result.ok(), "axis disable must commit through the existing parameter transaction");
+    require(!state.dispatchTrackingMovement(original->revision(), state.getResetToken(), 8, -9, sink)
+                && calls == 1, "old revision must never dispatch after a new profile commits");
+    auto current = changed.result.snapshot;
+    require(state.dispatchTrackingMovement(current->revision(), state.getResetToken(), 8, -9, sink)
+                && calls == 2 && dispatched == cv::Point(0, -9),
+            "final dispatch must mask disabled axes even if its caller supplies stale movement");
+    state.setPaused(true);
+    require(!state.dispatchTrackingMovement(current->revision(), state.getResetToken(), 8, -9, sink),
+            "paused state must reject final dispatch");
+    state.setPaused(false);
+    const auto generation = state.getResetToken();
+    require(state.setTarget("body") &&
+                !state.dispatchTrackingMovement(current->revision(), generation, 8, -9, sink),
+            "old target generation must reject final dispatch");
+    require(!state.dispatchTrackingMovement(current->revision(), state.getResetToken(), 0, 0, sink) &&
+                !state.dispatchTrackingMovement(current->revision(), state.getResetToken(), 8, -9, {}) &&
+                !state.dispatchTrackingMovement(current->revision(), state.getResetToken(), 8, -9,
+                    [](int, int) { return false; }),
+            "zero movement, absent sink and failed driver must not report successful output");
+
+    std::promise<void> entered, release, updateStarted, updateCompleted;
+    auto enteredFuture = entered.get_future();
+    auto releaseFuture = release.get_future();
+    auto startedFuture = updateStarted.get_future();
+    auto completedFuture = updateCompleted.get_future();
+    bool dispatchedBeforeCommit = false;
+    bool committed = false;
+    values["control.y_enabled"] = false;
+    std::thread output([&] {
+        dispatchedBeforeCommit = state.dispatchTrackingMovement(
+            current->revision(), state.getResetToken(), 8, -9, [&](int, int) {
+                entered.set_value();
+                return releaseFuture.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+            });
+    });
+    const bool reached = enteredFuture.wait_for(std::chrono::seconds(1)) == std::future_status::ready;
+    std::thread update([&] {
+        updateStarted.set_value();
+        committed = state.applyTrackingParameters(values, current->revision()).result.ok();
+        updateCompleted.set_value();
+    });
+    const bool started = startedFuture.wait_for(std::chrono::seconds(1)) == std::future_status::ready;
+    const bool serialized = completedFuture.wait_for(std::chrono::milliseconds(20))
+        == std::future_status::timeout;
+    release.set_value();
+    output.join();
+    update.join();
+    require(reached && started && serialized && dispatchedBeforeCommit && committed,
+            "parameter publication must wait until the preceding physical dispatch completes");
+    require(!state.dispatchTrackingMovement(state.trackingConfig().snapshot()->revision(),
+                state.getResetToken(), 8, -9, sink),
+            "both disabled axes must reject output after their commit completes");
+}
+
+void testProfileChangePreservesDispatchedCalibrationAndTiming() {
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    const auto before = state.trackingConfig().snapshot();
+    const auto commandTime = std::chrono::steady_clock::now();
+    const auto settings = GameSettings::getSettings("cs2");
+    PendingCommandPredictor predictor;
+    PendingCommandPredictor::PredictionResult original;
+    {
+        const aimer::TrackingConfigScope scope(before);
+        predictor.recordSuccessfulCommand(commandTime + std::chrono::milliseconds(1), 10, -6);
+        original = predictor.predict(
+            {40.0f, -20.0f}, {}, 0.0f, 0.0f, 16.0, commandTime,
+            settings, 1.0f, 2560.0f, 1600.0f, AimMappingMode::AdaptiveResolution);
+    }
+    auto values = before->values();
+    values["control.x_enabled"] = false;
+    values["control.y_enabled"] = false;
+    values["control.body_anchor_offset_ratio"] = 0.20;
+    values["control.cs2_jacobian_calibration_x"] = 2.0;
+    values["control.cs2_jacobian_calibration_y"] = 0.5;
+    values["prediction.actuation_delay"] = 100.0;
+    values["prediction.command_history"] = 0.0;
+    const auto changed = state.applyTrackingParameters(values, before->revision());
+    require(changed.result.ok(), "joint axis/calibration/prediction profile must validate");
+    aimer::TrackingConfigScope scope(changed.result.snapshot);
+    const auto pending = predictor.predict(
+        {40.0f, -20.0f}, {}, 0.0f, 0.0f, 16.0, commandTime,
+        settings, 1.0f, 2560.0f, 1600.0f, AimMappingMode::AdaptiveResolution);
+    require(pending.pendingCommandEffectPx.x > 0.0f &&
+                pending.pendingCommandEffectPx.y < 0.0f &&
+                pending.pendingCommandEffectPx == original.pendingCommandEffectPx &&
+                pending.error == original.error,
+            "joint profile changes must not discard or reinterpret previously successful physical events");
+    require(aimer::activeTrackingConfigSnapshot() == changed.result.snapshot,
+            "per-command prediction must restore the current tick configuration");
+    const auto stillPending = predictor.predict(
+        {40.0f, -20.0f}, {}, 0.0f, 0.0f, 16.0, commandTime,
+        settings, 1.0f, 2560.0f, 1600.0f, AimMappingMode::AdaptiveResolution);
+    require(stillPending.pendingCommandEffectPx == pending.pendingCommandEffectPx,
+            "prediction must not consume a successful event before its observed effect time");
+    const auto observed = predictor.predict(
+        {40.0f, -20.0f}, {}, 0.0f, 0.0f, 16.0,
+        commandTime + std::chrono::milliseconds(7), settings, 1.0f,
+        2560.0f, 1600.0f, AimMappingMode::AdaptiveResolution);
+    require(observed.pendingCommandEffectPx == cv::Point2f{},
+            "a frame observing the original effect time must retire the successful event");
+    const auto expired = predictor.predict(
+        {40.0f, -20.0f}, {}, 0.0f, 0.0f, 16.0,
+        commandTime + std::chrono::seconds(2), settings, 1.0f,
+        2560.0f, 1600.0f, AimMappingMode::AdaptiveResolution);
+    require(expired.pendingCommandEffectPx == cv::Point2f{},
+            "preserved physical history must expire through the original time window");
+}
+
+void testPendingCommandsPruneIndependentTimingAcrossProfiles() {
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    auto current = state.trackingConfig().snapshot();
+    const auto applyTiming = [&](const double delay, const double history) {
+        auto values = current->values();
+        values["prediction.actuation_delay"] = delay;
+        values["prediction.command_history"] = history;
+        values["prediction.maximum_horizon"] = 100.0;
+        const auto changed = state.applyTrackingParameters(values, current->revision());
+        require(changed.result.ok(), "bounded independent prediction timing must validate");
+        current = changed.result.snapshot;
+    };
+    const auto commandTime = std::chrono::steady_clock::now();
+    const auto settings = GameSettings::getSettings("cs2");
+    PendingCommandPredictor predictor;
+    const auto predict = [&](const int frameMs, const double horizonMs) {
+        const aimer::TrackingConfigScope scope(current);
+        return predictor.predict({40.0f, -20.0f}, {}, 0.0f, 0.0f, horizonMs,
+            commandTime + std::chrono::milliseconds(frameMs), settings, 1.0f,
+            2560.0f, 1600.0f, AimMappingMode::AdaptiveResolution);
+    };
+    applyTiming(30.0, 50.0);
+    {
+        const aimer::TrackingConfigScope scope(current);
+        predictor.recordSuccessfulCommand(commandTime, 10, -6);
+    }
+    applyTiming(0.0, 50.0);
+    {
+        const aimer::TrackingConfigScope scope(current);
+        predictor.recordSuccessfulCommand(commandTime + std::chrono::milliseconds(1), -8, 5);
+    }
+    applyTiming(10.0, 2.0);
+    {
+        const aimer::TrackingConfigScope scope(current);
+        predictor.recordSuccessfulCommand(commandTime + std::chrono::milliseconds(2), -3, 2);
+    }
+    require(predict(5, 16.0).pendingCommandEffectPx == cv::Point2f{},
+            "observed and expired later entries must retire behind an unobserved earlier entry");
+    const auto unexpired = predict(29, 16.0);
+    require(unexpired.pendingCommandEffectPx.x > 0.0f &&
+                unexpired.pendingCommandEffectPx.y < 0.0f,
+            "later timing revisions must preserve the earlier unexpired successful event");
+    require(predict(30, 16.0).pendingCommandEffectPx == cv::Point2f{},
+            "the remaining event must retire at its own observed effect time");
+
+    predictor.reset();
+    applyTiming(100.0, 5.0);
+    {
+        const aimer::TrackingConfigScope scope(current);
+        predictor.recordSuccessfulCommand(commandTime, 10, -6);
+    }
+    applyTiming(0.0, 500.0);
+    require(predict(5, 100.0).pendingCommandEffectPx.x > 0.0f,
+            "an unobserved command must remain at its original history boundary");
+    require(predict(6, 100.0).pendingCommandEffectPx == cv::Point2f{},
+            "extending a later profile history must not extend the old command expiry");
+    predictor.reset();
+    require(predict(0, 100.0).pendingCommandEffectPx == cv::Point2f{},
+            "explicit reset must remove all successful command history");
+}
+
+void testAxisRatiosRetainOfflineStabilityAndSharedLimits() {
+    for (const float ratio : {0.5f, 1.0f, 1.5f}) {
+        ContinuousAimController controller;
+        controller.reset();
+        ContinuousAimController::Tuning tuning;
+        tuning.xTrackingRatio = ratio;
+        tuning.yTrackingRatio = 2.0f - ratio;
+        cv::Point2f error{300.0f, -200.0f};
+        for (int tick = 0; tick < 2500; ++tick) {
+            const cv::Point2f velocity = tick < 1250
+                ? cv::Point2f{100.0f, -60.0f} : cv::Point2f{-150.0f, 90.0f};
+            if (tick % 5 == 0)
+                controller.begin(static_cast<std::uint64_t>(tick / 5 + 1),
+                    error, velocity, std::hypot(error.x, error.y), 1.0f, 0.8f,
+                    tick == 1250, tick == 1250, true, tuning);
+            const auto output = controller.step(0.002);
+            require(std::isfinite(output.currentRateX) && std::isfinite(output.currentRateY) &&
+                        std::hypot(output.currentRateX, output.currentRateY) <= controller.rateLimit() + 0.1f,
+                    "axis ratios must not bypass the common rate limit");
+            error += velocity * 0.002f -
+                cv::Point2f{static_cast<float>(output.dx), static_cast<float>(output.dy)};
+            require(std::hypot(error.x, error.y) < 380.0f,
+                    "offline ratio loop must remain bounded through signed velocity reversal");
+            if (tick > 2400)
+                require(std::abs(error.x) < 40.0f && std::abs(error.y) < 40.0f,
+                        "offline ratio loop must settle within its declared synthetic error budget");
+        }
+        controller.reset();
+        controller.begin(1, {1000.0f, -1000.0f}, {15000.0f, -15000.0f},
+            1400.0f, 1.0f, 0.8f, false, false, true, tuning);
+        cv::Point2f previous{};
+        for (int tick = 0; tick < 200; ++tick) {
+            const auto output = controller.step(0.002);
+            const cv::Point2f rate{output.currentRateX, output.currentRateY};
+            require(std::hypot(rate.x, rate.y) <= controller.rateLimit() + 0.1f &&
+                        std::hypot(rate.x - previous.x, rate.y - previous.y) / 0.002f
+                            <= controller.accelerationLimit() + 1.0f,
+                    "high ratio demand must retain common vector rate and acceleration limits");
+            previous = rate;
+        }
+    }
 }
 
 void testDirectionChangeUsesAxisLocalAccelerationBoundedBraking() {
@@ -5031,11 +5381,29 @@ void testHotkeyParsingAndRuntimeUpdates() {
     require(!validateHotkeyBindings(
                  {"Q", "none", "none", "none"}).valid,
             "ordinary keyboard keys must require a modifier");
+    const auto adaptiveBinding = validateHotkeyBindings({"none", "none", "none", "none", "ctrl+f10"});
+    require(adaptiveBinding.valid && adaptiveBinding.normalized.headBodyAdaptive == "Ctrl+F10",
+            "head/body adaptive binding must use the common canonical grammar");
+    require(!validateHotkeyBindings({"F10", "none", "none", "none", "Ctrl+F10"}).valid,
+            "head/body adaptive binding must participate in main-key conflicts");
 
     RuntimeState state(
         {"ct", "ct_head", "t", "t_head"}, "ct_head", 1.0f, 1.0f,
         "gpu", 0, "test", {"none", "none", "none", "none"});
     state.setAimAnchorStatus(7, 3);
+    auto expected = state.trackingConfig().snapshot()->values();
+    for (bool enabled : {true, false, true, false}) {
+        require(state.toggleHeadBodyAdaptive(), "head/body hotkey must toggle through guarded parameter mutation");
+        expected["selection.body_first_head_fallback_enabled"] = enabled;
+        require(state.trackingConfig().snapshot()->values() == expected,
+                "head/body hotkey must preserve every other parameter");
+    }
+    const std::string adaptiveSession = "12345678-1234-1234-1234-123456789abc";
+    require(state.lockTrackingParameters(adaptiveSession, GetCurrentProcessId(), 30000).ok,
+            "controlled head/body lock must start");
+    require(!state.toggleHeadBodyAdaptive() && state.trackingConfig().snapshot()->values() == expected,
+            "head/body hotkey must preserve parameters during configuration protection");
+    require(state.unlockTrackingParameters(adaptiveSession).ok, "controlled head/body lock must release");
     require(state.getAimAnchorRevision() == 7 &&
                 state.getAimRegionSwitchCount() == 3,
             "runtime aim-anchor status must round-trip atomically per field");
@@ -5114,6 +5482,13 @@ void testHotkeyParsingAndRuntimeUpdates() {
             "pause and resume must have independent runtime bindings");
     require(state.getHotkeyBindings().resume == "Ctrl+Mouse5",
             "resume binding must be stored independently from pause");
+    const auto adaptiveResponse = ControlServerTestAccess::request(captureServer,
+        "{\"command\":\"set_hotkey_head_body_adaptive\",\"value\":\"F10\"}");
+    require(adaptiveResponse.find("\"ok\":true") != std::string::npos &&
+                adaptiveResponse.find("\"hotkey_head_body_adaptive\":\"F10\"") != std::string::npos,
+            "Core must accept and confirm the head/body adaptive binding");
+    require(state.getHotkeyBindings().headBodyAdaptive == "F10",
+            "head/body adaptive binding must persist in runtime state");
 
     require(!state.getDebugPreviewSettings().enabled &&
                 state.getDebugPreviewSettings().showDetections &&
@@ -5267,6 +5642,12 @@ int main() {
         RUN_TEST(testControllerTuningGmcAndReacquireLimits);
         RUN_TEST(testFireGainSchedulerWindowsAndImmediateDisqualification);
         RUN_TEST(testTrackAgeAndControllerGainEligibility);
+        RUN_TEST(testDefaultControllerTrajectoryGolden);
+        RUN_TEST(testAxisDemandRatiosAndIndependentDisable);
+        RUN_TEST(testTrackingDispatchUsesCurrentCommittedAxes);
+        RUN_TEST(testProfileChangePreservesDispatchedCalibrationAndTiming);
+        RUN_TEST(testPendingCommandsPruneIndependentTimingAcrossProfiles);
+        RUN_TEST(testAxisRatiosRetainOfflineStabilityAndSharedLimits);
         RUN_TEST(testDirectionChangeUsesAxisLocalAccelerationBoundedBraking);
         RUN_TEST(testTrackingTraceIsBoundedAndDrainable);
         RUN_TEST(testAimRegionStatusAndTraceTruthProjection);

@@ -4,9 +4,17 @@
 
 ## Dependencies and contract
 
-The service links Qt Core, `aime_runtime`, `aime_config` and `DataMigration`. The native validator implements [DesktopSettings.schema.json](../../../contracts/DesktopSettings.schema.json). CMake embeds the SHA-256 of this definition in the data contract. A changed definition requires explicit migration. The contract includes the original Profile schema and frozen parameter manifest identity; build IDs do not select a new data slot.
+The service links Qt Core, `aime_runtime`, `aime_config` and `DataMigration`. The native validator implements [DesktopSettings.schema.json](../../../contracts/DesktopSettings.schema.json). CMake embeds the SHA-256 of this definition in the data contract. It accepts the current definition and the previous four-hotkey definition `cc2f6e78197d8e0e0e1ebf9bb7de485f5c862eb3bcb52524fe2538947ce7c805`, with all other contract fields unchanged. Previous documents gain an unbound `hotkey_head_body_adaptive` preference in memory; their source bytes and catalog identity remain unchanged. Explicit commits write the current definition and preserve previous bytes in immutable history. Unknown definitions require explicit migration. The contract includes the original Profile schema and frozen parameter manifest identity; build IDs do not select a new data slot.
 
 Settings hold only validated user preferences and a Profile reference. Target, finite sensitivity within Core's float range, strength, canonical hotkeys, Benchmark draft strings and window dimensions are checked. Hotkeys retain the original main-key conflict and reserved-combination rules. Incomplete Benchmark strings remain valid drafts; session launch validation belongs to the Benchmark coordinator. Unknown fields, runtime identity, credentials, duplicate JSON keys, invalid types, oversized/deep documents and incompatible contracts are rejected.
+
+`decodeForInheritance(document)` is a read-only cross-slot source validator. It
+also accepts the pinned legacy 129-value manifest with either known Settings
+definition, validates the unchanged source contract and preferences, and requires
+the Profile reference manifest to match that contract. It does not convert or
+publish documents. Own-slot `decode` and recovery retain the current manifest
+boundary; ConfigurationService verifies the source Profile bytes and performs
+conversion only when publishing a new slot.
 
 ## Public API
 
@@ -14,6 +22,7 @@ Settings hold only validated user preferences and a Profile reference. Target, f
 | --- | --- |
 | `SettingsStore(RuntimeContext context, const TrackingConfig &config, WriteObserver observer = {})` | Copies the validated context and borrows config. Requires the desktop Settings schema. The observer is an optional synchronous test seam. |
 | `static DataContracts contracts(const TrackingConfig &config)` | Returns the Settings definition, Profile schema and manifest identities used by the existing migration layer. |
+| `static bool canReadContracts(std::string_view contract, const TrackingConfig &config)` | Requires exact current identities, allowing only the known previous Settings definition hash. |
 | `static std::string defaultValues()` | Returns the original known PanelSettings defaults represented in the v2 template. |
 | `static std::string validateValues(std::string_view values)` | Validates and returns the complete canonical preference object using the same native rules as decode/commit. |
 | `DesktopSettings decode(std::string_view document) const` | Validates the complete contract and typed preferences. Files referenced by the result are verified by `inspect`, `commit` and `restore`. |

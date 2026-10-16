@@ -42,6 +42,8 @@ struct BenchmarkResult {
     std::string verdicts_document;
     std::string read_error;
     std::vector<BenchmarkMetric> metrics;
+    // Original bytes retained only after package/Profile identity validation.
+    std::string profile_document;
 };
 // Parses bounded data only. Original bytes and optional extensions remain in the DTO.
 class BenchmarkResultReader final {

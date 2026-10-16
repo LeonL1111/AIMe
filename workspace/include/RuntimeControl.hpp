@@ -11,6 +11,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <limits>
 #include <mutex>
 #include <optional>
@@ -506,6 +507,7 @@ public:
                                         const std::string &binding,
                                         std::string *error = nullptr);
     [[nodiscard]] HotkeyBindings getHotkeyBindings() const;
+    [[nodiscard]] bool toggleHeadBodyAdaptive();
     [[nodiscard]] std::uint64_t getHotkeyGeneration() const;
 
     void requestShutdown();
@@ -670,6 +672,10 @@ public:
     [[nodiscard]] std::uint64_t getResetToken() const;
 
     [[nodiscard]] const aimer::TrackingConfig &trackingConfig() const noexcept;
+    // Serialize final dispatch with parameter commits; callbacks must not re-enter mutation.
+    [[nodiscard]] bool dispatchTrackingMovement(
+        std::uint64_t revision, std::uint64_t resetToken, int dx, int dy,
+        const std::function<bool(int, int)> &dispatch) const;
 
     [[nodiscard]] TrackingParametersLockInfo
     trackingParametersLockInfo();

@@ -106,8 +106,11 @@ void ConfigurationService::recordCommitted(const CommittedSettings &settings) co
     storage::directory(catalog, catalog.data_root);
     storage::SettingsOwner owner(catalog);
     auto document = readCatalog(catalog);
+    const auto sourceBytes = storage::read(context_, context_.data_root / "settings.json");
+    if (runtime::sha256Text(sourceBytes.toStdString()) != settings.document_sha256) fail("CONFIG_SETTINGS_CHANGED");
+    const auto sourceDocument = runtime::detail::objectFromJson(sourceBytes.toStdString());
     const Json entry = {{"settings_document_sha256", settings.document_sha256},
-        {"data_contract", Json::parse(dataContractsJson(SettingsStore::contracts(config_)))}};
+        {"data_contract", sourceDocument.at("data_contract")}};
     const bool same = document.at("releases").contains(context_.release_id)
         && document.at("releases").at(context_.release_id) == entry;
     if (same) return; // A compatible restart or rollback never rewrites the index.
@@ -140,8 +143,6 @@ ConfigurationLoad ConfigurationService::initialize() const {
         if (id.empty()) return {};
         if (id == context_.release_id) fail("CONFIG_INHERIT_CURRENT_MISSING");
         const auto &entry = catalog.at("releases").at(id);
-        if (entry.at("data_contract") != Json::parse(dataContractsJson(SettingsStore::contracts(config_))))
-            fail("CONFIG_INHERIT_INCOMPATIBLE");
         auto prior = context_;
         prior.data_root = runtime::checkedAbsolutePath(context_.data_root.parent_path() / runtime::pathFromUtf8(id));
         runtime::requireUnprotectedPath(prior.data_root, context_.protected_roots);
@@ -156,10 +157,21 @@ ConfigurationLoad ConfigurationService::initialize() const {
             sourceBytes = storage::read(prior, history).toStdString();
             if (runtime::sha256Text(sourceBytes) != indexedHash) fail("CONFIG_INHERIT_SETTINGS_HASH");
         }
-        source = SettingsStore(prior, config_).decode(sourceBytes);
-        (void)ProfileService(prior, config_).load(source.profile);
+        if (runtime::detail::objectFromJson(sourceBytes).at("data_contract") != entry.at("data_contract"))
+            fail("CONFIG_INHERIT_INCOMPATIBLE");
+        source = SettingsStore(prior, config_).decodeForInheritance(sourceBytes);
         profileBytes = storage::read(prior, prior.data_root / runtime::pathFromUtf8(source.profile.relative_profile_path)).toStdString();
         if (runtime::sha256Text(profileBytes) != source.profile.document_sha256) fail("CONFIG_INHERIT_PROFILE_HASH");
+        aimer::TrackingProfile profile;
+        try { profile = aimer::ProfileCodec::decodeCompatible(profileBytes, config_); }
+        catch (const std::invalid_argument &error) { throw std::runtime_error(error.what()); }
+        if (profile.profileSha256 != source.profile.profile_sha256 || profile.manifestSha256 != source.profile.manifest_sha256)
+            fail("CONFIG_INHERIT_PROFILE_HASH");
+        if (profile.manifestSha256 != config_.snapshot()->manifestSha256()) {
+            const auto converted = aimer::ProfileCodec::convertForApplication(profileBytes, config_,
+                QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs).toStdString());
+            profileBytes = aimer::ProfileCodec::encode(converted, config_);
+        }
     } catch (const std::runtime_error &error) { return {std::nullopt, error.what()}; }
     const auto reference = ProfileService(context_, config_, observer_).prepare(profileBytes);
     auto committed = SettingsStore(context_, config_, observer_).commit(reference, source.values_json, "");
@@ -174,7 +186,7 @@ ImportedConfiguration ConfigurationService::readV1(const runtime::fs::path &sett
     if (settings.contains("schema") || settings.contains("data_contract")) fail("CONFIG_IMPORT_SCHEMA");
     auto values = Json::parse(SettingsStore::defaultValues());
     for (const auto *key : {"target", "game_sensitivity", "tracking_strength", "hotkey_pause", "hotkey_resume",
-            "hotkey_ct_head", "hotkey_t_head", "tracking_profile_name"})
+            "hotkey_ct_head", "hotkey_t_head", "hotkey_head_body_adaptive", "tracking_profile_name"})
         if (settings.contains(key)) values[key] = settings.at(key);
     if (!settings.contains("hotkey_pause") && settings.contains("hotkey_pause_toggle")) values["hotkey_pause"] = settings.at("hotkey_pause_toggle");
     if (settings.contains("benchmark_draft")) {
@@ -221,7 +233,7 @@ ImportedConfiguration ConfigurationService::readV1(const runtime::fs::path &sett
     }
     const auto bytes = readSelected(file);
     aimer::TrackingProfile profile;
-    try { profile = aimer::ProfileCodec::decode(bytes, config_); }
+    try { profile = aimer::ProfileCodec::decodeCompatible(bytes, config_); }
     catch (const std::invalid_argument &error) { throw std::runtime_error(error.what()); }
     if (profile.profileSha256 != expected) fail("CONFIG_IMPORT_PROFILE_HASH");
     return {bytes, std::move(validated)};

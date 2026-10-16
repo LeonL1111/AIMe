@@ -13,6 +13,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QFile>
 #include <QComboBox>
 #include <QLineEdit>
+#include <QRegularExpression>
 #include <QtTest>
 #include <cmath>
 #include <limits>
@@ -32,10 +33,35 @@ private:
     }
 
 private slots:
+    void completeOfflineDraftSurvivesFirstSnapshot() {
+        aimer::TrackingConfig config;
+        aime::desktop::ParameterEditModel edits(config);
+        const auto defaults = config.defaultValues();
+        QVERIFY(edits.loadSavedDraft(defaults, true));
+        QCOMPARE(edits.dirtyCount(), 0);
+        QVERIFY(edits.hasDraft());
+        QVERIFY(!edits.loadSavedDraft(defaults, true));
+        auto current = defaults;
+        current["motion.ocm_history_capacity"] = std::int64_t{14};
+        QVERIFY(edits.updateRuntimeSnapshot("new-core", 1, current));
+        QCOMPARE(edits.draftValues(), defaults);
+        QVERIFY(edits.hasConflicts());
+        QVERIFY(edits.isConflicted("motion.ocm_history_capacity"));
+        QVERIFY(edits.beginEditing("motion.ocm_history_capacity"));
+        edits.endEditing("motion.ocm_history_capacity");
+        QCOMPARE(edits.draftValues(), defaults);
+        edits.discardDraft();
+        QVERIFY(!edits.hasDraft()); QVERIFY(!edits.hasConflicts());
+        QCOMPARE(edits.draftValues(), current);
+        QVERIFY(edits.loadSavedDraft(current, true));
+        QCOMPARE(edits.dirtyCount(), 0); QVERIFY(edits.hasDraft());
+        QVERIFY(edits.acknowledgeApplied("new-core", 1, current));
+        QVERIFY(!edits.hasDraft());
+    }
     void catalogCoversEveryManifestParameter() {
         aimer::TrackingConfig config;
         aime::desktop::ParameterEditModel edits(config);
-        QCOMPARE(edits.definitions().size(), std::size_t{129});
+        QCOMPARE(edits.definitions().size(), std::size_t{133});
         QCOMPARE(edits.modules().size(), std::size_t{11});
         aime::desktop::ParameterTableModel table(edits);
         QAbstractItemModelTester tester(&table, QAbstractItemModelTester::FailureReportingMode::QtTest);
@@ -43,10 +69,11 @@ private slots:
         const bool opened = fixture.open(QIODevice::ReadOnly);
         QVERIFY(opened);
         const auto manifest = aime::runtime::detail::objectFromJson(fixture.readAll().toStdString());
-        QCOMPARE(table.rowCount(), 129);
+        QCOMPARE(table.rowCount(), 133);
         QCOMPARE(table.columnCount(), aime::desktop::ParameterTableModel::ColumnCount);
         std::set<QString> names;
         std::set<QString> modules;
+        const QRegularExpression chineseText(QStringLiteral("[\\x{4e00}-\\x{9fff}]"));
         for (int row = 0; row < table.rowCount(); ++row) {
             const auto index = table.index(row, aime::desktop::ParameterTableModel::NameColumn);
             const auto name = index.data(aime::desktop::ParameterTableModel::ParameterNameRole).toString();
@@ -56,7 +83,14 @@ private slots:
             QCOMPARE(name.toStdString(), expected.at("name").get<std::string>());
             QCOMPARE(index.data(aime::desktop::ParameterTableModel::ModuleRole).toString().toStdString(),
                 expected.at("module").get<std::string>());
-            QCOMPARE(index.data().toString().toStdString(), expected.at("label_zh").get<std::string>());
+            const auto chinese = index.data().toString();
+            QVERIFY(chinese.contains(chineseText));
+            QVERIFY(!chinese.contains(name));
+            const auto tooltip = index.data(Qt::ToolTipRole).toString();
+            QVERIFY(tooltip.contains(name));
+            QVERIFY(tooltip.contains(QStringLiteral("说明：")));
+            QVERIFY(tooltip.contains(QStringLiteral("默认值：")));
+            QVERIFY(index.data(aime::desktop::ParameterTableModel::SearchTextRole).toString().contains(chinese));
             const auto type = static_cast<aimer::TrackingParameterType>(index.data(aime::desktop::ParameterTableModel::TypeRole).toInt());
             QCOMPARE(std::string(aimer::toString(type)), expected.at("type").get<std::string>());
             const auto editable = table.flags(table.index(row, aime::desktop::ParameterTableModel::DraftColumn)).testFlag(Qt::ItemIsEditable);
@@ -64,15 +98,92 @@ private slots:
             const auto &definition = config.definitions().at(static_cast<std::size_t>(row));
             QVERIFY(definition.defaultValue == *edits.draftValue(definition.name));
             if (definition.type != aimer::TrackingParameterType::Boolean)
-                QCOMPARE(table.index(row, aime::desktop::ParameterTableModel::DraftColumn).data().toString().toStdString(), definition.defaultText);
+                QCOMPARE(table.index(row, aime::desktop::ParameterTableModel::DraftColumn)
+                    .data(aime::desktop::ParameterTableModel::ExactTextRole).toString().toStdString(), definition.defaultText);
             modules.insert(index.data(aime::desktop::ParameterTableModel::ModuleRole).toString());
         }
-        QCOMPARE(names.size(), std::size_t{129});
+        QCOMPARE(names.size(), std::size_t{133});
         QCOMPARE(modules.size(), std::size_t{11});
         for (std::size_t i = 0; i < config.modules().size(); ++i) {
             QCOMPARE(config.modules()[i].id, manifest.at("module_definitions").at(i).at("id").get<std::string>());
             QCOMPARE(config.modules()[i].labelZh, manifest.at("module_definitions").at(i).at("label_zh").get<std::string>());
         }
+    }
+
+    void compactDisplayKeepsExactEditorAndHash() {
+        using Table = aime::desktop::ParameterTableModel;
+        aimer::TrackingConfig config;
+        aime::desktop::ParameterEditModel edits(config);
+        auto current = config.defaultValues();
+        const auto name = std::string("association.low_max_cost");
+        const auto first = std::nextafter(0.55, 1.0);
+        const auto second = std::nextafter(first, 1.0);
+        current[name] = first;
+        QVERIFY(edits.updateRuntimeSnapshot("precise-core", 1, current));
+        QVERIFY(edits.setDraftValue(name, second));
+        const auto currentHash = config.profileSha256(*edits.currentValues());
+        const auto draftHash = config.profileSha256(edits.draftValues());
+        Table table(edits);
+        QAbstractItemModelTester tester(&table, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        const auto row = static_cast<int>(rowFor(table, QString::fromStdString(name)));
+        const auto runtime = table.index(row, Table::CurrentColumn);
+        const auto draft = table.index(row, Table::DraftColumn);
+        QCOMPARE(runtime.data().toString(), QStringLiteral("0.55")); QCOMPARE(draft.data().toString(), QStringLiteral("0.55"));
+        const auto firstText = QString::fromStdString(config.parameterText(name, first));
+        const auto secondText = QString::fromStdString(config.parameterText(name, second));
+        QVERIFY(firstText != secondText);
+        QCOMPARE(runtime.data(Table::ExactTextRole).toString(), firstText);
+        QCOMPARE(draft.data(Table::ExactTextRole).toString(), secondText);
+        QCOMPARE(draft.data(Qt::EditRole).toDouble(), second);
+        QCOMPARE(runtime.data(Table::CurrentValueRole).toDouble(), first);
+        QVERIFY(draft.data(Qt::AccessibleDescriptionRole).toString().contains(secondText));
+        QVERIFY(draft.data(Table::DirtyRole).toBool());
+        for (int r = 0; r < table.rowCount(); ++r) for (int c = 0; c < Table::ColumnCount; ++c) {
+            (void)table.index(r, c).data(); (void)table.index(r, c).data(Table::ExactTextRole);
+            (void)table.index(r, c).data(Qt::AccessibleDescriptionRole);
+        }
+        QCOMPARE(config.profileSha256(*edits.currentValues()), currentHash);
+        QCOMPARE(config.profileSha256(edits.draftValues()), draftHash);
+        QSignalSpy changed(&table, &QAbstractItemModel::dataChanged);
+        QVERIFY(!table.setData(draft, QStringLiteral("not-a-number")));
+        QVERIFY(!changed.isEmpty());
+        const auto roles = qvariant_cast<QList<int>>(changed.last().at(2));
+        QVERIFY(roles.contains(Table::ExactTextRole)); QVERIFY(roles.contains(Qt::AccessibleDescriptionRole));
+        QCOMPARE(draft.data().toString(), QStringLiteral("not-a-number"));
+        QCOMPARE(draft.data(Table::ExactTextRole).toString(), QStringLiteral("not-a-number"));
+        QCOMPARE(draft.data(Qt::EditRole).toString(), QStringLiteral("not-a-number"));
+        QCOMPARE(config.profileSha256(edits.draftValues()), draftHash);
+    }
+    void chineseSearchKeepsCanonicalValues() {
+        aimer::TrackingConfig config;
+        aime::desktop::ParameterEditModel edits(config);
+        const auto values = edits.draftValues();
+        const auto before = config.profileSha256(values);
+        aime::desktop::ParameterTableModel table(edits);
+        aime::desktop::ParameterFilterProxyModel proxy;
+        proxy.setSourceModel(&table);
+        proxy.setSearchText(QStringLiteral("身体瞄点偏移比例"));
+        QCOMPARE(proxy.rowCount(), 1);
+        QCOMPARE(proxy.index(0, 0).data(aime::desktop::ParameterTableModel::ParameterNameRole).toString(),
+            QStringLiteral("control.body_anchor_offset_ratio"));
+        proxy.setSearchText(QStringLiteral("CONTROL.BODY_ANCHOR_OFFSET_RATIO"));
+        QCOMPARE(proxy.rowCount(), 1);
+        QVERIFY(proxy.index(0, 0).data(Qt::ToolTipRole).toString().contains(QStringLiteral("28%")));
+        QVERIFY(proxy.index(0, 0).data(Qt::ToolTipRole).toString().contains(QStringLiteral("范围：-0.4～0.4")));
+        proxy.setSearchText(QStringLiteral("归一化新息平方"));
+        QCOMPARE(proxy.rowCount(), 3);
+        for (const auto name : {"control.x_enabled", "control.y_enabled",
+                                "control.x_tracking_ratio", "control.y_tracking_ratio"}) {
+            proxy.setSearchText(QString::fromUtf8(name));
+            QCOMPARE(proxy.rowCount(), 1);
+            const auto index = proxy.index(0, 0);
+            QVERIFY(index.data().toString().contains(name[8] == 'x' ? QStringLiteral("水平") : QStringLiteral("垂直")));
+            QVERIFY(index.data(Qt::ToolTipRole).toString().contains(QString::fromUtf8(name)));
+        }
+        QCOMPARE(table.moduleLabel(QStringLiteral("observer")), QStringLiteral("状态观测器"));
+        QCOMPARE(edits.draftValues(), values);
+        QCOMPARE(config.profileSha256(edits.draftValues()), before);
+        QCOMPARE(edits.dirtyCount(), 0);
     }
 
     void typedDraftsAndDerivedValues() {
@@ -273,7 +384,7 @@ private slots:
         aime::desktop::ParameterTableModel source(edits);
         aime::desktop::ParameterFilterProxyModel proxy;
         proxy.setSourceModel(&source);
-        QCOMPARE(proxy.rowCount(), 129);
+        QCOMPARE(proxy.rowCount(), 133);
         proxy.setModuleId(QStringLiteral("gmc"));
         proxy.setSearchText(QStringLiteral("grid_size"));
         QVERIFY(proxy.rowCount() >= 1);

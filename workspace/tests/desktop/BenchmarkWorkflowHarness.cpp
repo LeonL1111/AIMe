@@ -13,6 +13,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QPushButton>
+#include <QMessageBox>
 #include <QTabWidget>
 #include <QTest>
 #include <QTimer>
@@ -27,7 +28,7 @@ int main(int argc, char **argv) {
     QCommandLineParser parser;
     parser.addOption({"context", "Isolated development context", "file"});
     parser.addOption({"workspace", "Development root", "directory"});
-    parser.addOption({"case", "complete or stop", "case", "stop"});
+    parser.addOption({"case", "complete, stop or close-stop", "case", "stop"});
     parser.process(app);
     Json report = {{"result", "failed"}, {"gui_reopened", false}, {"report_loaded", false}};
     bool finished = false;
@@ -51,7 +52,7 @@ int main(int argc, char **argv) {
         auto client = std::make_unique<dt::ControlClient>();
         auto window = std::make_unique<dt::MainWindow>();
         window->resize(760, 460); window->show(); window->bindRuntime(*client, context, true, file, options);
-        window->findChild<QTabWidget *>("pageTabs")->setCurrentIndex(3);
+        window->findChild<QTabWidget *>("pageTabs")->setCurrentWidget(window->findChild<QWidget *>("benchmarkPage"));
         QTimer tick, deadline; tick.setInterval(50); deadline.setSingleShot(true);
         std::optional<dt::WindowsChildProcess> core = std::nullopt;
         std::optional<dt::WindowsChildProcess> worker = std::nullopt;
@@ -83,16 +84,15 @@ int main(int argc, char **argv) {
                     start->setFocus();
                     if (!start->isEnabled()) return;
                     start->click();
-                    if (!coordinator->protectedSession()) { report["error"] = coordinator->stateText().toStdString(); finish(2); return; }
-                    if (window->pollingInterval() != std::chrono::milliseconds(10000)
-                            || window->parameterPollingInterval() != std::chrono::milliseconds(10000)) { finish(20); return; }
                     report["core_instance"] = context.instance_id;
                     phase = 1;
                 } else if (phase == 1) {
                     if (coordinator->sessionJson().isEmpty()) {
-                        if (!coordinator->protectedSession()) { report["error"] = coordinator->stateText().toStdString(); finish(3); }
+                        if (!coordinator->protectedSession() && !profiles->isBusy()) { report["error"] = coordinator->stateText().toStdString(); finish(3); }
                         return;
                     }
+                    if (window->pollingInterval() != std::chrono::milliseconds(10000)
+                            || window->parameterPollingInterval() != std::chrono::milliseconds(10000)) { finish(20); return; }
                     const auto session = Json::parse(coordinator->sessionJson().toStdString());
                     if (session.at("state") != "warmup" && session.at("state") != "recording") return;
                     const auto identity = Json::parse(client->identityJson().toStdString());
@@ -102,13 +102,27 @@ int main(int argc, char **argv) {
                         std::stoull(session.at("process_creation_filetime").get<std::string>()),
                         rt::pathFromUtf8(session.at("python_exe").get<std::string>())}));
                     sessionId = session.at("session_id").get<std::string>(); report["session_id"] = sessionId;
-                    if (!window->close()) { finish(4); return; }
+                    if (window->close()) { finish(4); return; }
+                    auto *dialog = window->findChild<QMessageBox *>(QStringLiteral("benchmarkCloseDialog"));
+                    if (!dialog) { finish(4); return; }
+                    QTest::keyClick(dialog, Qt::Key_Escape);
+                    QCoreApplication::sendPostedEvents(dialog, QEvent::DeferredDelete);
+                    if (!window->isVisible() || core->exitCode() || worker->exitCode()) { finish(4); return; }
+                    if (window->close()) { finish(4); return; }
+                    dialog = window->findChild<QMessageBox *>(QStringLiteral("benchmarkCloseDialog"));
+                    const auto action = parser.value("case") == "close-stop" ? QStringLiteral("endBenchmarkBeforeCloseButton")
+                        : QStringLiteral("backgroundBenchmarkCloseButton");
+                    auto *button = dialog ? dialog->findChild<QPushButton *>(action) : nullptr;
+                    if (!button || !button->isEnabled()) { finish(4); return; }
+                    button->click();
+                    if (parser.value("case") == "close-stop") { stopSent = true; phase = 2; return; }
+                    if (window->isVisible()) { finish(4); return; }
                     window.reset(); client.reset();
                     if (core->exitCode() || worker->exitCode()) { finish(5); return; }
                     client = std::make_unique<dt::ControlClient>(); window = std::make_unique<dt::MainWindow>();
                     window->resize(760, 460); window->show();
                     window->bindRuntime(*client, context, true, QString::fromStdWString((context.state_root / "launch-context.json").wstring()), options);
-                    window->findChild<QTabWidget *>("pageTabs")->setCurrentIndex(3);
+                    window->findChild<QTabWidget *>("pageTabs")->setCurrentWidget(window->findChild<QWidget *>("benchmarkPage"));
                     watchReport(); report["gui_reopened"] = true; phase = 2;
                 } else if (phase == 2) {
                     if (coordinator->sessionJson().isEmpty()) return;
@@ -117,18 +131,23 @@ int main(int argc, char **argv) {
                     if (session.at("state") == "warmup" || session.at("state") == "recording") {
                         if (!coordinator->protectedSession() || controller->stop()) { finish(7); return; }
                         if (!coordinator->canStop()) return;
-                        if (parser.value("case") == "stop" && !stopSent) {
-                            if (!coordinator->stop()) { finish(8); return; }
+                        if (parser.value("case") != "complete" && !stopSent) {
+                            if (parser.value("case") == "close-stop") {
+                                if (window->close()) { finish(8); return; }
+                                auto *end = window->findChild<QPushButton *>(QStringLiteral("endBenchmarkBeforeCloseButton"));
+                                if (!end || !end->isEnabled()) { finish(8); return; }
+                                end->click();
+                            } else if (!coordinator->stop()) { finish(8); return; }
                             stopSent = true;
                         }
                         return;
                     }
                     if (coordinator->protectedSession()) return;
-                    const auto expected = parser.value("case") == "stop" ? "interrupted" : "complete";
+                    const auto expected = parser.value("case") == "complete" ? "complete" : "interrupted";
                     if (session.at("state") != expected) { report["session"] = session; finish(9); return; }
                     if (!report.at("report_loaded").get<bool>() || !profiles || profiles->isBusy()) return;
                     const auto saved = dt::SettingsStore(context, config).inspect().current;
-                    if (!saved || saved->document_sha256 != savedSha || core->exitCode()) { finish(10); return; }
+                    if (!saved || saved->document_sha256 != savedSha || (core->exitCode() && parser.value("case") != "close-stop")) { finish(10); return; }
                     const auto parameters = Json::parse(client->parametersJson().toStdString());
                     if (parameters.at("locked") != false) { client->refreshParameters(); return; }
                     const auto directory = rt::fs::path(coordinator->outputPath().toStdWString());
@@ -138,10 +157,11 @@ int main(int argc, char **argv) {
                             || run.at("metrics").size() != 79) { finish(11); return; }
                     report["state"] = expected; report["source"] = run.at("source"); report["versions"] = run.at("benchmark_versions");
                     report["settings_preserved"] = true; report["output"] = rt::pathToUtf8(directory);
-                    if (!controller->stop()) { finish(12); return; }
+                    if (parser.value("case") != "close-stop" && !controller->stop()) { finish(12); return; }
                     phase = 3;
                 } else if (phase == 3 && core->exitCode()) {
                     if (*core->exitCode() != 0) { finish(13); return; }
+                    if (parser.value("case") == "close-stop" && window->isVisible()) { finish(13); return; }
                     finish(0);
                 }
             } catch (const std::exception &) { report["error"] = "A26_HARNESS_CHECK"; finish(14); }

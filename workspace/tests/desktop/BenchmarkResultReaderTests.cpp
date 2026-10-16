@@ -114,13 +114,14 @@ private slots:
         rejects([&] { (void)dt::BenchmarkResultReader::read(document.dump(), definitions()); }, "BENCH_EVALUATION_HASH");
     }
     void unversionedAndLegacyKeepOriginalValues() {
-        const std::string raw = R"({"version":"v1.23","metrics":{"zero":0,"missing":null,"sentinel":-1}})";
+        const std::string raw = R"({"version":"v1.23","metrics":{"zero":0,"missing":null,"sentinel":-1},"verdicts":{"TRACKING_QUALITY_PASS":"FAIL"}})";
         const auto value = dt::BenchmarkResultReader::read(raw);
         QCOMPARE(value.read_state, dt::BenchmarkReadState::Legacy);
         QVERIFY(!value.definition_verified);
         QVERIFY(value.versions.empty());
         QCOMPARE(value.metrics.size(), std::size_t{3});
         QCOMPARE(value.run_document, raw);
+        QCOMPARE(value.verdicts_document, std::string{R"({"TRACKING_QUALITY_PASS":"FAIL"})"});
         const auto unknown = dt::BenchmarkResultReader::read(R"({"metrics":{"zero":0}})");
         QCOMPARE(unknown.read_state, dt::BenchmarkReadState::Unversioned);
         QVERIFY(unknown.versions.empty());

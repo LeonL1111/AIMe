@@ -10,9 +10,12 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "../models/ParameterEditModel.hpp"
 #include "../models/RuntimeStateModel.hpp"
 #include "../services/ErrorPresenter.hpp"
+#include "../services/HotkeyCodec.hpp"
 #include <array>
 #include <optional>
 #include <memory>
+#include <string>
+#include <utility>
 namespace aime::runtime { class RuntimeLog; }
 class QGridLayout;
 class QLabel;
@@ -20,6 +23,7 @@ class QResizeEvent;
 class QCloseEvent;
 class QShowEvent;
 class QTimer;
+class QMessageBox;
 class QFileSystemWatcher;
 class QVariant;
 namespace aime::desktop {
@@ -45,6 +49,7 @@ public:
     std::chrono::milliseconds pollingInterval() const;
     std::chrono::milliseconds parameterPollingInterval() const;
 protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void showEvent(QShowEvent *event) override;
@@ -69,9 +74,24 @@ private:
     void changePreview(const QString &command, bool enabled);
     void renderProfile();
     void finishCloseWait();
+    void promptUnsavedClose();
+    void promptBenchmarkClose();
+    void cancelBenchmarkClose();
+    bool trackingCloseDraftActive() const;
+    bool canSaveTrackingCloseDraft() const;
+    bool saveTrackingCloseDraft();
+    QByteArray closeDraftPreferences() const;
     void configureStartup();
     void changePreference(const char *key, const QVariant &value);
-    bool basicDraftActive() const;
+    bool basicDraftActive(bool includeBodyHeight = true, bool includeAxes = true, bool requireValidInputs = true) const;
+    void renderBodyHeight();
+    bool body_height_dirty_ = false;
+    std::optional<double> body_height_request_ = std::nullopt;
+    std::optional<bool> head_body_request_ = std::nullopt;
+    QString body_height_message_;
+    void renderAxisControls();
+    std::optional<std::pair<std::string, aimer::TrackingParameterValue>> axis_request_ = std::nullopt;
+    QString axis_message_;
     void updateSummary();
     aimer::TrackingConfig parameter_config_;
     ParameterEditModel *parameter_edit_model_;
@@ -91,12 +111,21 @@ private:
     BenchmarkCoordinator *benchmark_ = nullptr;
     bool startup_pending_ = false;
     bool hotkey_apply_pending_ = false;
-    std::optional<std::array<QString, 4>> submitted_hotkeys_;
+    std::optional<HotkeyValues> submitted_hotkeys_ = std::nullopt;
     QString hotkey_message_;
     bool startup_attempted_ = false;
     bool automatic_start_attempted_ = false;
     bool close_waiting_ = false;
+    bool close_save_failed_ = false;
+    bool close_save_pending_ = false;
+    bool close_save_discarded_ = false;
+    bool close_benchmark_pending_ = false;
+    bool close_benchmark_stop_sent_ = false;
+    bool close_benchmark_failed_ = false;
+    QTimer *close_benchmark_deadline_ = nullptr;
+    QPointer<QMessageBox> close_dialog_;
     bool close_requested_ = false;
+    bool background_requested_ = false;
     std::optional<runtime::RuntimeContext> context_ = std::nullopt;
     bool closing_ = false;
     bool close_confirmed_ = false;

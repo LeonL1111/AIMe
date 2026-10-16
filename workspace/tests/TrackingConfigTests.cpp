@@ -38,8 +38,8 @@ void testDefaultSnapshotAndDefinitions() {
 
     require(snapshot != nullptr, "default snapshot must exist");
     require(snapshot->revision() == 1, "default revision must be one");
-    require(config.definitions().size() == 129,
-            "all 129 tracking definitions must be generated");
+    require(config.definitions().size() == 133,
+            "all 133 tracking definitions must be generated");
     require(snapshot->values().size() == config.definitions().size(),
             "default snapshot must contain every definition");
     require(snapshot->manifestSha256() ==
@@ -92,7 +92,7 @@ void testDefaultSnapshotAndDefinitions() {
                 "generated definition metadata must be complete");
     }
     require(readOnlyCount == 14, "read-only definition count mismatch");
-    require(booleanCount == 2 && integerCount == 13 && floatCount == 114,
+    require(booleanCount == 4 && integerCount == 13 && floatCount == 116,
             "generated parameter type counts mismatch");
     bool bandwidthConstraintFound = false;
     for (const auto &constraint :
@@ -107,6 +107,51 @@ void testDefaultSnapshotAndDefinitions() {
     require(aimer::generated_tracking_config::constraintDefinitions.size() == 11 &&
                 bandwidthConstraintFound,
             "generated bandwidth ordering constraint mismatch");
+}
+
+void testAxisParameterContract() {
+    aimer::TrackingConfig config;
+    const auto original = config.snapshot();
+    require(original->boolean("control.x_enabled") && original->boolean("control.y_enabled") &&
+                original->floating("control.x_tracking_ratio") == 1.0 &&
+                original->floating("control.y_tracking_ratio") == 1.0,
+            "both axes must default to enabled with unit demand ratios");
+    for (const auto name : {"control.x_tracking_ratio", "control.y_tracking_ratio"}) {
+        for (const double value : {0.5, 1.0, 1.5}) {
+            auto parameters = config.defaultValues();
+            parameters.at(name) = value;
+            require(config.validate(parameters).ok(), "axis ratio boundaries must be accepted");
+        }
+        for (const double value : {0.49, 1.51}) {
+            auto parameters = config.defaultValues();
+            parameters.at(name) = value;
+            require(hasError(config.validate(parameters).errors, aimer::TrackingConfigErrorCode::OutOfRange),
+                    "axis ratio outside approved range must be rejected");
+        }
+        for (const double value : {std::numeric_limits<double>::quiet_NaN(),
+                                   std::numeric_limits<double>::infinity(),
+                                   -std::numeric_limits<double>::infinity()}) {
+            auto parameters = config.defaultValues();
+            parameters.at(name) = value;
+            require(hasError(config.validate(parameters).errors, aimer::TrackingConfigErrorCode::NonFiniteValue),
+                    "axis ratio must reject non-finite values");
+        }
+    }
+    for (const auto name : {"control.x_enabled", "control.y_enabled"}) {
+        auto parameters = config.defaultValues();
+        parameters.at(name) = std::int64_t{1};
+        require(hasError(config.validate(parameters).errors, aimer::TrackingConfigErrorCode::TypeMismatch),
+                "axis enable must reject integer aliases");
+    }
+    auto parameters = config.defaultValues();
+    parameters.at("control.x_enabled") = false;
+    parameters.at("control.y_tracking_ratio") = 1.5;
+    const auto applied = config.replaceAll(parameters, original->revision());
+    require(applied.ok() && applied.applied &&
+                applied.snapshot->pendingResetScopes().contains(aimer::TrackingResetScope::All) &&
+                original->boolean("control.x_enabled") &&
+                !applied.snapshot->boolean("control.x_enabled"),
+            "axis edits must use the existing atomic full-reset transaction");
 }
 
 void testAimRegionPolicyMapping() {
@@ -227,7 +272,7 @@ void testPythonProfileHashContract() {
     require(applied.ok() && applied.applied,
             "cross-language profile hash fixture must apply");
     require(applied.snapshot->profileSha256() ==
-                "9D1ECCF838E533CCF0B5406A9079780BAEB1C9D1123BDE87CA35D67B7CD9C932",
+                "FAD9F0307A7CAB388836D5F20049FC685576A9154228093A1864B312B6018648",
             "C++ and Python canonical profile hashes must match");
 }
 
@@ -416,7 +461,7 @@ void testConcurrentReadersSeeWholeSnapshots() {
                     std::abs(margin - 0.08) < 1.0e-12;
                 const bool isB = std::abs(cost - 0.65) < 1.0e-12 &&
                     std::abs(margin - 0.18) < 1.0e-12;
-                if ((!isA && !isB) || observed->values().size() != 129 ||
+                if ((!isA && !isB) || observed->values().size() != 133 ||
                     observed->manifestSha256().empty() ||
                     observed->profileSha256().empty()) {
                     failed.store(true, std::memory_order_release);
@@ -443,6 +488,7 @@ void testConcurrentReadersSeeWholeSnapshots() {
 int main() {
     try {
         testDefaultSnapshotAndDefinitions();
+        testAxisParameterContract();
         testAimRegionPolicyMapping();
         testAtomicReplacementAndOldSnapshotLifetime();
         testPythonProfileHashContract();

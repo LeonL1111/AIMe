@@ -15,5 +15,7 @@ QWidget *createRunPage(QWidget *parent);
 QWidget *createPreviewPage(QWidget *parent);
 QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model);
 QWidget *createBenchmarkPage(QWidget *parent);
-QWidget *createHotkeysLogPage(QWidget *parent);
+QWidget *createOtherFeaturesPage(QWidget *parent);
+QWidget *createHotkeysPage(QWidget *parent);
+QWidget *createDiagnosticsPage(QWidget *parent);
 }

@@ -33,9 +33,12 @@ public:
     SettingsStore(runtime::RuntimeContext context, const aimer::TrackingConfig &config,
         storage::WriteObserver observer = {});
     [[nodiscard]] static DataContracts contracts(const aimer::TrackingConfig &config);
+    [[nodiscard]] static bool canReadContracts(std::string_view contract, const aimer::TrackingConfig &config);
     [[nodiscard]] static std::string defaultValues();
     [[nodiscard]] static std::string validateValues(std::string_view values);
     [[nodiscard]] DesktopSettings decode(std::string_view document) const;
+    // Read-only cross-slot source validation; own-slot recovery keeps the current manifest.
+    [[nodiscard]] DesktopSettings decodeForInheritance(std::string_view document) const;
     [[nodiscard]] std::string encode(const DesktopSettings &settings) const;
     [[nodiscard]] SettingsRecovery inspect() const;
     // Empty expected hash requires no current Settings. Otherwise an exact optimistic compare.
@@ -45,6 +48,7 @@ public:
     [[nodiscard]] CommittedSettings restore(std::string_view historyDocumentSha256,
         std::string_view expectedCurrentDocumentSha256) const;
 private:
+    [[nodiscard]] DesktopSettings decodeDocument(std::string_view document, bool inheritance) const;
     runtime::RuntimeContext context_;
     const aimer::TrackingConfig &config_;
     ProfileService profiles_;

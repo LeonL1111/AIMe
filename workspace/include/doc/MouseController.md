@@ -14,6 +14,34 @@ Copy/move construction and assignment are deleted. Initialization uses C++ funct
 
 The caller gets the expected input DLL SHA from its compiled Core identity header. Input library identity contributes to the Core component/r2 identity and stays separate from the GPU inference cache fingerprint.
 
+## Per-axis tracking dispatch
+
+The control loop applies each tracking demand ratio once to calibrated position error and
+trusted external velocity before the existing shared bandwidth, damping and vector safety
+limits. Disabling an axis clears its demand, rate, fractional residual and direction brake;
+reenabling waits for fresh demand rather than replaying the cleared state.
+
+`RuntimeState::dispatchTrackingMovement` uses the parameter transaction mutex to serialize
+the final synchronous driver call with profile publication. It rejects stale revisions,
+stale reset generations and paused state, and masks disabled coordinates again at the
+dispatch boundary. Its callback must not re-enter parameter mutation. Successful movement
+and the pending-command predictor record the same final dispatched coordinates; rejected
+or failed calls do not enter successful-output prediction.
+
+Profile changes retain previously successful command history while resetting the existing
+shared tracking/control state, including joint axis, calibration and prediction changes.
+Each successful command captures its immutable dispatch configuration, estimated effect
+time and history expiry. Prediction uses that command's calibration and timing rather than
+reinterpreting it using the new profile. The bounded queue removes observed or expired
+commands individually, including when changing delays makes their effect order differ.
+Retaining history does not replay output. Explicit pause and reset-generation paths retain
+their original cleanup behavior.
+
+Both axes enabled with ratios of 1.0 preserve the original controller's frozen 500-tick
+offline trajectory. The supported 0.5–1.5 ratio range is tested using synthetic closed loops,
+signed velocity reversal and the shared rate/acceleration limits. These checks do not
+establish real-game tracking quality or replace hardware calibration.
+
 ## Usage example
 
 ```cpp

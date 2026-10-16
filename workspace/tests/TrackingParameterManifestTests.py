@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import math
 import re
@@ -21,7 +22,7 @@ SOURCE_FILES = (
 )
 HEADER_FILES = ("include/GlobalMotionEstimator.hpp",)
 EXPECTED_SCHEMA = "aimer.v1.23.tracking-parameters.v1"
-EXPECTED_ENTRY_COUNT = 129
+EXPECTED_ENTRY_COUNT = 133
 EXPECTED_BINDING_COUNT = 117
 EXPECTED_A14_PARAMETERS = {
     "observer.measurement_box_height_reference":
@@ -339,7 +340,34 @@ def validate_source_audit(manifest: dict[str, Any], values: dict[str, Any]) -> N
 
 
 def main() -> int:
+    frozen_path = ROOT.parent / "docs/baseline/fixtures/TRACKING_PARAMETERS.json"
+    frozen_bytes = frozen_path.read_bytes()
+    require(hashlib.sha256(frozen_bytes).hexdigest().upper()
+            == "5F9DFC1FDAE53F8DA073ED9B4B7656CA457BE9BCDA08DD12BDE97BEC802794CC",
+            "frozen 129-parameter manifest bytes must remain unchanged")
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    frozen = json.loads(frozen_bytes)
+    require(MANIFEST_PATH.read_bytes() == (ROOT / "contracts/TRACKING_PARAMETERS.json").read_bytes(),
+            "current manifest copies must be byte-identical")
+    require(manifest["parameter_entries"][:129] == frozen["parameter_entries"],
+            "all existing definitions, defaults and constraints must be preserved")
+    require({key: value for key, value in manifest.items() if key not in ("parameter_entries", "parameter_count")}
+            == {key: value for key, value in frozen.items() if key not in ("parameter_entries", "parameter_count")},
+            "existing format, constraints and source audit must remain unchanged")
+    axes = manifest["parameter_entries"][129:]
+    require([entry["name"] for entry in axes] == [
+        "control.x_enabled", "control.y_enabled",
+        "control.x_tracking_ratio", "control.y_tracking_ratio"],
+        "exactly the four approved axis parameters must be appended")
+    for entry in axes:
+        require(entry["module"] == "control" and entry["reset_scope"] == "all"
+                and entry["hot_reload"] is True and entry["read_only"] is False,
+                "axis parameters must use the existing atomic reset contract")
+        require((entry["type"] == "boolean" and entry["default"] is True)
+                if entry["name"].endswith("_enabled") else
+                (entry["type"] == "float" and entry["default"] == 1.0
+                 and entry["min"] == 0.5 and entry["max"] == 1.5 and entry["step"] == 0.01),
+                "axis defaults and ranges differ from the approved contract")
     require(manifest.get("schema") == EXPECTED_SCHEMA, "manifest schema is not v1.23")
     require(manifest.get("schema_version") == 2, "manifest schema_version is stale")
     require(manifest.get("version") == "v1.23", "manifest version is stale")
@@ -431,7 +459,7 @@ def main() -> int:
     fixed_contract = manifest.get("fixed_contract")
     require(isinstance(fixed_contract, dict), "fixed_contract is missing")
     readonly_names = {entry["name"] for entry in entries if entry["read_only"]}
-    require(len(readonly_names) == 14 and len(entries) - len(readonly_names) == 115,
+    require(len(readonly_names) == 14 and len(entries) - len(readonly_names) == 119,
             "editable/read-only parameter counts are stale")
     require(set(fixed_contract.get("parameters", ())) == readonly_names,
             "fixed_contract parameter list does not match read_only entries")

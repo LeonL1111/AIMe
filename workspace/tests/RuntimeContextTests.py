@@ -57,6 +57,10 @@ def main():
     try:
         value = json.loads(original)
         bad = copy.deepcopy(value)
+        bad['app_version'] = 'v2.0'
+        negative.write_text(json.dumps(bad), encoding='utf-8')
+        rejects(lambda: context.load_context(negative, **options), 'CTX_APPLICATION_IDENTITY')
+        bad = copy.deepcopy(value)
         bad['start_paused'] = False
         negative.write_text(json.dumps(bad), encoding='utf-8')
         rejects(lambda: context.load_context(negative, **options), 'CTX_START_PAUSED')

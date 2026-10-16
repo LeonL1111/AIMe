@@ -526,9 +526,11 @@ public:
 
 private:
     struct MouseCommand {
-        std::chrono::steady_clock::time_point dispatchTimestamp{};
+        std::chrono::steady_clock::time_point effectiveTimestamp{};
+        std::chrono::steady_clock::time_point expiresAt{};
         int dx{0};
         int dy{0};
+        aimer::TrackingConfigSnapshotPtr config;
     };
 
     void prune(std::chrono::steady_clock::time_point referenceTimestamp);
@@ -542,6 +544,10 @@ public:
         float fireGainBlend{0.0f};
         float gmcVelocityWeight{1.0f};
         bool reacquireGainEnabled{false};
+        bool xEnabled{true};
+        bool yEnabled{true};
+        float xTrackingRatio{1.0f};
+        float yTrackingRatio{1.0f};
     };
 
     void reset();
@@ -643,6 +649,8 @@ private:
     float m_rateLimit{6000.0f};
     float m_accelerationLimit{450000.0f};
     bool m_reacquireGainEnabled{false};
+    bool m_xEnabled{true};
+    bool m_yEnabled{true};
     AxisBrakeState m_brakeX;
     AxisBrakeState m_brakeY;
 };

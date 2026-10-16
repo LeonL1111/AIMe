@@ -70,7 +70,7 @@ set(AIME_DESKTOP_UI_SOURCES
 function(aime_desktop_resources target)
     qt_add_resources(${target} "${target}_resources"
         PREFIX "/aime"
-        FILES resources/theme.qss)
+        FILES resources/theme.qss resources/tracking-parameters.zh-CN.json)
 endfunction()
 
 qt_add_executable(AIMeDesktop MANUAL_FINALIZATION WIN32 app/main.cpp ${AIME_DESKTOP_UI_SOURCES})
@@ -158,7 +158,7 @@ if(BUILD_TESTING)
         "${AIME_PROJECT_ROOT}/shared/runtime/r2/python/python.exe" -I -B -X utf8
         "${PROJECT_SOURCE_DIR}/tests/AnalysisPackageFixtures.py"
         --native-reader-fixtures "${CMAKE_BINARY_DIR}/archive-fixtures"
-        --baseline "${AIME_PROJECT_ROOT}/docs/baseline/fixtures/default_profile.json")
+        --baseline "${PROJECT_SOURCE_DIR}/defaults/profile.template.json")
     set_tests_properties(AnalysisPackageFixtures PROPERTIES FIXTURES_SETUP AnalysisPackageFixtures)
     add_test(NAME BenchmarkHistoryFixtures COMMAND
         "${AIME_PROJECT_ROOT}/shared/runtime/r2/python/python.exe" -I -B -X utf8
@@ -195,6 +195,8 @@ if(BUILD_TESTING)
         "${PROJECT_SOURCE_DIR}/tests/desktop/ConfigurationServiceTests.cpp" ${AIME_SETTINGS_SOURCES})
     target_link_libraries(ConfigurationServiceTests PRIVATE Qt6::Core Qt6::Test aime_runtime aime_config MINIZIP::minizip)
     target_include_directories(ConfigurationServiceTests PRIVATE services "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
+    target_compile_definitions(ConfigurationServiceTests PRIVATE
+        "AIME_LEGACY_PROFILE=\"${AIME_PROJECT_ROOT}/docs/baseline/fixtures/default_profile.json\"")
     set_target_properties(ConfigurationServiceTests PROPERTIES WIN32_EXECUTABLE FALSE
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
     aime_compile_options(ConfigurationServiceTests)
@@ -207,6 +209,8 @@ if(BUILD_TESTING)
     target_include_directories(ProfileCoordinatorTests PRIVATE services models "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     target_compile_definitions(ProfileCoordinatorTests PRIVATE
         "AIME_BENCHMARK_RUNTIME=\"${AIME_PROJECT_ROOT}/shared/runtime/r2\""
+        "AIME_ARCHIVE_FIXTURES=\"${CMAKE_BINARY_DIR}/archive-fixtures\""
+        "AIME_LEGACY_PROFILE=\"${AIME_PROJECT_ROOT}/docs/baseline/fixtures/default_profile.json\""
         "AIME_BENCHMARK_SAMPLES=\"${PROJECT_SOURCE_DIR}/benchmark/contracts/samples/1.0.0/definition.json\"")
     set_target_properties(ProfileCoordinatorTests PROPERTIES WIN32_EXECUTABLE FALSE
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
@@ -215,6 +219,7 @@ if(BUILD_TESTING)
     qt_finalize_executable(ProfileCoordinatorTests)
     add_test(NAME ProfileCoordinatorTests COMMAND ProfileCoordinatorTests -o -,txt
         -o "${CMAKE_BINARY_DIR}/tests/ProfileCoordinatorTests-results.xml,xunitxml")
+    set_tests_properties(ProfileCoordinatorTests PROPERTIES FIXTURES_REQUIRED AnalysisPackageFixtures)
     qt_add_executable(RuntimeStateModelTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/RuntimeStateModelTests.cpp"
         models/RuntimeStateModel.cpp models/RuntimeStateModel.hpp)
@@ -260,12 +265,15 @@ if(BUILD_TESTING)
     set_tests_properties(BenchmarkWorkflowIntegrationChecks PROPERTIES TIMEOUT 540 LABELS integration)
     qt_add_executable(ControlClientTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/ControlClientTests.cpp"
+        app/AppController.cpp app/AppController.hpp ${AIME_SETTINGS_SOURCES}
+        services/BenchmarkCoordinator.cpp services/BenchmarkCoordinator.hpp
         services/ControlClient.cpp services/ControlClient.hpp
         services/WindowsChildProcess.cpp services/CoreSupervisor.cpp services/CoreSupervisor.hpp)
-    target_link_libraries(ControlClientTests PRIVATE Qt6::Core Qt6::Network Qt6::Test aime_runtime aime_config)
+    target_link_libraries(ControlClientTests PRIVATE Qt6::Core Qt6::Network Qt6::Test aime_runtime aime_config MINIZIP::minizip)
     target_include_directories(ControlClientTests PRIVATE services "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     target_compile_definitions(ControlClientTests PRIVATE
         "AIME_CONTROL_FIXTURE_ROOT=\"${CMAKE_BINARY_DIR}/control-fixtures\""
+        "AIME_PROCESS_TEST_CHILD=\"${CMAKE_BINARY_DIR}/tests/ProcessTestChild.exe\""
         "AIME_CONTROL_VECTORS_FILE=\"${PROJECT_SOURCE_DIR}/tests/fixtures/v2/basic-control-vectors.json\"")
     set_target_properties(ControlClientTests PROPERTIES WIN32_EXECUTABLE FALSE
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
@@ -287,6 +295,7 @@ if(BUILD_TESTING)
         "AIME_PROCESS_FIXTURE_ROOT=\"${CMAKE_BINARY_DIR}/process-fixtures\"")
     set_target_properties(ProcessSupervisionTests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
     add_dependencies(ProcessSupervisionTests ProcessTestChild)
+    add_dependencies(ControlClientTests ProcessTestChild)
     aime_compile_options(ProcessSupervisionTests)
     qt_finalize_executable(ProcessSupervisionTests)
     add_test(NAME ProcessSupervisionTests COMMAND ProcessSupervisionTests)
@@ -295,7 +304,8 @@ if(BUILD_TESTING)
     target_link_libraries(AIMeDesktopTests PRIVATE Qt6::Widgets Qt6::Network Qt6::Test aime_runtime aime_config MINIZIP::minizip)
     target_include_directories(AIMeDesktopTests PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     target_compile_definitions(AIMeDesktopTests PRIVATE
-        "AIME_GUI_TEST_ARTIFACT_DIR=\"${CMAKE_BINARY_DIR}/tests\"")
+        "AIME_GUI_TEST_ARTIFACT_DIR=\"${CMAKE_BINARY_DIR}/tests\""
+        "AIME_ARCHIVE_FIXTURES=\"${CMAKE_BINARY_DIR}/archive-fixtures\"")
     add_dependencies(AIMeDesktopTests ProcessTestChild)
     target_compile_definitions(AIMeDesktopTests PRIVATE
         "AIME_PROCESS_TEST_CHILD=\"${CMAKE_BINARY_DIR}/tests/ProcessTestChild.exe\"")
@@ -311,13 +321,16 @@ if(BUILD_TESTING)
     qt_finalize_executable(AIMeDesktopTests)
     add_test(NAME AIMeDesktopTests COMMAND AIMeDesktopTests -platform windows
         -o "${CMAKE_BINARY_DIR}/tests/AIMeDesktopTests-results.xml,xunitxml")
-    set_tests_properties(AIMeDesktopTests PROPERTIES FIXTURES_REQUIRED RuntimeContextFixtures)
+    set_tests_properties(AIMeDesktopTests PROPERTIES FIXTURES_REQUIRED "RuntimeContextFixtures;AnalysisPackageFixtures")
     foreach(scale IN ITEMS 1 1.5 2)
         add_test(NAME "UIAcceptanceDpi${scale}" COMMAND AIMeDesktopTests -platform windows
-            uiAcceptanceMatrix mixedScreens connectionAndErrorStates themeRestoreAndIdempotence
+            uiAcceptanceMatrix mixedScreens connectionAndErrorStates themeRestoreAndIdempotence checkBoxBoundaryAndKeyboard benchmarkHistoricalOverviewLayoutAndKeyboard
+            densePagesKeepContentWithinViewport secondaryActionsKeepIntrinsicWidthsAndTechnicalDetails narrowParameterColumnsFollowFilterViewport
+            workingAreaKeepsFourParameterRowsAndKeyboardTools parameterDetailsButtonFollowsSelectionAndKeepsDraft
             -o "${CMAKE_BINARY_DIR}/tests/A28-Dpi${scale}.xml,xunitxml")
         set_tests_properties("UIAcceptanceDpi${scale}" PROPERTIES
-            ENVIRONMENT "AIME_EXPECT_DPR=${scale};AIME_UI_MATRIX_LABEL=dpi${scale}")
+            ENVIRONMENT "AIME_EXPECT_DPR=${scale};AIME_UI_MATRIX_LABEL=dpi${scale}"
+            FIXTURES_REQUIRED AnalysisPackageFixtures)
     endforeach()
     add_test(NAME UIAcceptanceMixedDpi COMMAND AIMeDesktopTests -platform windows mixedScreens
         -o "${CMAKE_BINARY_DIR}/tests/A28-MixedDpi.xml,xunitxml")
@@ -331,10 +344,11 @@ if(BUILD_TESTING)
     target_link_libraries(ParameterEditModelTests PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test aime_config aime_runtime)
     target_include_directories(ParameterEditModelTests PRIVATE models ui "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     target_compile_definitions(ParameterEditModelTests PRIVATE
-        "AIME_PARAMETER_MANIFEST=\"${AIME_PROJECT_ROOT}/docs/baseline/fixtures/TRACKING_PARAMETERS.json\"")
+        "AIME_PARAMETER_MANIFEST=\"${PROJECT_SOURCE_DIR}/TRACKING_PARAMETERS.json\"")
     set_target_properties(ParameterEditModelTests PROPERTIES WIN32_EXECUTABLE FALSE
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
     aime_compile_options(ParameterEditModelTests)
+    aime_desktop_resources(ParameterEditModelTests)
     qt_finalize_executable(ParameterEditModelTests)
     add_test(NAME ParameterEditModelTests COMMAND ParameterEditModelTests -o -,txt)
     qt_add_executable(DataMigrationTests MANUAL_FINALIZATION

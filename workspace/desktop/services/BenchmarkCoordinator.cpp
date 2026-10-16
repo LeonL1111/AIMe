@@ -308,16 +308,21 @@ void BenchmarkCoordinator::validateCapabilities(const QByteArray &bytes, const Q
 }
 
 BenchmarkCoordinator::BenchmarkCoordinator(QObject *parent) : QObject(parent), pool_(new QThreadPool(this)),
-        timer_(new QTimer(this)), deadline_(new QTimer(this)), state_(tr("尚无会话")) {
+        timer_(new QTimer(this)), deadline_(new QTimer(this)), stop_deadline_(new QTimer(this)), state_(tr("尚无会话")) {
     pool_->setMaxThreadCount(1); timer_->setInterval(1000); deadline_->setSingleShot(true);
+    stop_deadline_->setSingleShot(true); stop_deadline_->setObjectName(QStringLiteral("benchmarkStopDeadline"));
+    connect(stop_deadline_, &QTimer::timeout, this, [this] {
+        stop_pending_ = false; failure_stage_ = QStringLiteral("benchmark-stop");
+        fail(QStringLiteral("BENCH_STOP_TIMEOUT"));
+    });
     connect(timer_, &QTimer::timeout, this, &BenchmarkCoordinator::refresh);
     connect(deadline_, &QTimer::timeout, this, [this] {
         if (preparing_) { preparing_ = false; fail(QStringLiteral("BENCH_PREFLIGHT_TIMEOUT")); }
-        else { state_ = tr("worker 尚未发布会话，请查看启动日志"); emit changed(); }
+        else { fail(QStringLiteral("BENCH_SESSION_TIMEOUT")); }
     });
 }
 BenchmarkCoordinator::~BenchmarkCoordinator() {
-    timer_->stop(); deadline_->stop(); pool_->waitForDone();
+    timer_->stop(); deadline_->stop(); stop_deadline_->stop(); pool_->waitForDone();
     // Closing a GUI releases handles only; the authenticated worker owns its lease and lifetime.
 }
 void BenchmarkCoordinator::bind(ControlClient &client, const runtime::RuntimeContext &context, const QString &contextFile,
@@ -332,6 +337,15 @@ void BenchmarkCoordinator::bind(ControlClient &client, const runtime::RuntimeCon
     connect(&client, &ControlClient::operationFailed, this, [this](const QString &) {
         if (preparing_ && !file_running_) { preparing_ = false; fail(QStringLiteral("BENCH_CORE_CONNECTION_LOST")); }
     });
+    connect(&client, &ControlClient::parametersReady, this, [this](const QByteArray &bytes) {
+        if (terminal_observed_at_ == std::chrono::steady_clock::time_point{}
+                || client_->parametersRequestedAt() <= terminal_observed_at_
+                || client_->identityJson() != identity_) return;
+        try {
+            lease_released_ = document(bytes).at("locked") == false;
+            if (lease_released_) refresh();
+        } catch (const std::exception &error) { fail(stableError(error)); }
+    });
     timer_->start();
     if (client.isConnected()) { identity_ = client.identityJson(); refresh(); }
 }
@@ -340,9 +354,17 @@ void BenchmarkCoordinator::setContext(const runtime::RuntimeContext &context) {
     ++generation_;
     context_ = context; identity_.clear(); session_.clear(); id_.clear(); process_.reset();
     session_root_.clear(); output_.clear(); terminal_reported_ = false;
+    lease_released_ = false; terminal_observed_at_ = {}; stop_deadline_->stop();
+    emit workerLogReady({});
 }
 bool BenchmarkCoordinator::protectedSession() const noexcept { return protected_; }
 bool BenchmarkCoordinator::preparing() const noexcept { return preparing_; }
+bool BenchmarkCoordinator::panelOwnedSession() const noexcept {
+    if (preparing_) return true;
+    if (session_.isEmpty()) return process_ && process_->isOwned() && deadline_->isActive();
+    try { return document(session_).at("owner") == "control_panel"; }
+    catch (const std::exception &) { return false; }
+}
 QString BenchmarkCoordinator::stateText() const { return state_ + (versions_.isEmpty() ? QString{} : QLatin1Char('\n') + versions_); }
 QString BenchmarkCoordinator::outputPath() const { return output_.empty() ? QString{} : storage::name(output_); }
 QByteArray BenchmarkCoordinator::sessionJson() const { return session_; }
@@ -354,9 +376,9 @@ void BenchmarkCoordinator::protect(bool value) {
 }
 void BenchmarkCoordinator::fail(const QString &code) {
     const auto stage = failure_stage_; const auto operation = id_;
-    state_ = ErrorPresenter::text(ErrorPresenter::describe(code, stage)); session_.clear(); deadline_->stop();
+    state_ = ErrorPresenter::text(ErrorPresenter::describe(code, stage)); session_.clear(); deadline_->stop(); stop_deadline_->stop();
     QPointer<BenchmarkCoordinator> guard(this);
-    if (!process_ || process_->exitCode()) protect(false);
+    if (!process_ && id_.isEmpty()) protect(false);
     if (!guard) return;
     emit changed();
     if (guard) emit errorOccurred(code, stage, operation);
@@ -448,8 +470,16 @@ void BenchmarkCoordinator::prepare() {
     }));
 }
 bool BenchmarkCoordinator::canStart() const {
-    return context_ && client_ && client_->canWrite() && !protected_ && !file_running_ && !preparing_
-        && !context_file_.isEmpty() && (!process_ || process_->exitCode().has_value());
+    return startBlocker().isEmpty();
+}
+QString BenchmarkCoordinator::startBlocker() const {
+    if (!context_ || context_file_.isEmpty()) return tr("运行环境尚未绑定，请重新连接 Core。");
+    if (!client_ || !client_->canWrite()) return tr("等待已验证的 Core 连接。");
+    if (preparing_) return tr("测试正在准备，请等待能力校验完成。");
+    if (protected_) return tr("已有测试会话，请先等待结束或停止当前测试。");
+    if (file_running_) return tr("正在检查会话文件，请稍候。");
+    if (process_ && !process_->exitCode().has_value()) return tr("worker 正在收尾，请等待进程退出。");
+    return {};
 }
 bool BenchmarkCoordinator::canStop() const noexcept {
     if (!protected_ || preparing_ || file_running_ || stop_pending_ || session_.isEmpty()) return false;
@@ -458,7 +488,9 @@ bool BenchmarkCoordinator::canStop() const noexcept {
 }
 bool BenchmarkCoordinator::stop() {
     if (!canStop()) return false;
-    stop_pending_ = true; readSession(true); return true;
+    stop_pending_ = true;
+    // The worker uses a 30 s lease; allow another bounded interval for result finalization.
+    stop_deadline_->start(60000); readSession(true); return true;
 }
 void BenchmarkCoordinator::refresh() {
     if (!context_ || file_running_ || preparing_ || (identity_.isEmpty() && id_.isEmpty())) return;
@@ -470,8 +502,8 @@ void BenchmarkCoordinator::readSession(bool requestStop) {
     emit changed();
     const auto context = *context_;
     const bool workerExited = process_ && process_->exitCode().has_value();
-    const bool discover = workerExited || (!session_.isEmpty() && !active(document(session_)) && !process_);
-    const auto exitedSession = workerExited ? id_ : QString{};
+    const bool discover = !protected_ && (workerExited || (!session_.isEmpty() && !active(document(session_)) && !process_));
+    const auto exitedSession = workerExited && discover ? id_ : QString{};
     const auto selected = discover ? QString{} : id_; const auto identity = identity_;
     const auto previous = id_;
     const auto generation = generation_;
@@ -533,8 +565,8 @@ void BenchmarkCoordinator::readSession(bool requestStop) {
                 matchSession(record, launch, context);
                 if (candidate == exitedSession && active(record)) continue;
                 std::optional<WindowsChildProcess> peer = std::nullopt;
+                peer = WindowsChildProcess::observePeer(workerIdentity(record, context));
                 if (active(record)) {
-                    peer = WindowsChildProcess::observePeer(workerIdentity(record, context));
                     if (!peer) {
                         if (!selected.isEmpty()) reject("BENCH_WORKER_EXITED");
                         continue;
@@ -543,7 +575,6 @@ void BenchmarkCoordinator::readSession(bool requestStop) {
                 if (!selected.isEmpty() || active(record) || (result.session.isEmpty() && (previous.isEmpty() || candidate == previous))) {
                     result.id = candidate; result.sessionRoot = sessionRoot; result.output = output;
                     result.session = bytes;
-                    if (peer) result.process = peer->identity();
                 }
                 if (requestStop) {
                     if (!peer || launch.at("owner") != "control_panel") reject("BENCH_STOP_OWNER");
@@ -558,6 +589,7 @@ void BenchmarkCoordinator::readSession(bool requestStop) {
                     if (peer->exitCode()) reject("BENCH_STOP_PROCESS_EXITED");
                     storage::atomicWrite(context, sessionRoot / "benchmark-command.json", encoded(command), "benchmark_stop");
                 }
+                if (result.id == candidate && peer) result.process = std::move(peer);
                 if (!selected.isEmpty() || active(record)) break;
             }
         } catch (const std::exception &error) { result.error = stableError(error); }
@@ -578,7 +610,12 @@ void BenchmarkCoordinator::finished(FileResult result, bool launching) {
             process_ = std::make_unique<WindowsChildProcess>(WindowsChildProcess::launch(*result.launch));
             id_ = result.id; session_root_ = result.sessionRoot; output_ = result.output;
             session_.clear(); versions_ = result.versions; preparing_ = false; stop_pending_ = false; terminal_reported_ = false;
-            state_ = tr("worker 已启动，等待权威会话记录"); deadline_->start(30000); emit changed(); refresh();
+            lease_released_ = false; terminal_observed_at_ = {};
+            state_ = tr("worker 已启动，等待权威会话记录"); deadline_->start(30000);
+            QPointer<BenchmarkCoordinator> guard(this);
+            emit workerLogReady(id_);
+            if (guard) emit changed();
+            if (guard) refresh();
         } catch (const std::exception &error) { preparing_ = false; fail(stableError(error)); }
         return;
     }
@@ -590,27 +627,40 @@ void BenchmarkCoordinator::finished(FileResult result, bool launching) {
     try {
         const auto record = document(result.session);
         const bool running = active(record);
+        const bool phaseChanged = session_.isEmpty() || document(session_).at("state") != record.at("state");
+        const bool logChanged = session_.isEmpty() || id_ != result.id;
         if (id_ != result.id) {
             process_.reset(); terminal_reported_ = false;
+            lease_released_ = false; terminal_observed_at_ = {};
         }
-        if (running && result.process && !process_)
-            process_ = std::make_unique<WindowsChildProcess>(WindowsChildProcess::openPeer(*result.process));
-        if (running && process_) {
+        id_ = result.id; session_root_ = result.sessionRoot; output_ = result.output; session_ = result.session;
+        QPointer<BenchmarkCoordinator> guard(this);
+        if (!lease_released_ || running) protect(true);
+        if (!guard) return;
+        if (result.process && !process_)
+            process_ = std::make_unique<WindowsChildProcess>(std::move(*result.process));
+        if (process_) {
             const auto expected = workerIdentity(record, *context_);
             const auto observed = process_->identity();
             if (observed.pid != expected.pid || observed.creation_filetime != expected.creation_filetime
-                    || observed.executable != expected.executable || process_->exitCode()) reject("BENCH_SESSION_PROCESS");
+                    || observed.executable != expected.executable || (running && process_->exitCode())) reject("BENCH_SESSION_PROCESS");
         }
-        const bool phaseChanged = session_.isEmpty() || document(session_).at("state") != record.at("state");
-        id_ = result.id; session_root_ = result.sessionRoot; output_ = result.output; session_ = result.session;
-        deadline_->stop(); protect(running);
+        const bool workerAlive = process_ && !process_->exitCode();
+        if (logChanged) emit workerLogReady(id_);
+        if (!guard) return;
+        if (!running && !workerAlive && terminal_observed_at_ == std::chrono::steady_clock::time_point{})
+            terminal_observed_at_ = std::chrono::steady_clock::now();
+        deadline_->stop(); protect(running || workerAlive || !lease_released_);
+        if (!guard) return;
+        if (!running && !workerAlive && !lease_released_ && client_ && client_->isConnected()) client_->refreshParameters();
         if (phaseChanged && client_ && client_->isConnected()) client_->refreshParameters();
         state_ = QString::fromStdString(record.at("state").get<std::string>()) + QStringLiteral(" · ") + id_;
         if (record.at("owner") == "external") state_ += tr(" · 外部会话，只读");
-        if (stop_pending_ && running) state_ += tr(" · 已请求停止，等待 worker 确认");
+        if (stop_pending_ && protected_) state_ += tr(" · 已请求停止，等待 worker 退出与租约释放");
         if (!running) {
-            stop_pending_ = false;
-            if (!record.at("error").get<std::string>().empty()) {
+            const bool expectedInterruption = stop_pending_ && record.at("state") == "interrupted";
+            if (!protected_) { stop_pending_ = false; stop_deadline_->stop(); }
+            if (!expectedInterruption && !record.at("error").get<std::string>().empty()) {
                 const auto code = stableError(std::runtime_error(record.at("error").get<std::string>()));
                 state_ += QLatin1Char('\n') + ErrorPresenter::text(ErrorPresenter::describe(code, QStringLiteral("benchmark-worker")));
                 QPointer<BenchmarkCoordinator> guard(this);
@@ -622,7 +672,7 @@ void BenchmarkCoordinator::finished(FileResult result, bool launching) {
                 const auto directory = runtime::checkedAbsolutePath(runtime::pathFromUtf8(run));
                 if (!runtime::isWithin(directory, output_)) reject("BENCH_REPORT_PATH");
                 output_ = directory;
-                if (!terminal_reported_ && (!process_ || process_->exitCode())) {
+                if (!terminal_reported_ && !protected_) {
                     terminal_reported_ = true;
                     QPointer<BenchmarkCoordinator> guard(this); emit reportReady(storage::name(directory));
                     if (!guard) return;

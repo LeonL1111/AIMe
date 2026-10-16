@@ -82,7 +82,7 @@ def main():
             document['profile_sha256'] = snapshot['profile_sha256']
             profile = validate_tracking_profile_document(document, manifest, source_name='Core snapshot')
             assert type(snapshot['revision']) is int and snapshot['revision'] >= 1
-            assert len(snapshot['parameters']) == 129 and snapshot['manifest_sha256'] == manifest.sha256
+            assert len(snapshot['parameters']) == 133 and snapshot['manifest_sha256'] == manifest.sha256
             assert snapshot['profile_sha256'] == profile.profile_sha256
         evidence.append({'name': name, 'exit_code': result.returncode, 'report_file': str(output),
                          'result': report['result'], 'error_code': report.get('error_code')})
@@ -91,7 +91,7 @@ def main():
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             if not live():
-                raise RuntimeError('Owned Core exited before readiness')
+                raise RuntimeError(f'Owned Core exited before readiness: exit_code={child.returncode}')
             identity = aime.read(state) if state.is_file() else {}
             if identity.get('stage') == 'ready':
                 break
@@ -139,8 +139,9 @@ def main():
                 child.terminate()
                 child.wait(timeout=10)
     summary['owned_core_exit_code'] = child.returncode
-    aime.write(aime.BUILD / 'verification/A12-integration.json', summary)
-    print(json.dumps({'result': 'passed', 'evidence': str(aime.BUILD / 'verification/A12-integration.json')}))
+    evidence_file = aime.BUILD / 'verification' / ('A12-' + channel + '-integration.json')
+    aime.write(evidence_file, summary)
+    print(json.dumps({'result': 'passed', 'evidence': str(evidence_file)}))
 
 
 if __name__ == '__main__':

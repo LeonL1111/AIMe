@@ -13,7 +13,7 @@ A34 使用 A01 冻结的 v1.23 契约、参数、黄金向量和原始源码作�
 
 门禁在执行前后检查 R01 的全部来源输入及冻结副本摘要；它要求 A01 纯计算源码与模型/参数契约保持原字节，并核对原 GPU correctness self-test 的函数体。v2 的 context、加载、实例、日志及参数发布适配文件由原 C++ 向量、模型输入检查及真实运行测试覆盖。后续授权的计算变化需要更新算法来源、对应黄金向量和回归依据；指标数值/定义变化遵循独立 metrics_spec 版本规则。
 
-候选实际控制报告须包含全部 129 个稳定参数名、对应类型和默认值、原 canonical Profile SHA，以及真实 GPU 自检通过、原模型 SHA、320 输入、TopK300 输出和类别映射。参数范围、模块顺序、只读/派生规则、跨字段约束由原 manifest、TrackingConfig 和 ParameterEditModel 测试验证。缺测量的状态语义由 RuntimeStateModel/Qt 测试验证。
+候选实际控制报告须包含当前全部 133 个稳定参数名、对应类型和默认值、当前 canonical Profile SHA，以及真实 GPU 自检通过、原模型 SHA、320 输入、TopK300 输出和类别映射。原129项默认值与规则保持，新四项默认双轴开启、比例1.0；参数范围、模块顺序、只读/派生规则、跨字段约束由当前 manifest、TrackingConfig 和 ParameterEditModel 测试验证。缺测量的状态语义由 RuntimeStateModel/Qt 测试验证。
 
 | 基线能力 | 当前验收证据 |
 | --- | --- |
@@ -27,7 +27,7 @@ A34 使用 A01 冻结的 v1.23 契约、参数、黄金向量和原始源码作�
 | F08 时延、采集和坐标 | CoordinateTransform、RuntimeStateModel |
 | F09 GPU、模型、真实错误阶段 | ModelContract、DiagnosticService、真实候选自检 |
 | F10 原生预览开关与选项 | DebugPreview、AIMeDesktop、preview 实机矩阵 |
-| F11 129 参数与 11 模块 | TrackingConfig、manifest、ParameterEditModel、候选默认值 |
+| F11 133 参数与 11 模块 | TrackingConfig、manifest、ParameterEditModel、候选默认值 |
 | F12 草稿、取消、刷新与冲突 | ParameterEditModel、ProfileCoordinator、profile 集成 |
 | F13 Profile 应用与独立保存 | ProfileCodec、TrackingProfile、profile 集成 |
 | F14 Profile、分析包导入导出 | AnalysisPackageReader 跨语言夹具、DataMigration、ProfileCodec |

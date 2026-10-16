@@ -1206,8 +1206,8 @@ def main() -> None:
         snapshot_metadata, locked_snapshot)
     run_snapshot = snapshot_metadata["tracking_parameter_snapshot"]
     assert isinstance(run_snapshot, dict)
-    assert run_snapshot["parameter_count"] == 129
-    assert len(run_snapshot["parameters"]) == 129
+    assert run_snapshot["parameter_count"] == 133
+    assert len(run_snapshot["parameters"]) == 133
     assert run_snapshot["profile_sha256"] == default_profile[
         "profile_sha256"]
     assert run_snapshot["algorithm_revision"] == (
@@ -2015,8 +2015,8 @@ def main() -> None:
             default_profile["profile_sha256"])
         complete_snapshot = complete_metadata[
             "tracking_parameter_snapshot"]
-        assert complete_snapshot["parameter_count"] == 129
-        assert len(complete_snapshot["parameters"]) == 129
+        assert complete_snapshot["parameter_count"] == 133
+        assert len(complete_snapshot["parameters"]) == 133
         assert complete_snapshot["profile_sha256"] == (
             complete_metadata["tracking_profile_sha256"])
         assert complete_snapshot["algorithm_revision"] == (
@@ -2028,7 +2028,7 @@ def main() -> None:
             complete_metadata["tracking_config_revision"])
         assert saved_parameter_snapshot["profile_sha256"] == (
             complete_metadata["tracking_profile_sha256"])
-        assert len(saved_parameter_snapshot["parameters"]) == 129
+        assert len(saved_parameter_snapshot["parameters"]) == 133
         with (complete_runs[0].parent / "metrics.csv").open(
             "r", encoding="utf-8-sig", newline=""
         ) as metrics_handle:

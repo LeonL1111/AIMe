@@ -21,6 +21,8 @@ Qt Widgets的QLineEdit子类，依赖HotkeyCodec，为热键页录制本地草�
 
 组件不操作Core或文件。主窗口显式应用走ProfileCoordinator的完整运行确认和原子Settings保存；未确认或保存失败保留草稿。Core全局热键保持原HotkeyManager行为。
 
+面板以“未设置”显示空绑定；现有 HotkeyCodec 将其与 `none` 规范化为相同协议值，文件和 Core 绑定仍使用 `none`。录制取消恢复原显示文本，明确清除仅形成本地草稿。
+
 ## 使用示例
 
 ```cpp

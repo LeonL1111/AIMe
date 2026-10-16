@@ -33,10 +33,12 @@ signals:
 private:
     void cancelRead();
     void setLoading(bool loading);
+    QString summaryText(const BenchmarkResult &result) const;
     BenchmarkMetricModel *model_;
     QSortFilterProxyModel *proxy_;
     QTableView *table_;
     QLabel *state_;
+    QLabel *summary_;
     QLabel *versions_;
     QLabel *path_;
     QPlainTextEdit *source_;
@@ -44,7 +46,9 @@ private:
     QPushButton *open_;
     QPushButton *cancel_;
     QProgressBar *progress_;
+    QWidget *content_;
     QThread *worker_ = nullptr;
+    QString pending_path_;
     std::shared_ptr<std::atomic_bool> cancellation_;
 };
 }

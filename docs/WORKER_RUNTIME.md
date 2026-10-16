@@ -63,6 +63,6 @@ B04 私有历史入口复用同一冻结载荷，在已校验启动命令添加 
 
 `WorkerControlTests` 同样接入 CTest，覆盖真实进程 HANDLE、fake TCP 身份/整数/限额/异常 JSON、会话授权/停止/PID 复用、旧 mutex 共存、cache 记录、租约异常、CPU 固定样本及日志轮转/脱敏/I/O 失败。B01 BenchmarkContractsTests 校验 A01 和 79 项指标黄金值。
 
-真实 GPU/Core 集成单独执行：`shared/runtime/r2/python/python.exe -I -B -X utf8 workspace/tests/WorkerControlIntegrationChecks.py`。它创建隔离 channel 和自有暂停 Core，验证冻结 bootstrap、129 参数/lease 过期、短时业务采样/版本化报告、warmup 停止、Trace 忙碌失败、附着 Core 保留和 UUID 复用拒绝；全程不 resume，最后只关闭该自有实例。检查六 sidecar、run/summary/20 成员 ZIP 的版本、来源、Profile 及 Hash。暂停测试不替代真实场景性能验收。证据位于 `build/verification/A25-integration.json`。
+真实 GPU/Core 集成单独执行：`shared/runtime/r2/python/python.exe -I -B -X utf8 workspace/tests/WorkerControlIntegrationChecks.py`。它创建隔离 channel 和自有暂停 Core，验证冻结 bootstrap、当前133参数/lease 过期、短时业务采样/版本化报告、warmup 停止、Trace 忙碌失败、附着 Core 保留和 UUID 复用拒绝；全程不 resume，最后只关闭该自有实例。检查六 sidecar、run/summary/20 成员 ZIP 的版本、来源、Profile 及 Hash。暂停测试不替代真实场景性能验收。证据位于 `build/verification/A25-integration.json`。
 
 A08 的 RuntimeContextTests/RuntimeContextPythonTests 继续验证四种模式的 C++/Python 一致性。RuntimeChecks 仍严格拒绝供应商集合之外的历史 75 个 pyc；A24 不删除这些文件，worker 的独立 bytecode prefix 避开它们。该已有 inventory 门禁需在发行任务中单独闭环。

@@ -1,6 +1,8 @@
 # ParameterTableModel 和 ParameterFilterProxyModel
 
-源模型是 QAbstractTableModel，固定为清单顺序的129行；QSortFilterProxyModel 子类提供模块过滤、大小写不敏感搜索和排序。所有编辑通过稳定 name 进入 ParameterEditModel。
+内置`resources/tracking-parameters.zh-CN.json`以稳定ID提供全部有效参数的中文名称、说明、模块与单位；构造时验证有效定义键集及非空文案，资源缺失或不完整显式报错。类型、默认、范围、步进、只读/派生和编辑规则继续取自TrackingConfig，不改manifest或Profile身份。工具提示包含功能、技术ID、范围及生效方式；搜索同时匹配中文和技术标识，表格右键动作可复制当前参数技术ID。`moduleLabel()`提供同源中文分类名称。
+
+源模型是QAbstractTableModel，行数由有效清单决定（当前133项），保持清单顺序；QSortFilterProxyModel子类提供模块过滤、大小写不敏感搜索和排序。所有编辑通过稳定name进入ParameterEditModel。
 
 ## 所有权和线程
 
@@ -8,7 +10,7 @@
 
 ## 表格接口
 
-`ParameterTableModel(ParameterEditModel &, QObject *)` 连接草稿更新。`rowCount` / `columnCount` 对有效父索引返回0，否则129/5。`data` 提供显示/编辑/辅助技术和元数据角色；`headerData` 提供水平标题；`flags` 只允许非只读草稿列编辑。`setData` 严格解析文本或类型 QVariant，失败返回false并保留文本，成功由原参数域校验。`editModel()` 返回服务引用；`editRejected(parameter, reason)` 报告解析错误。
+`ParameterTableModel(ParameterEditModel &, QObject *)`连接草稿更新。`rowCount` / `columnCount`对有效父索引返回0，否则返回有效参数数/5。`data`提供显示/编辑/辅助技术和元数据角色；`headerData`提供水平标题；`flags`只允许非只读草稿列编辑。`setData`严格解析文本或类型QVariant，失败返回false并保留文本，成功由原参数域校验。`editModel()`返回服务引用；`editRejected(parameter, reason)`报告解析错误。
 
 | Column（底层int） | 内容 |
 | --- | --- |
@@ -30,8 +32,9 @@
 | `CurrentValueRole` / `DraftValueRole` | bool、qlonglong或double；未读运行值为空 |
 | `MinimumRole` / `MaximumRole` / `StepRole` | 可选清单数值界限 |
 | `ValidationErrorRole` | 草稿约束/输入错误 |
+| `ExactTextRole` | 当前/草稿列返回原 canonical 文本；非法草稿保留原输入，其它列返回显示文本 |
 
-Qt Display/Edit/Font/ToolTip 和 AccessibleText/Description 角色描述同一参数；辅助技术也能读取失败原文和输入错误。默认文本与其他17位浮点由原生 canonical 格式提供，int64不经double。字符解析拒绝双符号、尾随字符、分组符、整数溢出和非有限浮点。
+Qt Display/Edit/Font/ToolTip 和 AccessibleText/Description 角色描述同一参数；辅助技术也能读取失败原文和输入错误。DisplayRole 实数采用 C locale 六位有效数字，整数和开关保持原显示；相同简洁文本不代表精确值相同，草稿状态仍按原数值判断。ToolTip/AccessibleDescription 保留当前、草稿和默认精确文本；编辑器、ExactTextRole 与 Ctrl+C 使用原 canonical 值，int64不经double。显示、复制和过滤不修改 Profile、原数值或哈希。字符解析仍拒绝双符号、尾随字符、分组符、整数溢出和非有限浮点。刷新同时通知精确文本与辅助说明角色。
 
 ## 代理接口
 

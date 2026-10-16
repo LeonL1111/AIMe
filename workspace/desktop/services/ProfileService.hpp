@@ -29,6 +29,7 @@ public:
     [[nodiscard]] aimer::TrackingProfile load(const ProfileReference &reference) const;
     [[nodiscard]] ImportedProfileDocument readImport(const runtime::fs::path &path,
         const PackageCancellation &cancelled = {}) const;
+    [[nodiscard]] ProfileReference exportSaved(const runtime::fs::path &destination) const;
     static void validateReference(const ProfileReference &reference);
 private:
     runtime::RuntimeContext context_;

@@ -669,7 +669,11 @@ std::string TrackingConfig::canonicalProfile(const Values &values) const {
 }
 
 std::string TrackingConfig::profileSha256(const Values &values) const {
-    return sha256Text(canonicalProfile(values));
+    return canonicalProfileSha256(canonicalProfile(values));
+}
+
+std::string TrackingConfig::canonicalProfileSha256(const std::string_view canonical) {
+    return sha256Text(canonical);
 }
 
 TrackingConfig::Values TrackingConfig::defaultValues() const {

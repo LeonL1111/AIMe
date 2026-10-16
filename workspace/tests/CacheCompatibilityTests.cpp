@@ -146,7 +146,7 @@ int main() {
         { auto lease = rt::CacheLease::acquire(release, input.dump(), true); require(!lease.canReuse(), "Release reused dev/test cache"); }
         auto secondRelease = release;
         secondRelease.build_id = rt::sha256Text("second synthetic release build");
-        secondRelease.release_id = "v2.0-b" + secondRelease.build_id.substr(0, 16);
+        secondRelease.release_id = "v2.1-b" + secondRelease.build_id.substr(0, 16);
         secondRelease.data_root = release.data_root.parent_path() / secondRelease.release_id;
         secondRelease.cache_root = secondRelease.data_root / "cache/r2" / rt::sha256Text("synthetic-model");
         secondRelease.state_root = secondRelease.data_root / "state/instances" / secondRelease.instance_id;

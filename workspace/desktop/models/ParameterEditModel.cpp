@@ -131,12 +131,14 @@ bool ParameterEditModel::isReadOnly(const std::string_view name) const {
 
 bool ParameterEditModel::isConflicted(const std::string_view name) const {
     requireThread();
-    return isDirty(name) && hasRevisionConflict();
+    const auto current = currentValue(name);
+    const auto draft = draftValue(name);
+    return (isDirty(name) || (explicit_draft_ && current && draft && *current != *draft)) && hasRevisionConflict();
 }
 
 bool ParameterEditModel::hasConflicts() const {
     requireThread();
-    return dirtyCount() != 0 && hasRevisionConflict();
+    return hasDraft() && hasRevisionConflict();
 }
 
 bool ParameterEditModel::hasRevisionConflict() const {
@@ -149,6 +151,10 @@ bool ParameterEditModel::hasRevisionConflict() const {
 int ParameterEditModel::dirtyCount() const {
     requireThread();
     return dirtyNames().size();
+}
+bool ParameterEditModel::hasDraft() const {
+    requireThread();
+    return explicit_draft_ || dirtyCount() != 0;
 }
 
 QStringList ParameterEditModel::dirtyNames() const {
@@ -218,16 +224,16 @@ bool ParameterEditModel::beginEditing(const std::string_view name) {
     requireThread();
     const auto *definition = findDefinition(name);
     if (!definition || definition->readOnly) return false;
-    editing_names_.insert(definition->name);
+    if (editing_names_.insert(definition->name).second) emit changed();
     return true;
 }
 
 void ParameterEditModel::endEditing(const std::string_view name) {
     requireThread();
-    editing_names_.erase(std::string(name));
-    if (editing_names_.empty() && dirtyCount() == 0 && current_values_) {
+    const bool removed = editing_names_.erase(std::string(name)) != 0;
+    if (editing_names_.empty() && !hasDraft() && current_values_) {
         discardDraft();
-    }
+    } else if (removed) emit changed();
 }
 
 QString ParameterEditModel::errorText(const TrackingConfigValidationResult &result) const {
@@ -318,7 +324,7 @@ bool ParameterEditModel::updateRuntimeSnapshot(const QString &instanceId,
     current_instance_id_ = instanceId;
     current_revision_ = revision;
     // A dirty draft belongs to its complete base snapshot, never a mix of revisions.
-    if (dirtyCount() == 0 && editing_names_.empty()) {
+    if (!hasDraft() && editing_names_.empty()) {
         base_values_ = values;
         draft_values_ = values;
         base_instance_id_ = instanceId;
@@ -328,10 +334,11 @@ bool ParameterEditModel::updateRuntimeSnapshot(const QString &instanceId,
     return true;
 }
 
-bool ParameterEditModel::loadSavedDraft(const TrackingConfig::Values &values) {
+bool ParameterEditModel::loadSavedDraft(const TrackingConfig::Values &values, const bool explicitDraft) {
     requireThread();
-    if (dirtyCount() || hasActiveEditor() || !invalid_text_.empty() || !config_.validate(values).ok()) return false;
+    if (hasDraft() || hasActiveEditor() || !invalid_text_.empty() || !config_.validate(values).ok()) return false;
     draft_values_ = values;
+    explicit_draft_ = explicitDraft;
     updateDirtyState();
     emit changed();
     return true;
@@ -346,6 +353,7 @@ bool ParameterEditModel::acknowledgeApplied(const QString &instanceId, const std
     current_revision_ = revision;
     // Rebase onto the acknowledged submission while retaining edits made during the request.
     base_values_ = submittedValues;
+    explicit_draft_ = false;
     base_revision_ = revision;
     base_instance_id_ = instanceId;
     updateDirtyState();
@@ -355,6 +363,7 @@ bool ParameterEditModel::acknowledgeApplied(const QString &instanceId, const std
 }
 void ParameterEditModel::discardDraft() {
     requireThread();
+    explicit_draft_ = false;
     if (current_values_) {
         base_values_ = *current_values_;
         draft_values_ = *current_values_;
@@ -375,7 +384,7 @@ void ParameterEditModel::updateDirtyState() {
         if (draft_values_.at(definition.name) != base_values_.at(definition.name))
             dirty_names_.insert(definition.name);
     }
-    if (dirtyCount() == 0 && editing_names_.empty() && current_values_) {
+    if (!hasDraft() && editing_names_.empty() && current_values_) {
         base_values_ = *current_values_;
         draft_values_ = *current_values_;
         base_instance_id_ = current_instance_id_;

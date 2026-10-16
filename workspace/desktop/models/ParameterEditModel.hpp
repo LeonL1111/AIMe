@@ -48,6 +48,7 @@ public:
     [[nodiscard]] bool isConflicted(std::string_view name) const;
     [[nodiscard]] bool hasConflicts() const;
     [[nodiscard]] int dirtyCount() const;
+    [[nodiscard]] bool hasDraft() const;
     [[nodiscard]] QStringList dirtyNames() const;
     [[nodiscard]] QString baseInstanceId() const;
     [[nodiscard]] QString currentInstanceId() const;
@@ -62,7 +63,7 @@ public:
     void endEditing(std::string_view name);
 
     bool setDraftValue(std::string_view name, TrackingParameterValue value);
-    bool loadSavedDraft(const TrackingConfig::Values &values);
+    bool loadSavedDraft(const TrackingConfig::Values &values, bool explicitDraft = false);
     bool updateRuntimeSnapshot(const QString &instanceId, std::uint64_t revision,
                                const TrackingConfig::Values &values);
     bool acknowledgeApplied(const QString &instanceId, std::uint64_t revision,
@@ -88,6 +89,7 @@ private:
     std::optional<TrackingConfig::Values> current_values_ = std::nullopt;
     bool runtime_connected_ = false;
     bool runtime_locked_ = false;
+    bool explicit_draft_ = false;
     std::set<std::string, std::less<>> dirty_names_;
     std::set<std::string, std::less<>> editing_names_;
     std::map<std::string, QString, std::less<>> invalid_text_;

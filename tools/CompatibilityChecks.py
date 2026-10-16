@@ -112,10 +112,10 @@ def source_check(state, candidate):
 
 
 def candidate_control(report):
-    profile = aime.read(ROOT / 'docs/baseline/fixtures/default_profile.json')
-    manifest = aime.read(ROOT / 'docs/baseline/fixtures/TRACKING_PARAMETERS.json')
+    profile = aime.read(ROOT / 'workspace/defaults/profile.template.json')
+    manifest = aime.read(ROOT / 'workspace/TRACKING_PARAMETERS.json')
     actual = report['parameters']['parameters']
-    require(set(actual) == set(profile['parameters']) and len(actual) == 129, 'A34_PARAMETER_NAMES')
+    require(set(actual) == set(profile['parameters']) and len(actual) == 133, 'A34_PARAMETER_NAMES')
     for entry in manifest['parameter_entries']:
         name = entry['name']
         value, expected = actual[name], profile['parameters'][name]
@@ -133,7 +133,7 @@ def candidate_control(report):
     require(status['model_input_shape'] == [1, 3, 320, 320] and status['model_output_shape'] == [1, 300, 6]
             and status['model_class_remap'] == [1, 0, 3, 2] and status['model_adapter'] == 'EndToEndTopK300'
             and status['model_sha256'].lower() == model['model_sha256'].lower(), 'A34_MODEL_IDENTITY')
-    return {'parameters': 129, 'modules': len(manifest['module_definitions']),
+    return {'parameters': 133, 'modules': len(manifest['module_definitions']),
             'gpu_self_test': 'passed', 'algorithm_revision': status['algorithm_revision'],
             'profile_sha256': profile['profile_sha256'], 'model_sha256': status['model_sha256']}
 
@@ -186,7 +186,7 @@ def main():
     state = aime.read(ROOT / 'build/verification' / args.candidate_id / 'candidate-state.json')
     package = Path(state['package'])
     require(state['candidate_id'] == args.candidate_id and
-            package.resolve() == (ROOT / 'build/staging' / args.candidate_id / 'AIMe-v2.0-win-x64').resolve(),
+            package.resolve() == (ROOT / 'build/staging' / args.candidate_id / aime.package_name()).resolve(),
             'A34_CANDIDATE_PACKAGE')
     output = ROOT / 'build/verification/A34'
     run_root = output / ('run-' + datetime.now().strftime('%Y%m%d-%H%M') + '-' + uuid.uuid4().hex[:8])

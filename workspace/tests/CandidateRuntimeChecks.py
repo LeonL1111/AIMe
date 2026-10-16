@@ -178,6 +178,67 @@ public static class AIMeLabUiDpi {
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    [StructLayout(LayoutKind.Sequential)] struct KeyboardInput {
+        public ushort key, scan;
+        public uint flags, time;
+        public UIntPtr extra;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct MouseInput {
+        public int x, y;
+        public uint data, flags, time;
+        public UIntPtr extra;
+    }
+    [StructLayout(LayoutKind.Explicit)] struct InputData {
+        [FieldOffset(0)] public KeyboardInput keyboard;
+        [FieldOffset(0)] public MouseInput mouse;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct Input {
+        public uint type;
+        public InputData data;
+    }
+    [DllImport("user32.dll", SetLastError=true)]
+    static extern uint SendInput(uint count, Input[] inputs, int size);
+
+    public static void TypeUnicode(uint pid, string text, bool replace = true) {
+        if (pid == 0 || text == null || text.Length > 4096 || text.IndexOfAny(new[] {'\0', '\r', '\n', '\t'}) >= 0)
+            throw new ArgumentException("LOCAL_UI_TEXT_INPUT");
+        if (ForegroundOwner() != pid) throw new InvalidOperationException("LOCAL_UI_TEXT_FOCUS");
+        foreach (int key in new[] {16, 17, 18, 91, 92})
+            if ((GetAsyncKeyState(key) & 0x8000) != 0) throw new InvalidOperationException("LOCAL_UI_TEXT_MODIFIER");
+        var inputs = new List<Input>();
+        if (replace) {
+            inputs.Add(new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {key = 17}}});
+            inputs.Add(new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {key = 65}}});
+            inputs.Add(new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {key = 65, flags = 2}}});
+            inputs.Add(new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {key = 17, flags = 2}}});
+        }
+        // Keep supplementary-character surrogate units together before their key-up events.
+        for (int index = 0; index < text.Length;) {
+            int units = char.IsSurrogatePair(text, index) ? 2 : 1;
+            if (units == 1 && char.IsSurrogate(text[index])) throw new ArgumentException("LOCAL_UI_TEXT_INPUT");
+            for (uint flags = 4; flags <= 6; flags += 2)
+                for (int unit = 0; unit < units; ++unit)
+                    inputs.Add(new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {scan = text[index + unit], flags = flags}}});
+            index += units;
+        }
+        if (replace && text.Length == 0) {
+            inputs.Add(new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {key = 8}}});
+            inputs.Add(new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {key = 8, flags = 2}}});
+        }
+        if (ForegroundOwner() != pid) throw new InvalidOperationException("LOCAL_UI_TEXT_FOCUS");
+        uint sent = SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf(typeof(Input)));
+        if (sent != inputs.Count) {
+            int error = Marshal.GetLastWin32Error();
+            if (replace && sent > 0 && sent < 4) {
+                SendInput(2, new[] {
+                    new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {key = 65, flags = 2}}},
+                    new Input {type = 1, data = new InputData {keyboard = new KeyboardInput {key = 17, flags = 2}}}
+                }, Marshal.SizeOf(typeof(Input)));
+            }
+            throw new Win32Exception(error, "LOCAL_UI_TEXT_SEND_INPUT");
+        }
+    }
 
     public static uint ForegroundOwner() {
         uint owner;
@@ -306,12 +367,25 @@ switch($spec.action){
   $focused=[Windows.Automation.AutomationElement]::FocusedElement
   if([AIMeLabUiDpi]::ForegroundOwner() -ne $owned.Id -or $focused.Current.ProcessId -ne $owned.Id -or
      $focused.Current.AutomationId -cne $target.Current.AutomationId){throw 'LOCAL_UI_TEXT_FOCUS'}
-  $keys=-join ([char[]]$text|ForEach-Object {
-   if($_ -ceq '{'){'{{}'}elseif($_ -ceq '}'){'{}}'}elseif('+^%~()[]'.Contains($_)){'{'+$_+'}'}else{$_}
-  })
-  Add-Type -AssemblyName System.Windows.Forms
-  [Windows.Forms.SendKeys]::SendWait('^a'+$keys)
   $pattern=[Windows.Automation.ValuePattern]$target.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+  # Supplementary commits must not overtake Qt's queued key events from a preceding segment.
+  $segments=@([regex]::Matches($text,'[^\uD800-\uDFFF]+|[\uD800-\uDBFF][\uDC00-\uDFFF]')|ForEach-Object {$_.Value})
+  if(($segments -join '') -cne $text){throw 'LOCAL_UI_TEXT_INPUT'}
+  if($text.Length -eq 0){$segments=@('')}
+  $expected='';$replace=$true;$inputDeadline=[DateTime]::UtcNow.AddSeconds(5)
+  foreach($segment in $segments){
+   if([DateTime]::UtcNow -ge $inputDeadline){throw 'LOCAL_UI_TEXT_TIMEOUT'}
+   $focused=[Windows.Automation.AutomationElement]::FocusedElement
+   if($focused.Current.ProcessId -ne $owned.Id -or $focused.Current.AutomationId -cne $target.Current.AutomationId){throw 'LOCAL_UI_TEXT_FOCUS'}
+   [AIMeLabUiDpi]::TypeUnicode($owned.Id,$segment,$replace)
+   $expected+=$segment;$replace=$false
+   $deadline=[DateTime]::UtcNow.AddSeconds(2)
+   while($pattern.Current.Value -cne $expected -and [DateTime]::UtcNow -lt $deadline){
+    if([AIMeLabUiDpi]::ForegroundOwner() -ne $owned.Id){throw 'LOCAL_UI_TEXT_FOCUS'}
+    Start-Sleep -Milliseconds 20
+   }
+   if([AIMeLabUiDpi]::ForegroundOwner() -ne $owned.Id -or $pattern.Current.Value -cne $expected){throw 'LOCAL_UI_TEXT_READBACK'}
+  }
   if([AIMeLabUiDpi]::ForegroundOwner() -ne $owned.Id -or $pattern.Current.Value -cne $text){throw 'LOCAL_UI_TEXT_READBACK'}
   $r.value=$pattern.Current.Value
  }
@@ -1257,10 +1331,10 @@ def local_rollback(package: Path, previous: Path, previous_zip: Path, evidence: 
     if (old['release_id'] != 'v2.0-bc14fa1eb92ecc20f' or old['distribution_status'] != 'unsigned-internal-candidate'
             or old['release_id'] == current['release_id'] or old['build_id'] == current['build_id']):
         raise ValueError('LOCAL_ROLLBACK_REFERENCE_IDENTITY')
-    manifest = aime.internal_archive_members(previous_zip, distribution_status=old['distribution_status'])
+    manifest = aime.internal_archive_members(previous_zip, distribution_status=old['distribution_status'], app_version=old['app_version'])
     expected = {key: value['sha256'] for key, value in manifest['files'].items()}
     with zipfile.ZipFile(previous_zip) as archive:
-        expected['SHA256SUMS.json'] = hashlib.sha256(archive.read('AIMe-v2.0-win-x64/SHA256SUMS.json')).hexdigest()
+        expected['SHA256SUMS.json'] = hashlib.sha256(archive.read(aime.package_name(old['app_version']) + '/SHA256SUMS.json')).hexdigest()
     if aime.inventory(previous, include_bytecode=True) != expected:
         raise ValueError('LOCAL_ROLLBACK_OLD_PAYLOAD_DRIFT')
     work = evidence / '无关 工作目录'
@@ -1459,6 +1533,13 @@ def main():
     run_id = 'a29-' + uuid.uuid4().hex
     instance = str(uuid.uuid4())
     core_file, context, core = aime.candidate_test_context(package, 'core', run_id, instance)
+    parameter_manifest_path = package / 'contracts/TRACKING_PARAMETERS.json'
+    if aime.sha(parameter_manifest_path) != context['build_snapshot']['contracts']['parameters']:
+        raise RuntimeError('CANDIDATE_PARAMETER_MANIFEST_IDENTITY')
+    parameter_manifest = aime.read(parameter_manifest_path)
+    parameter_names = {entry['name'] for entry in parameter_manifest['parameter_entries']}
+    if len(parameter_names) != parameter_manifest['parameter_count']:
+        raise RuntimeError('CANDIDATE_PARAMETER_MANIFEST_COUNT')
     desktop_file, _, desktop = aime.candidate_test_context(package, 'desktop', run_id, instance)
     benchmark_file, _, _ = aime.candidate_test_context(package, 'benchmark', run_id, instance)
     temporary = Path(context['paths']['temp_root'])
@@ -1535,10 +1616,12 @@ def main():
             check = aime.read(control_report)
             if result.returncode or check['result'] != 'passed' or not check['status']['paused']:
                 raise RuntimeError('CANDIDATE_CONTROL_SMOKE: ' + str(check.get('error_code')))
-            if len(check['parameters']['parameters']) != 129:
+            if (set(check['parameters']['parameters']) != parameter_names
+                    or check['parameters']['manifest_sha256'].lower()
+                    != context['build_snapshot']['contracts']['parameters']):
                 raise RuntimeError('CANDIDATE_PARAMETER_COUNT')
             report.update(core_ready=True, core_paused=True, control_and_parameters=True,
-                          parameter_count=129, control_report=str(control_report))
+                          parameter_count=len(parameter_names), control_report=str(control_report))
         finally:
             try:
                 if child.poll() is None and credentials and identity:

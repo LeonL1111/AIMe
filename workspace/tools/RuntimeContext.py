@@ -312,7 +312,7 @@ def _load_context(file, *, consumer_file, consumer="desktop", developer_root=Non
     if (mode not in ("dev", "test", "release") or origin not in ("dev", "candidate")
             or mode == "dev" and origin != "dev" or mode == "release" and origin != "candidate"):
         fail("CTX_MODE")
-    if tuple(_text(value, k, 64) for k in ("application_id", "app_version", "runtime_id")) != ("AIMe2", "v2.0", "r2"):
+    if tuple(_text(value, k, 64) for k in ("application_id", "app_version", "runtime_id")) != ("AIMe2", "v2.1", "r2"):
         fail("CTX_APPLICATION_IDENTITY")
     _uuid(value["workspace_id"])
     _uuid(value["instance_id"])
@@ -351,7 +351,7 @@ def _load_context(file, *, consumer_file, consumer="desktop", developer_root=Non
         fail("CTX_MANIFEST_IDENTITY")
     if origin == "candidate":
         if (manifest.get("layout_schema") != "aime.v2.package.v1"
-                or value["release_id"] != "v2.0-b" + value["build_id"][:16]):
+                or value["release_id"] != value["app_version"] + "-b" + value["build_id"][:16]):
             fail("CTX_RELEASE_IDENTITY")
         if value["dev_channel"] is not None:
             fail("CTX_CHANNEL_MODE")
@@ -386,7 +386,7 @@ def _load_context(file, *, consumer_file, consumer="desktop", developer_root=Non
         require_unprotected(developer, protected_roots)
         owner = read_json(developer / "AIMe.json")
         if (owner.get("application_id"), owner.get("workspace_id"), owner.get("version"), owner.get("runtime")) != (
-                "AIMe2", value["workspace_id"], "v2.0", "r2"):
+                "AIMe2", value["workspace_id"], value["app_version"], "r2"):
             fail("CTX_WORKSPACE_IDENTITY")
         _same(package, developer / "build/run" / ("dev-" + value["dev_channel"]) / "AIMe")
         expected.update(runtime_root=_child(developer / "shared", _text(program, "runtime_root")),

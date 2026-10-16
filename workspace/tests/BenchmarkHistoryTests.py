@@ -10,7 +10,7 @@ import sys
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'workspace/tests'))
@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / 'workspace/benchmark'))
 import AIMeBenchmark as benchmark
 import BenchmarkContracts as contracts
 import BenchmarkHistory as history
+import TrackingProfile
 from BenchmarkResult import ResultWriter, SessionContractSnapshot
 import BenchmarkResultTests as result_tests
 
@@ -27,15 +28,33 @@ def evaluation(scenario):
     return {'scenario': scenario, 'thresholds': dict(benchmark.PASS_LIMITS)}
 
 
-def source_fixture(directory, case, *, state='complete', analyze=True):
+AXIS_CASES = [
+    {'control.x_enabled': x, 'control.y_enabled': y,
+     'control.x_tracking_ratio': 0.5, 'control.y_tracking_ratio': 1.5}
+    for x in (False, True) for y in (False, True)
+] + [dict(TrackingProfile.V21_AXIS_DEFAULTS),
+     dict(TrackingProfile.V21_AXIS_DEFAULTS, **{'control.x_tracking_ratio': 1.0000000000000002})]
+
+
+def axis_profile(parameters):
+    document = contracts.read_document(ROOT / 'workspace/defaults/profile.template.json')
+    document['parameters'].update(parameters)
+    manifest = TrackingProfile.load_tracking_manifest()
+    document['profile_sha256'] = TrackingProfile.tracking_profile_sha256(document['parameters'], manifest)
+    return TrackingProfile.validate_tracking_profile_document(document, manifest)
+
+
+def source_fixture(directory, case, *, state='complete', analyze=True, profile=None, runtime_snapshot=None):
     metadata = copy.deepcopy(case['metadata'])
     snapshot = SessionContractSnapshot(evaluation(metadata.get('scenario', '实战观察')))
     source = contracts.read_document(ROOT / 'workspace/benchmark/fixtures/result_1.0.0.json')['source']
-    raw = (ROOT / 'docs/baseline/fixtures/default_profile.json').read_bytes()
+    raw = profile.encoded() if profile else (ROOT / 'workspace/defaults/profile.template.json').read_bytes()
     profile = contracts.decode_document(raw)
     source.update(profile_document_sha256=contracts.sha256(raw), profile_canonical_sha256=profile['profile_sha256'].lower(),
                   parameter_manifest_sha256=profile['manifest_sha256'].lower())
     source['components']['benchmark'] = source['producer_id']
+    if runtime_snapshot is not None:
+        source['tracking_config_revision'] = runtime_snapshot['revision']
     streams = snapshot.definition('samples')['streams']
     collection = {'samples_schema_version': '1.0.0', 'stream_ids': [s['stream_id'] for s in streams],
                   'fields': {s['stream_id']: s['fields'] for s in streams}}
@@ -45,7 +64,13 @@ def source_fixture(directory, case, *, state='complete', analyze=True):
         with writer.path(stream['file']).open('w', encoding='utf-8-sig', newline='') as handle:
             output = csv.DictWriter(handle, fieldnames=stream['fields'], extrasaction='raise')
             output.writeheader(); output.writerows(rows)
-    writer.write_json('parameter_snapshot.json', {'schema': 'aimer.v1.23.parameter-snapshot.v1', 'status': 'unavailable'})
+    if runtime_snapshot is None:
+        writer.write_json('parameter_snapshot.json', {'schema': 'aimer.v1.23.parameter-snapshot.v1', 'status': 'unavailable'})
+    else:
+        with patch.object(benchmark, '_RESULT_WRITER', writer):
+            parameters = benchmark.write_runtime_parameter_artifacts(
+                Path(directory), TrackingProfile.load_tracking_manifest().path, runtime_snapshot)
+        benchmark.update_tracking_snapshot_metadata(metadata, parameters)
     if analyze:
         writer.analysis = benchmark.analyze_summary(copy.deepcopy(case['rows']), copy.deepcopy(case['traces']), metadata)
     writer.write_json('performance_telemetry.json', benchmark.build_performance_telemetry(case['rows'], metadata))
@@ -85,6 +110,56 @@ class BenchmarkHistoryTests(unittest.TestCase):
             else:
                 self.assertEqual(record, {'sha256': contracts.sha256(source.read_bytes()), 'size': source.stat().st_size})
         return run
+
+    def test_current_axes_preserve_locked_profile_and_report_identity(self):
+        manifest = TrackingProfile.load_tracking_manifest()
+        for index, parameters in enumerate(AXIS_CASES):
+            with self.subTest(parameters=parameters):
+                profile = axis_profile(parameters)
+                self.assertEqual(len(profile.parameters), 133)
+                response = {'ok': True, 'revision': 7, 'manifest_sha256': profile.manifest_sha256,
+                            'profile_sha256': profile.profile_sha256, 'parameters': profile.parameters,
+                            'locked': True, 'lock': {'session_id': 'axis-fixture', 'owner_pid': 42,
+                                'revision': 7, 'manifest_sha256': profile.manifest_sha256,
+                                'profile_sha256': profile.profile_sha256}}
+                client = Mock()
+                client.request_payload.side_effect = lambda request, **_: (
+                    {'ok': True, 'locked': False} if request['command'] == 'unlock_tracking_parameters'
+                    else copy.deepcopy(response))
+                lease = benchmark.TrackingParameterLease(client, 'axis-fixture', manifest, owner_pid=42)
+                try:
+                    self.assertEqual(lease.acquire()['parameters'], profile.parameters)
+                    self.assertEqual(lease.verify()['profile_sha256'], profile.profile_sha256)
+                    source = self.root / f'axes-{index}'
+                    original = source_fixture(source, self.cases[0], profile=profile,
+                                              runtime_snapshot=lease.snapshot_response)
+                    snapshot = contracts.read_document(source / 'parameter_snapshot.json')
+                    self.assertEqual(snapshot['parameters'], profile.parameters)
+                    self.assertEqual(snapshot['profile_sha256'], profile.profile_sha256)
+                    self.assertEqual(original['legacy_payload']['tracking_parameter_snapshot']['parameters'], profile.parameters)
+                    raw = (source / 'parameter_profile.json').read_bytes()
+                    self.assertEqual(contracts.sha256(raw), original['source']['profile_document_sha256'])
+                    before = fingerprints(source)
+                    for operation in ('migrate-results', 'reanalyze-results'):
+                        result = history.execute(operation, source, self.root / 'output',
+                            evaluation=evaluation(self.cases[0]['metadata'].get('scenario', '实战观察'))
+                                if operation == 'reanalyze-results' else None)
+                        run = self.verify_output(result)
+                        for key in ('parameter_manifest_sha256', 'profile_document_sha256', 'profile_canonical_sha256'):
+                            self.assertEqual(run['source'][key], original['source'][key])
+                        self.assertEqual(run['metrics'], original['metrics'])
+                        self.assertEqual(run['verdicts'], original['verdicts'])
+                        self.assertTrue(all(v['schema_version'] == '1.0.0' for v in run['benchmark_versions'].values()))
+                        self.assertEqual((Path(result['directory']) / 'parameter_profile.json').read_bytes(), raw)
+                        self.assertEqual(fingerprints(source), before)
+                finally:
+                    self.assertFalse(lease.release()['locked'])
+                self.assertFalse(lease.acquired)
+                response['manifest_sha256'] = response['lock']['manifest_sha256'] = '0' * 64
+                with self.assertRaisesRegex(RuntimeError, 'hashes are inconsistent'):
+                    lease.acquire()
+                self.assertFalse(lease.acquired)
+                self.assertEqual(client.request_payload.call_args.args[0]['command'], 'unlock_tracking_parameters')
 
     def test_versioned_migration_preserves_all_recorded_values_and_input_bytes(self):
         for index, case in enumerate(self.cases):
@@ -317,6 +392,22 @@ def create_native_fixtures(directory):
                     'analysis_id': result['analysis_id'], 'result_sha256': result['result_sha256'], 'current': True})
                 if fingerprints(source) != before:
                     raise AssertionError('Fixture operation changed source')
+        for number, parameters in enumerate(AXIS_CASES):
+            source = Path(temporary) / f'axes-{number}'
+            profile = axis_profile(parameters)
+            original = source_fixture(source, cases[0], profile=profile)
+            before = fingerprints(source)
+            for operation in ('migrate-results', 'reanalyze-results'):
+                result = history.execute(operation, source, directory,
+                    evaluation=evaluation(cases[0]['metadata'].get('scenario', '实战观察'))
+                        if operation == 'reanalyze-results' else None)
+                run = contracts.read_document(Path(result['result']))
+                if run['metrics'] != original['metrics'] or fingerprints(source) != before:
+                    raise AssertionError('Axis profile changed recorded metrics or source')
+                index.append({'name': f'{operation}-axes-{number}', 'path': result['analysis_id'] + '/analysis_package.zip',
+                    'metrics': run['metrics'], 'verdicts': run['verdicts'], 'operation': operation,
+                    'analysis_id': result['analysis_id'], 'result_sha256': result['result_sha256'], 'current': True,
+                    'profile_parameters': profile.parameters, 'profile_source': original['source']})
         for state in ('failed', 'interrupted'):
             source = Path(temporary) / state
             original = source_fixture(source, cases[0], state=state, analyze=False)

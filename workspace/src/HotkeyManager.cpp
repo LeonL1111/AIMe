@@ -233,6 +233,11 @@ void executeAction(RuntimeState &runtimeState, const HotkeyAction action) {
             runtimeState.setLastError("t_head is unavailable for the current game");
         }
         return;
+    case HotkeyAction::ToggleHeadBodyAdaptive:
+        if (!runtimeState.toggleHeadBodyAdaptive()) {
+            runtimeState.setLastError("head/body adaptive toggle rejected: configuration protected or changed");
+        }
+        return;
     }
 }
 } // namespace
@@ -245,11 +250,13 @@ HotkeyValidationResult validateHotkeyBindings(const HotkeyBindings &bindings) {
             parseChord(bindings.resume),
             parseChord(bindings.ctHead),
             parseChord(bindings.tHead),
+            parseChord(bindings.headBodyAdaptive),
         };
         result.normalized.pause = result.chords[0].normalized;
         result.normalized.resume = result.chords[1].normalized;
         result.normalized.ctHead = result.chords[2].normalized;
         result.normalized.tHead = result.chords[3].normalized;
+        result.normalized.headBodyAdaptive = result.chords[4].normalized;
 
         for (std::size_t left = 0; left < result.chords.size(); ++left) {
             if (!result.chords[left].enabled()) continue;
@@ -275,13 +282,14 @@ HotkeyManager::HotkeyManager(RuntimeState &runtimeState)
 
 void HotkeyManager::run(const std::stop_token stopToken) {
     std::uint64_t loadedGeneration = 0;
-    std::array<HotkeyChord, 4> chords{};
-    std::array<bool, 4> armed{};
+    std::array<HotkeyChord, 5> chords{};
+    std::array<bool, 5> armed{};
     static constexpr std::array ACTIONS{
         HotkeyAction::Pause,
         HotkeyAction::Resume,
         HotkeyAction::SelectCtHead,
         HotkeyAction::SelectTHead,
+        HotkeyAction::ToggleHeadBodyAdaptive,
     };
 
     while (!stopToken.stop_requested() && !m_runtimeState.isShutdownRequested()) {

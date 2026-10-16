@@ -16,11 +16,24 @@ The config is borrowed for the synchronous call and must outlive it. Cancellatio
 
 ## Format dispatch
 
-The legacy branch requires schema `aimer.v1.23.analysis-package.v1`, version `v1.23`, the current frozen parameter-manifest SHA and package.json `files`. File paths/hashes and optional nonnegative integer sizes must match every regular ZIP member exactly; package.json cannot list itself. Original Profile schema, value types, ranges, read-only/derived values, timestamp and canonical hash remain controlled by ProfileCodec.
+The legacy-format branch requires schema `aimer.v1.23.analysis-package.v1`, version
+`v1.23`, the current or explicitly pinned legacy parameter-manifest SHA and
+package.json `files`. File paths/hashes and optional nonnegative integer sizes
+must match every regular ZIP member exactly; package.json cannot list itself.
+The embedded Profile must have the same original manifest identity as the
+package. Original Profile schema, value types, ranges, read-only/derived values,
+timestamp and canonical hash remain controlled by `ProfileCodec::decodeCompatible`.
+Unknown manifests and mixed current/legacy identities are rejected.
 
 `aime.benchmark.analysis-package` dispatches four independent family versions and definition pins. Published 1.0.0 requires the fixed 19-member role/schema map, run artifact references, six CSV sidecars, samples/metrics definitions, source/collection/terminal-state agreement and original Profile raw/canonical/manifest SHA. Supported minor extensions retain fields and generic new metrics; optional CSV streams require declared data roles, a samples definition, matching collection fields and a hash-verified sidecar. Unknown extra files remain rejected.
 
 An unknown major receives generic safe member/path/hash validation and an unsupported result with safe source fields. Its future body and Profile layout are not parsed as current schemas. ProfileService explicitly returns `PACKAGE_PROFILE_UNSUPPORTED` for such packages; old v1.23 Profile extraction remains supported.
+
+Known Benchmark packages may embed the approved legacy 129-value Profile.
+Member hashes and `source` raw/canonical/manifest hashes are checked against the
+original bytes and identity, never a converted Profile. Results, verdicts and
+metric definitions remain unchanged. Read-only extraction returns the original
+Profile document; explicit application conversion is a separate caller action.
 
 Legacy run/performance interpretation is optional and bounded. Invalid or oversized historical result JSON records a visible `result.read_error` after complete member integrity checks; it does not invalidate an independently verified old Profile. Versioned results use [BenchmarkResultReader](BenchmarkResultReader.md); imported definition expressions are never executed.
 

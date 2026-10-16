@@ -34,6 +34,12 @@ V122_TRACKING_PARAMETERS_SHA256 = (
     "23BCA8F40CCAC71F1EC61CAC53CE8C1C8A01CE70C650097C81B32C64139DC037"
 )
 V123_ADAPTIVE_PARAMETER = "selection.body_first_head_fallback_enabled"
+V21_AXIS_DEFAULTS = {
+    "control.x_enabled": True,
+    "control.y_enabled": True,
+    "control.x_tracking_ratio": 1.0,
+    "control.y_tracking_ratio": 1.0,
+}
 PROFILE_MEMBER_NAME = "parameter_profile.json"
 PACKAGE_MANIFEST_NAME = "package.json"
 MAX_JSON_BYTES = 1_048_576
@@ -271,10 +277,12 @@ def _load_tracking_manifest_contract(
     )
 
 
-def load_tracking_manifest(path: Path | None = None) -> TrackingParameterManifest:
+def load_tracking_manifest(
+    path: Path | None = None, *, expected_sha256: str = TRACKING_PARAMETERS_SHA256
+) -> TrackingParameterManifest:
     return _load_tracking_manifest_contract(
         path or resolve_tracking_manifest_path(),
-        expected_sha256=TRACKING_PARAMETERS_SHA256,
+        expected_sha256=_normalized_sha256(expected_sha256, "expected manifest_sha256"),
         expected_schema="aimer.v1.23.tracking-parameters.v1",
         expected_version=VERSION_ID,
     )
@@ -678,16 +686,18 @@ def migrate_v122_tracking_profile(
             "migration_manifest_mismatch",
             "V1.22 migration requires exactly 128 source parameters",
         )
-    carried_names = tuple(
-        name for name in v123_manifest.names if name != V123_ADAPTIVE_PARAMETER
-    )
-    if carried_names != v122_manifest.names or len(v123_manifest.names) != 129:
+    additions: dict[str, TrackingValue] = {V123_ADAPTIVE_PARAMETER: False}
+    if len(v123_manifest.names) == 133:
+        additions.update(V21_AXIS_DEFAULTS)
+    carried_names = tuple(name for name in v123_manifest.names if name not in additions)
+    if (carried_names != v122_manifest.names
+            or set(v123_manifest.names) != set(v122_manifest.names) | set(additions)):
         raise TrackingProfileError(
             "migration_manifest_mismatch",
-            "V1.23 manifest is not the approved 128-plus-one migration contract",
+            "Target manifest is not an approved V1.22 migration contract",
         )
     parameters = dict(v122_profile.parameters)
-    parameters[V123_ADAPTIVE_PARAMETER] = False
+    parameters.update(additions)
     timestamp = created_at or datetime.now(timezone.utc).isoformat(
         timespec="seconds"
     ).replace("+00:00", "Z")
@@ -1034,12 +1044,12 @@ def _runtime_response(
     return response
 
 
-def _validate_runtime_snapshot(response: Mapping[str, Any]) -> None:
+def _validate_runtime_snapshot(response: Mapping[str, Any], expected_sha256: str) -> None:
     if response.get("ok") is not True:
         raise TrackingProfileError(
             "runtime_rejected", "tracking runtime rejected the snapshot request"
         )
-    if response.get("manifest_sha256") != TRACKING_PARAMETERS_SHA256:
+    if response.get("manifest_sha256") != expected_sha256:
         raise TrackingProfileError(
             "runtime_manifest_mismatch",
             "tracking runtime manifest SHA-256 is incompatible",
@@ -1101,7 +1111,7 @@ def apply_tracking_profile_to_runtime(
     before = _runtime_response(
         request, {"command": "get_tracking_parameters"}, timeout=1.5
     )
-    _validate_runtime_snapshot(before)
+    _validate_runtime_snapshot(before, profile.manifest_sha256)
     if before.get("locked"):
         raise TrackingProfileError(
             "runtime_locked", "Benchmark has locked tracking parameters"

@@ -1,4 +1,4 @@
-# AIMe v2.0 构建
+# AIMe v2.1 构建
 
 应用的唯一 CMake 源根为 `workspace`。SDK 和编译器路径来自 `shared/toolchain.lock.json`；原生库采用 `shared/native-dependencies.lock.json` 中冻结的本地源码，不在线获取依赖。
 

@@ -1,4 +1,4 @@
-# AIMe v2.0 release candidate
+# AIMe v2.1 release candidate
 
 The maintenance entry point forms a new unsigned internal candidate with independent inputs, build tree and staging directory:
 
@@ -10,7 +10,7 @@ The optional ID defaults to a UUID-based name. Existing candidate directories fa
 
 R01 verifies the locked toolchain and native dependencies, copies project inputs and lock-selected runtime/model bytes into `build/release-inputs/<id>`, verifies the unchanged strict runtime inventory there, and validates all Benchmark families. Generated source bytecode is omitted and counted; unknown runtime additions fail. The independent full-release configure freezes the component input fingerprints, build snapshot and release identity before compilation.
 
-R02 builds desktop and Core using the locked preset environment into `build/full-release/<id>`. Frozen file digests and adopted component identities are checked. R03 installs the two executables into a fresh `build/staging/<id>/AIMe-v2.0-win-x64` tree. No development object files or active payloads are reused.
+R02 builds desktop and Core using the locked preset environment into `build/full-release/<id>`. Frozen file digests and adopted component identities are checked. R03 installs the two executables into a fresh `build/staging/<id>/AIMe-v2.1-win-x64` tree. No development object files or active payloads are reused.
 
 Before freezing inputs, the candidate validates the published development certificate/SPKI pins against the exact CurrentUser/My CNG identity. Explicit `signing-identity --initialize-signing-identity` initializes or reuses the non-exportable RSA 3072 identity; ordinary development builds do not create keys. R03 validates both first-party PE resources (x64, version, filename, subsystem, asInvoker manifest and embedded icon bytes). Resource source files are adopted component inputs. Public policy, CER, identity and explanation are frozen and collected under `licenses/signing`; `release.json` records the policy ID and public pins. A32 applies actual signatures and timestamp verification.
 
@@ -28,7 +28,7 @@ Existing native preview and Benchmark workflow harnesses run from separate test-
 
 Only a successful extracted runtime check permits a copy to `dist/internal/<id>`. `INTERNAL_CANDIDATE.json` beside the ZIP records the actual archive SHA-256 and `unsigned-internal-candidate` state. Failures retain private evidence and do not create a distributable candidate. This internal checksum and ZIP precede the first-party signing stages; a final signed release regenerates the payload hashes and archive after signing and its own validation.
 
-The explicit `sign-candidate --candidate-id <id>` action reruns R07 for a fresh payload-ready candidate and copies its complete inventory to `build/staging/<id>/signed/AIMe-v2.0-win-x64`. The unsigned tree retains its original bytes and metadata. Only the policy's two first-party executable paths are signed, using the frozen SDK SignTool digest and pinned CurrentUser/My identity. Each file has at most three attempts with a 90-second process timeout; failed attempt files and logs remain under `build/verification/<id>/signing`.
+The explicit `sign-candidate --candidate-id <id>` action reruns R07 for a fresh payload-ready candidate and copies its complete inventory to `build/staging/<id>/signed/AIMe-v2.1-win-x64`. The unsigned tree retains its original bytes and metadata. Only the policy's two first-party executable paths are signed, using the frozen SDK SignTool digest and pinned CurrentUser/My identity. Each file has at most three attempts with a 90-second process timeout; failed attempt files and logs remain under `build/verification/<id>/signing`.
 
 Verification combines Windows Authenticode digest validation with the certificate/SPKI pins, SHA256 CMS signature, RFC3161 signature/message imprint/validity and a trusted TSA chain. Only success or the specific self-signed untrusted-root Windows result is accepted at this preliminary stage. Missing signatures, bad digests, wrong certificates and missing/failed timestamps are rejected. Every supplier and other payload byte is compared against the unsigned inventory.
 

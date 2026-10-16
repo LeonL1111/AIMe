@@ -1,5 +1,6 @@
 # Preserve exact bytes: parameter/model contracts and source snapshots use SHA-256.
 * -text
+*.pdf binary
 # Preserve vendor license bytes, including their original whitespace.
 shared/toolchain-licenses/** whitespace=-blank-at-eol,-blank-at-eof
 shared/third_party/** whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab

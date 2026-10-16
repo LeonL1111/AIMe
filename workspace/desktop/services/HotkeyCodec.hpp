@@ -11,13 +11,14 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 
 namespace aime::desktop {
 struct HotkeyOption { const char *field; const char *command; const char *label; };
-inline constexpr std::array<HotkeyOption, 4> hotkeyOptions = {{
+inline constexpr std::array<HotkeyOption, 5> hotkeyOptions = {{
     {"hotkey_pause", "set_hotkey_pause", "暂停"},
     {"hotkey_resume", "set_hotkey_resume", "恢复"},
     {"hotkey_ct_head", "set_hotkey_ct_head", "CT 头部"},
     {"hotkey_t_head", "set_hotkey_t_head", "T 头部"},
+    {"hotkey_head_body_adaptive", "set_hotkey_head_body_adaptive", "切换头身自适应"},
 }};
-using HotkeyValues = std::array<QString, 4>;
+using HotkeyValues = std::array<QString, hotkeyOptions.size()>;
 struct HotkeyTrigger { int virtualKey; QString name; bool standalone; };
 const QList<HotkeyTrigger> &hotkeyTriggers();
 QString hotkeyTriggerName(int virtualKey);

@@ -56,6 +56,8 @@ private slots:
         QVERIFY_EXCEPTION_THROWN(dt::normalizeHotkeySet(values), std::invalid_argument);
         const auto none = dt::normalizeHotkeySet({QString{}, QStringLiteral("NONE"), QStringLiteral("未设置"), QStringLiteral("none")});
         for (const auto &value : none) QCOMPARE(value, QStringLiteral("none"));
+        QVERIFY_EXCEPTION_THROWN(dt::normalizeHotkeySet({QStringLiteral("F8"), QStringLiteral("none"),
+            QStringLiteral("none"), QStringLiteral("none"), QStringLiteral("Ctrl+F8")}), std::invalid_argument);
     }
     void cancelFocusAndLocalCapture() {
         QWidget panel; QVBoxLayout layout(&panel); dt::HotkeyEditor editor(&panel); QPushButton other("Other", &panel);

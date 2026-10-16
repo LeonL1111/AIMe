@@ -566,6 +566,18 @@ TrackingParametersMutationResult RuntimeState::applyTrackingParameters(
     return result;
 }
 
+bool RuntimeState::dispatchTrackingMovement(
+    const std::uint64_t revision, const std::uint64_t resetToken,
+    int dx, int dy, const std::function<bool(int, int)> &dispatch) const {
+    std::scoped_lock lock(m_trackingParametersMutex);
+    const auto current = m_trackingConfig.snapshot();
+    if (!dispatch || current->revision() != revision ||
+        getResetToken() != resetToken || isPaused()) return false;
+    if (!current->boolean("control.x_enabled")) dx = 0;
+    if (!current->boolean("control.y_enabled")) dy = 0;
+    return (dx != 0 || dy != 0) && dispatch(dx, dy);
+}
+
 TrackingParametersMutationResult RuntimeState::resetTrackingParameters(
     const std::uint64_t baseRevision) {
     TrackingParametersMutationResult result;
@@ -779,6 +791,9 @@ bool RuntimeState::setHotkeyBinding(const HotkeyAction action,
     case HotkeyAction::SelectTHead:
         proposed.tHead = binding;
         break;
+    case HotkeyAction::ToggleHeadBodyAdaptive:
+        proposed.headBodyAdaptive = binding;
+        break;
     }
 
     const HotkeyValidationResult validation = validateHotkeyBindings(proposed);
@@ -789,7 +804,8 @@ bool RuntimeState::setHotkeyBinding(const HotkeyAction action,
     if (validation.normalized.pause == m_hotkeyBindings.pause &&
         validation.normalized.resume == m_hotkeyBindings.resume &&
         validation.normalized.ctHead == m_hotkeyBindings.ctHead &&
-        validation.normalized.tHead == m_hotkeyBindings.tHead) {
+        validation.normalized.tHead == m_hotkeyBindings.tHead &&
+        validation.normalized.headBodyAdaptive == m_hotkeyBindings.headBodyAdaptive) {
         return true;
     }
     m_hotkeyBindings = validation.normalized;
@@ -800,6 +816,15 @@ bool RuntimeState::setHotkeyBinding(const HotkeyAction action,
 HotkeyBindings RuntimeState::getHotkeyBindings() const {
     std::scoped_lock lock(m_mutex);
     return m_hotkeyBindings;
+}
+
+bool RuntimeState::toggleHeadBodyAdaptive() {
+    const auto snapshot = m_trackingConfig.snapshot();
+    auto values = snapshot->values();
+    auto &enabled = std::get<bool>(values.at("selection.body_first_head_fallback_enabled"));
+    enabled = !enabled;
+    const auto mutation = applyTrackingParameters(values, snapshot->revision());
+    return !mutation.rejectedByLock && mutation.result.ok();
 }
 
 std::uint64_t RuntimeState::getHotkeyGeneration() const {
@@ -1823,6 +1848,7 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
         << ",\"hotkey_resume\":\"" << escapeJson(hotkeys.resume) << "\""
         << ",\"hotkey_ct_head\":\"" << escapeJson(hotkeys.ctHead) << "\""
         << ",\"hotkey_t_head\":\"" << escapeJson(hotkeys.tHead) << "\""
+        << ",\"hotkey_head_body_adaptive\":\"" << escapeJson(hotkeys.headBodyAdaptive) << "\""
         << ",\"fps_1s\":" << m_runtimeState.getFps1s()
         << ",\"fps_5s\":" << m_runtimeState.getFps5s()
         << ",\"target\":\"" << escapeJson(m_runtimeState.getTarget()) << "\""
@@ -2965,7 +2991,8 @@ std::string ControlServer::handleBusinessRequest(const std::string &request) {
         if (command == "set_hotkey_pause" ||
             command == "set_hotkey_resume" ||
             command == "set_hotkey_ct_head" ||
-            command == "set_hotkey_t_head") {
+            command == "set_hotkey_t_head" ||
+            command == "set_hotkey_head_body_adaptive") {
             requireAllowedFields(parsed, {"command", "value"});
             const std::string value = requireStringField(parsed, "value");
             HotkeyAction action = HotkeyAction::Pause;
@@ -2975,6 +3002,8 @@ std::string ControlServer::handleBusinessRequest(const std::string &request) {
                 action = HotkeyAction::SelectCtHead;
             } else if (command == "set_hotkey_t_head") {
                 action = HotkeyAction::SelectTHead;
+            } else if (command == "set_hotkey_head_body_adaptive") {
+                action = HotkeyAction::ToggleHeadBodyAdaptive;
             }
             std::string error;
             if (!m_runtimeState.setHotkeyBinding(action, value, &error)) {

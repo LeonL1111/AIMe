@@ -11,7 +11,7 @@
 | API | 行为 |
 | --- | --- |
 | `ParameterEditModel(TrackingConfig &, QObject *)` | 从清单默认值建立本地基线；运行值和 revision 尚未知 |
-| `definitions()` / `modules()` | 按原顺序提供129参数与11模块的元数据 |
+| `definitions()` / `modules()` | 按清单顺序提供当前133参数与11模块的元数据 |
 | `baseValue(name)` / `currentValue(name)` / `draftValue(name)` | 返回只读类型值指针，缺项或尚无快照为空。修改状态后须重新获取指针 |
 | `baseRevision()` / `currentRevision()` | 可选 uint64 Core revision，整数不经 double |
 | `baseInstanceId()` / `currentInstanceId()` | 区分草稿来源与最新观察实例 |
@@ -28,9 +28,10 @@
 | `setDraftValue(name, value)` | 严格区分bool/int64/double，拒绝未知、只读、非有限和越界值，按原规则重算派生值；成功清除该字段失败文本 |
 | `validateDraft()` | 返回完整类型值/约束/失败文本校验，未修正输入不能应用 |
 | `updateRuntimeSnapshot(instance, revision, values)` | 校验完整快照，拒绝零revision、同实例倒退、同revision不同值；有草稿或打开编辑器时仅更新运行快照 |
-| `acceptRuntimeResponse(response, expectedInstance)` | 检查严格JSON、协议/实例、revision类型、清单和canonical SHA、129参数完整性，失败保留状态 |
+| `acceptRuntimeResponse(response, expectedInstance)` | 检查严格JSON、协议/实例、revision类型、清单和canonical SHA、133参数完整性，失败保留状态 |
 | `acknowledgeApplied(instance, revision, submittedValues)` | 调用方核对CAS ack后确认提交值并重设完整基线，保留请求期间产生的新草稿/失败文本/编辑器。拒绝断线、其他实例、旧revision或同revision不同值，不覆盖更高外部版本 |
-| `loadSavedDraft(values)` | 校验完整保存值并作为启动草稿载入；已有dirty、无效文本或活动编辑器时拒绝，不覆盖用户编辑 |
+| `hasDraft()` | 包含逐字段修改和明确加载的完整跟踪草稿；完整草稿与基线相同也必须由用户应用或取消，字段修改计数不虚增 |
+| `loadSavedDraft(values, explicitDraft = false)` | 校验完整保存值并作为启动草稿载入；已有草稿、无效文本或活动编辑器时拒绝。明确导入/默认恢复传true，保护完整用户意图，首次连接及后续快照不得自动覆盖 |
 | `discardDraft()` | 显式取消数值及失败文本草稿，采用当前完整快照或默认基线 |
 
 逐字段编辑允许暂时不满足跨字段组合约束；`validateDraft()` 会失败，完整 Profile 不能使用该组合。派生参数不能直接编辑。刷新不会把多个 revision 的值混合成基线，不会自动确认草稿。

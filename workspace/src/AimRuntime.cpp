@@ -1131,7 +1131,14 @@ void PendingCommandPredictor::recordSuccessfulCommand(
     const int dy) {
     if (dx == 0 && dy == 0) return;
     prune(dispatchTimestamp);
-    m_commands.push_back({dispatchTimestamp, dx, dy});
+    const auto seconds = [](const double value) {
+        return std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::duration<double>(value));
+    };
+    m_commands.push_back({
+        dispatchTimestamp + seconds(configSeconds("prediction.actuation_delay")),
+        dispatchTimestamp + seconds(configSeconds("prediction.command_history")),
+        dx, dy, aimer::activeTrackingConfigSnapshot()});
     while (m_commands.size() > configCapacity("prediction.command_history_capacity")) {
         m_commands.pop_front();
     }
@@ -1166,24 +1173,19 @@ PendingCommandPredictor::PredictionResult PendingCommandPredictor::predict(
     }
     result.error = estimatedError + lead;
 
-    const auto actuationDelay =
-        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-            std::chrono::duration<double>(
-                configSeconds("prediction.actuation_delay")));
-    while (!m_commands.empty() &&
-           m_commands.front().dispatchTimestamp + actuationDelay <= frameTimestamp) {
-        m_commands.pop_front();
-    }
+    prune(frameTimestamp);
+    std::erase_if(m_commands, [frameTimestamp](const MouseCommand &command) {
+        return command.effectiveTimestamp <= frameTimestamp;
+    });
 
     const auto predictionTimestamp = frameTimestamp +
         std::chrono::duration_cast<std::chrono::steady_clock::duration>(
             std::chrono::duration<double, std::milli>(leadMs));
     for (const MouseCommand &command : m_commands) {
-        const auto effectiveTimestamp = command.dispatchTimestamp + actuationDelay;
-        if (effectiveTimestamp <= frameTimestamp ||
-            effectiveTimestamp > predictionTimestamp) {
+        if (command.effectiveTimestamp > predictionTimestamp) {
             continue;
         }
+        const aimer::TrackingConfigScope commandConfig(command.config);
         const LocalMouseJacobian jacobian = resolveLocalMouseJacobian(
             result.error, settings, gameSensitivity,
             sourceWidth, sourceHeight, mappingMode);
@@ -1195,20 +1197,14 @@ PendingCommandPredictor::PredictionResult PendingCommandPredictor::predict(
         result.pendingCommandEffectPx += effect;
     }
     result.leadMs = leadMs;
-    prune(frameTimestamp);
     return result;
 }
 
 void PendingCommandPredictor::prune(
     const std::chrono::steady_clock::time_point referenceTimestamp) {
-    const auto cutoff = referenceTimestamp -
-        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-            std::chrono::duration<double>(
-                configSeconds("prediction.command_history")));
-    while (!m_commands.empty() &&
-           m_commands.front().dispatchTimestamp < cutoff) {
-        m_commands.pop_front();
-    }
+    std::erase_if(m_commands, [referenceTimestamp](const MouseCommand &command) {
+        return command.expiresAt < referenceTimestamp;
+    });
 }
 
 void ContinuousAimController::reset() {
@@ -1230,6 +1226,8 @@ void ContinuousAimController::reset() {
     m_rateLimit = configFloat("control.normal_rate_limit");
     m_accelerationLimit = configFloat("control.normal_acceleration_limit");
     m_reacquireGainEnabled = false;
+    m_xEnabled = true;
+    m_yEnabled = true;
     m_brakeX = {};
     m_brakeY = {};
 }
@@ -1314,8 +1312,14 @@ ContinuousAimController::BeginResult ContinuousAimController::begin(
     BeginResult result;
     if (sequenceId == m_sequenceId) return result;
     m_sequenceId = sequenceId;
-    m_positionError = positionErrorCounts;
-    m_unweightedTargetRate = trustedExternalRateCountsPerSecond;
+    const auto ratio = [](const float value) {
+        return std::isfinite(value) ? std::clamp(value, 0.5f, 1.5f) : 1.0f;
+    };
+    m_positionError = {positionErrorCounts.x * ratio(tuning.xTrackingRatio),
+                       positionErrorCounts.y * ratio(tuning.yTrackingRatio)};
+    m_unweightedTargetRate = {
+        trustedExternalRateCountsPerSecond.x * ratio(tuning.xTrackingRatio),
+        trustedExternalRateCountsPerSecond.y * ratio(tuning.yTrackingRatio)};
     m_pixelErrorMagnitude = pixelErrorMagnitude;
     m_trackingStrength = trackingStrength;
     m_outputScale = resolveOutputScale(pixelErrorMagnitude);
@@ -1346,14 +1350,30 @@ ContinuousAimController::BeginResult ContinuousAimController::begin(
             axisResult.responseMs = 0.0f;
         }
     };
-    beginAxis(directionChangeX, m_currentRate.x, compositeDemand.x,
+    beginAxis(directionChangeX && m_xEnabled, m_currentRate.x, compositeDemand.x,
               m_brakeX, result.x);
-    beginAxis(directionChangeY, m_currentRate.y, compositeDemand.y,
+    beginAxis(directionChangeY && m_yEnabled, m_currentRate.y, compositeDemand.y,
               m_brakeY, result.y);
     return result;
 }
 
 void ContinuousAimController::updateTuning(const Tuning tuning) {
+    m_xEnabled = tuning.xEnabled;
+    m_yEnabled = tuning.yEnabled;
+    if (!m_xEnabled) {
+        m_positionError.x = 0.0f;
+        m_unweightedTargetRate.x = 0.0f;
+        m_currentRate.x = 0.0f;
+        m_residualX = 0.0f;
+        m_brakeX = {};
+    }
+    if (!m_yEnabled) {
+        m_positionError.y = 0.0f;
+        m_unweightedTargetRate.y = 0.0f;
+        m_currentRate.y = 0.0f;
+        m_residualY = 0.0f;
+        m_brakeY = {};
+    }
     m_fireGainBlend = std::isfinite(tuning.fireGainBlend)
         ? std::clamp(tuning.fireGainBlend, 0.0f, 1.0f)
         : 0.0f;
@@ -1392,6 +1412,8 @@ void ContinuousAimController::cancel() {
     m_rateLimit = configFloat("control.normal_rate_limit");
     m_accelerationLimit = configFloat("control.normal_acceleration_limit");
     m_reacquireGainEnabled = false;
+    m_xEnabled = true;
+    m_yEnabled = true;
     m_brakeX = {};
     m_brakeY = {};
 }
@@ -1480,8 +1502,8 @@ ContinuousAimController::StepResult ContinuousAimController::step(
         result.directionBrakeTickY, result.directionWrongWayTickY,
         result.directionResidualClearedY, result.directionResponseMsY);
 
-    result.dx = integrateAxis(m_currentRate.x, dt, m_residualX);
-    result.dy = integrateAxis(m_currentRate.y, dt, m_residualY);
+    result.dx = m_xEnabled ? integrateAxis(m_currentRate.x, dt, m_residualX) : 0;
+    result.dy = m_yEnabled ? integrateAxis(m_currentRate.y, dt, m_residualY) : 0;
     result.currentRateX = m_currentRate.x;
     result.currentRateY = m_currentRate.y;
     result.rateLimited = rateLimited;

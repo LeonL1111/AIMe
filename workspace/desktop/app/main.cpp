@@ -102,8 +102,13 @@ int main(int argc, char **argv) {
                         finish({{"schema", "aime.v2.control-smoke.v1"}, {"result", "failed"},
                                 {"error_code", code.toStdString()}}, 2);
                     });
-                QTimer::singleShot(std::chrono::seconds(6), &app, [finish] {
-                    finish({{"schema", "aime.v2.control-smoke.v1"}, {"result", "failed"}, {"error_code", "CONTROL_SMOKE_TIMEOUT"}}, 2);
+                QTimer::singleShot(std::chrono::seconds(6), &window, [finish, &client, &window] {
+                    finish({{"schema", "aime.v2.control-smoke.v1"}, {"result", "failed"},
+                            {"error_code", "CONTROL_SMOKE_TIMEOUT"},
+                            {"received", {{"identity", !client.identityJson().isEmpty()},
+                                          {"status", !client.statusJson().isEmpty()},
+                                          {"parameters", !client.parametersJson().isEmpty()},
+                                          {"runtime_snapshot", window.parameterEditModel()->hasRuntimeSnapshot()}}}}, 2);
                 });
                 QTimer::singleShot(0, &client, [&client, context] { client.attach(context); });
             }

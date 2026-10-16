@@ -69,6 +69,10 @@ def identifier(value):
     return value
 
 
+def package_name(app_version=None):
+    return f'AIMe-{identifier(read(META)["version"] if app_version is None else app_version)}-win-x64'
+
+
 def inventory(directory, *, include_bytecode=False):
     return {p.relative_to(directory).as_posix(): sha(p)
             for p in sorted(directory.rglob('*')) if p.is_file()
@@ -311,7 +315,7 @@ def candidate_licenses(package, inputs, tools, supplier_files):
                                 signatures.get(Path(name).name.lower(), 'not a PE file'))}
                            for name, digest in sorted(supplier_files.items())}})
     (package / 'licenses/THIRD_PARTY_NOTICES.md').write_text(
-        '# AIMe v2.0 组件许可\n\n应用采用 PolyForm Noncommercial 1.0.0；维护工具根目录采用 MIT。'
+        '# AIMe ' + identifier(read(inputs / 'AIMe.json')['version']) + ' 组件许可\n\n应用采用 PolyForm Noncommercial 1.0.0；维护工具根目录采用 MIT。'
         '供应商与静态依赖分别遵循原文许可。\n\n'
         '组件版本、公开来源、原始签名状态、载荷 SHA-256 和对应源码信息见 [provenance.json](provenance.json)。'
         'Qt 使用动态 LGPL 模块，允许替换动态库；对应版本源码公开下载地址与摘要随组件记录提供。'
@@ -427,7 +431,7 @@ def release_candidate(candidate_id=None):
         if any(records[role]['component_id'] != snapshot['components'][role] for role in records):
             raise ValueError('CANDIDATE_ADOPTED_COMPONENT_CHANGED')
         checkpoint('R02', {'components': records, 'source_verified': True})
-        package = staging / 'AIMe-v2.0-win-x64'
+        package = staging / package_name()
         package.mkdir(parents=True)
         run([CMAKE, '--install', tree, '--prefix', package, '--component', 'Runtime'], log=evidence / 'install.log')
         if set(inventory(package)) != {'AIMe.exe', 'core/AIMeCore.exe'}:
@@ -592,12 +596,12 @@ def sign_candidate(candidate_id):
     evidence = context.checked_absolute(BUILD / 'verification' / candidate_id)
     state_file = evidence / 'candidate-state.json'
     state = context.read_json(state_file)
-    unsigned = context.checked_absolute(BUILD / 'staging' / candidate_id / 'AIMe-v2.0-win-x64')
+    unsigned = context.checked_absolute(BUILD / 'staging' / candidate_id / package_name())
     if (state.get('candidate_id') != candidate_id or state.get('status') != 'payload-ready'
             or state.get('next_step') != 'R07' or Path(state['package']) != unsigned):
         raise ValueError('SIGNATURE_CANDIDATE_STATE')
     private = context.checked_absolute(evidence / 'signing')
-    package = context.checked_absolute(BUILD / 'staging' / candidate_id / 'signed/AIMe-v2.0-win-x64')
+    package = context.checked_absolute(BUILD / 'staging' / candidate_id / 'signed' / package_name())
     for path in (private, package):
         context.require_unprotected(path)
         if path.exists():
@@ -693,12 +697,12 @@ def sign_candidate(candidate_id):
         raise
 
 
-def internal_archive_members(archive, *, distribution_status='unsigned-internal-candidate'):
+def internal_archive_members(archive, *, distribution_status='unsigned-internal-candidate', app_version=None):
     """Validate every ZIP64 member before any extraction or execution."""
     _, context = dev_paths('default')
     if distribution_status not in ('unsigned-internal-candidate', 'signed-development-candidate'):
         raise ValueError('ZIP_DISTRIBUTION_STATUS')
-    root = 'AIMe-v2.0-win-x64/'
+    root = package_name(app_version) + '/'
     members, total = {}, 0
     with zipfile.ZipFile(archive) as bundle:
         entries = bundle.infolist()
@@ -752,9 +756,9 @@ def internal_archive_members(archive, *, distribution_status='unsigned-internal-
     return manifest
 
 
-def extract_internal_archive(archive, destination, *, distribution_status='unsigned-internal-candidate'):
+def extract_internal_archive(archive, destination, *, distribution_status='unsigned-internal-candidate', app_version=None):
     """Extract a verified single-root archive into a new isolated directory."""
-    manifest = internal_archive_members(archive, distribution_status=distribution_status)
+    manifest = internal_archive_members(archive, distribution_status=distribution_status, app_version=app_version)
     _, context = dev_paths('default')
     destination = context.checked_absolute(destination)
     context.require_unprotected(destination)
@@ -767,7 +771,7 @@ def extract_internal_archive(archive, destination, *, distribution_status='unsig
             target.parent.mkdir(parents=True, exist_ok=True)
             with bundle.open(item) as source, target.open('xb') as output:
                 shutil.copyfileobj(source, output)
-    package = destination / 'AIMe-v2.0-win-x64'
+    package = destination / package_name(app_version)
     expected = {name: record['sha256'] for name, record in manifest['files'].items()}
     actual = inventory(package, include_bytecode=True)
     actual.pop('SHA256SUMS.json')
@@ -833,8 +837,8 @@ def signed_zip(candidate_id):
             or state.get('next_step') != 'signed-zip'):
         raise ValueError('SEALED_CANDIDATE_STATE')
     inputs = context.checked_absolute(BUILD / 'release-inputs' / candidate_id)
-    unsigned = context.checked_absolute(BUILD / 'staging' / candidate_id / 'AIMe-v2.0-win-x64')
-    package = context.checked_absolute(BUILD / 'staging' / candidate_id / 'signed/AIMe-v2.0-win-x64')
+    unsigned = context.checked_absolute(BUILD / 'staging' / candidate_id / package_name())
+    package = context.checked_absolute(BUILD / 'staging' / candidate_id / 'signed' / package_name())
     signing = state['steps']['R08']
     if (Path(signing['signed_package']) != package or Path(signing['unsigned_package']) != unsigned
             or signing.get('status') != 'signed-candidate-ready'):
@@ -851,7 +855,7 @@ def signed_zip(candidate_id):
         if path.exists():
             raise ValueError('SEALED_OUTPUT_EXISTS')
     private.mkdir(parents=True)
-    archive = private / ('AIMe-v2.0-win-x64-' + candidate_id + '.zip')
+    archive = private / ((package_name() + '-') + candidate_id + '.zip')
     pending = output.with_name('.' + candidate_id + '-' + uuid.uuid4().hex + '.tmp')
     context.require_unprotected(pending)
     result = {'schema': 'aime.v2.sealed-candidate.v1', 'candidate_id': candidate_id, 'status': 'sealing'}
@@ -869,15 +873,15 @@ def signed_zip(candidate_id):
         with zipfile.ZipFile(archive, 'x', zipfile.ZIP_DEFLATED, allowZip64=True, compresslevel=6) as bundle:
             for name in sorted([*members, 'SHA256SUMS.json']):
                 if name == 'SHA256SUMS.json':
-                    bundle.writestr('AIMe-v2.0-win-x64/' + name, manifest_bytes)
+                    bundle.writestr((package_name() + '/') + name, manifest_bytes)
                 else:
-                    bundle.write(package / name, 'AIMe-v2.0-win-x64/' + name)
+                    bundle.write(package / name, (package_name() + '/') + name)
         if internal_archive_members(archive, distribution_status='signed-development-candidate') != manifest:
             raise ValueError('SEALED_ARCHIVE_MANIFEST')
         if candidate_members(package, read(inputs / 'shared/r2.lock.json')) != members:
             raise ValueError('SEALED_PAYLOAD_CHANGED')
         with zipfile.ZipFile(archive) as bundle:
-            if bundle.read('AIMe-v2.0-win-x64/SHA256SUMS.json') != manifest_bytes:
+            if bundle.read((package_name() + '/SHA256SUMS.json')) != manifest_bytes:
                 raise ValueError('SEALED_MANIFEST_BYTES')
         result.update(status='sealed-zip-candidate', source_commit=state['source_commit'],
                       input_manifest_sha256=hashlib.sha256(canonical(state['steps']['R01']['files'])).hexdigest(),
@@ -958,11 +962,11 @@ def verify_local(candidate_id, previous_zip=None, *, allow_interactive_trust=Fal
         if (reference.get('candidate_id') != 'a30-20261006-02' or reference.get('status') != 'internal-zip-ready'
                 or reference.get('zip') != str(previous_zip) or reference.get('zip_sha256') != sha(previous_zip)):
             raise ValueError('LOCAL_LAB_PREVIOUS_ZIP_IDENTITY')
-        internal_archive_members(previous_zip)
+        internal_archive_members(previous_zip, app_version='v2.0')
         base = context.checked_absolute(BUILD / 'verification' / candidate_id / 'local' / uuid.uuid4().hex)
         context.require_unprotected(base)
         current = extract_internal_archive(archive, base / '程序 目录', distribution_status='signed-development-candidate')
-        previous = extract_internal_archive(previous_zip, base / '旧版 程序')
+        previous = extract_internal_archive(previous_zip, base / '旧版 程序', app_version='v2.0')
         evidence = base / 'evidence'; evidence.mkdir()
         public_identity = current / 'licenses/signing/development-identity.json'
         if state['status'] == 'sealed-zip-candidate':
@@ -1055,7 +1059,7 @@ def local_candidate_transition(candidate_id, target, acceptance_path=None):
         raise ValueError('LOCAL_SEALED_BYTES_CHANGED')
     internal_archive_members(archive, distribution_status='signed-development-candidate')
     with zipfile.ZipFile(archive) as bundle:
-        manifest_bytes = bundle.read('AIMe-v2.0-win-x64/SHA256SUMS.json')
+        manifest_bytes = bundle.read((package_name() + '/SHA256SUMS.json'))
     if (len(manifest_bytes) != seal['payload_manifest']['size']
             or hashlib.sha256(manifest_bytes).hexdigest() != seal['payload_manifest']['sha256']):
         raise ValueError('LOCAL_MANIFEST_BYTES_CHANGED')
@@ -1111,7 +1115,7 @@ def internal_zip(candidate_id):
     evidence = context.checked_absolute(BUILD / 'verification' / candidate_id)
     state_file = evidence / 'candidate-state.json'
     state = context.read_json(state_file)
-    package = context.checked_absolute(BUILD / 'staging' / candidate_id / 'AIMe-v2.0-win-x64')
+    package = context.checked_absolute(BUILD / 'staging' / candidate_id / package_name())
     context.require_unprotected(package)
     if (state.get('candidate_id') != candidate_id or state.get('status') != 'payload-ready'
             or state.get('next_step') != 'R07' or Path(state['package']) != package):
@@ -1128,7 +1132,7 @@ def internal_zip(candidate_id):
     if private.exists():
         raise ValueError('INTERNAL_ZIP_ALREADY_ATTEMPTED')
     private.mkdir()
-    archive = private / ('AIMe-v2.0-win-x64-' + candidate_id + '-unsigned-internal.zip')
+    archive = private / ((package_name() + '-') + candidate_id + '-unsigned-internal.zip')
     result_file = private / 'result.json'
     result = {'candidate_id': candidate_id, 'status': 'in-progress', 'distribution_status': 'unsigned-internal-candidate'}
     write(result_file, result)
@@ -1143,9 +1147,9 @@ def internal_zip(candidate_id):
         with zipfile.ZipFile(archive, 'x', zipfile.ZIP_DEFLATED, compresslevel=1, allowZip64=True) as bundle:
             for name in sorted([*members, 'SHA256SUMS.json']):
                 if name == 'SHA256SUMS.json':
-                    bundle.writestr('AIMe-v2.0-win-x64/' + name, json.dumps(hashes, ensure_ascii=False, indent=2) + '\n')
+                    bundle.writestr((package_name() + '/') + name, json.dumps(hashes, ensure_ascii=False, indent=2) + '\n')
                 else:
-                    bundle.write(package / name, 'AIMe-v2.0-win-x64/' + name)
+                    bundle.write(package / name, (package_name() + '/') + name)
         internal_archive_members(archive)
         run([python, '-I', '-B', '-X', 'utf8', ROOT / 'workspace/tests/InternalZipChecks.py', '--archive', archive,
              '--output', private / 'extracted-result.json'], log=private / 'extracted-runtime.log')
@@ -1486,8 +1490,8 @@ def synchronize_dev_artifacts(channel, artifacts):
         'runtime_lock_sha256': sha(ROOT / 'shared/r2.lock.json'),
         'model_sha256': sha(ROOT / contract['model_path']),
     }
-    manifest = {'schema': 'aime.v2.dev-manifest.v1', 'application_id': 'AIMe2', 'app_version': 'v2.0',
-                'runtime_id': 'r2', 'workspace_id': owner['workspace_id'], 'release_id': None,
+    manifest = {'schema': 'aime.v2.dev-manifest.v1', 'application_id': owner['application_id'], 'app_version': owner['version'],
+                'runtime_id': owner['runtime'], 'workspace_id': owner['workspace_id'], 'release_id': None,
                 'build_id': hashlib.sha256(canonical(snapshot)).hexdigest(), 'build_snapshot': snapshot,
                 'components': {role: {'component_id': artifacts[role]['component_id'],
                                      'artifact_sha256': sha(package / destinations[role]),
@@ -1526,7 +1530,7 @@ def dev_context(channel, role, instance_id=None):
              'cache_root': data / 'cache', 'temp_root': data / 'temp' / instance_id,
              'credentials_file': state / 'credentials.json'}
     value = {'schema': 'aime.v2.runtime-context.v1', 'mode': 'dev', 'artifact_origin': 'dev',
-             'application_id': 'AIMe2', 'app_version': 'v2.0', 'runtime_id': 'r2',
+             'application_id': manifest['application_id'], 'app_version': manifest['app_version'], 'runtime_id': manifest['runtime_id'],
              'workspace_id': manifest['workspace_id'], 'dev_channel': channel, 'test_run_id': None, 'release_id': None,
              'build_id': manifest['build_id'], 'build_snapshot': manifest['build_snapshot'],
              'namespace_id': 'dev:' + manifest['workspace_id'] + ':' + channel, 'instance_id': instance_id,

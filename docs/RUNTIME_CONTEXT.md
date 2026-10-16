@@ -4,9 +4,9 @@
 
 ## 身份与清单
 
-上下文固定为 `aime.v2.runtime-context.v1`，应用/版本/runtime 为 `AIMe2`、`v2.0`、`r2`。必填键由 schema 严格列出：模式与来源、三个应用身份、workspace/channel/test/release/build 身份、build_snapshot、namespace/instance、package_root/manifest_file、11条路径、cache_policy、Settings schema、初始暂停和参数快照。UUID 必须规范小写且非零；SHA-256 必须为64位小写十六进制。
+上下文固定为 `aime.v2.runtime-context.v1`，当前应用/版本/runtime 为 `AIMe2`、`v2.1`、`r2`。必填键由 schema 严格列出：模式与来源、三个应用身份、workspace/channel/test/release/build 身份、build_snapshot、namespace/instance、package_root/manifest_file、11条路径、cache_policy、Settings schema、初始暂停和参数快照。UUID 必须规范小写且非零；SHA-256 必须为64位小写十六进制。
 
-`build_snapshot` 只有 `components`、`contracts`、`runtime_lock_sha256`、`model_sha256` 四组。components 固定 desktop/core/benchmark；contracts 固定 model/parameters/settings。按键排序、UTF-8、无缩进/空白的 JSON 编码计算 build_id；该结构仅含对象、字符串和 null，避免跨语言数值序列化差异。路径、签名字节、时间戳、instance 不参与 build_id。release_id 为 `v2.0-b` 加 build_id 前16位；dev 为 null。
+`build_snapshot` 只有 `components`、`contracts`、`runtime_lock_sha256`、`model_sha256` 四组。components 固定 desktop/core/benchmark；contracts 固定 model/parameters/settings。按键排序、UTF-8、无缩进/空白的 JSON 编码计算 build_id；该结构仅含对象、字符串和 null，避免跨语言数值序列化差异。路径、签名字节、时间戳、instance 不参与 build_id。release_id 为当前 `app_version` 加 `-b` 和 build_id 前16位；当前为 `v2.1-b…`，dev 为 null。
 
 载荷根的 dev-manifest.json 使用 `schema=aime.v2.dev-manifest.v1`；候选 release.json 使用 `layout_schema=aime.v2.package.v1`。清单和上下文的 application_id/app_version/runtime_id/workspace_id/release_id/build_id/build_snapshot 必须相等。清单 components 固定三个键，已构建项包含 component_id、artifact_sha256、相对 path；dev 未构建项可为 null，候选必须完整。消费者的实际文件与其记录路径绑定，并校验所有存在组件的实际产物 SHA。Benchmark 记录可指向只读源码快照清单，其来源生成和 worker 接入由后续任务实现。
 

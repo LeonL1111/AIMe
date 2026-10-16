@@ -58,7 +58,7 @@ int virtualKey(const QKeyEvent &event) {
 }
 HotkeyEditor::HotkeyEditor(QWidget *parent) : QLineEdit(parent) {
     setMaxLength(64);
-    setPlaceholderText(tr("none 或组合键"));
+    setPlaceholderText(tr("未设置，或输入组合键"));
     setMinimumHeight(36);
 }
 bool HotkeyEditor::isCapturing() const { return capturing_; }

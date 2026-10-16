@@ -25,7 +25,7 @@ public:
     bool pause();
     bool resume();
     bool stop();
-    bool detachReadyReleaseCore();
+    bool detachCoreForBackground();
     bool setTarget(const QString &target);
     bool setGameSensitivity(double value);
     bool setTrackingStrength(double value);
@@ -36,6 +36,7 @@ public:
     bool isBusy() const noexcept;
     bool canStart() const noexcept;
     bool hasPending(const QString &command) const;
+    bool hasPending() const;
     bool restoreDefaults();
     void requireStartupConfiguration(bool required);
     void setConfigurationReady(bool ready);

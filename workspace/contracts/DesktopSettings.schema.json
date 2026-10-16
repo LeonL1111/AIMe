@@ -36,6 +36,7 @@
         "tracking_strength": {"type": "number", "minimum": 0.5, "maximum": 1.5},
         "hotkey_pause": {"$ref": "#/$defs/hotkey"}, "hotkey_resume": {"$ref": "#/$defs/hotkey"},
         "hotkey_ct_head": {"$ref": "#/$defs/hotkey"}, "hotkey_t_head": {"$ref": "#/$defs/hotkey"},
+        "hotkey_head_body_adaptive": {"$ref": "#/$defs/hotkey", "default": "none"},
         "tracking_profile_name": {"type": "string", "maxLength": 256},
         "benchmark_draft": {
           "type": "object", "additionalProperties": false,

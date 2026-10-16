@@ -34,8 +34,10 @@ public:
     void refresh();
     bool protectedSession() const noexcept;
     bool preparing() const noexcept;
+    bool panelOwnedSession() const noexcept;
     bool canStop() const noexcept;
     bool canStart() const;
+    QString startBlocker() const;
     QString stateText() const;
     QString outputPath() const;
     QByteArray sessionJson() const;
@@ -47,6 +49,7 @@ signals:
     void changed();
     void protectionChanged(bool active);
     void reportReady(const QString &directory);
+    void workerLogReady(const QString &sessionId);
 private:
     struct FileResult {
         std::optional<ChildProcessLaunch> launch = std::nullopt;
@@ -56,7 +59,7 @@ private:
         QString versions;
         runtime::fs::path output;
         runtime::fs::path sessionRoot;
-        std::optional<ChildProcessIdentity> process = std::nullopt;
+        std::optional<WindowsChildProcess> process = std::nullopt;
         std::uint64_t generation = 0;
     };
     void protect(bool value);
@@ -72,6 +75,7 @@ private:
     QThreadPool *pool_;
     QTimer *timer_;
     QTimer *deadline_;
+    QTimer *stop_deadline_;
     BenchmarkConfiguration configuration_;
     QByteArray capabilities_;
     QByteArray identity_;
@@ -88,6 +92,8 @@ private:
     bool file_running_ = false;
     bool stop_pending_ = false;
     bool terminal_reported_ = false;
+    bool lease_released_ = false;
+    std::chrono::steady_clock::time_point terminal_observed_at_ = {};
     std::uint64_t generation_ = 0;
 };
 }

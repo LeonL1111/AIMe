@@ -14,8 +14,12 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QGroupBox>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLayout>
 #include <QPalette>
+#include <QPainter>
+#include <QProxyStyle>
 #include <QStyle>
+#include <QStyleOption>
 #include <QStyleHints>
 #include <QStyleFactory>
 #include <QTableView>
@@ -27,6 +31,21 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 
 namespace aime::desktop {
 namespace {
+class CheckBoxStyle final : public QProxyStyle {
+public:
+    explicit CheckBoxStyle(QStyle *base) : QProxyStyle(base) {}
+    void drawPrimitive(PrimitiveElement element, const QStyleOption *option,
+                       QPainter *painter, const QWidget *widget) const override {
+        QProxyStyle::drawPrimitive(element, option, painter, widget);
+        if (element != PE_IndicatorCheckBox) return;
+        painter->save();
+        const auto group = option->state.testFlag(State_Enabled) ? QPalette::Active : QPalette::Disabled;
+        painter->setPen(QPen(option->palette.color(group, QPalette::ButtonText), 1));
+        painter->setBrush(Qt::NoBrush);
+        painter->drawRect(option->rect.adjusted(0, 0, -1, -1));
+        painter->restore();
+    }
+};
 QString withoutStatusIcon(QString text) {
     for (const auto &icon : {QStringLiteral("✓ "), QStringLiteral("⚠ "), QStringLiteral("✕ "), QStringLiteral("⌛ ")})
         if (text.startsWith(icon)) { text.remove(0, icon.size()); break; }
@@ -84,7 +103,7 @@ void applyTheme(QApplication &app, bool systemTheme) {
     auto *style = QStyleFactory::create(QStringLiteral("Fusion"));
     if (!style)
         throw std::runtime_error("Qt Fusion style is unavailable");
-    app.setStyle(style);
+    app.setStyle(new CheckBoxStyle(style));
     QPalette palette;
     palette.setColor(QPalette::Window, QColor("#101214"));
     palette.setColor(QPalette::WindowText, QColor("#F2F4F7"));
@@ -119,11 +138,18 @@ void applyTypography(QWidget &root) {
         return font;
     };
     for (auto *group : root.findChildren<QGroupBox *>()) {
-        group->setFont(scaled(14.0 / 12.0, QFont::DemiBold));
+        group->setFont(scaled(13.0 / 12.0, QFont::DemiBold));
         for (auto *child : group->findChildren<QWidget *>(QString{}, Qt::FindDirectChildrenOnly)) child->setFont(body);
+        if (auto *layout = group->layout()) {
+            const auto margins = layout->contentsMargins();
+            layout->setContentsMargins(margins.left(), (std::max)(20, group->fontMetrics().height() + 6),
+                margins.right(), margins.bottom());
+        }
     }
     for (auto *label : root.findChildren<QLabel *>()) {
-        if (label->objectName() == QStringLiteral("metricValue")) label->setFont(scaled(20.0 / 12.0, QFont::DemiBold));
+        if (label->objectName() == QStringLiteral("metricValue")) label->setFont(label->property("metricUnavailable").toBool()
+            ? scaled(1.0) : scaled(20.0 / 12.0, QFont::DemiBold));
+        else if (label->property("role").toString() == QStringLiteral("pageTitle")) label->setFont(scaled(1.25, QFont::DemiBold));
         else if (label->objectName() == QStringLiteral("windowTitleLabel")) label->setFont(scaled(1.25, QFont::DemiBold));
         else label->setFont(label->property("role").toString() == QStringLiteral("secondary")
             && label->property("severity").toString() != QStringLiteral("error") ? scaled(10.5 / 12.0) : body);

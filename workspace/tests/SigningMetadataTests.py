@@ -35,12 +35,12 @@ class SigningMetadataTests(unittest.TestCase):
     def test_manifest_privilege_architecture_and_identity(self):
         path = ROOT / 'workspace/resources/Desktop.manifest'
         raw = path.read_bytes()
-        checks.manifest_identity(raw, 'AIMe2.Desktop', '2.0.0.0')
+        checks.manifest_identity(raw, 'AIMe2.Desktop', '2.1.0.0')
         for old, new in [(b'asInvoker', b'requireAdministrator'), (b'amd64', b'x86'),
                          (b'AIMe2.Desktop', b'Other.Desktop'), (b'PerMonitorV2', b'System'),
                          (b'uiAccess="false"', b'uiAccess="true"')]:
             with self.assertRaises(ValueError):
-                checks.manifest_identity(raw.replace(old, new), 'AIMe2.Desktop', '2.0.0.0')
+                checks.manifest_identity(raw.replace(old, new), 'AIMe2.Desktop', '2.1.0.0')
 
     def test_pe_machine_subsystem(self):
         with tempfile.TemporaryDirectory(prefix='a31-header-', dir=ROOT / 'build') as folder:
@@ -67,16 +67,16 @@ class SigningMetadataTests(unittest.TestCase):
         for file, entry in zip((DESKTOP, CORE), entries):
             self.assertTrue(file.is_file(), str(file))
             checks.pe_header(file, entry['subsystem'])
-            self.assertEqual(checks.pe_resources(file, entry, '2.0.0.0', icon)['execution_level'], 'asInvoker')
+            self.assertEqual(checks.pe_resources(file, entry, '2.1.0.0', icon)['execution_level'], 'asInvoker')
             with self.assertRaisesRegex(ValueError, 'PE_MANIFEST_IDENTITY'):
-                checks.pe_resources(file, entry, '2.1.0.0', icon)
+                checks.pe_resources(file, entry, '2.0.0.0', icon)
         with tempfile.TemporaryDirectory(prefix='a31-icon-', dir=ROOT / 'build') as folder:
             invalid = Path(folder) / 'invalid.ico'
             data = bytearray(icon.read_bytes())
             data[-1000] ^= 1
             invalid.write_bytes(data)
             with self.assertRaisesRegex(ValueError, 'PE_ICON_BYTES'):
-                checks.pe_resources(DESKTOP, entries[0], '2.0.0.0', invalid)
+                checks.pe_resources(DESKTOP, entries[0], '2.1.0.0', invalid)
 
     def test_current_key_public_pins_and_reuse(self):
         first = aime.signing_identity()

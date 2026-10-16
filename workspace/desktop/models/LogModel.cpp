@@ -76,10 +76,16 @@ void LogFilterModel::setModuleFilter(const QString &module) {
     if (module_ == module) return;
     beginFilterChange(); module_ = module; endFilterChange(Direction::Rows);
 }
+void LogFilterModel::setProducerFilter(const QString &producer) {
+    if (producer.size() > 128) throw std::invalid_argument("LOG_FILTER_PRODUCER");
+    if (producer_ == producer) return;
+    beginFilterChange(); producer_ = producer; endFilterChange(Direction::Rows);
+}
 bool LogFilterModel::filterAcceptsRow(int row, const QModelIndex &parent) const {
     if (!sourceModel()) return false;
     const auto index = sourceModel()->index(row, 0, parent);
     return index.isValid() && severity(sourceModel()->data(index, LogModel::LevelRole).toString()) >= minimum_
-        && sourceModel()->data(index, LogModel::ModuleRole).toString().contains(module_, Qt::CaseInsensitive);
+        && sourceModel()->data(index, LogModel::ModuleRole).toString().contains(module_, Qt::CaseInsensitive)
+        && (producer_.isEmpty() || sourceModel()->data(index, LogModel::ProducerRole).toString() == producer_);
 }
 }
