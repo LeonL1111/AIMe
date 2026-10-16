@@ -81,14 +81,14 @@ QString DiagnosticService::inputBackendText(const QByteArray &snapshot) {
     return text;
 }
 bool DiagnosticService::exportSelected(const runtime::RuntimeContext &context, const QList<PresentedError> &errors,
-        const QList<LogEntry> &selected) {
+        const QList<LogEntry> &selected, DiagnosticRange range) {
     if (QThread::currentThread() != thread()) throw std::logic_error("DIAGNOSTIC_THREAD");
     if (busy_) return false;
-    if (errors.size() > 64 || selected.size() > LogModel::maximumEntries) { emit failed(QStringLiteral("DIAGNOSTIC_LIMIT")); return false; }
+    if (errors.size() > LogModel::maximumEntries || selected.size() > LogModel::maximumEntries) { emit failed(QStringLiteral("DIAGNOSTIC_LIMIT")); return false; }
     busy_ = true;
-    pool_->start(QRunnable::create([this, context, errors, selected] {
+    pool_->start(QRunnable::create([this, context, errors, selected, range] {
         QString output, error;
-        try { output = write(context, errors, selected); }
+        try { output = write(context, errors, selected, range); }
         catch (const std::exception &ex) { error = QString::fromStdString(runtime::stableErrorCode(ex.what(), "DIAGNOSTIC_WRITE_FAILED")); }
         QMetaObject::invokeMethod(this, [this, output, error] {
             busy_ = false;
@@ -101,9 +101,18 @@ bool DiagnosticService::exportSelected(const runtime::RuntimeContext &context, c
     emit changed(); return true;
 }
 QString DiagnosticService::write(const runtime::RuntimeContext &context, const QList<PresentedError> &errors,
-        const QList<LogEntry> &selected, const storage::WriteObserver &observer) {
-    if (errors.size() > 64 || selected.size() > LogModel::maximumEntries || context.components.size() > 64)
+        const QList<LogEntry> &selected, DiagnosticRange range, const storage::WriteObserver &observer) {
+    if (errors.size() > LogModel::maximumEntries || selected.size() > LogModel::maximumEntries || context.components.size() > 64)
         throw std::runtime_error("DIAGNOSTIC_LIMIT");
+    if (range.loadedCount < selected.size() || range.loadedCount > LogModel::maximumEntries
+            || (!range.selectedOnly && range.loadedCount != selected.size()) || (range.selectedOnly && selected.isEmpty()))
+        throw std::runtime_error("DIAGNOSTIC_RANGE");
+    for (const auto &entry : selected) {
+        if ((entry.level != "debug" && entry.level != "info" && entry.level != "warning" && entry.level != "error")
+                || entry.time.size() > 64 || entry.module.size() > 64 || entry.producer.size() > 32
+                || entry.instance.size() > 128 || entry.message.size() > 65536)
+            throw std::runtime_error("DIAGNOSTIC_LOG_ENTRY");
+    }
     std::vector<std::string> secrets;
     if (!context.credentials_file.empty()) {
         runtime::requireWritablePath(context, context.credentials_file);
@@ -121,13 +130,16 @@ QString DiagnosticService::write(const runtime::RuntimeContext &context, const Q
     }
     const auto event = QUuid::createUuid().toString(QUuid::WithoutBraces);
     const auto field = [&secrets](const std::string &value) { return id(QString::fromStdString(value), secrets); };
-    Json document = {{"schema", "aime.v2.diagnostic.v2"}, {"event_id", event.toStdString()},
+    Json document = {{"schema", "aime.v2.diagnostic.v3"}, {"event_id", event.toStdString()},
         {"created_at", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs).toStdString()},
         {"identity", {{"app_version", field(context.app_version)}, {"runtime_id", field(context.runtime_id)},
             {"qt_version", qVersion()}, {"msvc_version", _MSC_FULL_VER},
             {"build_id", field(context.build_id)}, {"release_id", field(context.release_id)},
             {"namespace_id", field(context.namespace_id)}, {"instance_id", field(context.instance_id)}, {"mode", field(context.mode)}}},
-        {"components", Json::object()}, {"dependency_hashes", Json::object()}, {"errors", Json::array()}, {"selected_logs", Json::array()}};
+        {"components", Json::object()}, {"dependency_hashes", Json::object()}, {"errors", Json::array()}, {"logs", Json::array()},
+        {"scope", {{"kind", range.selectedOnly ? "selected" : "loaded_all"}, {"loaded_count", range.loadedCount},
+            {"exported_count", selected.size()}, {"evicted_count", range.evictedCount}, {"truncated_count", 0},
+            {"encoding_replaced_count", 0}, {"disk_history_complete", false}}}};
     if (!context.manifest_file.empty()) document["dependency_hashes"]["payload_manifest"] = runtime::sha256File(context.manifest_file, 1024 * 1024);
     if (!context.contracts_dir.empty()) {
         for (const auto *contract : {"MODEL_CONTRACT.json", "TRACKING_PARAMETERS.json"})
@@ -162,19 +174,24 @@ QString DiagnosticService::write(const runtime::RuntimeContext &context, const Q
             throw std::runtime_error("DIAGNOSTIC_LOG_SCHEMA");
         if (entry.event && (schema != QStringLiteral("aime.v2.log.v2")
                 || entry.module != QString::fromLatin1(runtime::errorName(entry.event->module)))) throw std::runtime_error("DIAGNOSTIC_LOG_EVENT");
-        document["selected_logs"].push_back({{"time", clean(entry.time, secrets)}, {"level", id(entry.level, secrets)},
+        const auto summary = LogModel::summary(entry);
+        const bool truncated = entry.truncated || entry.message.size() > 2048 || summary.size() > 2048;
+        if (truncated) document["scope"]["truncated_count"] = document["scope"]["truncated_count"].get<int>() + 1;
+        if (entry.encodingReplaced) document["scope"]["encoding_replaced_count"] = document["scope"]["encoding_replaced_count"].get<int>() + 1;
+        document["logs"].push_back({{"time", clean(entry.time, secrets)}, {"level", id(entry.level, secrets)},
             {"module", id(entry.module, secrets)}, {"producer", id(entry.producer, secrets)},
             {"instance_id", id(entry.instance, secrets)}, {"message", clean(entry.message, secrets)},
-            {"truncated", entry.truncated || entry.message.size() > 2048}, {"encoding_replaced", entry.encodingReplaced},
+            {"summary", clean(summary, secrets)}, {"truncated", truncated}, {"encoding_replaced", entry.encodingReplaced},
             {"source_schema", schema.toStdString()}, {"event", eventValue(entry.event, secrets)}});
     }
     const auto bytes = QByteArray::fromStdString(document.dump(2, ' ', false, Json::error_handler_t::replace) + '\n');
-    if (bytes.size() > 1024 * 1024) throw std::runtime_error("DIAGNOSTIC_SIZE");
+    // 1000 logs (<32 KiB each), 1000 errors (<32 KiB each) and bounded metadata fit this limit.
+    if (bytes.size() > maximumOutputBytes) throw std::runtime_error("DIAGNOSTIC_SIZE");
     const auto root = context.data_root / "diagnostics" / event.toStdString();
     storage::directory(context, root);
     const auto file = root / "diagnostic.json";
-    storage::atomicWrite(context, file, bytes, "DIAGNOSTIC", observer);
-    if (storage::read(context, file) != bytes) throw std::runtime_error("DIAGNOSTIC_READBACK");
+    storage::atomicWrite(context, file, bytes, "DIAGNOSTIC", observer, maximumOutputBytes);
+    if (storage::read(context, file, maximumOutputBytes) != bytes) throw std::runtime_error("DIAGNOSTIC_READBACK");
     return storage::name(file);
 }
 }

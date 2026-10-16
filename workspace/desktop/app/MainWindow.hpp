@@ -62,6 +62,9 @@ private:
     void refreshTheme();
     void presentError(const QString &code, const QString &stage, const QString &request = {}, const QString &operation = {});
     void presentError(const PresentedError &error);
+    std::optional<PresentedError> selectedDiagnosticError() const;
+    void renderDiagnosticSelection();
+    void showDiagnosticDetails();
     void renderInputBackend();
     void promptWindowsInput(const QString &eventId = {});
     void verifyCurrentInput();
@@ -112,7 +115,11 @@ private:
     LogModel *log_model_ = nullptr;
     LogFilterModel *log_filter_ = nullptr;
     std::unique_ptr<runtime::RuntimeLog> log_writer_;
+    QString desktop_instance_id_;
+    QString diagnostic_export_summary_;
     QString log_error_;
+    QString log_health_message_;
+    bool log_following_ = true;
     void updatePollingBudget();
     void pollRuntime();
     RuntimeStateModel *state_;
@@ -156,8 +163,6 @@ private:
     QWidget *cards_ = nullptr;
     QGridLayout *cardLayout_ = nullptr;
     QLabel *compactSummary_ = nullptr;
-    QLabel *dataLocation_ = nullptr;
-    QLabel *instanceLocation_ = nullptr;
     std::array<QWidget *, 4> statusCards_{};
     int columns_ = 0;
     bool initialPlacement_ = true;

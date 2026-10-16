@@ -131,6 +131,10 @@ void applyTheme(QApplication &app, bool systemTheme) {
 
 void applyTypography(QWidget &root) {
     const auto body = root.font();
+    if (auto *console = root.findChild<QWidget *>(QStringLiteral("logView"))) {
+        auto font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        font.setPointSizeF(body.pointSizeF()); console->setFont(font);
+    }
     const auto scaled = [&body](double ratio, QFont::Weight weight = QFont::Normal) {
         auto font = body;
         font.setPointSizeF(body.pointSizeF() * ratio);
@@ -147,7 +151,7 @@ void applyTypography(QWidget &root) {
         }
     }
     for (auto *label : root.findChildren<QLabel *>()) {
-        if (label->objectName() == QStringLiteral("metricValue")) label->setFont(label->property("metricUnavailable").toBool()
+        if (label->objectName() == QStringLiteral("metricValue")) label->setFont((label->property("metricUnavailable").toBool() || label->property("metricDetail").toBool())
             ? scaled(1.0) : scaled(20.0 / 12.0, QFont::DemiBold));
         else if (label->property("role").toString() == QStringLiteral("pageTitle")) label->setFont(scaled(1.25, QFont::DemiBold));
         else if (label->objectName() == QStringLiteral("windowTitleLabel")) label->setFont(scaled(1.25, QFont::DemiBold));

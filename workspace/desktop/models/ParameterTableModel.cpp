@@ -177,6 +177,8 @@ QVariant ParameterTableModel::data(const QModelIndex &index, const int role) con
             .arg(presentationText(*definition, "name"), formatValue(key, current),
                  edit_model_.hasInvalidText(key) ? edit_model_.invalidText(key) : formatValue(key, draft),
                  edit_model_.hasInvalidText(key) ? tr("输入错误") : definition->readOnly ? tr("只读") : tr("可编辑"));
+    if (role == Qt::TextAlignmentRole && index.column() == StateColumn)
+        return static_cast<int>(Qt::AlignLeft | Qt::AlignVCenter);
     if (role == Qt::TextAlignmentRole && index.column() != NameColumn && index.column() != DetailsColumn)
         return static_cast<int>(Qt::AlignRight | Qt::AlignVCenter);
     if (role == Qt::FontRole && edit_model_.isDirty(key)) {
@@ -208,11 +210,13 @@ QVariant ParameterTableModel::data(const QModelIndex &index, const int role) con
 
 QVariant ParameterTableModel::headerData(const int section, const Qt::Orientation orientation,
                                          const int role) const {
+    if (orientation == Qt::Horizontal && role == Qt::TextAlignmentRole && section == StateColumn)
+        return static_cast<int>(Qt::AlignLeft | Qt::AlignVCenter);
     if (orientation != Qt::Horizontal || role != Qt::DisplayRole) return {};
     switch (section) {
     case NameColumn: return tr("参数");
     case CurrentColumn: return tr("当前运行值");
-    case DraftColumn: return tr("本地草稿");
+    case DraftColumn: return tr("草稿（双击编辑）");
     case DetailsColumn: return tr("单位 / 坐标");
     case StateColumn: return tr("状态");
     default: return {};

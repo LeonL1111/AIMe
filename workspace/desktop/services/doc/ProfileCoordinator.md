@@ -96,10 +96,12 @@ Benchmark draft publication validates Settings and uses the loaded document SHA 
 1. Validate and freeze the complete typed values and preferences. Prepare and read back an immutable original-format Profile in the file thread.
 2. Recheck the original instance/revision, then send the original `apply_tracking_parameters` command. Require the expected no-op or incremented revision and exact canonical/manifest hashes.
 3. Read the complete parameters and compare every typed value. Only confirmed values rebase the model; edits made while the request was in flight remain drafts.
-4. When applying basic preferences, clear the four current hotkeys to `none` with individual confirmations, then confirm target, sensitivity, strength and final hotkeys. Resume binding is assigned last, allowing valid key swaps without intermediate conflicts. Float preferences are compared at Core's original float precision.
+4. When applying basic preferences, temporarily disable voice and key tracking, then confirm target, sensitivity and strength. A Core with `key_tracking_hold.v1` receives the complete action bindings and tracking trigger through the existing atomic configuration command. The compatibility path clears and restores the supported action bindings with individual confirmations; the additional mode binding requires `key_tracking_toggle.v1`. Final confirmation compares the complete supported set. Float preferences are compared at Core's original float precision.
 5. Confirm both parameters and status, then commit Settings with the loaded document's expected raw SHA. Reconfirm the complete live configuration after the file commit before settling or reporting successful startup.
 
 CAS uncertainty uses the client's full-parameter re-read and never resubmits CAS. A rejected/mismatched/external revision becomes Conflict, with no automatic rollback. A Settings failure becomes AppliedUnsaved; retry does not resend CAS or basic-setting commands. Explicit restoration is a new CAS against the latest revision.
+
+运行模式热键只改变 Core 的 `key_tracking_enabled`，状态轮询和普通退出不自动保存。显式偏好或完整配置事务以新鲜的确认快照为基础保存当前偏好；绑定草稿只在明确应用时参与该事务，不能被其它开关操作提交。
 
 Initial corruption becomes RecoveryRequired, preserves the original files and holds startup paused. The coordinator never selects orphan Profiles as recovery candidates. File input/output remains subject to A17 size, path, ownership and atomic-publication limits. Operation codes are stable, input-free text; credentials are never surfaced.
 

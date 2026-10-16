@@ -15,6 +15,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "../../desktop/ui/Theme.hpp"
 #include "../../desktop/app/MainWindow.hpp"
 #include "../../desktop/app/AppController.hpp"
+#include "../../desktop/models/LogModel.hpp"
 #include "CoreInstance.hpp"
 #include "JsonSupport.hpp"
 #include <QFile>
@@ -23,6 +24,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QSignalSpy>
 #include <QLineEdit>
 #include <QListView>
+#include <QItemSelectionModel>
 #include <QComboBox>
 #include <QCheckBox>
 #include <QLabel>
@@ -228,7 +230,7 @@ class ProfileCoordinatorTests final : public QObject {
         }
         do { server_.close(); QVERIFY(server_.listen(QHostAddress::LocalHost, 0)); } while (server_.serverPort() == 47639);
         core_ = std::make_unique<rt::CoreInstance>(context_, context_.components.at("core").component_id,
-            R"({"schema":"aime.v2.capture-capabilities.v1","features":["key_tracking_hold.v1","hotkey_voice.v1"]})");
+            R"({"schema":"aime.v2.capture-capabilities.v1","features":["key_tracking_hold.v1","key_tracking_toggle.v1","hotkey_voice.v1"]})");
         core_->publish("ready", server_.serverPort());
     }
     void attach(dt::ControlClient &client, dt::ParameterEditModel &model) {
@@ -731,13 +733,18 @@ private slots:
         QTRY_VERIFY(trigger->isCapturing()); QVERIFY(recording_);
         QTest::keyClick(trigger, Qt::Key_Escape);
         QTRY_VERIFY(!trigger->isCapturing()); QTRY_VERIFY(!recording_);
-        trigger->setFocus(); trigger->setText(QStringLiteral("Ctrl+Mouse4")); trigger->setProperty("draftDirty", true);
+        trigger->setFocus(); trigger->setText(QStringLiteral("Ctrl+Mouse2")); trigger->setProperty("draftDirty", true);
+        tabs->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("otherFeaturesPage")));
         voice->click();
+        QTRY_VERIFY(!operation->isBusy()); QTRY_VERIFY(voice->isChecked());
+        QCOMPARE(preferences_.at("hotkey_tracking_trigger"), Json("none"));
+        QCOMPARE(trigger->text(), QStringLiteral("Ctrl+Mouse2")); QVERIFY(trigger->property("draftDirty").toBool());
+        tabs->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("hotkeysPage")));
         auto *apply = window.findChild<QPushButton *>(QStringLiteral("applyHotkeysButton"));
         QTRY_VERIFY(apply->isEnabled()); apply->click();
         QTRY_VERIFY(!operation->isBusy()); QTRY_VERIFY(!voice->property("draftDirty").toBool());
         QCOMPARE(preferences_.at("hotkey_voice_enabled"), Json(true));
-        QCOMPARE(preferences_.at("hotkey_tracking_trigger"), Json("Ctrl+Mouse4"));
+        QCOMPARE(preferences_.at("hotkey_tracking_trigger"), Json("Ctrl+Mouse2"));
         tabs->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("otherFeaturesPage")));
         hold->setFocus(); window.findChild<QLabel *>(QStringLiteral("keyTrackingState"))->setFocus();
         QTRY_VERIFY(hold->isEnabled()); hold->click();
@@ -754,7 +761,7 @@ private slots:
         QTRY_VERIFY(!operation->isBusy());
         QTRY_COMPARE(preferences_.at("key_tracking_enabled"), Json(false));
         QCOMPARE(preferences_.at("hotkey_tracking_trigger"), Json("none"));
-        trigger->setText(QStringLiteral("Ctrl+Mouse4")); trigger->setProperty("draftDirty", true);
+        trigger->setText(QStringLiteral("Mouse1")); trigger->setProperty("draftDirty", true);
         QTRY_VERIFY(apply->isEnabled()); apply->click(); QTRY_VERIFY(!operation->isBusy());
         tabs->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("otherFeaturesPage")));
         QTRY_VERIFY(hold->isEnabled()); hold->click(); QTRY_VERIFY(!operation->isBusy()); QTRY_VERIFY(hold->isChecked());
@@ -762,6 +769,95 @@ private slots:
         QTRY_VERIFY(reopened.findChild<dt::ProfileCoordinator *>()->isLoaded());
         QTRY_VERIFY(reopened.findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"))->isChecked());
         QTRY_VERIFY(reopened.findChild<QCheckBox *>(QStringLiteral("keyTrackingCheck"))->isChecked());
+        QTRY_COMPARE(reopened.findChild<dt::HotkeyEditor *>(QStringLiteral("hotkey_tracking_triggerEditor"))->text(), QStringLiteral("Mouse1"));
+    }
+    void voicePreferencePreservesDraftsAndRetriesSave_data() {
+        QTest::addColumn<bool>("saveFails");
+        QTest::newRow("saved") << false;
+        QTest::newRow("save-retry") << true;
+    }
+    void voicePreferencePreservesDraftsAndRetriesSave() {
+        QFETCH(bool, saveFails);
+        aimer::TrackingConfig config;
+        preferences_["hotkey_tracking_trigger"] = "Mouse1";
+        preferences_["key_tracking_enabled"] = true;
+        if (!saveFails) saved(config, config.defaultValues(), preferences_);
+        dt::MainWindow window; dt::ControlClient client; window.show();
+        window.bindRuntime(client, context_);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        auto *voice = window.findChild<QCheckBox *>("hotkeyVoiceCheck"); QVERIFY(voice);
+        auto *pause = window.findChild<dt::HotkeyEditor *>("hotkey_pauseEditor"); QVERIFY(pause);
+        auto *tabs = window.findChild<QTabWidget *>("pageTabs");
+        tabs->setCurrentWidget(window.findChild<QWidget *>("hotkeysPage"));
+        QTRY_VERIFY(voice->isEnabled() && pause->isEnabled());
+        pause->setText(QStringLiteral("F17")); pause->setProperty("draftDirty", true);
+        auto *model = window.parameterEditModel();
+        QVERIFY(model->setDraftValue("motion.ocm_history_capacity", std::int64_t{12}));
+        tabs->setCurrentWidget(window.findChild<QWidget *>("otherFeaturesPage"));
+        QTRY_VERIFY(!voice->isEnabled()); QVERIFY(model->hasDraft());
+        QCOMPARE(pause->text(), QStringLiteral("F17")); QCOMPARE(preferences_.at("hotkey_voice_enabled"), Json(false));
+        model->discardDraft(); QTRY_VERIFY(voice->isEnabled());
+        const auto blocked = context_.data_root / "settings.json";
+        auto injected = std::make_shared<bool>(false);
+        connect(operation, &dt::ProfileCoordinator::changed, &window, [operation, blocked, injected, saveFails] {
+            if (saveFails && !*injected && operation->state() == dt::ProfileCoordinator::State::Saving) {
+                *injected = true; QVERIFY(rt::fs::create_directory(blocked));
+            }
+        });
+        voice->click();
+        QTRY_COMPARE(operation->state(), saveFails ? dt::ProfileCoordinator::State::AppliedUnsaved : dt::ProfileCoordinator::State::Idle);
+        QTRY_VERIFY(voice->isChecked());
+        QCOMPARE(preferences_.at("hotkey_pause"), Json("none"));
+        QCOMPARE(preferences_.at("key_tracking_enabled"), Json(true));
+        QCOMPARE(pause->text(), QStringLiteral("F17")); QVERIFY(pause->property("draftDirty").toBool());
+        if (saveFails) {
+            QVERIFY(!voice->isEnabled()); QVERIFY(operation->canRetrySave());
+            QVERIFY(window.findChild<QLabel *>("hotkeyVoiceState")->text().contains(QStringLiteral("保存失败")));
+            QVERIFY(rt::fs::remove(blocked));
+            window.findChild<QPushButton *>("retrySettingsButton")->click();
+            QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+        }
+        const auto stored = dt::SettingsStore(context_, config).inspect().current; QVERIFY(stored);
+        QCOMPARE(Json::parse(stored->settings.values_json).at("hotkey_voice_enabled"), Json(true));
+        QCOMPARE(Json::parse(stored->settings.values_json).at("hotkey_pause"), Json("none"));
+        QCOMPARE(runtime_->snapshot()->values(), config.defaultValues()); QVERIFY(paused_);
+        tabs->setCurrentWidget(window.findChild<QWidget *>("hotkeysPage"));
+        window.findChild<QPushButton *>("cancelHotkeysButton")->click();
+        QVERIFY(voice->isChecked()); QVERIFY(!pause->property("draftDirty").toBool());
+        dt::MainWindow reopened; dt::ControlClient next; reopened.show(); reopened.bindRuntime(next, context_);
+        QTRY_VERIFY(reopened.findChild<QCheckBox *>("hotkeyVoiceCheck")->isChecked());
+    }
+    void modeBindingPersistsAndRuntimeToggleDoesNotAutoSave() {
+        aimer::TrackingConfig config;
+        preferences_["hotkey_tracking_trigger"] = "Mouse1";
+        saved(config, config.defaultValues(), preferences_);
+        dt::MainWindow window; dt::ControlClient client;
+        window.show(); window.bindRuntime(client, context_);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        auto *toggle = window.findChild<dt::HotkeyEditor *>("hotkey_key_tracking_toggleEditor"); QVERIFY(toggle);
+        auto *apply = window.findChild<QPushButton *>("applyHotkeysButton"); QVERIFY(apply);
+        auto *tabs = window.findChild<QTabWidget *>("pageTabs");
+        tabs->setCurrentWidget(window.findChild<QWidget *>("hotkeysPage"));
+        QTRY_VERIFY(operation->isLoaded() && toggle->isEnabled() && operation->canApply());
+        QCOMPARE(toggle->accessibleName(), QStringLiteral("切换按键跟踪热键"));
+        toggle->setFocus(); toggle->setText(QStringLiteral("F20")); toggle->setProperty("draftDirty", true);
+        QTRY_VERIFY(apply->isEnabled()); apply->click();
+        QTRY_VERIFY(!operation->isBusy()); QTRY_VERIFY(!toggle->property("draftDirty").toBool());
+        QCOMPARE(preferences_.at("hotkey_key_tracking_toggle"), Json("F20"));
+        const auto confirmed = dt::SettingsStore(context_, config).inspect().current; QVERIFY(confirmed);
+        QCOMPARE(Json::parse(confirmed->settings.values_json).at("key_tracking_enabled"), Json(false));
+        preferences_["key_tracking_enabled"] = true; ++key_revision_;
+        QVERIFY(client.refreshStatus());
+        QTRY_VERIFY(window.findChild<QCheckBox *>("keyTrackingCheck")->isChecked());
+        QTest::qWait(100);
+        QCOMPARE(dt::SettingsStore(context_, config).inspect().current->document_sha256, confirmed->document_sha256);
+        tabs->setCurrentWidget(window.findChild<QWidget *>("otherFeaturesPage"));
+        auto *hold = window.findChild<QCheckBox *>("keyTrackingCheck");
+        QTRY_VERIFY(hold->isEnabled()); hold->click();
+        QTRY_VERIFY(!operation->isBusy()); QTRY_VERIFY(!hold->isChecked());
+        QCOMPARE(preferences_.at("hotkey_key_tracking_toggle"), Json("F20"));
+        dt::MainWindow reopened; dt::ControlClient next; reopened.show(); reopened.bindRuntime(next, context_);
+        QTRY_COMPARE(reopened.findChild<dt::HotkeyEditor *>("hotkey_key_tracking_toggleEditor")->text(), QStringLiteral("F20"));
     }
     void hotkeyDraftValidationApplyAndReload() {
         aimer::TrackingConfig config; saved(config, config.snapshot()->values(), preferences_);
@@ -1017,24 +1113,38 @@ private slots:
         QVERIFY(client.refreshStatus()); QTRY_VERIFY(open->isEnabled()); QVERIFY(!close->isEnabled());
         open->click(); QTRY_VERIFY(close->isEnabled()); close->click(); QTRY_VERIFY(open->isEnabled());
     }
-    void operationSummaryRetainsPendingAndRecentErrors() {
+    void operationFeedbackRetainsPendingAndErrorsWithoutNormalHistory() {
         dt::MainWindow window; dt::ControlClient client;
         window.bindRuntime(client, context_, false, {}, {}, false);
         QVERIFY(client.attach(context_)); QTRY_VERIFY(window.runtimeState()->isFresh());
         auto *operation = window.findChild<QLabel *>(QStringLiteral("operationState")); QVERIFY(operation);
         client.commandPending(QStringLiteral("pause"));
-        QVERIFY(operation->text().contains(QStringLiteral("Pending")));
+        QVERIFY(operation->text().contains(QStringLiteral("待确认")));
         QVERIFY(!operation->text().contains(QStringLiteral("最近结果")));
         QVERIFY(operation->property("pending").toBool());
         client.commandAck(QStringLiteral("pause"), QByteArray("{}"), true);
-        QVERIFY(operation->text().contains(QStringLiteral("最近结果")));
+        QVERIFY(operation->text().isEmpty()); QVERIFY(operation->isHidden());
         QVERIFY(!operation->property("pending").toBool());
         client.operationFailed(QStringLiteral("CORE_PROCESS_EXITED:7"));
         window.runtimeState()->setConnection(dt::RuntimeStateModel::Connection::ConnectionLost, QStringLiteral("CONTROL_TIMEOUT"));
-        QVERIFY(operation->text().contains(QStringLiteral("尚未确认")));
-        QVERIFY(operation->text().contains(QStringLiteral("CORE_PROCESS_EXITED")));
-        QVERIFY(operation->text().contains(QStringLiteral("ExitStatus:7")));
-        QVERIFY(operation->text().contains(QStringLiteral("最近结果")));
+        QVERIFY(!operation->text().contains(QStringLiteral("最近结果")));
+        auto *view = window.findChild<QListView *>(QStringLiteral("logView")); QVERIFY(view);
+        QModelIndex source;
+        const auto selectError = [&] {
+            for (int row = 0; row < view->model()->rowCount(); ++row) {
+                const auto index = view->model()->index(row, 0);
+                if (index.data(dt::LogModel::ErrorCodeRole).toString() == QStringLiteral("CORE_PROCESS_EXITED")) {
+                    source = index; return true;
+                }
+            }
+            return false;
+        };
+        QTRY_VERIFY(selectError());
+        view->selectionModel()->select(source, QItemSelectionModel::ClearAndSelect);
+        window.findChild<QPushButton *>(QStringLiteral("errorDetailsButton"))->click();
+        auto *error = window.findChild<QLabel *>(QStringLiteral("diagnosticErrorDetails")); QVERIFY(error);
+        QVERIFY(error->text().contains(QStringLiteral("CORE_PROCESS_EXITED")));
+        QVERIFY(error->text().contains(QStringLiteral("ExitStatus:7")));
     }
     void previewDraftAndRejectedAck() {
         dt::MainWindow window; dt::ControlClient client;
@@ -1074,8 +1184,8 @@ private slots:
         preview_.erase("preview_show_raw_aim"); preview_["preview_state"] = "error"; preview_["preview_error"] = "WINDOW_CREATE_FAILED";
         preview_["preview_fps"] = -1.0; preview_["preview_publish_count"] = "invalid";
         QVERIFY(client.refreshStatus()); QTRY_COMPARE(check->checkState(), Qt::PartiallyChecked); QVERIFY(!check->isEnabled());
-        auto *label = window.findChild<QLabel *>("previewState"); QVERIFY(label);
-        QVERIFY(label->text().contains("WINDOW_CREATE_FAILED")); QVERIFY(label->text().contains(QStringLiteral("帧率 未知")));
+        auto *label = window.findChild<QLabel *>("previewFeedback"); QVERIFY(label);
+        QVERIFY(label->text().contains("WINDOW_CREATE_FAILED")); QVERIFY(!label->text().contains(QStringLiteral("帧率")));
         auto *counters = window.findChild<QLabel *>("previewCounters"); QVERIFY(counters);
         QVERIFY(counters->text().contains(QStringLiteral("发布 未知")));
         QVERIFY(!label->text().contains(QStringLiteral("发布")));
@@ -1093,11 +1203,11 @@ private slots:
         preview_["preview_state"] = "rendering"; preview_["preview_error"] = "";
         preview_["capture_config_valid"] = false; preview_["capture_fallback_reason"] = "cs2_window_not_found_or_invalid";
         QVERIFY(client.attach(context_)); QTRY_VERIFY(window.runtimeState()->isFresh());
-        auto *label = window.findChild<QLabel *>(QStringLiteral("previewState")); QVERIFY(label);
+        auto *label = window.findChild<QLabel *>(QStringLiteral("previewFeedback")); QVERIFY(label);
         auto *details = window.findChild<QWidget *>(QStringLiteral("previewDetails")); QVERIFY(details && details->isHidden());
         QVERIFY(label->text().contains(QStringLiteral("捕获配置无效")));
         QVERIFY(label->text().contains(QStringLiteral("核对目标窗口")));
-        QVERIFY(label->text().contains(QStringLiteral("cs2_window_not_found_or_invalid")));
+        QVERIFY(!label->text().contains(QStringLiteral("cs2_window_not_found_or_invalid")));
         preview_["capture_config_valid"] = true; QVERIFY(client.refreshStatus());
         QTRY_VERIFY(!label->text().contains(QStringLiteral("捕获配置无效")));
         preview_["capture_config_valid"] = "invalid"; QVERIFY(client.refreshStatus()); QTest::qWait(50);
@@ -1148,7 +1258,7 @@ private slots:
         auto document = Json::parse(dt::storage::read(source, source.data_root / "settings.json").toStdString());
         document["data_contract"]["settings_definition_sha256"] =
             "30f7ba7480163880a47dfbfa5a226b0a82b225225af8c6fd6787e80fbb99fb4e";
-        for (const auto *key : {"hotkey_voice_enabled", "key_tracking_enabled", "hotkey_tracking_trigger"})
+        for (const auto *key : {"hotkey_voice_enabled", "key_tracking_enabled", "hotkey_tracking_trigger", "hotkey_key_tracking_toggle"})
             document["values"].erase(key);
         dt::storage::atomicWrite(source, source.data_root / "settings.json", frame(document), "fixture");
         const auto sourceHash = rt::sha256File(source.data_root / "settings.json");
@@ -2394,7 +2504,8 @@ private slots:
             + QStringLiteral(" / canApply=%1 fresh=%2 connected=%3").arg(operation->canApply())
                 .arg(window.runtimeState()->isFresh()).arg(window.parameterEditModel()->runtimeConnected())));
         QCOMPARE(percent->value(), 28);
-        QVERIFY(window.findChild<QLabel *>(QStringLiteral("bodyHeightCurrent"))->text().contains(QStringLiteral("27.8766")));
+        QVERIFY(!window.findChild<QLabel *>(QStringLiteral("bodyHeightCurrent")));
+        QCOMPARE(std::get<double>(*window.parameterEditModel()->currentValue("control.body_anchor_offset_ratio")), 0.221234);
         QVERIFY(!apply->isEnabled()); QVERIFY(client.refreshParameters()); QTest::qWait(100);
         QVERIFY(runtime_->snapshot()->values() == values); QCOMPARE(commands_.count("apply_tracking_parameters"), 0);
         for (int selected : {10, 90, 28, 29}) {

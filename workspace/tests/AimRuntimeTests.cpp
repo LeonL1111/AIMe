@@ -4865,17 +4865,18 @@ void testHotkeyRecordingProtocolAndLease() {
 void testAtomicHotkeyPreferencesDoNotEnableAutomaticOutput() {
     RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
     state.setInputBackendAvailable(true);
-    const HotkeyBindings initial{"F10", "none", "none", "none", "none", "F11"};
+    const HotkeyBindings initial{"F10", "none", "none", "none", "none", "F11", "F12"};
     require(state.configureKeyTracking(true, "F11", nullptr, &initial), "atomic hotkey fixture");
     const auto before = state.outputPermissionSnapshot();
     FakeDetector detector;
     auto server = ControlServerTestAccess::make(state, detector, 0);
     const TestJson keys{{"pause", "F11"}, {"resume", "none"}, {"ct_head", "none"},
-        {"t_head", "none"}, {"head_body_adaptive", "none"}};
+        {"t_head", "none"}, {"head_body_adaptive", "none"}, {"key_tracking_toggle", "F9"}};
     auto request = TestJson{{"command", "configure_key_tracking"}, {"enabled", true},
         {"trigger", "F10"}, {"hotkeys", keys}, {"base_revision", before.keyTrackingRevision}};
     require(controlJson(server, request).at("ok").get<bool>(), "atomic key swap should avoid intermediate conflicts");
     require(state.getHotkeyBindings().pause == "F11" && state.getHotkeyBindings().trackingTrigger == "F10"
+        && state.getHotkeyBindings().keyTrackingToggle == "F9"
         && state.outputPermissionSnapshot().keyTrackingEnabled && !state.outputPermissionSnapshot().permitsTracking()
         && state.outputPermissionSnapshot().revision > before.revision, "atomic swap briefly enabled automatic output");
     const auto committed = state.getHotkeyBindings();
@@ -4887,6 +4888,37 @@ void testAtomicHotkeyPreferencesDoNotEnableAutomaticOutput() {
     request["hotkeys"] = keys; request["hotkeys"].erase("resume");
     require(!controlJson(server, request).at("ok").get<bool>() && state.getHotkeyBindings() == committed,
         "incomplete full bundle should leave every setting intact");
+    request["hotkeys"] = keys;
+    request["hotkeys"].erase("key_tracking_toggle");
+    require(controlJson(server, request).at("ok").get<bool>() && state.getHotkeyBindings() == committed,
+        "legacy five-action bundle must preserve the stored toggle binding");
+    for (const auto &invalid : std::vector<TestJson>{"Mouse1", "Ctrl+F10", 1}) {
+        request["hotkeys"]["key_tracking_toggle"] = invalid;
+        request["base_revision"] = state.outputPermissionSnapshot().keyTrackingRevision;
+        require(!controlJson(server, request).at("ok").get<bool>() && state.getHotkeyBindings() == committed,
+            "invalid toggle in a complete bundle must not partially commit");
+    }
+    const auto oldRevision = state.outputPermissionSnapshot().keyTrackingRevision;
+    require(executeHotkeyAction(state, HotkeyAction::ToggleKeyTracking), "runtime mode action fixture");
+    request["hotkeys"] = keys; request["base_revision"] = oldRevision;
+    require(!controlJson(server, request).at("ok").get<bool>() && !state.outputPermissionSnapshot().keyTrackingEnabled &&
+        state.getHotkeyBindings() == committed, "mode action must stale a configuration plan without replacing bindings");
+    const auto beforeBinding = state.outputPermissionSnapshot().keyTrackingRevision;
+    const auto updated = controlJson(server, {{"command", "set_hotkey_key_tracking_toggle"}, {"value", "Ctrl+F12"}});
+    require(updated.at("ok").get<bool>() && updated.at("hotkey_key_tracking_toggle") == "Ctrl+F12" &&
+        updated.at("hotkey_tracking_trigger") == "F10" &&
+        updated.at("key_tracking_revision").get<std::uint64_t>() > beforeBinding,
+        "individual toggle RPC must confirm the independent binding and stale older configuration plans");
+    request["hotkeys"].erase("key_tracking_toggle");
+    request["base_revision"] = oldRevision;
+    require(!controlJson(server, request).at("ok").get<bool>() && state.getHotkeyBindings().keyTrackingToggle == "Ctrl+F12",
+        "stale legacy payload must preserve the newly committed toggle binding");
+    request["hotkeys"]["key_tracking_toggle"] = "none";
+    request["enabled"] = false;
+    request["base_revision"] = state.outputPermissionSnapshot().keyTrackingRevision;
+    require(controlJson(server, request).at("ok").get<bool>() && state.getHotkeyBindings().keyTrackingToggle == "none" &&
+        state.getHotkeyBindings().pause == "F11" && state.getHotkeyBindings().trackingTrigger == "F10",
+        "complete bundle must explicitly clear only the requested toggle binding");
 }
 
 void testRuntimeFailureKeepsTypedFirstCause() {
@@ -5079,14 +5111,28 @@ void testHotkeyVoiceUsesConfirmedActionChanges() {
     const bool adaptive = state.trackingConfig().snapshot()->boolean("selection.body_first_head_fallback_enabled");
     require(executeHotkeyAction(state, HotkeyAction::ToggleHeadBodyAdaptive), "adaptive commit");
     waitFor(5);
+    require(state.configureKeyTracking(false, "none") &&
+        !executeHotkeyAction(state, HotkeyAction::ToggleKeyTracking), "mode without trigger must not announce success");
+    require(state.configureKeyTracking(false, "F10") &&
+        executeHotkeyAction(state, HotkeyAction::ToggleKeyTracking), "enable mode action");
+    waitFor(6);
+    require(executeHotkeyAction(state, HotkeyAction::ToggleKeyTracking), "disable mode action");
+    waitFor(7);
+    require(controlJson(server, {{"command", "set_configuration_applying"}, {"value", true}}).at("ok").get<bool>() &&
+        !executeHotkeyAction(state, HotkeyAction::ToggleKeyTracking), "configuration guard must suppress mode action speech");
+    require(controlJson(server, {{"command", "set_configuration_applying"}, {"value", false}}).at("ok").get<bool>(),
+        "release voice fixture configuration guard");
     require(state.lockTrackingParameters("voice-action-lock", GetCurrentProcessId(), 1000).ok, "voice lock");
     require(!executeHotkeyAction(state, HotkeyAction::ToggleHeadBodyAdaptive) &&
+        !executeHotkeyAction(state, HotkeyAction::ToggleKeyTracking) &&
         !controlJson(server, {{"command", "set_hotkey_voice_enabled"}, {"value", false}}).at("ok").get<bool>(),
         "Benchmark must reject voice changes and adaptive speech");
     require(state.unlockTrackingParameters("voice-action-lock").ok, "voice lock release");
     state.setHotkeyRecording(true);
     require(!state.performHotkeyAction([&] { (void)executeHotkeyAction(state, HotkeyAction::Pause); }) &&
         !state.isPaused(), "recording must suppress both action and speech");
+    require(!state.performHotkeyAction([&] { (void)executeHotkeyAction(state, HotkeyAction::ToggleKeyTracking); }),
+        "recording must suppress mode action and speech");
     state.setHotkeyRecording(false);
     RuntimeState unavailable({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
     unavailable.bindHotkeyVoice(voice);
@@ -5098,9 +5144,11 @@ void testHotkeyVoiceUsesConfirmedActionChanges() {
         status.at("hotkey_voice_stage") == "ready", "voice status projection");
     require(controlJson(server, {{"command", "set_hotkey_voice_enabled"}, {"value", false}})
         .at("ok").get<bool>(), "disable voice RPC");
+    require(executeHotkeyAction(state, HotkeyAction::ToggleKeyTracking) &&
+        executeHotkeyAction(state, HotkeyAction::ToggleKeyTracking), "disabled voice must not block mode actions");
     voice.shutdown();
     std::scoped_lock lock(speech.mutex);
-    require(speech.phrases == std::vector<std::wstring>{L"关", L"开", L"T头部", L"CT头部", adaptive ? L"关" : L"开"},
+    require(speech.phrases == std::vector<std::wstring>{L"关", L"开", L"T头部", L"CT头部", adaptive ? L"关" : L"开", L"开", L"关"},
         "speech must reflect only the exact committed actions");
 }
 
@@ -5227,13 +5275,20 @@ void testKeyTrackingConfigurationProtocol() {
     for (auto request : std::vector<nlohmann::json>{
             {{"command", "configure_key_tracking"}, {"enabled", true}, {"trigger", "none"}},
             {{"command", "configure_key_tracking"}, {"enabled", 1}, {"trigger", "F11"}},
-            {{"command", "configure_key_tracking"}, {"enabled", true}, {"trigger", "Mouse1"}},
+            {{"command", "configure_key_tracking"}, {"enabled", true}, {"trigger", "Mouse1+Mouse2"}},
             {{"command", "configure_key_tracking"}, {"enabled", true}},
             {{"command", "configure_key_tracking"}, {"enabled", false}, {"trigger", "none"}, {"unexpected", true}}}) {
         request["base_revision"] = state.outputPermissionSnapshot().keyTrackingRevision;
         require(!controlJson(server, request).at("ok").get<bool>() &&
             state.outputPermissionSnapshot().revision == committed &&
             state.getHotkeyBindings().trackingTrigger == "Ctrl+Mouse4", "malformed RPC must leave both fields unchanged");
+    }
+    for (const auto *binding : {"Mouse1", "Ctrl+Mouse2"}) {
+        const auto result = controlJson(server, {{"command", "configure_key_tracking"}, {"enabled", true},
+            {"trigger", binding}, {"base_revision", state.outputPermissionSnapshot().keyTrackingRevision}});
+        require(result.at("ok").get<bool>() && result.at("hotkey_tracking_trigger") == binding
+            && result.at("output_permission").at("phase") == "waiting_release",
+            "primary mouse trigger RPC must confirm the exact binding and await a fresh press");
     }
     require(controlJson(server, {{"command", "configure_key_tracking"}, {"enabled", false}, {"trigger", "none"},
         {"base_revision", state.outputPermissionSnapshot().keyTrackingRevision}})
@@ -5258,14 +5313,16 @@ void testKeyTrackingConfigurationProtocol() {
 
 void testTrackingOutputRevocationsSerializeWithDispatch() {
     using Revoke = void (*)(RuntimeState &);
-    for (const auto revoke : std::array<Revoke, 5>{
+    for (const auto revoke : std::array<Revoke, 6>{
             [](RuntimeState &state) { state.setInputBackendAvailable(false); },
             [](RuntimeState &state) { state.setPreviewOutputSafe(false); },
             [](RuntimeState &state) { (void)state.configureKeyTracking(true, "F10"); },
+            [](RuntimeState &state) { (void)state.toggleKeyTracking(); },
             [](RuntimeState &state) { state.setPaused(true); },
             [](RuntimeState &state) { state.requestShutdown(); }}) {
         RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
         state.setInputBackendAvailable(true);
+        require(state.configureKeyTracking(false, "F10"), "revocation trigger fixture");
         const auto config = state.trackingConfig().snapshot();
         const auto generation = state.getResetToken();
         const auto permission = state.outputPermissionSnapshot();
@@ -6248,6 +6305,8 @@ void testHotkeyParsingAndRuntimeUpdates() {
     const HotkeyValidationResult valid = validateHotkeyBindings(
         {"Ctrl+f8", "Ctrl+f9", "Shift+Mouse4", "Alt+t"});
     require(valid.valid, "keyboard and mouse hotkey chords must validate");
+    require(valid.normalized.keyTrackingToggle == "none" && valid.normalized.trackingTrigger == "none",
+        "legacy aggregate bindings must default new actions and the hold trigger to none");
     require(valid.normalized.pause == "Ctrl+F8" &&
                 valid.normalized.resume == "Ctrl+F9" &&
                 valid.normalized.ctHead == "Shift+Mouse4" &&

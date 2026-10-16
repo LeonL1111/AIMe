@@ -790,6 +790,7 @@ def release_layout(members):
 
 def check_signed_payload(unsigned, package, inputs, signing, *, unsigned_inventory_sha256):
     """Bind actual signed bytes and static metadata to the unchanged unsigned inventory."""
+    sys.path.insert(0, str(ROOT / 'tools'))
     from PeReleaseChecks import signing_policy, verify_package
     _, context = dev_paths('default')
     policy = signing_policy(inputs)

@@ -41,6 +41,7 @@ _INPUT_EVENT_FIELDS = {
 }
 RUNTIME_CONDITION_FIELDS = {
     'key_tracking_enabled': bool, 'key_tracking_revision': int, 'hotkey_tracking_trigger': str,
+    'hotkey_key_tracking_toggle': str,
     'paused': bool, 'running': bool, 'output_permission_revision': int,
     'input_backend': {
         'supported': bool, 'revision': int,

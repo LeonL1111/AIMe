@@ -46,7 +46,7 @@ BenchmarkPage::BenchmarkPage(QWidget *parent) : QWidget(parent) {
     auto *configuration = new QGroupBox(tr("测试配置"), body);
     configuration->setObjectName(QStringLiteral("benchmarkConfiguration"));
     auto *column = new QVBoxLayout(configuration);
-    auto *hint = new QLabel(tr("测试前确认 Core 正在运行、灵敏度与跟踪强度均为 1.000，且 Profile 已确认保存。暖机 10 秒，采集 1–30 分钟。"), configuration);
+    auto *hint = new QLabel(tr("测试前确认 Core 正在运行、灵敏度与跟踪强度均为 1.000，且跟踪配置已确认保存。暖机 10 秒，采集 1–30 分钟。"), configuration);
     hint->setWordWrap(true); column->addWidget(hint);
     auto *form = new QFormLayout; form->setRowWrapPolicy(QFormLayout::WrapLongRows);
     const std::pair<const char *, const char *> fields[] = {{"scenario", "场景"}, {"target", "目标"}, {"duration_minutes", "时长（分钟）"},

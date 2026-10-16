@@ -12,10 +12,12 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QAbstractItemModelTester>
 #include <QDir>
 #include <QFile>
+#include <QFont>
 #include <QPointer>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <thread>
 
 namespace rt = aime::runtime;
 namespace dt = aime::desktop;
@@ -48,6 +50,18 @@ void append(const rt::fs::path &path, const QByteArray &bytes) {
 class LogServiceTests final : public QObject {
     Q_OBJECT
 private slots:
+    void knownControlSummaryPreservesUnknownRecords() {
+        dt::LogEntry entry; entry.producer = QStringLiteral("core"); entry.level = QStringLiteral("info"); entry.module = QStringLiteral("core.control");
+        entry.message = QStringLiteral("set_target succeeded elapsed_ms=2");
+        QCOMPARE(dt::LogModel::summary(entry), QStringLiteral("跟踪目标已更新。"));
+        QCOMPARE(entry.message, QStringLiteral("set_target succeeded elapsed_ms=2"));
+        for (const auto &message : {QStringLiteral("set_target rejected elapsed_ms=2"),
+                QStringLiteral("unknown_command succeeded elapsed_ms=2"), QStringLiteral("set_target succeeded elapsed_ms=2 extra")}) {
+            entry.message = message; QCOMPARE(dt::LogModel::summary(entry), message);
+        }
+        entry.message = QStringLiteral("set_target succeeded elapsed_ms=2"); entry.producer = QStringLiteral("benchmark");
+        QCOMPARE(dt::LogModel::summary(entry), entry.message);
+    }
     void initTestCase() { QVERIFY(QDir().mkpath(QString::fromUtf8(AIME_LOG_GUI_FIXTURES))); }
     void structuredAndLegacyRecordsAreStrict() {
         QTemporaryDir directory(QString::fromUtf8(AIME_LOG_GUI_FIXTURES) + QStringLiteral("/events-XXXXXX")); QVERIFY(directory.isValid());
@@ -109,6 +123,90 @@ private slots:
         const auto index = proxy.index(proxy.rowCount() - 1, 0);
         QCOMPARE(proxy.mapToSource(index).data(dt::LogModel::MessageRole).toString(), QStringLiteral("new"));
         QVERIFY(!model.data({}).isValid()); QCOMPARE(model.rowCount(model.index(0)), 0);
+    }
+    void modelEventSummaryAndIdentity() {
+        dt::LogModel model; dt::LogFilterModel proxy; proxy.setSourceModel(&model);
+        QAbstractItemModelTester tester(&model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        QAbstractItemModelTester proxyTester(&proxy, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        rt::ErrorEvent event; event.event_id = "voice-first"; event.code = "VOICE_PLAYBACK_FAILED";
+        event.module = rt::ErrorModule::Voice; event.stage = rt::ErrorStage::Playback;
+        event.native_domain = rt::NativeErrorDomain::HRESULT; event.native_value = -2147467259LL;
+        dt::LogEntry entry{"2026-10-14T12:00:00Z", "error", "voice", "core", "instance-one", "raw failure",
+            false, false, event, "aime.v2.log.v2"};
+        model.appendBatch({entry});
+        const auto display = model.index(0).data().toString();
+        QVERIFY(display.startsWith(QStringLiteral("[错误] ")));
+        QVERIFY(model.index(0).data(Qt::FontRole).value<QFont>().bold());
+        QVERIFY(display.contains(QStringLiteral("2026-10-14T12:00:00Z · error · core/voice")));
+        QVERIFY(display.contains(QStringLiteral("VOICE_PLAYBACK_FAILED · 语音提示播放失败。")));
+        QVERIFY(!display.contains(entry.message));
+        QCOMPARE(model.index(0).data(Qt::AccessibleTextRole).toString(), display);
+        QCOMPARE(model.index(0).data(dt::LogModel::MessageRole).toString(), entry.message);
+        QVERIFY(model.index(0).data(dt::LogModel::EntryRole).value<dt::LogEntry>().event->native_value == event.native_value);
+
+        QSignalSpy changed(&model, &QAbstractItemModel::dataChanged);
+        entry.time = QStringLiteral("2026-10-14T12:00:01Z"); entry.message = QStringLiteral("disk detail");
+        entry.event->occurrence_count = 3;
+        model.appendBatch({entry, entry});
+        QCOMPARE(model.rowCount(), 1); QCOMPARE(proxy.rowCount(), 1); QCOMPARE(changed.size(), 1);
+        QCOMPARE(model.index(0).data(dt::LogModel::MessageRole).toString(), entry.message);
+        entry.event->occurrence_count = 1; entry.message = QStringLiteral("later detail");
+        model.appendBatch({entry});
+        const auto merged = model.index(0).data(dt::LogModel::EntryRole).value<dt::LogEntry>();
+        QCOMPARE(merged.message, entry.message); QCOMPARE(merged.event->occurrence_count, std::uint64_t{3});
+        QVERIFY(merged.event->native_value == event.native_value);
+        entry.event->event_id = "voice-second"; entry.event->occurrence_count = 2;
+        model.appendBatch({entry, entry});
+        QCOMPARE(model.rowCount(), 2);
+        entry.event->event_id = event.event_id; entry.instance = QStringLiteral("instance-two");
+        const dt::LogEntry plain{"time", "warning", "voice", "core", "instance-one", "普通原文 INPUT_DEVICE_NOT_FOUND"};
+        model.appendBatch({entry, plain, plain});
+        QCOMPARE(model.rowCount(), 5); QCOMPARE(model.evictedCount(), 0u);
+        QCOMPARE(model.index(3).data().toString(), QStringLiteral("time · warning · core/voice · 普通原文 INPUT_DEVICE_NOT_FOUND"));
+        QVERIFY(!model.index(3).data(Qt::FontRole).isValid());
+        QCOMPARE(model.index(4).data(dt::LogModel::MessageRole).toString(), plain.message);
+        QVERIFY(model.index(3).data(dt::LogModel::ErrorCodeRole).toString().isEmpty());
+        proxy.setMinimumLevel(3); QCOMPARE(proxy.rowCount(), 3);
+        entry.level = QStringLiteral("info"); model.appendBatch({entry});
+        QCOMPARE(proxy.rowCount(), 2);
+        entry.module = QStringLiteral("input"); entry.event->module = rt::ErrorModule::Input;
+        entry.event->event_id = "input-ready"; entry.event->code = "INPUT_BACKEND_READY";
+        entry.event->stage = rt::ErrorStage::SwitchBackend; entry.event->state = rt::ErrorState::Ready;
+        entry.event->result = rt::ErrorResult::Succeeded;
+        model.appendBatch({entry});
+        QVERIFY(model.index(5).data().toString().contains(QStringLiteral("INPUT_BACKEND_READY · 输入后端已切换。")));
+    }
+    void modelMergeValidatesWholeBatchAndClearResetsWindow() {
+        dt::LogModel model;
+        QAbstractItemModelTester tester(&model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        rt::ErrorEvent event; event.event_id = "input-open"; event.code = "INPUT_DEVICE_OPEN_FAILED";
+        event.module = rt::ErrorModule::Input; event.stage = rt::ErrorStage::Initialize;
+        const dt::LogEntry entry{"time", "error", "input", "core", "instance", "original",
+            false, false, event, "aime.v2.log.v2"};
+        model.appendBatch({entry});
+        auto replacement = entry; replacement.message = QStringLiteral("replacement"); replacement.event->occurrence_count = 2;
+        auto invalid = entry; invalid.event->occurrence_count = 0;
+        QSignalSpy changed(&model, &QAbstractItemModel::dataChanged);
+        QVERIFY_EXCEPTION_THROWN(model.appendBatch({replacement, invalid}), std::invalid_argument);
+        QCOMPARE(model.rowCount(), 1); QCOMPARE(changed.size(), 0);
+        QCOMPARE(model.index(0).data(dt::LogModel::MessageRole).toString(), entry.message);
+        QCOMPARE(model.index(0).data(dt::LogModel::EntryRole).value<dt::LogEntry>().event->occurrence_count, std::uint64_t{1});
+        QList<dt::LogEntry> repeated;
+        for (int i = 0; i < 1100; ++i) repeated.append(entry);
+        model.appendBatch(repeated); QCOMPARE(model.rowCount(), 1); QCOMPARE(model.evictedCount(), 0u);
+        QList<dt::LogEntry> ordinary;
+        for (int i = 0; i < 1100; ++i) ordinary.append({"time", "info", "test", "core", "instance", QString::number(i)});
+        model.appendBatch(ordinary); QCOMPARE(model.rowCount(), 1000); QCOMPARE(model.evictedCount(), 101u);
+        const QPersistentModelIndex previous(model.index(0));
+        QSignalSpy reset(&model, &QAbstractItemModel::modelReset);
+        model.clear(); QCOMPARE(model.rowCount(), 0); QCOMPARE(model.evictedCount(), 0u); QVERIFY(!previous.isValid());
+        QCOMPARE(reset.size(), 1); model.clear(); QCOMPARE(reset.size(), 1);
+        bool rejected = false;
+        std::thread worker([&] {
+            try { model.clear(); } catch (const std::runtime_error &error) { rejected = std::string(error.what()) == "LOG_MODEL_THREAD"; }
+        });
+        worker.join(); QVERIFY(rejected);
+        model.appendBatch({entry}); QCOMPARE(model.rowCount(), 1); QCOMPARE(model.evictedCount(), 0u);
     }
     void producerFiltersCombineWithLevelAndModule() {
         dt::LogModel model; dt::LogFilterModel proxy; proxy.setSourceModel(&model);

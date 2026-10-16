@@ -20,6 +20,7 @@ QMainWindow#mainWindow QFrame[role="statusCard"] {
 QMainWindow#mainWindow QGroupBox {
     background: transparent;
     border: none;
+    border-top: 1px solid #697789;
     margin-top: 12px;
 }
 QMainWindow#mainWindow QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 4px; }

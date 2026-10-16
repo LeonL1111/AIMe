@@ -58,7 +58,7 @@ int main(int argc, char **argv) {
         std::optional<dt::WindowsChildProcess> worker = std::nullopt;
         std::string savedSha, sessionId;
         int phase = 0;
-        bool stopSent = false;
+        bool stopSent = false, resumeSent = false;
         const auto watchReport = [&] {
             QObject::connect(window->findChild<dt::BenchmarkResultsView *>(), &dt::BenchmarkResultsView::reportLoaded, &app, [&] {
                 report["report_loaded"] = true;
@@ -67,7 +67,15 @@ int main(int argc, char **argv) {
                 [&](const QString &error) { report["reader_error"] = error.toStdString(); finish(15); });
         };
         watchReport();
-        QObject::connect(&deadline, &QTimer::timeout, &app, [&] { report["error"] = "A26_TIMEOUT"; finish(16); });
+        QObject::connect(&deadline, &QTimer::timeout, &app, [&] {
+            report["error"] = "A26_TIMEOUT"; report["phase"] = phase;
+            if (window) {
+                report["state_fresh"] = window->runtimeState()->isFresh();
+                const auto status = window->runtimeState()->snapshot();
+                if (status && status->contains("paused")) report["paused"] = status->at("paused");
+            }
+            finish(16);
+        });
         QObject::connect(&tick, &QTimer::timeout, &app, [&] {
             if (finished) return;
             try {
@@ -77,6 +85,17 @@ int main(int argc, char **argv) {
                 if (phase == 0) {
                     if (!profiles || !profiles->canResume() || !window->runtimeState()->isFresh()) return;
                     const auto status = Json::parse(client->statusJson().toStdString());
+                    if (!resumeSent) {
+                        if (status.at("paused") != true) { report["error"] = "A26_STARTUP_NOT_PAUSED"; finish(21); return; }
+                        auto *resume = window->findChild<QPushButton *>("resumeCoreButton");
+                        if (!resume || !resume->isEnabled()) return;
+                        report["startup_paused"] = true;
+                        auto *tabs = window->findChild<QTabWidget *>("pageTabs");
+                        tabs->setCurrentWidget(window->findChild<QWidget *>("runPage"));
+                        resume->click(); resumeSent = true;
+                        tabs->setCurrentWidget(window->findChild<QWidget *>("benchmarkPage"));
+                        return;
+                    }
                     if (status.at("paused") != false) return;
                     context = controller->context();
                     savedSha = dt::SettingsStore(context, config).inspect().current->document_sha256;

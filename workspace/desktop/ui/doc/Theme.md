@@ -2,13 +2,15 @@
 
 `aime::desktop` 的 Qt Widgets 主题、字体和状态呈现函数。依赖 Qt 6.11.3 的 QApplication、QAccessibilityHints、QStyleHints、QFontDatabase 与 Windows 系统颜色；在 QApplication 创建后、GUI 线程调用。
 
+普通主题用轻量分隔线标识功能分组，其它功能的并列模块使用完整边框；系统高对比度仍使用原生主题。标记 `metricDetail` 的技术指标使用正文字号，避免长运行环境标识压过运行状态。
+
 ## 函数
 
 | 签名 | 行为 |
 | --- | --- |
 | `bool systemHighContrast()` | 读取 Qt 平台可访问性提示的 `Qt::ContrastPreference::HighContrast` |
 | `void applyTheme(QApplication &app, bool systemTheme)` | 普通模式使用 Fusion、设计 tokens 和内嵌 QSS；系统模式恢复原生样式和系统字体，并采用当前高对比度颜色、清除控件调色板缓存。重复应用按系统字体计算，不累积放大 |
-| `void applyTypography(QWidget &root)` | 根据根窗口正文设置次级 10.5/12、分组 13/12、页标题 1.25、指标 20/12 的比例；错误保持正文。按钮保留初始高度下限并随字体增长或恢复；表格行高随字体增长 |
+| `void applyTypography(QWidget &root)` | 根据根窗口正文设置次级 10.5/12、分组 13/12、页标题 1.25、指标 20/12 的比例；错误保持正文，Console保留系统等宽字体并跟随根窗口字号。按钮保留初始高度下限并随字体增长或恢复；表格行高随字体增长 |
 | `void setStatusText(QLabel *label, const QString &text)` | 更新状态正文；正文未变时保留已有状态图形、文字选择与辅助说明，避免遥测刷新重复改写。随后调用 statusProperties 呈现当前状态 |
 | `void statusProperties(QLabel *label, const QString &severity, bool pending = false, bool dirty = false)` | `label` 必须是有效的窗口子控件。severity 使用空串、`success`、`warning` 或 `error`；更新属性、辅助说明及确认/警告/错误/等待图形与已有文本。重复调用不累积图形，只重新 polish 属性变化的标签 |
 

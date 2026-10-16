@@ -29,7 +29,9 @@ public:
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
     QHash<int, QByteArray> roleNames() const override;
     void appendBatch(QList<LogEntry> entries);
+    void clear();
     quint64 evictedCount() const;
+    static QString summary(const LogEntry &entry);
     static constexpr int maximumEntries = 1000;
 private:
     QList<LogEntry> entries_;

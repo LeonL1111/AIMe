@@ -6,9 +6,9 @@
 | --- | --- |
 | `SettingsOwner(const RuntimeContext &context)` | Acquires the Windows share-zero handle for `settings-owner.lock`; destruction releases it, and copying is prohibited. |
 | `QString name(const fs::path &path)` | Converts a native Windows path for Qt file operations. |
-| `QByteArray read(const RuntimeContext &context, const fs::path &path)` | Validates the path and reads at most 1 MiB, checking read errors and file size. |
+| `QByteArray read(const RuntimeContext &context, const fs::path &path, qint64 maximumBytes = 1024 * 1024)` | Validates the path and reads within the supplied finite bound, checking read errors and file size. Default1 MiB; allowed bounds are1 byte through `maximumFileBytes=64 MiB`. Invalid bounds fail before I/O. |
 | `void directory(const RuntimeContext &context, const fs::path &path)` | Checks the write boundary before and after creating directories. |
-| `void atomicWrite(const RuntimeContext &context, const fs::path &path, const QByteArray &bytes, std::string_view kind, const WriteObserver &observe = {})` | Performs an explicitly fallback-disabled QSaveFile replacement; any open/write/commit failure throws. |
+| `void atomicWrite(const RuntimeContext &context, const fs::path &path, const QByteArray &bytes, std::string_view kind, const WriteObserver &observe = {}, qint64 maximumBytes = 1024 * 1024)` | Validates the same finite bound and byte count, then performs an explicitly fallback-disabled QSaveFile replacement; any open/write/commit failure throws. Existing callers retain the1 MiB default. |
 | `void immutableWrite(const RuntimeContext &context, const fs::path &path, const QByteArray &bytes, std::string_view kind, const WriteObserver &observe = {})` | Compares existing bytes or writes a unique pending file and publishes without replacing an existing target. Reads back the final bytes. |
 | `WriteObserver` | Optional `std::function<void(std::string_view, QSaveFile *)>`, empty in production; receives `kind_opened`, `kind_partial`, `kind_written`, `kind_committed`, and for immutable publication `kind_published`. The non-owning device pointer is valid only during open/write callbacks; later phases pass null. |
 

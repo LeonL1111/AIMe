@@ -48,6 +48,7 @@ bool allowedCommand(const QString &command) {
         || command == QStringLiteral("set_hotkey_pause") || command == QStringLiteral("set_hotkey_resume")
         || command == QStringLiteral("set_hotkey_ct_head") || command == QStringLiteral("set_hotkey_t_head")
         || command == QStringLiteral("set_hotkey_head_body_adaptive")
+        || command == QStringLiteral("set_hotkey_key_tracking_toggle")
         || command == QStringLiteral("set_hotkey_voice_enabled") || command == QStringLiteral("set_hotkey_recording")
         || command == QStringLiteral("set_configuration_applying");
 }
@@ -192,6 +193,7 @@ bool ControlClient::sendCommand(const QString &command, const QVariant &value) {
     } else if (command == QStringLiteral("set_hotkey_voice_enabled")) {
         if (!supportsHotkeyVoice() || value.metaType().id() != QMetaType::Bool) return false;
     } else if (command.startsWith(QStringLiteral("set_hotkey_"))) {
+        if (command == QStringLiteral("set_hotkey_key_tracking_toggle") && !supportsKeyTrackingToggle()) return false;
         if (value.metaType().id() != QMetaType::QString || value.toString().isEmpty()
                 || value.toString().toUtf8().size() > 64 || value.toString().contains(QChar{0})) return false;
     } else if (previewOption(command.toStdString())) {
@@ -463,7 +465,7 @@ void ControlClient::completeResponse(const QByteArray &frame) {
             if (kind == Request::Command && command_ == QStringLiteral("set_hotkey_recording") &&
                 (!reply.contains("hotkey_recording") || !reply.at("hotkey_recording").is_boolean()))
                 throw std::runtime_error("CONTROL_STATUS_FIELDS");
-            for (const auto *key : {"hotkey_tracking_trigger", "hotkey_voice_stage", "hotkey_voice_error_code", "preview_output_message"})
+            for (const auto *key : {"hotkey_tracking_trigger", "hotkey_key_tracking_toggle", "hotkey_voice_stage", "hotkey_voice_error_code", "preview_output_message"})
                 if (reply.contains(key) && (!reply.at(key).is_string() || reply.at(key).get_ref<const std::string &>().size() > 512))
                     throw std::runtime_error("CONTROL_STATUS_FIELDS");
             if (reply.contains("output_permission") && !reply.at("output_permission").is_object())
@@ -530,6 +532,9 @@ bool ControlClient::supportsInputBackend() const {
 bool ControlClient::supportsKeyTracking() const {
     return supportsFeature("key_tracking_hold.v1");
 }
+bool ControlClient::supportsKeyTrackingToggle() const {
+    return supportsFeature("key_tracking_toggle.v1");
+}
 bool ControlClient::supportsHotkeyVoice() const {
     return supportsFeature("hotkey_voice.v1");
 }
@@ -557,9 +562,10 @@ bool ControlClient::configureKeyTracking(const bool enabled, const QString &trig
     if (!hotkeys.isEmpty()) {
         try {
             const auto keys = runtime::detail::objectFromJson(view(hotkeys));
-            if (keys.size() != 5) return false;
+            if (keys.size() != (supportsKeyTrackingToggle() ? 6 : 5)) return false;
             for (const auto *key : {"pause", "resume", "ct_head", "t_head", "head_body_adaptive"})
                 if (!keys.at(key).is_string()) return false;
+            if (supportsKeyTrackingToggle() && !keys.at("key_tracking_toggle").is_string()) return false;
             payload["hotkeys"] = keys;
         } catch (const std::exception &) { return false; }
     }

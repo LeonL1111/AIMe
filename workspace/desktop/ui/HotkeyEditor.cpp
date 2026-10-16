@@ -56,7 +56,8 @@ int virtualKey(const QKeyEvent &event) {
     }
 }
 }
-HotkeyEditor::HotkeyEditor(QWidget *parent) : QLineEdit(parent) {
+HotkeyEditor::HotkeyEditor(QWidget *parent, bool allowPrimaryMouse)
+    : QLineEdit(parent), allow_primary_mouse_(allowPrimaryMouse) {
     setMaxLength(64);
     setPlaceholderText(tr("未设置，或输入组合键"));
     setMinimumHeight(36);
@@ -65,7 +66,7 @@ bool HotkeyEditor::isCapturing() const { return capturing_; }
 bool HotkeyEditor::beginCapture(const QStringList &otherBindings) {
     if (capturing_ || !isEnabled()) return false;
     QStringList normalized;
-    try { for (const auto &binding : otherBindings) normalized.append(normalizeHotkey(binding)); }
+    try { for (const auto &binding : otherBindings) normalized.append(normalizeHotkey(binding, true)); }
     catch (const std::invalid_argument &error) { emit captureRejected(QString::fromUtf8(error.what())); return false; }
     setFocus(Qt::OtherFocusReason);
     if (!isEnabled() || !hasFocus()) {
@@ -98,7 +99,7 @@ void HotkeyEditor::record(int key, Qt::KeyboardModifiers modifiers) {
         if (key == 2) trigger = QStringLiteral("Mouse2");
         if (trigger.isEmpty()) throw std::invalid_argument("不支持的按键");
         parts.append(trigger);
-        const auto candidate = normalizeHotkey(parts.join('+'));
+        const auto candidate = normalizeHotkey(parts.join('+'), allow_primary_mouse_);
         for (const auto &binding : others_) if (binding != QStringLiteral("none")
                 && binding.section('+', -1) == candidate.section('+', -1))
             throw std::invalid_argument("每个 AIMe 动作必须使用不同主键");

@@ -312,7 +312,7 @@ def _load_context(file, *, consumer_file, consumer="desktop", developer_root=Non
     if (mode not in ("dev", "test", "release") or origin not in ("dev", "candidate")
             or mode == "dev" and origin != "dev" or mode == "release" and origin != "candidate"):
         fail("CTX_MODE")
-    if tuple(_text(value, k, 64) for k in ("application_id", "app_version", "runtime_id")) != ("AIMe2", "v2.1.1", "r2"):
+    if tuple(_text(value, k, 64) for k in ("application_id", "app_version", "runtime_id")) != ("AIMe2", "v2.1.2", "r2"):
         fail("CTX_APPLICATION_IDENTITY")
     _uuid(value["workspace_id"])
     _uuid(value["instance_id"])

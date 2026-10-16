@@ -17,6 +17,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QPlainTextEdit>
 #include <QHeaderView>
 #include <QGridLayout>
+#include <QFontDatabase>
 #include "../../desktop/ui/Theme.hpp"
 #include "../../desktop/services/PathService.hpp"
 #include "../../desktop/services/WindowsChildProcess.hpp"
@@ -27,6 +28,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "../../desktop/services/LogService.hpp"
 #include "../../desktop/services/ControlClient.hpp"
 #include "../../desktop/services/StoreFiles.hpp"
+#include "../../desktop/services/DiagnosticService.hpp"
 #include "JsonSupport.hpp"
 #include <QTemporaryDir>
 #include <QDirIterator>
@@ -40,6 +42,9 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QCheckBox>
 #include <QStyleOptionButton>
 #include <QFile>
+#include <QFileInfo>
+#include <QDesktopServices>
+#include <QUrl>
 #include <QSaveFile>
 #include <QLabel>
 #include <QLayout>
@@ -74,6 +79,14 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <windows.h>
 
 namespace {
+class DiagnosticDirectoryHandler final : public QObject {
+    Q_OBJECT
+public:
+    QList<QUrl> urls;
+public slots:
+    void open(const QUrl &url) { urls.append(url); }
+};
+
 double contrastRatio(const QColor &first, const QColor &second) {
     const auto luminance = [](const QColor &color) {
         const auto linear = [](double value) { return value <= .04045 ? value / 12.92 : std::pow((value + .055) / 1.055, 2.4); };
@@ -87,6 +100,147 @@ double contrastRatio(const QColor &first, const QColor &second) {
 class GuiShellTests final : public QObject {
     Q_OBJECT
 private slots:
+    void diagnosticConsoleHasOnlyToolbarAndStableEventActions() {
+        aime::desktop::MainWindow window; window.resize(1120, 800); window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *page = window.findChild<QScrollArea *>("diagnosticsPage");
+        window.findChild<QTabWidget *>("pageTabs")->setCurrentWidget(page);
+        QCOMPARE(page->findChildren<QPushButton *>().size(), 5);
+        QCOMPARE(page->findChildren<QComboBox *>().size(), 1);
+        QCOMPARE(page->findChildren<QListView *>(QStringLiteral("logView")).size(), 1);
+        for (const auto *name : {"inputBackendGroup", "diagnosticErrorsGroup", "diagnosticErrorHistory",
+                "logLevelFilter", "logModuleFilter", "logFollow", "logPause", "logSummary", "logState",
+                "inputBackendState", "diagnosticTechnicalContent", "diagnosticState"})
+            QVERIFY2(!page->findChild<QWidget *>(QString::fromLatin1(name)), name);
+        auto *view = window.findChild<QListView *>("logView"); QVERIFY(view);
+        auto *model = window.findChild<aime::desktop::LogModel *>(); QVERIFY(model);
+        auto *copy = window.findChild<QPushButton *>("copyErrorCodeButton");
+        auto *details = window.findChild<QPushButton *>("errorDetailsButton");
+        QVERIFY(!copy->isEnabled() && !details->isEnabled());
+        aime::runtime::ErrorEvent event; event.event_id = "console-input"; event.code = "INPUT_EFFECT_INCONCLUSIVE";
+        event.module = aime::runtime::ErrorModule::Input; event.stage = aime::runtime::ErrorStage::Verify;
+        event.result = aime::runtime::ErrorResult::Inconclusive;
+        aime::desktop::LogEntry entry;
+        entry.time = "2026-10-14T14:00:00Z"; entry.level = "error"; entry.module = "input";
+        entry.producer = "core"; entry.instance = "console-instance"; entry.message = "INPUT_EFFECT_INCONCLUSIVE";
+        entry.event = event; entry.sourceSchema = "aime.v2.log.v2";
+        window.findChild<aime::desktop::LogService *>()->batchReady({entry});
+        QCOMPARE(model->rowCount(), 1);
+        QVERIFY(view->model()->index(0, 0).data().toString().contains(QStringLiteral("尚不能确认")));
+        view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::ClearAndSelect);
+        QTRY_VERIFY(copy->isEnabled() && details->isEnabled());
+        copy->click(); QTRY_COMPARE(QApplication::clipboard()->text(), QStringLiteral("INPUT_EFFECT_INCONCLUSIVE"));
+        details->click();
+        auto *dialog = window.findChild<QDialog *>("diagnosticDetailsDialog");
+        QTRY_VERIFY(dialog->isVisible());
+        QVERIFY(window.findChild<QLabel *>("diagnosticErrorDetails")->text().contains("console-input"));
+        QVERIFY(!page->isAncestorOf(window.findChild<QPushButton *>("verifyCurrentInputButton")));
+        dialog->reject();
+        event.occurrence_count = 2; entry.event = event;
+        window.findChild<aime::desktop::LogService *>()->batchReady({entry});
+        QCOMPARE(model->rowCount(), 1);
+        QCOMPARE(view->selectionModel()->selectedRows().size(), 1);
+        QCOMPARE(view->selectionModel()->selectedRows().first().data(aime::desktop::LogModel::EventIdRole).toString(), QStringLiteral("console-input"));
+        event.event_id = "console-other"; entry.event = event;
+        model->appendBatch({entry});
+        view->selectionModel()->select(view->model()->index(1, 0), QItemSelectionModel::Select);
+        QVERIFY(!copy->isEnabled() && !details->isEnabled());
+        QTest::qWait(100);
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + "/T06-console.png"));
+        model->clear(); QVERIFY(view->selectionModel()->selectedRows().isEmpty());
+        QVERIFY(!copy->isEnabled() && !details->isEnabled());
+    }
+    void diagnosticHealthChangesBecomeConsoleRecordsWithoutPollingSpam() {
+        using Json = aime::runtime::detail::Json;
+        const auto fixture = aime::runtime::detail::objectFromFile(aime::runtime::pathFromUtf8(AIME_STATE_FIXTURE_FILE));
+        aime::desktop::MainWindow window;
+        auto *state = window.runtimeState(); state->beginConnecting("state-fixture");
+        QVERIFY(state->acceptIdentity(QByteArray::fromStdString(fixture.at("identity").dump())));
+        auto status = fixture.at("status");
+        status["runtime_log_overrun_count"] = std::uint64_t{0}; status["runtime_log_error_count"] = std::uint64_t{0};
+        status["runtime_log_last_error"] = ""; status["runtime_log_last_critical_error"] = "fixture-critical";
+        status["runtime_log_critical_count"] = std::uint64_t{1};
+        auto *model = window.findChild<aime::desktop::LogModel *>();
+        QVERIFY(state->acceptStatus(QByteArray::fromStdString(status.dump()))); QCOMPARE(model->rowCount(), 0);
+        status["runtime_log_error_count"] = std::uint64_t{2};
+        QVERIFY(state->acceptStatus(QByteArray::fromStdString(status.dump()))); QCOMPARE(model->rowCount(), 1);
+        QVERIFY(model->index(0, 0).data().toString().contains("LOG_SERVICE_DEGRADED"));
+        QVERIFY(state->acceptStatus(QByteArray::fromStdString(status.dump()))); QCOMPARE(model->rowCount(), 1);
+        status["runtime_log_error_count"] = std::uint64_t{0};
+        QVERIFY(state->acceptStatus(QByteArray::fromStdString(status.dump()))); QCOMPARE(model->rowCount(), 2);
+        QVERIFY(model->index(1, 0).data().toString().contains("LOG_SERVICE_RECOVERED"));
+    }
+    void consoleFollowsBottomAndPreservesReadingAndSelection() {
+        aime::desktop::MainWindow window; window.resize(920, 650); window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        window.findChild<QTabWidget *>("pageTabs")->setCurrentWidget(window.findChild<QWidget *>("diagnosticsPage"));
+        auto *model = window.findChild<aime::desktop::LogModel *>();
+        auto *view = window.findChild<QListView *>("logView");
+        auto *bar = view->verticalScrollBar();
+        QList<aime::desktop::LogEntry> entries;
+        for (int row = 0; row < 100; ++row)
+            entries.append({"time", "info", "fixture", "core", "reading-instance", QStringLiteral("row %1").arg(row)});
+        model->appendBatch(entries);
+        QTRY_VERIFY(bar->maximum() > 0); QTRY_COMPARE(bar->value(), bar->maximum());
+        bar->setValue(bar->maximum() / 3);
+        const auto readingPosition = bar->value();
+        const auto readingRow = view->indexAt(QPoint(4, 4)).data().toString();
+        model->appendBatch({{"time", "info", "fixture", "core", "reading-instance", "while reading"}});
+        QTest::qWait(50); QCOMPARE(bar->value(), readingPosition);
+        QCOMPARE(view->indexAt(QPoint(4, 4)).data().toString(), readingRow);
+        bar->setValue(bar->maximum());
+        view->selectionModel()->select(view->model()->index(50, 0), QItemSelectionModel::ClearAndSelect);
+        const auto selectedPosition = bar->value();
+        model->appendBatch({{"time", "info", "fixture", "core", "reading-instance", "while selected"}});
+        QTest::qWait(50); QCOMPARE(bar->value(), selectedPosition);
+        QCOMPARE(view->selectionModel()->selectedRows().first().data().toString(), view->model()->index(50, 0).data().toString());
+        view->selectionModel()->clearSelection();
+        bar->setValue(bar->maximum());
+        model->appendBatch({{"time", "info", "fixture", "core", "reading-instance", "following resumed"}});
+        QTRY_COMPARE(bar->value(), bar->maximum());
+        QVERIFY(view->selectionModel()->selectedRows().isEmpty());
+        model->appendBatch({{"time", "info", "fixture", "core", "reading-instance", "queued follow"}});
+        view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::ClearAndSelect);
+        const auto queuedPosition = bar->value();
+        QTest::qWait(50); QCOMPARE(bar->value(), queuedPosition);
+        QCOMPARE(view->selectionModel()->selectedRows().first().row(), 0);
+    }
+    void consoleEvictionFilterAndInstanceChangeInvalidateSelectedActions() {
+        aime::desktop::MainWindow window; aime::desktop::ControlClient client;
+        aime::runtime::RuntimeContext context; context.instance_id = "selection-instance";
+        window.bindRuntime(client, context, false, {}, {}, false);
+        auto *model = window.findChild<aime::desktop::LogModel *>();
+        auto *view = window.findChild<QListView *>("logView");
+        auto *producer = window.findChild<QComboBox *>("logProducerFilter");
+        auto *copy = window.findChild<QPushButton *>("copyErrorCodeButton");
+        auto *details = window.findChild<QPushButton *>("errorDetailsButton");
+        auto *exportSelected = window.findChild<QPushButton *>("exportSelectedDiagnosticsButton");
+        aime::runtime::ErrorEvent event; event.event_id = "selected-eviction"; event.code = "INPUT_DEVICE_NOT_FOUND";
+        event.module = aime::runtime::ErrorModule::Input; event.stage = aime::runtime::ErrorStage::Initialize;
+        aime::desktop::LogEntry entry{"time", "error", "input", "core", "selection-instance", "INPUT_DEVICE_NOT_FOUND"};
+        entry.event = event; entry.sourceSchema = "aime.v2.log.v2";
+        model->appendBatch({entry});
+        view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::ClearAndSelect);
+        QVERIFY(copy->isEnabled() && details->isEnabled() && exportSelected->isEnabled());
+        producer->setCurrentIndex(producer->findData(QStringLiteral("core")));
+        QVERIFY(view->selectionModel()->selectedRows().isEmpty());
+        QVERIFY(!copy->isEnabled() && !details->isEnabled() && !exportSelected->isEnabled());
+        view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::ClearAndSelect);
+        QList<aime::desktop::LogEntry> entries;
+        for (int row = 0; row < aime::desktop::LogModel::maximumEntries; ++row)
+            entries.append({"time", "info", "fixture", "core", "selection-instance", QString::number(row)});
+        model->appendBatch(entries);
+        QCOMPARE(model->rowCount(), aime::desktop::LogModel::maximumEntries);
+        QVERIFY(view->selectionModel()->selectedRows().isEmpty());
+        QVERIFY(!copy->isEnabled() && !details->isEnabled() && !exportSelected->isEnabled());
+        model->clear(); model->appendBatch({entry});
+        view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::ClearAndSelect);
+        details->click(); QVERIFY(window.findChild<QDialog *>("diagnosticDetailsDialog")->isVisible());
+        window.findChild<aime::desktop::AppController *>()->instanceChanged();
+        QCOMPARE(model->rowCount(), 0); QVERIFY(view->selectionModel()->selectedRows().isEmpty());
+        QVERIFY(window.findChild<QDialog *>("diagnosticDetailsDialog")->isHidden());
+        QVERIFY(!copy->isEnabled() && !details->isEnabled() && !exportSelected->isEnabled());
+    }
     void newPreferencesStayInTheirExistingPages() {
         aime::desktop::MainWindow window;
         window.resize(1080, 900);
@@ -103,6 +257,8 @@ private slots:
         QCOMPARE(hold->text(), QStringLiteral("按键跟踪"));
         QVERIFY(!voice->accessibleDescription().isEmpty());
         QVERIFY(!hold->accessibleDescription().isEmpty());
+        QVERIFY(window.findChild<QWidget *>("otherFeaturesPage")->isAncestorOf(voice));
+        QVERIFY(!window.findChild<QWidget *>("hotkeysPage")->isAncestorOf(voice));
         for (const auto &[page, file] : {std::pair{"hotkeysPage", "T14-hotkeys.png"},
                                        std::pair{"otherFeaturesPage", "T14-other-features.png"}}) {
             tabs->setCurrentWidget(window.findChild<QWidget *>(QString::fromLatin1(page)));
@@ -121,6 +277,54 @@ private slots:
         QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + QStringLiteral("/T14-hotkeys-scaled-bottom.png")));
         QVERIFY(trigger->minimumHeight() >= 32);
     }
+    void settingsModulesAndBindingsReflowInReadingOrder() {
+        aime::desktop::MainWindow window; window.resize(1440, 900); window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *tabs = window.findChild<QTabWidget *>("pageTabs");
+        auto *other = window.findChild<QScrollArea *>("otherFeaturesPage");
+        tabs->setCurrentWidget(other);
+        auto *body = window.findChild<QWidget *>("headBodyGroup");
+        auto *hold = window.findChild<QWidget *>("keyTrackingGroup");
+        QTRY_VERIFY(window.findChild<QGridLayout *>("otherFeatureModulesLayout")->property("columns").toInt() >= 2);
+        QTRY_COMPARE(body->y(), hold->y()); QVERIFY(body->x() < hold->x());
+        auto *axes = window.findChild<QWidget *>("axisControlsGroup");
+        QTRY_VERIFY(axes->y() >= body->y() + body->height());
+        auto *x = window.findChild<QWidget *>("axisXControls");
+        auto *y = window.findChild<QWidget *>("axisYControls");
+        QTRY_COMPARE(x->y(), y->y()); QVERIFY(x->x() < y->x());
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + "/T05-other-wide.png"));
+        auto *hotkeys = window.findChild<QScrollArea *>("hotkeysPage");
+        tabs->setCurrentWidget(hotkeys);
+        auto *grid = window.findChild<QGridLayout *>("hotkeyBindingsLayout");
+        QTRY_COMPARE(grid->property("columns").toInt(), 2);
+        auto *firstRow = window.findChild<QWidget *>("hotkey_pauseRow");
+        auto *secondRow = window.findChild<QWidget *>("hotkey_resumeRow");
+        QTRY_COMPARE(firstRow->y(), secondRow->y()); QVERIFY(firstRow->x() < secondRow->x());
+        int firstColumnWidth = 0;
+        for (std::size_t position = 0; position < aime::desktop::hotkeyDisplayOrder.size(); position += 2) {
+            const auto index = aime::desktop::hotkeyDisplayOrder[position];
+            firstColumnWidth = (std::max)(firstColumnWidth, window.findChild<QWidget *>(
+                QString::fromLatin1(aime::desktop::hotkeyOptions[index].field) + "Row")->sizeHint().width());
+        }
+        QTRY_VERIFY(secondRow->x() - firstRow->x() <= firstColumnWidth + grid->horizontalSpacing() + 2);
+        QTRY_COMPARE(hotkeys->horizontalScrollBar()->maximum(), 0);
+        for (std::size_t position = 0; position < aime::desktop::hotkeyDisplayOrder.size(); ++position) {
+            const auto index = aime::desktop::hotkeyDisplayOrder[position];
+            auto *row = window.findChild<QWidget *>(QString::fromLatin1(aime::desktop::hotkeyOptions[index].field) + "Row");
+            int r, c, rs, cs; grid->getItemPosition(grid->indexOf(row), &r, &c, &rs, &cs);
+            QCOMPARE(r, static_cast<int>(position / 2)); QCOMPARE(c, static_cast<int>(position % 2));
+        }
+        QTest::qWait(100);
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + "/T05-hotkeys-wide.png"));
+        window.resize(760, 600); auto font = window.font(); font.setPointSizeF(font.pointSizeF() * 1.5); window.setFont(font);
+        QTRY_COMPARE(grid->property("columns").toInt(), 1);
+        for (const auto index : aime::desktop::hotkeyDisplayOrder) {
+            auto *editor = window.findChild<QWidget *>(QString::fromLatin1(aime::desktop::hotkeyOptions[index].field) + "Editor");
+            hotkeys->ensureWidgetVisible(editor);
+            QTRY_VERIFY(hotkeys->viewport()->rect().contains(QRect(editor->mapTo(hotkeys->viewport(), QPoint{}), editor->size())));
+        }
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + "/T05-hotkeys-narrow-scaled.png"));
+    }
     void inputFailurePreservesNativeEvidenceAndOnlyPresentsEachEventOnce() {
         aime::desktop::MainWindow window; aime::desktop::ControlClient client;
         aime::runtime::RuntimeContext context; context.instance_id = "input-ui-instance";
@@ -135,33 +339,47 @@ private slots:
             {"error_code", event.code}, {"native_domain", "IbInputSimulator"}, {"native_value", "6"},
             {"event", Json::parse(aime::runtime::serializeErrorEvent(event))}, {"operation", nullptr}};
         client.inputBackendReady(QByteArray::fromStdString(input.dump()));
-        auto *history = window.findChild<QComboBox *>(QStringLiteral("diagnosticErrorHistory")); QVERIFY(history);
-        QCOMPARE(history->count(), 1);
-        const auto details = history->currentData().toMap().value(QStringLiteral("details")).toString();
+        auto *view = window.findChild<QListView *>(QStringLiteral("logView")); QVERIFY(view);
+        QCOMPARE(view->model()->rowCount(), 1);
+        QVERIFY(view->model()->index(0, 0).data().toString().contains(QStringLiteral("未找到")));
+        QVERIFY(!view->model()->index(0, 0).data().toString().contains(QStringLiteral("IbInputSimulator:6")));
+        view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::ClearAndSelect);
+        window.findChild<QPushButton *>(QStringLiteral("errorDetailsButton"))->click();
+        auto *detailDialog = window.findChild<QDialog *>(QStringLiteral("diagnosticDetailsDialog")); QVERIFY(detailDialog->isVisible());
+        const auto details = detailDialog->findChild<QLabel *>(QStringLiteral("diagnosticErrorDetails"))->text();
         QVERIFY(details.contains(QStringLiteral("IbInputSimulator:6"))); QVERIFY(details.contains(QStringLiteral("input-first-failure")));
         event.occurrence_count = 2; input["event"] = Json::parse(aime::runtime::serializeErrorEvent(event));
-        client.inputBackendReady(QByteArray::fromStdString(input.dump())); QCOMPARE(history->count(), 1);
-        const auto label = window.findChild<QLabel *>(QStringLiteral("inputBackendState")); QVERIFY(label);
-        QVERIFY(label->text().contains(QStringLiteral("实际后端：不可用")));
-        QVERIFY(label->text().contains(QStringLiteral("实际输入效果待验证")));
-        QVERIFY(window.findChild<QWidget *>(QStringLiteral("diagnosticsPage"))->isAncestorOf(
-            window.findChild<QWidget *>(QStringLiteral("inputBackendGroup"))));
+        client.inputBackendReady(QByteArray::fromStdString(input.dump())); QCOMPARE(view->model()->rowCount(), 1);
         auto *button = window.findChild<QPushButton *>(QStringLiteral("switchWindowsInputButton")); QVERIFY(button);
+        QVERIFY(detailDialog->isAncestorOf(button));
         button->setEnabled(true); button->click();
         auto *dialog = window.findChild<QMessageBox *>(QStringLiteral("inputBackendConfirmation")); QVERIFY(dialog);
         QCOMPARE(dialog->defaultButton()->text(), QStringLiteral("保持当前状态"));
-        QVERIFY(dialog->text().contains(QStringLiteral("IbInputSimulator:6")));
+        QVERIFY(dialog->text().contains(QStringLiteral("暂停状态保持")));
+        QVERIFY(!dialog->text().contains(QStringLiteral("IbInputSimulator:6")));
+        QVERIFY(!dialog->text().contains(QStringLiteral("input-first-failure")));
         const auto snapshot = window.findChild<aime::desktop::AppController *>()->inputBackendJson();
         dialog->reject();
         QCOMPARE(window.findChild<aime::desktop::AppController *>()->inputBackendJson(), snapshot);
         QVERIFY(!window.findChild<aime::desktop::AppController *>()->inputOperationActive());
         event.event_id = "input-second-failure"; input["revision"] = std::uint64_t{2};
         input["event"] = Json::parse(aime::runtime::serializeErrorEvent(event));
-        client.inputBackendReady(QByteArray::fromStdString(input.dump())); QCOMPARE(history->count(), 2);
+        client.inputBackendReady(QByteArray::fromStdString(input.dump())); QCOMPARE(view->model()->rowCount(), 2);
+        QCOMPARE(view->selectionModel()->selectedRows().first().data(aime::desktop::LogModel::EventIdRole).toString(), QStringLiteral("input-first-failure"));
     }
     void inputVerificationUsesIndependentWindowAndCanCloseWithoutStarting() {
         aime::desktop::MainWindow window; window.show();
+        aime::runtime::ErrorEvent event; event.event_id = "verify-window"; event.code = "INPUT_EFFECT_INCONCLUSIVE";
+        event.module = aime::runtime::ErrorModule::Input; event.stage = aime::runtime::ErrorStage::Verify;
+        event.result = aime::runtime::ErrorResult::Inconclusive;
+        aime::desktop::LogEntry entry{"time", "warning", "input", "core", "verify-instance", "INPUT_EFFECT_INCONCLUSIVE"};
+        entry.event = event; entry.sourceSchema = "aime.v2.log.v2";
+        window.findChild<aime::desktop::LogModel *>()->appendBatch({entry});
+        auto *view = window.findChild<QListView *>(QStringLiteral("logView"));
+        view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::ClearAndSelect);
+        window.findChild<QPushButton *>(QStringLiteral("errorDetailsButton"))->click();
         auto *button = window.findChild<QPushButton *>(QStringLiteral("verifyCurrentInputButton")); QVERIFY(button);
+        QVERIFY(window.findChild<QDialog *>(QStringLiteral("diagnosticDetailsDialog"))->isAncestorOf(button));
         QVERIFY(!button->isEnabled()); button->setEnabled(true); button->click();
         auto *diagnostic = window.findChild<QDialog *>(QStringLiteral("inputVerificationWindow")); QVERIFY(diagnostic);
         QCOMPARE(diagnostic->windowTitle(), QStringLiteral("AIMe 输入诊断")); QVERIFY(diagnostic->isWindow());
@@ -173,7 +391,7 @@ private slots:
     }
     void windowVersionMatchesBuildIdentity() {
         aime::desktop::MainWindow window;
-        QCOMPARE(window.windowTitle(), QStringLiteral("AIMe v2.1.1"));
+        QCOMPARE(window.windowTitle(), QStringLiteral("AIMe v2.1.2"));
         auto *title = window.findChild<QLabel *>(QStringLiteral("windowTitleLabel"));
         QVERIFY(title);
         QCOMPARE(title->text(), window.windowTitle());
@@ -194,10 +412,11 @@ private slots:
             }
         tabs->setCurrentIndex(3); QCoreApplication::processEvents();
         const auto sections = tabs->widget(3)->findChildren<QGroupBox *>();
-        QCOMPARE(sections.size(), 3);
+        QCOMPARE(sections.size(), 4);
         QCOMPARE(sections[0]->title(), QStringLiteral("头身自适应"));
         QCOMPARE(sections[1]->title(), QStringLiteral("水平 / 垂直辅助"));
         QCOMPARE(sections[2]->title(), QStringLiteral("按键跟踪"));
+        QCOMPARE(sections[3]->title(), QStringLiteral("语音提示"));
         QVERIFY(sections[2]->isAncestorOf(window.findChild<QCheckBox *>(QStringLiteral("keyTrackingCheck"))));
         QVERIFY(sections[0]->isAncestorOf(window.findChild<QSlider *>(QStringLiteral("bodyHeightSlider"))));
         for (const auto *name : {"axisXEnabled", "axisYEnabled"})
@@ -221,7 +440,7 @@ private slots:
         }
         for (const auto &[page, names] : {std::pair{1, QStringList{QStringLiteral("openPreviewButton"), QStringLiteral("closePreviewButton")}},
                 std::pair{5, QStringList{QStringLiteral("applyHotkeysButton"), QStringLiteral("cancelHotkeysButton")}},
-                std::pair{6, QStringList{QStringLiteral("exportSelectedDiagnosticsButton"), QStringLiteral("diagnosticTechnicalButton")}}}) {
+                std::pair{6, QStringList{QStringLiteral("exportSelectedDiagnosticsButton"), QStringLiteral("errorDetailsButton")}}}) {
             tabs->setCurrentIndex(page); QCoreApplication::processEvents();
             for (const auto &name : names) {
                 auto *button = window.findChild<QPushButton *>(name); QVERIFY(button);
@@ -735,9 +954,16 @@ private slots:
         QCOMPARE(banner->text().count(QLatin1Char('\n')), 1);
         QTest::keyClick(&window, Qt::Key_7, Qt::ControlModifier);
         QTRY_COMPARE(window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->currentWidget()->objectName(), QStringLiteral("diagnosticsPage"));
-        QVERIFY(window.findChild<QLabel *>(QStringLiteral("diagnosticState"))->text().contains(QStringLiteral("不要复制或手动编辑凭据")));
+        auto *view = window.findChild<QListView *>(QStringLiteral("logView")); QVERIFY(view);
+        view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::ClearAndSelect);
+        window.findChild<QPushButton *>(QStringLiteral("errorDetailsButton"))->click();
+        auto *details = window.findChild<QLabel *>(QStringLiteral("diagnosticErrorDetails"));
+        auto *action = window.findChild<QLabel *>(QStringLiteral("diagnosticErrorAction")); QVERIFY(action);
+        QVERIFY(action->text().contains(QStringLiteral("不要复制或手动编辑凭据")));
         QCOMPARE(banner->property("severity").toString(), QStringLiteral("error"));
-        QCOMPARE(window.findChild<QLabel *>(QStringLiteral("diagnosticState"))->font().pointSizeF(), window.font().pointSizeF());
+        QCOMPARE(action->font().pointSizeF(), window.font().pointSizeF());
+        QVERIFY(details->font().pointSizeF() < action->font().pointSizeF());
+        window.findChild<QDialog *>(QStringLiteral("diagnosticDetailsDialog"))->reject();
         window.runtimeState()->setConnection(aime::desktop::RuntimeStateModel::Connection::ConnectionLost);
         QVERIFY(!busy->isVisible()); QVERIFY(window.findChild<QLabel *>(QStringLiteral("coreState"))->text().contains(QStringLiteral("未知")));
         QCOMPARE(window.findChild<QLabel *>(QStringLiteral("connectionState"))->property("severity").toString(), QStringLiteral("warning"));
@@ -766,7 +992,9 @@ private slots:
         aime::desktop::LogEntry selected{{}, QStringLiteral("error"), QStringLiteral("voice"), QStringLiteral("core"), {},
             QStringLiteral("selected message password=private-secret"), true, true};
         selected.event = event; selected.sourceSchema = "aime.v2.log.v2";
-        model->appendBatch({selected,
+        auto sameCode = selected; sameCode.event->event_id = "unselected-same-code";
+        sameCode.message = QStringLiteral("unselected same code text");
+        model->appendBatch({selected, sameCode,
             {{}, QStringLiteral("error"), QStringLiteral("unselected"), QStringLiteral("desktop"), {}, QStringLiteral("unselected private text")}});
         auto *producer = window.findChild<QComboBox *>(QStringLiteral("logProducerFilter")); QVERIFY(producer);
         producer->setCurrentIndex(producer->findData(QStringLiteral("core")));
@@ -774,21 +1002,42 @@ private slots:
         view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::Select);
         window.findChild<aime::desktop::AppController *>()->errorOccurred(QStringLiteral("STORE_WRITE:4"), QStringLiteral("settings-save"));
         window.findChild<QPushButton *>(QStringLiteral("exportSelectedDiagnosticsButton"))->click();
-        auto *label = window.findChild<QLabel *>(QStringLiteral("diagnosticState"));
-        QTRY_VERIFY_WITH_TIMEOUT(label->text().contains(QStringLiteral("诊断已保存")), 5000);
-        QCOMPARE(label->property("severity").toString(), QStringLiteral("success"));
+        QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QDialog *>(QStringLiteral("diagnosticExportResult")), 5000);
+        auto *resultDialog = window.findChild<QDialog *>(QStringLiteral("diagnosticExportResult"));
+        QCOMPARE(resultDialog->findChild<QLabel *>(QStringLiteral("diagnosticExportSummary"))->text(),
+            QStringLiteral("所选记录：1 条 · 关联事件：1 个"));
         QDirIterator files(aime::desktop::storage::name(context.data_root / "diagnostics"), {"diagnostic.json"}, QDir::Files, QDirIterator::Subdirectories);
         QVERIFY(files.hasNext()); const auto file = files.next();
-        const auto bytes = aime::desktop::storage::read(context, aime::runtime::fs::path(file.toStdWString()));
+        auto *path = resultDialog->findChild<QLabel *>(QStringLiteral("diagnosticExportPath")); QVERIFY(path);
+        QCOMPARE(path->textFormat(), Qt::PlainText);
+        QCOMPARE(path->text(), QDir::toNativeSeparators(QDir::cleanPath(QFileInfo(file).absoluteFilePath())));
+        resultDialog->accept();
+        const auto bytes = aime::desktop::storage::read(context, aime::runtime::fs::path(file.toStdWString()),
+            aime::desktop::DiagnosticService::maximumOutputBytes);
         const auto result = aime::runtime::detail::Json::parse(bytes.toStdString());
-        QCOMPARE(result.at("selected_logs").size(), std::size_t{1}); QCOMPARE(result.at("errors").size(), std::size_t{1});
-        QCOMPARE(result.at("selected_logs").at(0).at("producer").get<std::string>(), std::string("core"));
-        const auto &exported = result.at("selected_logs").at(0);
+        QCOMPARE(result.at("schema").get<std::string>(), std::string("aime.v2.diagnostic.v3"));
+        QCOMPARE(result.at("logs").size(), std::size_t{1}); QCOMPARE(result.at("errors").size(), std::size_t{1});
+        QCOMPARE(result.at("logs").at(0).at("producer").get<std::string>(), std::string("core"));
+        const auto &exported = result.at("logs").at(0);
+        QCOMPARE(result.at("errors").at(0).at("event").at("event_id").get<std::string>(), event.event_id);
+        QCOMPARE(result.at("scope").at("kind").get<std::string>(), std::string("selected"));
+        QCOMPARE(result.at("scope").at("loaded_count").get<int>(), 4);
+        QCOMPARE(result.at("scope").at("exported_count").get<int>(), 1);
+        QCOMPARE(result.at("scope").at("evicted_count").get<int>(), 0);
+        QCOMPARE(result.at("scope").at("truncated_count").get<int>(), 1);
+        QCOMPARE(result.at("scope").at("encoding_replaced_count").get<int>(), 1);
+        QVERIFY(result.at("scope").at("disk_history_complete") == false);
+        const auto summary = QString::fromStdString(event.code) + QStringLiteral(" · ")
+            + aime::desktop::ErrorPresenter::describe(event).reason;
+        QCOMPARE(exported.at("summary").get<std::string>(), summary.toUtf8().toStdString());
         QCOMPARE(exported.at("event").at("event_id").get<std::string>(), event.event_id);
         QCOMPARE(exported.at("event").at("native_domain").get<std::string>(), std::string("HRESULT"));
         QCOMPARE(exported.at("event").at("native_value").get<std::string>(), std::string("-2147467259"));
         QVERIFY(exported.at("truncated") == true && exported.at("encoding_replaced") == true);
+        QCOMPARE(exported.at("event").at("request_id").get<std::string>(), event.request_id);
+        QCOMPARE(exported.at("event").at("parent_event_id").get<std::string>(), event.parent_event_id);
         QVERIFY(!bytes.contains("private-secret")); QVERIFY(!bytes.contains("unselected private text"));
+        QVERIFY(!bytes.contains("unselected-same-code")); QVERIFY(!bytes.contains("STORE_WRITE"));
         QVERIFY(bytes.contains("selected message"));
         QVERIFY(!files.hasNext());
         window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(window.findChild<QWidget *>("diagnosticsPage"));
@@ -806,10 +1055,20 @@ private slots:
         aime::desktop::MainWindow window;
         auto *controller = window.findChild<aime::desktop::AppController *>(); QVERIFY(controller);
         controller->errorOccurred(QStringLiteral("CORE_CUDA_DEVICE"), QStringLiteral("core-startup"));
-        auto *label = window.findChild<QLabel *>(QStringLiteral("diagnosticState")); QVERIFY(label);
-        QVERIFY(label->text().contains(QStringLiteral("core-startup")));
-        QVERIFY(label->text().contains(QStringLiteral("GPU")));
-        QVERIFY(label->text().contains(QStringLiteral("下一步")));
+        auto *view = window.findChild<QListView *>(QStringLiteral("logView")); QVERIFY(view);
+        QCOMPARE(view->model()->rowCount(), 1);
+        QVERIFY(view->model()->index(0, 0).data().toString().contains(QStringLiteral("CORE_CUDA_DEVICE")));
+        QVERIFY(!window.findChild<QPushButton *>(QStringLiteral("errorDetailsButton"))->isEnabled());
+        view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::ClearAndSelect);
+        window.findChild<QPushButton *>(QStringLiteral("errorDetailsButton"))->click();
+        auto *label = window.findChild<QLabel *>(QStringLiteral("diagnosticErrorDetails")); QVERIFY(label);
+        QVERIFY(label->text().contains(QStringLiteral("launch")));
+        auto *reason = window.findChild<QLabel *>(QStringLiteral("diagnosticErrorReason")); QVERIFY(reason);
+        auto *action = window.findChild<QLabel *>(QStringLiteral("diagnosticErrorAction")); QVERIFY(action);
+        QVERIFY(reason->text().contains(QStringLiteral("GPU")));
+        QVERIFY(action->text().contains(QStringLiteral("下一步")));
+        QVERIFY(reason->font().pointSizeF() > label->font().pointSizeF());
+        QVERIFY(label->alignment().testFlag(Qt::AlignTop));
         QCOMPARE(label->textFormat(), Qt::PlainText);
         QCOMPARE(label->accessibleDescription(), label->text());
         for (const auto *name : {"exportDiagnosticsButton", "exportSelectedDiagnosticsButton"}) {
@@ -818,28 +1077,236 @@ private slots:
             QVERIFY(!button->property("requiresCore").toBool()); QVERIFY(!button->isEnabled());
         }
     }
-    void recentDiagnosticErrorsKeepSelectionCopyAndDetails() {
+    void desktopErrorKeepsItsProducerInstanceAfterCoreChanges() {
+        QTemporaryDir dir(QApplication::applicationDirPath() + QStringLiteral("/diagnostic-owner-XXXXXX")); QVERIFY(dir.isValid());
+        aime::runtime::RuntimeContext desktop;
+        desktop.data_root = aime::runtime::fs::path(dir.path().toStdWString()) / "data";
+        desktop.temp_root = desktop.data_root / "temp";
+        desktop.state_root = desktop.data_root / "state";
+        desktop.mode = "test"; desktop.app_version = "v2.1.2"; desktop.runtime_id = "r2";
+        desktop.instance_id = "10000000-0000-4000-8000-000000000001";
         aime::desktop::MainWindow window;
+        aime::desktop::ControlClient client(&window);
+        window.bindRuntime(client, desktop, false, {}, {}, false);
         auto *controller = window.findChild<aime::desktop::AppController *>(); QVERIFY(controller);
-        auto *history = window.findChild<QComboBox *>(QStringLiteral("diagnosticErrorHistory")); QVERIFY(history);
-        auto *group = window.findChild<QWidget *>(QStringLiteral("diagnosticErrorsGroup")); QVERIFY(group->isHidden());
+        // Model the supervised Core's new identity without rebinding the single-use controller.
+        const_cast<aime::runtime::RuntimeContext &>(controller->context()).instance_id = "20000000-0000-4000-8000-000000000002";
+        controller->instanceChanged();
+        controller->errorOccurred(QStringLiteral("IMPORT_JSON_INVALID"), QStringLiteral("apply"));
+        auto *model = window.findChild<aime::desktop::LogModel *>(); QVERIFY(model);
+        QCOMPARE(model->rowCount(), 1);
+        const auto entry = model->index(0).data(aime::desktop::LogModel::EntryRole).value<aime::desktop::LogEntry>();
+        QCOMPARE(entry.producer, QStringLiteral("desktop"));
+        QCOMPARE(entry.instance, QString::fromStdString(desktop.instance_id));
+        QVERIFY(entry.event.has_value());
+        QCOMPARE(entry.event->code, std::string("IMPORT_JSON_INVALID"));
+    }
+    void diagnosticAllExportsLoadedSourceBeyondFiltersAndRecentErrors() {
+        QTemporaryDir dir(QApplication::applicationDirPath() + QStringLiteral("/diagnostic-all-XXXXXX")); QVERIFY(dir.isValid());
+        aime::runtime::RuntimeContext context;
+        context.data_root = aime::runtime::fs::path(dir.path().toStdWString()) / "data";
+        context.package_root = aime::runtime::fs::path(dir.path().toStdWString()) / "payload";
+        context.instance_id = "10000000-0000-4000-8000-000000000001"; context.mode = "test";
+        aime::desktop::MainWindow window;
+        aime::desktop::ControlClient client(&window); window.bindRuntime(client, context, false, {}, {}, false);
+        auto *model = window.findChild<aime::desktop::LogModel *>(); QVERIFY(model);
+        QList<aime::desktop::LogEntry> entries;
+        for (int row = 0; row < aime::desktop::LogModel::maximumEntries + 7; ++row) {
+            aime::runtime::ErrorEvent event;
+            event.event_id = QStringLiteral("loaded-event-%1").arg(row).toStdString(); event.code = "VOICE_PLAYBACK_FAILED";
+            event.module = aime::runtime::ErrorModule::Voice; event.stage = aime::runtime::ErrorStage::Playback;
+            aime::desktop::LogEntry entry{QString::number(row), row % 3 == 0 ? QStringLiteral("debug") : QStringLiteral("error"),
+                QStringLiteral("voice"), row % 2 == 0 ? QStringLiteral("core") : QStringLiteral("desktop"),
+                QString::fromStdString(context.instance_id), QString(4096, QLatin1Char('x')), false, row == 7};
+            entry.event = event; entry.sourceSchema = QStringLiteral("aime.v2.log.v2"); entries.append(entry);
+        }
+        model->appendBatch(entries);
+        QCOMPARE(model->rowCount(), aime::desktop::LogModel::maximumEntries); QCOMPARE(model->evictedCount(), quint64{7});
+        auto *producer = window.findChild<QComboBox *>(QStringLiteral("logProducerFilter")); QVERIFY(producer);
+        producer->setCurrentIndex(producer->findData(QStringLiteral("core")));
+        auto *view = window.findChild<QListView *>(QStringLiteral("logView")); QVERIFY(view);
+        QVERIFY(view->model()->rowCount() < model->rowCount());
+        view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::ClearAndSelect);
+        auto *service = window.findChild<aime::desktop::DiagnosticService *>(); QVERIFY(service);
+        bool changedDuringExport = false;
+        connect(service, &aime::desktop::DiagnosticService::changed, &window, [&] {
+            if (!service->busy() || changedDuringExport) return;
+            changedDuringExport = true;
+            window.findChild<aime::desktop::LogService *>()->batchReady({{"late", "info", "fixture", "desktop",
+                QString::fromStdString(context.instance_id), "late all export message"}});
+            producer->setCurrentIndex(producer->findData(QStringLiteral("desktop")));
+        });
+        window.findChild<QPushButton *>(QStringLiteral("exportDiagnosticsButton"))->click();
+        QVERIFY(changedDuringExport); QCOMPARE(model->evictedCount(), quint64{8});
+        QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QDialog *>(QStringLiteral("diagnosticExportResult")), 5000);
+        auto *dialog = window.findChild<QDialog *>(QStringLiteral("diagnosticExportResult"));
+        QCOMPARE(dialog->findChild<QLabel *>(QStringLiteral("diagnosticExportSummary"))->text(),
+            QStringLiteral("全部已加载记录：1000 条 · 关联事件：1000 个"));
+        const auto file = dialog->findChild<QLabel *>(QStringLiteral("diagnosticExportPath"))->text();
+        const auto bytes = aime::desktop::storage::read(context, aime::runtime::fs::path(file.toStdWString()),
+            aime::desktop::DiagnosticService::maximumOutputBytes);
+        QVERIFY(bytes.size() > 1024 * 1024);
+        const auto result = aime::runtime::detail::Json::parse(bytes.toStdString());
+        QCOMPARE(result.at("logs").size(), std::size_t{1000}); QCOMPARE(result.at("errors").size(), std::size_t{1000});
+        QCOMPARE(result.at("scope").at("kind").get<std::string>(), std::string("loaded_all"));
+        QCOMPARE(result.at("scope").at("loaded_count").get<int>(), 1000);
+        QCOMPARE(result.at("scope").at("exported_count").get<int>(), 1000);
+        QCOMPARE(result.at("scope").at("evicted_count").get<int>(), 7);
+        QCOMPARE(result.at("scope").at("truncated_count").get<int>(), 1000);
+        QCOMPARE(result.at("scope").at("encoding_replaced_count").get<int>(), 1);
+        QVERIFY(result.at("scope").at("disk_history_complete") == false);
+        for (int row = 0; row < 1000; ++row) {
+            const auto id = QStringLiteral("loaded-event-%1").arg(row + 7).toStdString();
+            QCOMPARE(result.at("logs").at(row).at("event").at("event_id").get<std::string>(), id);
+            QCOMPARE(result.at("errors").at(row).at("event").at("event_id").get<std::string>(), id);
+        }
+        QCOMPARE(result.at("logs").at(2).at("level").get<std::string>(), std::string("debug"));
+        QVERIFY(!bytes.contains("late all export message")); dialog->accept();
+    }
+    void diagnosticSelectedFreezesVisibleSortedRowsAndTheirEvents() {
+        QTemporaryDir dir(QApplication::applicationDirPath() + QStringLiteral("/diagnostic-selection-XXXXXX")); QVERIFY(dir.isValid());
+        aime::runtime::RuntimeContext context;
+        context.data_root = aime::runtime::fs::path(dir.path().toStdWString()) / "data";
+        context.package_root = aime::runtime::fs::path(dir.path().toStdWString()) / "payload";
+        context.instance_id = "10000000-0000-4000-8000-000000000001"; context.mode = "test";
+        aime::desktop::MainWindow window;
+        aime::desktop::ControlClient client(&window); window.bindRuntime(client, context, false, {}, {}, false);
+        QList<aime::desktop::LogEntry> entries;
+        for (int row = 0; row < 3; ++row) {
+            aime::runtime::ErrorEvent event; event.event_id = QStringLiteral("sorted-event-%1").arg(row).toStdString();
+            event.code = "VOICE_PLAYBACK_FAILED"; event.module = aime::runtime::ErrorModule::Voice;
+            event.stage = aime::runtime::ErrorStage::Playback;
+            aime::desktop::LogEntry entry{QStringLiteral("%1").arg(row, 4, 10, QLatin1Char('0')), "error", "voice",
+                row == 2 ? "desktop" : "core", QString::fromStdString(context.instance_id), "typed message"};
+            entry.event = event; entry.sourceSchema = "aime.v2.log.v2"; entries.append(entry);
+        }
+        entries.append({"0003", "info", "fixture", "core", QString::fromStdString(context.instance_id), "ordinary selected message"});
+        auto *model = window.findChild<aime::desktop::LogModel *>(); QVERIFY(model); model->appendBatch(entries);
+        auto *producer = window.findChild<QComboBox *>(QStringLiteral("logProducerFilter"));
+        producer->setCurrentIndex(producer->findData(QStringLiteral("core")));
+        auto *view = window.findChild<QListView *>(QStringLiteral("logView"));
+        auto *proxy = qobject_cast<QSortFilterProxyModel *>(view->model()); QVERIFY(proxy);
+        proxy->setSortRole(aime::desktop::LogModel::TimeRole); proxy->sort(0, Qt::DescendingOrder);
+        QCOMPARE(proxy->rowCount(), 3);
+        for (const auto row : {2, 0, 1}) view->selectionModel()->select(proxy->index(row, 0), QItemSelectionModel::Select);
+        auto *service = window.findChild<aime::desktop::DiagnosticService *>(); QVERIFY(service);
+        bool changedDuringExport = false;
+        connect(service, &aime::desktop::DiagnosticService::changed, &window, [&] {
+            if (!service->busy() || changedDuringExport) return;
+            changedDuringExport = true;
+            auto late = entries.first(); late.event->event_id = "late-selected-event"; late.message = "late selected export message";
+            window.findChild<aime::desktop::LogService *>()->batchReady({late});
+            producer->setCurrentIndex(producer->findData(QStringLiteral("desktop")));
+            view->selectionModel()->select(proxy->index(0, 0), QItemSelectionModel::ClearAndSelect);
+            window.findChild<aime::desktop::AppController *>()->instanceChanged();
+            window.findChild<aime::desktop::LogService *>()->batchReady({{"late", "info", "fixture", "desktop", "next-instance", "next instance message"}});
+        });
+        auto *button = window.findChild<QPushButton *>(QStringLiteral("exportSelectedDiagnosticsButton")); QVERIFY(button->isEnabled());
+        button->click(); QVERIFY(changedDuringExport); QCOMPARE(model->rowCount(), 1);
+        QVERIFY(view->selectionModel()->selectedRows().isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QDialog *>(QStringLiteral("diagnosticExportResult")), 5000);
+        auto *dialog = window.findChild<QDialog *>(QStringLiteral("diagnosticExportResult"));
+        const auto file = dialog->findChild<QLabel *>(QStringLiteral("diagnosticExportPath"))->text();
+        const auto bytes = aime::desktop::storage::read(context, aime::runtime::fs::path(file.toStdWString()),
+            aime::desktop::DiagnosticService::maximumOutputBytes);
+        const auto result = aime::runtime::detail::Json::parse(bytes.toStdString());
+        QCOMPARE(result.at("identity").at("instance_id").get<std::string>(), context.instance_id);
+        QCOMPARE(result.at("scope").at("kind").get<std::string>(), std::string("selected"));
+        QCOMPARE(result.at("scope").at("loaded_count").get<int>(), 4);
+        QCOMPARE(result.at("scope").at("exported_count").get<int>(), 3);
+        QCOMPARE(result.at("logs").size(), std::size_t{3}); QCOMPARE(result.at("errors").size(), std::size_t{2});
+        QCOMPARE(result.at("logs").at(0).at("summary").get<std::string>(), std::string("ordinary selected message"));
+        for (int row = 0; row < 2; ++row) {
+            const auto id = QStringLiteral("sorted-event-%1").arg(1 - row).toStdString();
+            QCOMPARE(result.at("logs").at(row + 1).at("event").at("event_id").get<std::string>(), id);
+            QCOMPARE(result.at("errors").at(row).at("event").at("event_id").get<std::string>(), id);
+        }
+        QVERIFY(!bytes.contains("sorted-event-2")); QVERIFY(!bytes.contains("late-selected-event"));
+        QVERIFY(!bytes.contains("next instance message")); dialog->accept();
+    }
+    void diagnosticEmptyExportAndPathActions() {
+        QTemporaryDir dir(QApplication::applicationDirPath() + QStringLiteral("/诊断 路径-XXXXXX")); QVERIFY(dir.isValid());
+        aime::runtime::RuntimeContext context;
+        context.data_root = aime::runtime::fs::path(dir.path().toStdWString()) / "data";
+        context.package_root = aime::runtime::fs::path(dir.path().toStdWString()) / "payload";
+        context.instance_id = "10000000-0000-4000-8000-000000000001"; context.mode = "test";
+        aime::desktop::MainWindow window;
+        aime::desktop::ControlClient client(&window); window.bindRuntime(client, context, false, {}, {}, false);
+        DiagnosticDirectoryHandler handler;
+        QDesktopServices::setUrlHandler(QStringLiteral("file"), &handler, "open");
+        const auto cleanup = qScopeGuard([] { QDesktopServices::unsetUrlHandler(QStringLiteral("file")); });
+        auto *selected = window.findChild<QPushButton *>(QStringLiteral("exportSelectedDiagnosticsButton"));
+        QVERIFY(selected && !selected->isEnabled()); selected->click();
+        QVERIFY(!QFileInfo::exists(aime::desktop::storage::name(context.data_root / "diagnostics")));
+        QVERIFY(!window.findChild<QDialog *>(QStringLiteral("diagnosticExportResult")));
+        window.findChild<QPushButton *>(QStringLiteral("exportDiagnosticsButton"))->click();
+        QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QDialog *>(QStringLiteral("diagnosticExportResult")), 5000);
+        auto *dialog = window.findChild<QDialog *>(QStringLiteral("diagnosticExportResult"));
+        QTRY_VERIFY(dialog->isVisible()); QPointer<QDialog> guard(dialog);
+        auto *path = dialog->findChild<QLabel *>(QStringLiteral("diagnosticExportPath")); QVERIFY(path);
+        QCOMPARE(path->textFormat(), Qt::PlainText);
+        const auto file = path->text();
+        QCOMPARE(file, QDir::toNativeSeparators(QDir::cleanPath(QFileInfo(file).absoluteFilePath())));
+        QVERIFY(QFileInfo(file).isFile()); QVERIFY(handler.urls.isEmpty());
+        const auto bytes = aime::desktop::storage::read(context, aime::runtime::fs::path(file.toStdWString()),
+            aime::desktop::DiagnosticService::maximumOutputBytes);
+        const auto result = aime::runtime::detail::Json::parse(bytes.toStdString());
+        QVERIFY(result.at("logs").empty() && result.at("errors").empty());
+        QCOMPARE(result.at("scope").at("kind").get<std::string>(), std::string("loaded_all"));
+        for (const auto *field : {"loaded_count", "exported_count", "evicted_count", "truncated_count", "encoding_replaced_count"})
+            QCOMPARE(result.at("scope").at(field).get<int>(), 0);
+        QVERIFY(result.at("scope").at("disk_history_complete") == false);
+        auto *copy = dialog->findChild<QPushButton *>(QStringLiteral("copyDiagnosticPathButton"));
+        auto *open = dialog->findChild<QPushButton *>(QStringLiteral("openDiagnosticDirectoryButton"));
+        auto *close = dialog->findChild<QPushButton *>(QStringLiteral("closeDiagnosticExportButton"));
+        auto *feedback = dialog->findChild<QLabel *>(QStringLiteral("diagnosticExportFeedback"));
+        QVERIFY(copy && open && close && feedback); QVERIFY(feedback->isHidden());
+        QApplication::clipboard()->setText(QStringLiteral("before path copy"));
+        copy->click(); QTRY_COMPARE(QApplication::clipboard()->text(), file);
+        QVERIFY(dialog->isVisible()); QVERIFY(handler.urls.isEmpty());
+        open->click(); QCOMPARE(handler.urls.size(), 1);
+        const auto folder = QFileInfo(file).absolutePath();
+        QCOMPARE(handler.urls.first(), QUrl::fromLocalFile(folder)); QVERIFY(handler.urls.first().isLocalFile());
+        QVERIFY(QFileInfo(handler.urls.first().toLocalFile()).isAbsolute()); QVERIFY(dialog->isVisible());
+        QVERIFY(feedback->isHidden());
+        QVERIFY(QDir::cleanPath(folder).startsWith(QDir::cleanPath(dir.path()) + QLatin1Char('/')));
+        QVERIFY(QFile::remove(file)); QVERIFY(QDir().rmdir(folder));
+        open->click(); QCOMPARE(handler.urls.size(), 1); QVERIFY(dialog->isVisible());
+        QTRY_VERIFY(feedback->isVisible()); QVERIFY(!feedback->text().isEmpty());
+        auto *model = window.findChild<aime::desktop::LogModel *>(); QVERIFY(model);
+        QCOMPARE(model->rowCount(), 1);
+        QCOMPARE(model->index(0, 0).data(aime::desktop::LogModel::ErrorCodeRole).toString(), QStringLiteral("DIAGNOSTIC_OPEN_DIRECTORY_FAILED"));
+        close->click(); QTRY_VERIFY(!guard || !guard->isVisible());
+    }
+    void recentDiagnosticErrorsKeepSelectionCopyAndDetails() {
+        QTemporaryDir dir(QApplication::applicationDirPath() + QStringLiteral("/console-errors-XXXXXX")); QVERIFY(dir.isValid());
+        aime::runtime::RuntimeContext context;
+        context.data_root = aime::runtime::fs::path(dir.path().toStdWString()) / "data";
+        context.package_root = aime::runtime::fs::path(dir.path().toStdWString()) / "payload";
+        context.instance_id = "10000000-0000-4000-8000-000000000001"; context.mode = "test";
+        aime::desktop::MainWindow window;
+        aime::desktop::ControlClient client(&window); window.bindRuntime(client, context, false, {}, {}, false);
+        auto *controller = window.findChild<aime::desktop::AppController *>(); QVERIFY(controller);
+        auto *view = window.findChild<QListView *>(QStringLiteral("logView")); QVERIFY(view);
+        QCOMPARE(view->model()->rowCount(), 0);
         auto *copy = window.findChild<QPushButton *>(QStringLiteral("copyErrorCodeButton")); QVERIFY(!copy->isEnabled());
         auto *expand = window.findChild<QPushButton *>(QStringLiteral("errorDetailsButton")); QVERIFY(!expand->isEnabled());
         QVERIFY(!copy->property("requiresCore").toBool()); QVERIFY(!expand->property("requiresCore").toBool());
-        auto *details = window.findChild<QLabel *>(QStringLiteral("diagnosticErrorDetails")); QVERIFY(details->isHidden());
+        auto *dialog = window.findChild<QDialog *>(QStringLiteral("diagnosticDetailsDialog")); QVERIFY(dialog->isHidden());
+        auto *details = dialog->findChild<QLabel *>(QStringLiteral("diagnosticErrorDetails")); QVERIFY(details);
         controller->errorOccurred(QStringLiteral("CORE_CUDA_DEVICE"), QStringLiteral("core-startup"));
-        QCOMPARE(history->count(), 1); QVERIFY(!group->isHidden()); QVERIFY(copy->isEnabled()); QVERIFY(expand->isEnabled());
-        const auto firstDetails = history->currentData().toMap().value(QStringLiteral("details")).toString();
+        QCOMPARE(view->model()->rowCount(), 1); QVERIFY(!copy->isEnabled()); QVERIFY(!expand->isEnabled());
+        view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::ClearAndSelect);
+        QVERIFY(copy->isEnabled()); QVERIFY(expand->isEnabled());
+        expand->click(); const auto firstDetails = details->text(); dialog->reject();
         QVERIFY(firstDetails.contains(QStringLiteral("事件：")));
         QTRY_VERIFY_WITH_TIMEOUT((copy->click(), QApplication::clipboard()->text() == QStringLiteral("CORE_CUDA_DEVICE")), 3000);
         controller->errorOccurred(QStringLiteral("STORE_WRITE"), QStringLiteral("settings-save"));
-        QCOMPARE(history->currentIndex(), 1);
-        history->setCurrentIndex(0);
+        QCOMPARE(view->model()->rowCount(), 2);
         controller->errorOccurred(QStringLiteral("CONTROL_TIMEOUT"), QStringLiteral("control-test"));
-        QCOMPARE(history->currentIndex(), 0);
-        auto *summary = window.findChild<QLabel *>(QStringLiteral("diagnosticState"));
-        QVERIFY(summary->text().contains(QStringLiteral("control-test")));
-        QVERIFY(!summary->text().contains(QStringLiteral("事件")));
+        QCOMPARE(view->selectionModel()->selectedRows().size(), 1);
+        QCOMPARE(view->selectionModel()->selectedRows().first().data(aime::desktop::LogModel::ErrorCodeRole).toString(), QStringLiteral("CORE_CUDA_DEVICE"));
+        QVERIFY(view->model()->index(2, 0).data().toString().contains(QStringLiteral("CONTROL_TIMEOUT")));
         window.resize(760, 460); window.show(); QVERIFY(QTest::qWaitForWindowExposed(&window));
         window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(
             window.findChild<QWidget *>(QStringLiteral("diagnosticsPage")));
@@ -848,29 +1315,42 @@ private slots:
         const QRect visible(expand->mapTo(page->viewport(), QPoint{}), expand->size());
         QVERIFY(page->viewport()->rect().contains(visible));
         expand->setFocus(); QTest::keyClick(expand, Qt::Key_Space);
-        QVERIFY(expand->isChecked()); QVERIFY(!details->isHidden());
-        QVERIFY(details->text().contains(QStringLiteral("core-startup")));
+        QTRY_VERIFY(dialog->isVisible());
+        QVERIFY(details->text().contains(QStringLiteral("launch")));
         QCOMPARE(details->textFormat(), Qt::PlainText);
         QCOMPARE(details->accessibleDescription(), details->text());
         QCOMPARE(details->text(), firstDetails);
-        QVERIFY(QAccessible::queryAccessibleInterface(history)); QVERIFY(QAccessible::queryAccessibleInterface(details));
-        history->setFocus(); QTest::keyClick(history, Qt::Key_End);
+        QVERIFY(QAccessible::queryAccessibleInterface(view)); QVERIFY(QAccessible::queryAccessibleInterface(details));
+        dialog->reject(); view->setFocus();
+        view->selectionModel()->setCurrentIndex(view->model()->index(0, 0), QItemSelectionModel::ClearAndSelect);
+        QTest::keyClick(view, Qt::Key_End);
         QTRY_VERIFY_WITH_TIMEOUT((copy->click(), QApplication::clipboard()->text() == QStringLiteral("CONTROL_TIMEOUT")), 3000);
-        QVERIFY(details->text() != firstDetails); QVERIFY(details->text().contains(QStringLiteral("事件：")));
-        page->ensureWidgetVisible(details); QCoreApplication::processEvents();
+        expand->click(); QVERIFY(details->text() != firstDetails); QVERIFY(details->text().contains(QStringLiteral("事件：")));
+        QCoreApplication::processEvents();
         QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
             + QStringLiteral("/U8c-errors-dpr%1.png").arg(window.devicePixelRatioF())));
         if (qEnvironmentVariableIsSet("AIME_UI_CAPTURE_MS")) {
             window.setWindowTitle(QStringLiteral("AIMe v2.1 U8c UI 验证"));
             QTest::qWait((std::min)(30000, (std::max)(0, qEnvironmentVariableIntValue("AIME_UI_CAPTURE_MS"))));
         }
-        expand->click(); QVERIFY(details->isHidden());
+        dialog->reject(); QVERIFY(dialog->isHidden());
         for (int i = 0; i < 65; ++i)
             controller->errorOccurred(QStringLiteral("TEST_%1").arg(i), QStringLiteral("fixture"));
-        QCOMPARE(history->count(), 64); QCOMPARE(history->currentIndex(), 63);
-        QCOMPARE(history->itemData(0).toMap().value(QStringLiteral("code")).toString(), QStringLiteral("TEST_1"));
-        history->setCurrentIndex(0);
-        QTRY_VERIFY_WITH_TIMEOUT((copy->click(), QApplication::clipboard()->text() == QStringLiteral("TEST_1")), 3000);
+        QCOMPARE(view->model()->rowCount(), 68);
+        QCOMPARE(view->model()->index(3, 0).data(aime::desktop::LogModel::ErrorCodeRole).toString(), QStringLiteral("TEST_0"));
+        view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::ClearAndSelect);
+        QTRY_VERIFY_WITH_TIMEOUT((copy->click(), QApplication::clipboard()->text() == QStringLiteral("CORE_CUDA_DEVICE")), 3000);
+        window.findChild<QPushButton *>(QStringLiteral("exportDiagnosticsButton"))->click();
+        QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QDialog *>(QStringLiteral("diagnosticExportResult")), 5000);
+        auto *resultDialog = window.findChild<QDialog *>(QStringLiteral("diagnosticExportResult"));
+        QDirIterator files(aime::desktop::storage::name(context.data_root / "diagnostics"), {"diagnostic.json"}, QDir::Files, QDirIterator::Subdirectories);
+        QVERIFY(files.hasNext()); const auto file = files.next();
+        QCOMPARE(QDir::fromNativeSeparators(resultDialog->findChild<QLabel *>(QStringLiteral("diagnosticExportPath"))->text()),
+            QDir::cleanPath(QFileInfo(file).absoluteFilePath())); resultDialog->accept();
+        const auto errors = aime::runtime::detail::Json::parse(aime::desktop::storage::read(context,
+            aime::runtime::fs::path(file.toStdWString()), aime::desktop::DiagnosticService::maximumOutputBytes).toStdString()).at("errors");
+        QCOMPARE(errors.size(), std::size_t{68});
+        QCOMPARE(errors.at(0).at("code").get<std::string>(), std::string("CORE_CUDA_DEVICE"));
     }
     void diagnosticDetailsAssociateRequestsAndStatusReentry() {
         aime::runtime::RuntimeContext context;
@@ -881,28 +1361,32 @@ private slots:
         aime::desktop::ControlClient client;
         window->bindRuntime(client, context, false, {}, {}, false);
         client.requestFailed(QStringLiteral("CONTROL_TIMEOUT"), QStringLiteral("request-one"), QStringLiteral("operation-one"));
-        auto *history = window->findChild<QComboBox *>(QStringLiteral("diagnosticErrorHistory")); QVERIFY(history);
-        QTRY_COMPARE(history->count(), 1);
-        const auto first = history->currentData().toMap().value(QStringLiteral("details")).toString();
+        auto *view = window->findChild<QListView *>(QStringLiteral("logView")); QVERIFY(view);
+        QTRY_COMPARE(view->model()->rowCount(), 1);
+        view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::ClearAndSelect);
+        auto *expand = window->findChild<QPushButton *>(QStringLiteral("errorDetailsButton")); expand->click();
+        auto *details = window->findChild<QLabel *>(QStringLiteral("diagnosticErrorDetails"));
+        const auto first = details->text();
         QVERIFY(first.contains(QString::fromStdString(context.instance_id)));
         QVERIFY(first.contains(QStringLiteral("请求：request-one"))); QVERIFY(first.contains(QStringLiteral("操作：operation-one")));
         client.requestFailed(QStringLiteral("CONTROL_TIMEOUT"), QStringLiteral("request-two"), QStringLiteral("operation-two"));
-        QTRY_COMPARE(history->count(), 2);
-        const auto second = history->currentData().toMap().value(QStringLiteral("details")).toString();
+        QTRY_COMPARE(view->model()->rowCount(), 2);
+        view->selectionModel()->select(view->model()->index(1, 0), QItemSelectionModel::ClearAndSelect); expand->click();
+        const auto second = details->text();
         QVERIFY(second.contains(QStringLiteral("请求：request-two"))); QVERIFY(!second.contains(QStringLiteral("request-one")));
-        history->setCurrentIndex(0);
-        QCOMPARE(history->currentData().toMap().value(QStringLiteral("details")).toString(), first);
-        history->setCurrentIndex(1);
+        view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::ClearAndSelect); expand->click();
+        QCOMPARE(details->text(), first);
+        window->findChild<QDialog *>(QStringLiteral("diagnosticDetailsDialog"))->reject();
         const auto status = QByteArrayLiteral("{\"last_error\":\"CORE_CUDA_DEVICE\"}");
         bool reentered = false;
-        connect(history, &QComboBox::currentIndexChanged, &client, [&] {
+        connect(view->model(), &QAbstractItemModel::rowsInserted, &client, [&] {
             if (reentered) return;
             reentered = true;
             client.statusReady(status);
             owner.release()->deleteLater();
         });
         client.statusReady(status);
-        QVERIFY(reentered); QVERIFY(!guard.isNull()); QCOMPARE(history->count(), 3);
+        QVERIFY(reentered); QVERIFY(!guard.isNull()); QCOMPARE(view->model()->rowCount(), 3);
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         QVERIFY(guard.isNull());
     }
@@ -917,25 +1401,41 @@ private slots:
         aime::desktop::MainWindow window;
         aime::desktop::ControlClient client(&window);
         window.bindRuntime(client, context, false, {}, {}, false);
+        context.instance_id = "20000000-0000-4000-8000-000000000002";
+        auto *controller = window.findChild<aime::desktop::AppController *>(); QVERIFY(controller);
+        const_cast<rt::RuntimeContext &>(controller->context()).instance_id = context.instance_id;
+        controller->instanceChanged();
         rt::ErrorEvent source;
         source.event_id = "capture-first-source"; source.module = rt::ErrorModule::Capture; source.stage = rt::ErrorStage::Capture;
         source.code = "CAPTURE_API_FAILED"; source.native_domain = rt::NativeErrorDomain::HRESULT; source.native_value = -2147024891LL;
         const auto status = rt::detail::Json{{"last_error", source.code},
             {"runtime_failure_event", rt::detail::Json::parse(rt::serializeErrorEvent(source))}}.dump();
         client.statusReady(QByteArray::fromStdString(status));
-        auto *history = window.findChild<QComboBox *>(QStringLiteral("diagnosticErrorHistory")); QVERIFY(history);
-        QCOMPARE(history->count(), 1);
-        QVERIFY(history->currentData().toMap().value(QStringLiteral("details")).toString().contains(QStringLiteral("capture-first-source")));
-        aime::desktop::LogEntry record{{}, QStringLiteral("error"), QStringLiteral("capture"), QStringLiteral("core"),
+        auto *view = window.findChild<QListView *>(QStringLiteral("logView")); QVERIFY(view);
+        QCOMPARE(view->model()->rowCount(), 1);
+        view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::ClearAndSelect);
+        window.findChild<QPushButton *>(QStringLiteral("errorDetailsButton"))->click();
+        auto *details = window.findChild<QLabel *>(QStringLiteral("diagnosticErrorDetails"));
+        QVERIFY(details->text().contains(QStringLiteral("capture-first-source")));
+        QVERIFY(details->text().contains(QStringLiteral("HRESULT:-2147024891")));
+        window.findChild<QDialog *>(QStringLiteral("diagnosticDetailsDialog"))->reject();
+        aime::desktop::LogEntry record{QStringLiteral("2026-10-14T14:20:00Z"), QStringLiteral("warning"), QStringLiteral("capture"), QStringLiteral("core"),
             QString::fromStdString(context.instance_id), QStringLiteral("CAPTURE_API_FAILED"), false, false};
         record.event = source; record.sourceSchema = "aime.v2.log.v2";
         window.findChild<aime::desktop::LogService *>()->batchReady({record});
-        QCOMPARE(history->count(), 1);
+        QCOMPARE(view->model()->rowCount(), 1);
+        QCOMPARE(view->model()->index(0, 0).data(aime::desktop::LogModel::TimeRole).toString(), record.time);
+        QCOMPARE(view->model()->index(0, 0).data(aime::desktop::LogModel::LevelRole).toString(), record.level);
         window.findChild<aime::desktop::AppController *>()->errorOccurred(QStringLiteral("CAPTURE_API_FAILED"), QStringLiteral("core-exit"));
         client.requestFailed(QStringLiteral("CONTROL_TIMEOUT"), QStringLiteral("later-timeout"), QStringLiteral("get_status"));
-        QTRY_COMPARE(history->count(), 2);
+        QTRY_COMPARE(view->model()->rowCount(), 2);
         QTest::qWait(550);
-        QCOMPARE(history->count(), 2);
+        QCOMPARE(view->model()->rowCount(), 2);
+        view->selectionModel()->select(view->model()->index(1, 0), QItemSelectionModel::ClearAndSelect);
+        window.findChild<QPushButton *>(QStringLiteral("errorDetailsButton"))->click();
+        QVERIFY(details->text().contains(QStringLiteral("capture-first-source")));
+        QVERIFY(details->text().contains(QStringLiteral("请求：later-timeout")));
+        window.findChild<QDialog *>(QStringLiteral("diagnosticDetailsDialog"))->reject();
         rt::ErrorEvent rejected;
         rejected.event_id = "configuration-source"; rejected.code = "HOTKEY_TRIGGER_REQUIRED";
         rejected.module = rt::ErrorModule::Control; rejected.stage = rt::ErrorStage::Apply;
@@ -945,14 +1445,18 @@ private slots:
         client.commandAck(QStringLiteral("configure_key_tracking"), QByteArray::fromStdString(rt::detail::Json{
             {"ok", false}, {"control_event", rt::detail::Json::parse(rt::serializeErrorEvent(rejected))}}.dump()), false);
         QCoreApplication::processEvents();
-        QCOMPARE(history->count(), 3);
+        QCOMPARE(view->model()->rowCount(), 3);
         window.findChild<QPushButton *>(QStringLiteral("exportDiagnosticsButton"))->click();
-        auto *label = window.findChild<QLabel *>(QStringLiteral("diagnosticState"));
-        QTRY_VERIFY_WITH_TIMEOUT(label->text().contains(QStringLiteral("诊断已保存")), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(window.findChild<QDialog *>(QStringLiteral("diagnosticExportResult")), 5000);
+        auto *resultDialog = window.findChild<QDialog *>(QStringLiteral("diagnosticExportResult"));
         QDirIterator files(aime::desktop::storage::name(context.data_root / "diagnostics"),
             {"diagnostic.json"}, QDir::Files, QDirIterator::Subdirectories);
         QVERIFY(files.hasNext());
-        const auto bytes = aime::desktop::storage::read(context, rt::fs::path(files.next().toStdWString()));
+        const auto file = files.next();
+        QCOMPARE(QDir::fromNativeSeparators(resultDialog->findChild<QLabel *>(QStringLiteral("diagnosticExportPath"))->text()),
+            QDir::cleanPath(QFileInfo(file).absoluteFilePath())); resultDialog->accept();
+        const auto bytes = aime::desktop::storage::read(context, rt::fs::path(file.toStdWString()),
+            aime::desktop::DiagnosticService::maximumOutputBytes);
         const auto exported = rt::detail::Json::parse(bytes.toStdString()).at("errors");
         QCOMPARE(exported.size(), std::size_t{3});
         QCOMPARE(exported.at(0).at("event"), rt::detail::Json::parse(rt::serializeErrorEvent(source)));
@@ -960,7 +1464,7 @@ private slots:
         QCOMPARE(exported.at(1).at("event").at("request_id").get<std::string>(), std::string("later-timeout"));
         QCOMPARE(exported.at(2).at("event"), rt::detail::Json::parse(rt::serializeErrorEvent(rejected)));
     }
-    void diagnosticTechnicalDetailsKeepIdentityAndPathsLocal() {
+    void diagnosticDetailsKeepEventIdentityLocalAndConsoleResponsive() {
         aime::desktop::MainWindow window;
         aime::desktop::ControlClient client;
         aime::runtime::RuntimeContext context;
@@ -971,66 +1475,50 @@ private slots:
         window.bindRuntime(client, context, false, {}, {}, false);
         const auto path = QStringLiteral("D:/fixture-data/用户配置");
         window.setDataLocation(path);
-        auto *toggle = window.findChild<QPushButton *>(QStringLiteral("diagnosticTechnicalButton"));
-        auto *content = window.findChild<QWidget *>(QStringLiteral("diagnosticTechnicalContent"));
-        QVERIFY(toggle); QVERIFY(content); QVERIFY(content->isHidden());
-        QVERIFY(toggle->isEnabled()); QVERIFY(!toggle->property("requiresCore").toBool());
-        auto *instance = window.findChild<QLabel *>(QStringLiteral("diagnosticInstance"));
-        auto *location = window.findChild<QLabel *>(QStringLiteral("diagnosticDataLocation"));
-        auto *identity = window.findChild<QLabel *>(QStringLiteral("diagnosticIdentity"));
-        auto *health = window.findChild<QLabel *>(QStringLiteral("logState"));
-        auto *summary = window.findChild<QLabel *>(QStringLiteral("logSummary"));
-        QVERIFY(instance); QVERIFY(location); QVERIFY(identity); QVERIFY(health); QVERIFY(summary);
-        QVERIFY(instance->text().contains(QString::fromStdString(context.instance_id)));
-        QVERIFY(location->text().contains(path)); QVERIFY(identity->text().contains(QStringLiteral("fixture-build")));
-        QVERIFY(health->text().contains(QStringLiteral("Core 日志健康状态未知")));
+        auto *controller = window.findChild<aime::desktop::AppController *>();
+        controller->errorOccurred(QStringLiteral("CORE_CUDA_DEVICE"), QStringLiteral("core-startup"));
+        auto *view = window.findChild<QListView *>(QStringLiteral("logView")); QVERIFY(view);
+        auto *expand = window.findChild<QPushButton *>(QStringLiteral("errorDetailsButton"));
+        auto *dialog = window.findChild<QDialog *>(QStringLiteral("diagnosticDetailsDialog"));
+        auto *details = dialog->findChild<QLabel *>(QStringLiteral("diagnosticErrorDetails"));
+        QVERIFY(dialog->isHidden());
+        QVERIFY(!view->model()->index(0, 0).data().toString().contains(QString::fromStdString(context.instance_id)));
         for (const auto *label : window.statusBar()->findChildren<QLabel *>()) {
             QVERIFY(!label->text().contains(path));
             QVERIFY(!label->text().contains(QString::fromStdString(context.instance_id)));
         }
         QVERIFY(!window.findChild<QLabel *>(QStringLiteral("statusDetail0"))->text().contains(QString::fromStdString(context.instance_id)));
-        QVERIFY(!summary->text().contains(QStringLiteral("IO 错误")));
         window.resize(760, 460); window.show(); QVERIFY(QTest::qWaitForWindowExposed(&window));
         window.findChild<QTabWidget *>(QStringLiteral("pageTabs"))->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("diagnosticsPage")));
         auto *scroll = window.findChild<QScrollArea *>(QStringLiteral("diagnosticsPage")); QVERIFY(scroll);
-        scroll->ensureWidgetVisible(toggle); QCoreApplication::processEvents();
-        QVERIFY(scroll->viewport()->rect().contains(QRect(toggle->mapTo(scroll->viewport(), QPoint{}), toggle->size())));
-        toggle->setFocus(); QTest::keyClick(toggle, Qt::Key_Space);
-        QVERIFY(content->isVisibleTo(&window));
-        for (auto *label : {instance, location, identity, health}) {
-            QCOMPARE(label->textFormat(), Qt::PlainText);
-            QVERIFY(label->textInteractionFlags().testFlag(Qt::TextSelectableByKeyboard));
-            QCOMPARE(label->accessibleDescription(), label->text());
-            QVERIFY(QAccessible::queryAccessibleInterface(label));
-        }
-        window.runtimeState()->setConnection(aime::desktop::RuntimeStateModel::Connection::Disconnected);
-        window.runtimeState()->beginConnecting(QStringLiteral("10000000-0000-4000-8000-000000000002"));
-        QVERIFY(instance->text().contains(QStringLiteral("000000000002")));
-        window.setDataLocation(QStringLiteral("D:/fixture-data/second"));
-        QCOMPARE(location->text(), QStringLiteral("数据位置：D:/fixture-data/second"));
-        QTRY_VERIFY_WITH_TIMEOUT((scroll->ensureWidgetVisible(identity), scroll->viewport()->rect().contains(
-            QRect(identity->mapTo(scroll->viewport(), QPoint{}), identity->size()))), 3000);
-        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
+        view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::ClearAndSelect);
+        expand->setFocus(); QTest::keyClick(expand, Qt::Key_Space); QTRY_VERIFY(dialog->isVisible());
+        QVERIFY(details->text().contains(QString::fromStdString(context.instance_id)));
+        QCOMPARE(details->textFormat(), Qt::PlainText);
+        QVERIFY(details->textInteractionFlags().testFlag(Qt::TextSelectableByKeyboard));
+        QCOMPARE(details->accessibleDescription(), details->text());
+        QVERIFY(QAccessible::queryAccessibleInterface(details));
+        QVERIFY(dialog->grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
             + QStringLiteral("/U8d-details-dpr%1.png").arg(window.devicePixelRatioF())));
-        scroll->ensureWidgetVisible(toggle); QTest::keyClick(toggle, Qt::Key_Space); QVERIFY(content->isHidden());
-        scroll->verticalScrollBar()->setValue(0); QCoreApplication::processEvents();
+        dialog->findChild<QPushButton *>(QStringLiteral("closeDiagnosticDetailsButton"))->click(); QVERIFY(dialog->isHidden());
+        QCoreApplication::processEvents();
         QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
             + QStringLiteral("/U8d-summary-dpr%1.png").arg(window.devicePixelRatioF())));
-        window.resize(1120, 800); QTest::keyClick(toggle, Qt::Key_Space); QVERIFY(content->isVisibleTo(&window));
-        QTRY_VERIFY_WITH_TIMEOUT((scroll->ensureWidgetVisible(identity), scroll->viewport()->rect().contains(
-            QRect(identity->mapTo(scroll->viewport(), QPoint{}), identity->size()))), 3000);
-        for (const auto *name : {"logProducerFilter", "logLevelFilter", "logModuleFilter"}) {
-            auto *field = window.findChild<QWidget *>(QString::fromLatin1(name)); QVERIFY(field);
-            QVERIFY2(field->height() >= (std::max)(36, field->fontMetrics().height() + 12), name);
+        auto font = window.font(); font.setPointSizeF(font.pointSizeF() * 1.5); window.setFont(font);
+        QCOMPARE(view->font().pointSizeF(), window.font().pointSizeF());
+        QCOMPARE(view->font().family(), QFontDatabase::systemFont(QFontDatabase::FixedFont).family());
+        for (const auto size : {QSize(760, 460), QSize(1120, 800)}) {
+            window.resize(size); QCoreApplication::processEvents();
+            for (const auto *field : scroll->findChildren<QPushButton *>()) {
+                QVERIFY(!field->accessibleName().isEmpty()); QVERIFY(!field->accessibleDescription().isEmpty());
+                QTRY_VERIFY(scroll->viewport()->rect().contains(QRect(field->mapTo(scroll->viewport(), QPoint{}), field->size())));
+            }
+            auto *producer = scroll->findChild<QComboBox *>(QStringLiteral("logProducerFilter"));
+            QVERIFY(producer->height() >= (std::max)(36, producer->fontMetrics().height() + 12));
+            QTRY_VERIFY(scroll->viewport()->rect().contains(QRect(producer->mapTo(scroll->viewport(), QPoint{}), producer->size())));
+            QTRY_VERIFY(scroll->viewport()->rect().contains(QRect(view->mapTo(scroll->viewport(), QPoint{}), view->size())));
+            QVERIFY(view->height() >= 120); QCOMPARE(scroll->horizontalScrollBar()->maximum(), 0);
         }
-        auto *producer = window.findChild<QComboBox *>(QStringLiteral("logProducerFilter"));
-        auto *level = window.findChild<QComboBox *>(QStringLiteral("logLevelFilter"));
-        auto *module = window.findChild<QLineEdit *>(QStringLiteral("logModuleFilter"));
-        QTRY_VERIFY_WITH_TIMEOUT(producer->geometry().bottom() < level->geometry().top(), 3000);
-        QTRY_VERIFY_WITH_TIMEOUT(level->geometry().bottom() < module->geometry().top(), 3000);
-        QTRY_VERIFY_WITH_TIMEOUT(producer->parentWidget()->geometry().bottom() < toggle->geometry().top(), 3000);
-        QTRY_VERIFY_WITH_TIMEOUT(toggle->geometry().bottom() < content->geometry().top(), 3000);
-        scroll->ensureWidgetVisible(identity); QCoreApplication::processEvents();
         QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
             + QStringLiteral("/U8d-wide-dpr%1.png").arg(window.devicePixelRatioF())));
         if (qEnvironmentVariableIsSet("AIME_UI_CAPTURE_MS")) {
@@ -1038,7 +1526,7 @@ private slots:
             QTest::qWait((std::min)(30000, (std::max)(0, qEnvironmentVariableIntValue("AIME_UI_CAPTURE_MS"))));
         }
     }
-    void diagnosticLogSummaryKeepsFreshCoreWarnings() {
+    void diagnosticConsoleKeepsFreshCoreHealthEvidence() {
         using Json = aime::runtime::detail::Json;
         const auto fixture = aime::runtime::detail::objectFromFile(aime::runtime::pathFromUtf8(AIME_STATE_FIXTURE_FILE));
         const auto encode = [](const Json &value) { return QByteArray::fromStdString(value.dump()); };
@@ -1049,19 +1537,19 @@ private slots:
         status["runtime_log_overrun_count"] = std::uint64_t{0}; status["runtime_log_error_count"] = std::uint64_t{0};
         status["runtime_log_last_error"] = ""; status["runtime_log_last_critical_error"] = "";
         QVERIFY(state->acceptStatus(encode(status)));
-        auto *summary = window.findChild<QLabel *>(QStringLiteral("logSummary")); QVERIFY(summary);
-        auto *detail = window.findChild<QLabel *>(QStringLiteral("logState")); QVERIFY(detail);
-        QVERIFY(summary->property("severity").toString().isEmpty());
+        auto *model = window.findChild<aime::desktop::LogModel *>(); QVERIFY(model);
+        QCOMPARE(model->rowCount(), 0);
         status["runtime_log_error_count"] = std::uint64_t{2}; QVERIFY(state->acceptStatus(encode(status)));
-        QCOMPARE(summary->property("severity").toString(), QStringLiteral("warning"));
-        QVERIFY(summary->text().contains(QStringLiteral("技术详情"))); QVERIFY(!summary->text().contains(QStringLiteral("IO 错误")));
-        QVERIFY(detail->text().contains(QStringLiteral("Core 丢弃 0 / IO 错误 2")));
+        QCOMPARE(model->rowCount(), 1);
+        QCOMPARE(model->index(0, 0).data(aime::desktop::LogModel::LevelRole).toString(), QStringLiteral("warning"));
+        QVERIFY(model->index(0, 0).data().toString().contains(QStringLiteral("Core日志写入异常")));
         status["runtime_log_error_count"] = std::uint64_t{0}; status["runtime_log_last_critical_error"] = "fixture-critical";
-        QVERIFY(state->acceptStatus(encode(status))); QCOMPARE(summary->property("severity").toString(), QStringLiteral("warning"));
-        QVERIFY(detail->text().contains(QStringLiteral("fixture-critical")));
+        QVERIFY(state->acceptStatus(encode(status))); QCOMPARE(model->rowCount(), 2);
+        QVERIFY(model->index(1, 0).data().toString().contains(QStringLiteral("LOG_SERVICE_RECOVERED")));
+        QVERIFY(!model->index(1, 0).data().toString().contains(QStringLiteral("fixture-critical")));
         state->setConnection(aime::desktop::RuntimeStateModel::Connection::ConnectionLost, QStringLiteral("CONTROL_TIMEOUT"));
-        QVERIFY(detail->text().contains(QStringLiteral("Core 日志健康状态未知")));
-        QVERIFY(!detail->text().contains(QStringLiteral("fixture-critical"))); QVERIFY(summary->property("severity").toString().isEmpty());
+        QCOMPARE(model->rowCount(), 2);
+        QVERIFY(model->index(0, 0).data().toString().contains(QStringLiteral("Core日志写入异常")));
     }
     void startupValidationKeepsActualStage() {
         QTemporaryDir directory(QApplication::applicationDirPath() + QStringLiteral("/a27-start-XXXXXX"));
@@ -1239,23 +1727,24 @@ private slots:
         if (qEnvironmentVariableIsSet("AIME_UI_CAPTURE_MS"))
             QTest::qWait((std::min)(30000, (std::max)(0, qEnvironmentVariableIntValue("AIME_UI_CAPTURE_MS"))));
     }
-    void logFiltersPauseCopyAndLayout() {
+    void logSelectionCopyAndLayout() {
         aime::desktop::MainWindow window; window.resize(1120, 860); window.show();
         auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs")); tabs->setCurrentWidget(window.findChild<QWidget *>("diagnosticsPage"));
         auto *model = window.findChild<aime::desktop::LogModel *>(); QVERIFY(model);
         model->appendBatch({{"time", "info", "core.stdout", "core", "one", "information row", false, false},
             {"time", "error", "core.stderr", "core", "one", "failure row", false, false}});
         auto *view = window.findChild<QListView *>(QStringLiteral("logView")); QVERIFY(view);
-        auto *level = window.findChild<QComboBox *>(QStringLiteral("logLevelFilter")); level->setCurrentIndex(3);
-        QCOMPARE(view->model()->rowCount(), 1);
-        auto *module = window.findChild<QLineEdit *>(QStringLiteral("logModuleFilter")); module->setText(QStringLiteral("STDERR"));
-        QCOMPARE(view->model()->rowCount(), 1);
-        view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        QCOMPARE(view->model()->rowCount(), 2);
+        view->selectionModel()->select(view->model()->index(1, 0), QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
         auto *copy = window.findChild<QPushButton *>(QStringLiteral("copyLogButton")); QVERIFY(copy->isEnabled());
         copy->click(); const auto text = QApplication::clipboard()->text();
         QVERIFY(text.contains(QStringLiteral("failure row"))); QVERIFY(!text.contains(QStringLiteral("information row")));
-        auto *pause = window.findChild<QCheckBox *>(QStringLiteral("logPause")); pause->setChecked(true);
-        QVERIFY(window.findChild<aime::desktop::LogService *>()->isPaused()); pause->setChecked(false);
+        QVERIFY(!window.findChild<QPushButton *>(QStringLiteral("copyErrorCodeButton"))->isEnabled());
+        QVERIFY(!window.findChild<QPushButton *>(QStringLiteral("errorDetailsButton"))->isEnabled());
+        view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::Select);
+        copy->click();
+        QCOMPARE(QApplication::clipboard()->text(), view->model()->index(0, 0).data().toString()
+            + QLatin1Char('\n') + view->model()->index(1, 0).data().toString());
         auto *scroll = window.findChild<QScrollArea *>(QStringLiteral("diagnosticsPage")); QVERIFY(scroll);
         scroll->ensureWidgetVisible(copy); QCoreApplication::processEvents();
         QVERIFY(copy->isVisibleTo(&window)); QVERIFY(view->height() >= 120);
@@ -1272,24 +1761,21 @@ private slots:
             {"time", "info", "shared", "core", "two", "info Core"},
             {"time", "warning", "shared", "benchmark", "three", "warning worker"}});
         auto *view = window.findChild<QListView *>(QStringLiteral("logView")); QVERIFY(view);
-        auto *level = window.findChild<QComboBox *>(QStringLiteral("logLevelFilter")); QVERIFY(level);
         auto *producer = window.findChild<QComboBox *>(QStringLiteral("logProducerFilter")); QVERIFY(producer);
-        QCOMPARE(level->currentIndex(), 1); QCOMPARE(view->model()->rowCount(), 3);
-        level->setCurrentIndex(0); QCOMPARE(view->model()->rowCount(), 4);
+        QCOMPARE(view->model()->rowCount(), 3);
         producer->setCurrentIndex(producer->findData(QStringLiteral("core"))); QCOMPARE(view->model()->rowCount(), 1);
         view->selectionModel()->select(view->model()->index(0, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
         auto *copy = window.findChild<QPushButton *>(QStringLiteral("copyLogButton")); QVERIFY(copy->isEnabled());
         copy->click(); QVERIFY(QApplication::clipboard()->text().contains(QStringLiteral("info Core")));
         QVERIFY(!QApplication::clipboard()->text().contains(QStringLiteral("info GUI")));
         producer->setCurrentIndex(producer->findData(QStringLiteral("desktop")));
-        QCOMPARE(view->model()->rowCount(), 2); QVERIFY(!copy->isEnabled());
+        QCOMPARE(view->model()->rowCount(), 1); QVERIFY(!copy->isEnabled());
+        QVERIFY(view->selectionModel()->selectedRows().isEmpty());
         auto *page = window.findChild<QScrollArea *>(QStringLiteral("diagnosticsPage")); QVERIFY(page);
         page->ensureWidgetVisible(producer); QCoreApplication::processEvents();
         QVERIFY(page->viewport()->rect().contains(QRect(producer->mapTo(page->viewport(), QPoint{}), producer->size())));
         producer->setFocus(); QTest::keyClick(producer, Qt::Key_End);
         QCOMPARE(producer->currentData().toString(), QStringLiteral("benchmark")); QCOMPARE(view->model()->rowCount(), 1);
-        level->setCurrentIndex(3); QCOMPARE(view->model()->rowCount(), 0);
-        level->setCurrentIndex(1); QCOMPARE(view->model()->rowCount(), 1);
         QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR)
             + QStringLiteral("/U8a-filters-dpr%1.png").arg(window.devicePixelRatioF())));
     }
@@ -1320,7 +1806,8 @@ private slots:
         QCOMPARE(window.findChild<QLabel *>(QStringLiteral("saveState"))->text(), saved);
         window.resize(760, 460); QCoreApplication::processEvents();
         auto *compact = window.findChild<QLabel *>(QStringLiteral("compactSummary"));
-        QVERIFY(compact->isVisible()); QVERIFY(compact->text().contains(QStringLiteral("Core get_status")));
+        QVERIFY(compact->isVisible()); QVERIFY(!compact->text().contains(QStringLiteral("Core get_status")));
+        QVERIFY(window.findChild<QLabel *>(QStringLiteral("statusDataSource"))->text().contains(QStringLiteral("Core get_status")));
         for (const auto *button : window.findChildren<QPushButton *>())
             if (button->text() == QStringLiteral("停止") || button->text() == QStringLiteral("暂停")) QVERIFY(button->isVisibleTo(&window));
         model->setConnection(aime::desktop::RuntimeStateModel::Connection::ConnectionLost, QStringLiteral("CONTROL_TIMEOUT"));
@@ -1337,6 +1824,10 @@ private slots:
         auto *start = window.findChild<QPushButton *>(QStringLiteral("startCoreButton")); QVERIFY(run->isAncestorOf(start));
         auto *summary = window.findChild<QScrollArea *>(QStringLiteral("summaryArea")); QVERIFY(summary);
         QVERIFY(!summary->isAncestorOf(window.findChild<QWidget *>(QStringLiteral("summaryCards"))));
+        QVERIFY(run->isAncestorOf(window.findChild<QLabel *>(QStringLiteral("coreState"))));
+        QVERIFY(run->isAncestorOf(window.findChild<QLabel *>(QStringLiteral("saveState"))));
+        for (int index = 0; index < tabs->count(); ++index)
+            QVERIFY(!window.findChild<QLabel *>(tabs->widget(index)->objectName() + QStringLiteral("Subtitle")));
         tabs->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("trackingPage")));
         QVERIFY(!start->isVisibleTo(&window));
         QVERIFY(summary->height() < window.height() / 3);
@@ -1346,8 +1837,8 @@ private slots:
         operation->setText(QStringLiteral("无法暂停：尚未确认的旧操作"));
         window.runtimeState()->setConnection(aime::desktop::RuntimeStateModel::Connection::ConnectionLost, QStringLiteral("CONTROL_TIMEOUT"));
         QVERIFY(!operation->text().contains(QStringLiteral("无法暂停")));
-        QVERIFY(operation->text().contains(QStringLiteral("尚未确认")));
-        QVERIFY(operation->isVisible());
+        QVERIFY(operation->text().isEmpty()); QVERIFY(operation->isHidden());
+        QVERIFY(!window.findChild<QPushButton *>(QStringLiteral("pauseCoreButton"))->isEnabled());
     }
     void runIssuesAndEnvironmentDetailsFollowFreshTelemetry() {
         using Json = aime::runtime::detail::Json;
@@ -1711,7 +2202,7 @@ private slots:
                     || button->objectName() == QStringLiteral("headBodyParameterButton")
                     || button->objectName() == QStringLiteral("previewDetailsButton")
                     || button->objectName() == QStringLiteral("runDetailsButton")
-                    || button->objectName() == QStringLiteral("diagnosticTechnicalButton")
+                    || button->objectName() == QStringLiteral("closeDiagnosticDetailsButton")
                     || button->objectName() == QStringLiteral("trackingFilesButton")) {
                 QVERIFY(button->isEnabled()); QVERIFY(!button->property("requiresCore").toBool());
                 QVERIFY(!button->accessibleName().isEmpty()); QVERIFY(!button->accessibleDescription().isEmpty());
@@ -1752,14 +2243,14 @@ private slots:
                     && button->objectName() != QStringLiteral("copyLogButton")
                     && button->objectName() != QStringLiteral("copyErrorCodeButton")
                     && button->objectName() != QStringLiteral("errorDetailsButton")
+                    && button->objectName() != QStringLiteral("retryLogitechButton")
+                    && button->objectName() != QStringLiteral("switchWindowsInputButton")
+                    && button->objectName() != QStringLiteral("verifyCurrentInputButton")
                     && button->objectName() != QStringLiteral("exportDiagnosticsButton")
                     && button->objectName() != QStringLiteral("exportSelectedDiagnosticsButton"))
                 QVERIFY(button->property("requiresCore").toBool());
         }
         for (const auto *box : window.findChildren<QCheckBox *>()) {
-            if (box->objectName() == QStringLiteral("logFollow") || box->objectName() == QStringLiteral("logPause")) {
-                QVERIFY(box->isEnabled()); QVERIFY(!box->isTristate()); continue;
-            }
             QVERIFY(!box->isEnabled());
             QCOMPARE(box->checkState(), box->objectName() == QStringLiteral("hotkeyVoiceCheck")
                 || box->objectName() == QStringLiteral("keyTrackingCheck") ? Qt::Unchecked : Qt::PartiallyChecked);
@@ -1819,7 +2310,7 @@ private slots:
         QCOMPARE(height->minimum(), 10); QCOMPARE(height->maximum(), 90); QCOMPARE(height->value(), 28);
         QCOMPARE(percent->minimum(), 10); QCOMPARE(percent->maximum(), 90); QCOMPARE(percent->value(), 28);
         QCOMPARE(percent->singleStep(), 1); QVERIFY(!percent->isEnabled()); QVERIFY(!height->isEnabled());
-        QVERIFY(window.findChild<QLabel *>(QStringLiteral("currentAimPoint"))->text().contains(QStringLiteral("未知")));
+        QVERIFY(!window.findChild<QLabel *>(QStringLiteral("currentAimPoint")));
         auto *page = window.findChild<QWidget *>(QStringLiteral("otherFeaturesPage"));
         QVERIFY(page->isAncestorOf(percent)); QVERIFY(!percent->accessibleName().isEmpty());
         QCOMPARE(adaptive->parentWidget(), percent->parentWidget());
@@ -2243,7 +2734,10 @@ private slots:
             auto *accessible = QAccessible::queryAccessibleInterface(editor); QVERIFY(accessible);
             QCOMPARE(accessible->role(), QAccessible::EditableText);
             page->ensureWidgetVisible(editor); QCoreApplication::processEvents();
-            QVERIFY(page->viewport()->rect().contains(QRect(editor->mapTo(page->viewport(), QPoint{}), editor->size())));
+            QTRY_VERIFY2(page->viewport()->rect().contains(QRect(editor->mapTo(page->viewport(), QPoint{}), editor->size())),
+                qPrintable(QStringLiteral("%1 bounds %2,%3 %4x%5; viewport %6x%7")
+                    .arg(name).arg(editor->mapTo(page->viewport(), QPoint{}).x()).arg(editor->mapTo(page->viewport(), QPoint{}).y())
+                    .arg(editor->width()).arg(editor->height()).arg(page->viewport()->width()).arg(page->viewport()->height())));
         }
         for (const auto *name : {"applyHotkeysButton", "cancelHotkeysButton"}) {
             auto *button = window.findChild<QPushButton *>(QString::fromLatin1(name)); QVERIFY(button);

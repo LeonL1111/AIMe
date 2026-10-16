@@ -15,6 +15,8 @@ const QList<HotkeyTrigger> &hotkeyTriggers() {
     static const QList<HotkeyTrigger> result = [] {
         QList<HotkeyTrigger> keys;
         keys.reserve(94);
+        keys.append({1, QStringLiteral("Mouse1"), true});
+        keys.append({2, QStringLiteral("Mouse2"), true});
         for (int index = 3; index <= 5; ++index)
             keys.append({index + 1, QStringLiteral("Mouse%1").arg(index), true});
         for (int index = 1; index <= 24; ++index)
@@ -39,7 +41,7 @@ QString hotkeyTriggerName(int virtualKey) {
     for (const auto &trigger : hotkeyTriggers()) if (trigger.virtualKey == virtualKey) return trigger.name;
     return {};
 }
-QString normalizeHotkey(const QString &value) {
+QString normalizeHotkey(const QString &value, bool allowPrimaryMouse) {
     const auto invalid = [](const char *reason) { throw std::invalid_argument(reason); };
     if (value.size() > 64 || value.toUtf8().size() > 64 || value.contains(QChar{0}))
         invalid("热键文本过长或包含无效字符");
@@ -60,14 +62,15 @@ QString normalizeHotkey(const QString &value) {
         else if (token == QStringLiteral("SHIFT")) shift = true;
         else if (token == QStringLiteral("WIN") || token == QStringLiteral("WINDOWS") || token == QStringLiteral("META"))
             invalid("不支持 Windows 键组合");
-        else if (token == QStringLiteral("MOUSE1") || token == QStringLiteral("LBUTTON")
-                || token == QStringLiteral("MOUSE2") || token == QStringLiteral("RBUTTON"))
-            invalid("鼠标左键和右键不能设为热键");
         else if (token == QStringLiteral("ESC") || token == QStringLiteral("ESCAPE")) invalid("Escape 用于取消录制");
         else {
             if (trigger) invalid("组合键只能有一个非修饰主键");
-            for (const auto &key : hotkeyTriggers()) if (key.name.compare(token, Qt::CaseInsensitive) == 0) { trigger = &key; break; }
+            const auto name = token == QStringLiteral("LBUTTON") ? QStringLiteral("MOUSE1")
+                : token == QStringLiteral("RBUTTON") ? QStringLiteral("MOUSE2") : token;
+            for (const auto &key : hotkeyTriggers()) if (key.name.compare(name, Qt::CaseInsensitive) == 0) { trigger = &key; break; }
             if (!trigger) invalid("不支持的按键");
+            if (!allowPrimaryMouse && (trigger->virtualKey == 1 || trigger->virtualKey == 2))
+                invalid("鼠标左键和右键仅可设为跟踪触发");
         }
     }
     if (!trigger) invalid("必须包含一个非修饰主键");
@@ -85,7 +88,7 @@ HotkeyValues normalizeHotkeySet(const HotkeyValues &values) {
     HotkeyValues result;
     QSet<QString> triggers;
     for (std::size_t index = 0; index < values.size(); ++index) {
-        result[index] = normalizeHotkey(values[index]);
+        result[index] = normalizeHotkey(values[index], QString::fromLatin1(hotkeyOptions[index].field) == QStringLiteral("hotkey_tracking_trigger"));
         if (result[index] == QStringLiteral("none")) continue;
         const auto key = result[index].section('+', -1).toUpper();
         if (triggers.contains(key)) throw std::invalid_argument("每个 AIMe 动作必须使用不同主键");

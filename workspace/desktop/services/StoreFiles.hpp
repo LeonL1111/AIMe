@@ -25,10 +25,11 @@ private:
     void *handle_;
 };
 QString name(const runtime::fs::path &path);
-QByteArray read(const runtime::RuntimeContext &context, const runtime::fs::path &path);
+inline constexpr qint64 maximumFileBytes = 64 * 1024 * 1024;
+QByteArray read(const runtime::RuntimeContext &context, const runtime::fs::path &path, qint64 maximumBytes = 1024 * 1024);
 void directory(const runtime::RuntimeContext &context, const runtime::fs::path &path);
 void atomicWrite(const runtime::RuntimeContext &context, const runtime::fs::path &path,
-    const QByteArray &bytes, std::string_view kind, const WriteObserver &observe = {});
+    const QByteArray &bytes, std::string_view kind, const WriteObserver &observe = {}, qint64 maximumBytes = 1024 * 1024);
 void immutableWrite(const runtime::RuntimeContext &context, const runtime::fs::path &path,
     const QByteArray &bytes, std::string_view kind, const WriteObserver &observe = {});
 }

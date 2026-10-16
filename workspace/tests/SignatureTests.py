@@ -162,6 +162,30 @@ class SignaturePolicyTests(unittest.TestCase):
         self.assertIn(b'CTX_IDENTIFIER', result.stderr)
         self.assertNotIn(b'ModuleNotFoundError', result.stderr)
 
+    def test_isolated_signed_payload_reaches_policy_validation(self):
+        with tempfile.TemporaryDirectory(prefix='signed-isolated-', dir=ROOT / 'build') as directory:
+            script = """
+import importlib.util
+from pathlib import Path
+import sys
+spec = importlib.util.spec_from_file_location('isolated_aime', sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+folder = Path(sys.argv[2])
+try:
+    module.check_signed_payload(folder, folder, folder, {}, unsigned_inventory_sha256='')
+except FileNotFoundError as error:
+    assert Path(error.filename) == folder / 'shared/signing-policy.json'
+    print('POLICY_GATE_REACHED')
+else:
+    raise AssertionError('missing signing policy was accepted')
+"""
+            result = subprocess.run(
+                [str(ROOT / 'shared/runtime/r2/python/python.exe'), '-I', '-B', '-X', 'utf8', '-c', script,
+                 str(ROOT / 'tools/aime.py'), directory], capture_output=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
+            self.assertIn(b'POLICY_GATE_REACHED', result.stdout)
+
 
 @unittest.skipUnless(SIGNED is not None, 'Actual signed fixture supplied by explicit maintenance verification')
 class ActualSignatureTests(unittest.TestCase):

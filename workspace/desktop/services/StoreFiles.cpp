@@ -31,13 +31,14 @@ SettingsOwner::SettingsOwner(const runtime::RuntimeContext &context) {
     if (handle_ == INVALID_HANDLE_VALUE) fail("STORE_SETTINGS_BUSY");
 }
 SettingsOwner::~SettingsOwner() { CloseHandle(handle_); }
-QByteArray read(const runtime::RuntimeContext &context, const runtime::fs::path &path) {
+QByteArray read(const runtime::RuntimeContext &context, const runtime::fs::path &path, qint64 maximumBytes) {
+    if (maximumBytes <= 0 || maximumBytes > maximumFileBytes) fail("STORE_LIMIT");
     runtime::requireWritablePath(context, path);
     QFile file(name(path));
-    if (!file.open(QIODevice::ReadOnly) || file.size() < 0 || file.size() > 1024 * 1024)
+    if (!file.open(QIODevice::ReadOnly) || file.size() < 0 || file.size() > maximumBytes)
         fail("STORE_READ");
-    const auto bytes = file.read(1024 * 1024 + 1);
-    if (file.error() != QFileDevice::NoError || bytes.size() != file.size() || bytes.size() > 1024 * 1024)
+    const auto bytes = file.read(maximumBytes + 1);
+    if (file.error() != QFileDevice::NoError || bytes.size() != file.size() || bytes.size() > maximumBytes)
         fail("STORE_READ");
     return bytes;
 }
@@ -47,8 +48,9 @@ void directory(const runtime::RuntimeContext &context, const runtime::fs::path &
     runtime::requireWritablePath(context, path);
 }
 void atomicWrite(const runtime::RuntimeContext &context, const runtime::fs::path &path,
-        const QByteArray &bytes, std::string_view kind, const WriteObserver &observer) {
-    if (bytes.size() > 1024 * 1024) fail("STORE_SIZE");
+        const QByteArray &bytes, std::string_view kind, const WriteObserver &observer, qint64 maximumBytes) {
+    if (maximumBytes <= 0 || maximumBytes > maximumFileBytes) fail("STORE_LIMIT");
+    if (bytes.size() > maximumBytes) fail("STORE_SIZE");
     runtime::requireWritablePath(context, path);
     QSaveFile file(name(path));
     file.setDirectWriteFallback(false);

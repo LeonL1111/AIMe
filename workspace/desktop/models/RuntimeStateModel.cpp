@@ -215,8 +215,11 @@ QString RuntimeStateModel::cardValue(int index) const {
     case 2: return stringValue("active_gpu_mode") + QStringLiteral(" / ") + stringValue("backend");
     case 3: {
         const auto capture = stringValue("capture_effective_mode");
+        const auto lock = stringValue("lock_state");
+        const auto label = lock == QStringLiteral("searching") ? tr("搜索中")
+            : lock == QStringLiteral("locked") ? tr("已锁定") : lock == QStringLiteral("lost") ? tr("已丢失") : lock;
         return (capture == QStringLiteral("primary-center") ? tr("主屏中心") : capture)
-            + QStringLiteral(" / ") + stringValue("lock_state");
+            + QStringLiteral(" / ") + label;
     }
     }
     throw std::runtime_error("STATE_CARD_INDEX");

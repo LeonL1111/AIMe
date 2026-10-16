@@ -27,6 +27,10 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QApplication>
 #include <QAccessibilityHints>
 #include <QClipboard>
+#include <QDesktopServices>
+#include <QDir>
+#include <QUrl>
+#include <QSet>
 #include <QListView>
 #include <QListWidget>
 #include <QItemSelectionModel>
@@ -45,6 +49,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QDialog>
+#include <QDateTime>
 #include "../services/PreviewOptions.hpp"
 #include <QCheckBox>
 #include <QGridLayout>
@@ -99,10 +104,6 @@ QFrame *statusCard(const QString &name, const QString &value, const QString &rea
     metric->setToolTip(value + QLatin1Char('\n') + reason);
     metric->setAccessibleDescription(metric->toolTip());
     layout->addWidget(metric);
-    auto *source = textLabel(reason, card, "secondary");
-    source->setObjectName(QStringLiteral("metricSource"));
-    source->hide();
-    layout->addWidget(source);
     return card;
 }
 }
@@ -151,8 +152,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     auto *saved = textLabel(tr("尚未加载设置"), root, "secondary");
     saved->setObjectName(QStringLiteral("saveState"));
     header->addWidget(connection, 0, 1);
-    header->addWidget(core, 0, 2);
-    header->addWidget(saved, 0, 3);
     header->setColumnStretch(1, 1);
     summaryLayout->addLayout(header);
     layout->addWidget(summaryScroll);
@@ -178,8 +177,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
         button->setObjectName(objectName);
         actions->addWidget(button, actions->count(), 0);
     }
-    auto *operation = textLabel(tr("等待连接 Core；启动保持暂停"), root, "secondary");
+    auto *operation = textLabel({}, root, "secondary");
     operation->setObjectName(QStringLiteral("operationState"));
+    operation->hide();
     summaryLayout->addWidget(operation);
     cards_ = new QWidget(root);
     cards_->setObjectName(QStringLiteral("summaryCards"));
@@ -191,6 +191,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
         statusCard(tr("延迟"), QStringLiteral("—"), tr("尚无延迟测量"), cards_),
         statusCard(QStringLiteral("GPU / Runtime"), tr("未知"), tr("尚未获取运行环境"), cards_),
         statusCard(tr("捕获 / 跟踪"), tr("未知"), tr("暂无捕获与跟踪状态"), cards_)};
+    statusCards_.at(2)->findChild<QLabel *>(QStringLiteral("metricValue"))->setProperty("metricDetail", true);
     compactSummary_ = textLabel(tr("性能 —  ·  延迟 —  ·  GPU / Runtime 未知  ·  捕获 / 跟踪 未知"), root, "secondary");
     compactSummary_->setObjectName(QStringLiteral("compactSummary"));
     auto *tabs = new QTabWidget(root);
@@ -206,17 +207,20 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     tabs->addTab(createHotkeysPage(tabs), tr("热键"));
     tabs->addTab(createDiagnosticsPage(tabs), tr("诊断"));
     auto *runControls = findChild<QWidget *>(QStringLiteral("runControls"));
-    qobject_cast<QVBoxLayout *>(runControls->layout())->insertLayout(0, actions);
+    auto *runControlsLayout = qobject_cast<QVBoxLayout *>(runControls->layout());
+    runControlsLayout->insertWidget(0, core);
+    runControlsLayout->insertLayout(1, actions);
+    findChild<QWidget *>(QStringLiteral("runBasicSettings"))->layout()->addWidget(saved);
+    saved->hide();
     auto *runPage = qobject_cast<QScrollArea *>(tabs->widget(0));
     runPage->viewport()->installEventFilter(this);
     findChild<QScrollArea *>(QStringLiteral("previewPage"))->viewport()->installEventFilter(this);
+    findChild<QScrollArea *>(QStringLiteral("otherFeaturesPage"))->viewport()->installEventFilter(this);
+    findChild<QScrollArea *>(QStringLiteral("hotkeysPage"))->viewport()->installEventFilter(this);
     findChild<QScrollArea *>(QStringLiteral("trackingContentScroll"))->viewport()->installEventFilter(this);
     findChild<QTableView *>(QStringLiteral("parameterTable"))->viewport()->installEventFilter(this);
     auto *runLayout = qobject_cast<QVBoxLayout *>(runPage->widget()->layout());
     runLayout->insertWidget(runLayout->count() - 1, cards_);
-    auto *cardsSource = textLabel(tr("暂无 Core 遥测"), runPage->widget(), "secondary");
-    cardsSource->setObjectName(QStringLiteral("statusCardsSource"));
-    runLayout->insertWidget(runLayout->count() - 1, cardsSource);
     runLayout->insertWidget(runLayout->count() - 1, compactSummary_);
     tabs->tabBar()->hide();
     tabs->tabBar()->setFocusPolicy(Qt::NoFocus);
@@ -268,19 +272,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
             "applyHotkeysButton", "startBenchmarkButton"})
         findChild<QPushButton *>(QString::fromLatin1(name))->setProperty("primaryAction", true);
     statusBar()->setSizeGripEnabled(true);
-    instanceLocation_ = findChild<QLabel *>(QStringLiteral("diagnosticInstance"));
-    setStatusText(instanceLocation_, tr("实例：未连接"));
-    dataLocation_ = findChild<QLabel *>(QStringLiteral("diagnosticDataLocation"));
-    setStatusText(dataLocation_, tr("数据位置：尚未加载"));
-    setStatusText(findChild<QLabel *>(QStringLiteral("diagnosticIdentity")), tr("运行身份：尚未加载"));
     statusBar()->addPermanentWidget(textLabel(QString::fromLatin1(aime::build::version().data()), this));
-    auto *diagnostics = new QPushButton(tr("诊断"), this);
-    diagnostics->setObjectName(QStringLiteral("exportDiagnosticsButton"));
-    diagnostics->setAccessibleName(tr("导出最小诊断"));
-    diagnostics->setAccessibleDescription(tr("导出版本、依赖哈希和已记录错误；日志须在诊断页主动选择。"));
-    diagnostics->setProperty("requiresCore", false);
-    diagnostics->setEnabled(false);
-    statusBar()->addPermanentWidget(diagnostics);
+    auto *diagnostics = findChild<QPushButton *>(QStringLiteral("exportDiagnosticsButton"));
     diagnostics_ = new DiagnosticService(this);
     connect(diagnostics, &QPushButton::clicked, this, [this] { exportDiagnostics(false); });
     connect(findChild<QPushButton *>(QStringLiteral("exportSelectedDiagnosticsButton")), &QPushButton::clicked,
@@ -288,15 +281,54 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     connect(diagnostics_, &DiagnosticService::changed, this, [this] {
         const bool enabled = context_.has_value() && !diagnostics_->busy();
         findChild<QPushButton *>(QStringLiteral("exportDiagnosticsButton"))->setEnabled(enabled);
-        findChild<QPushButton *>(QStringLiteral("exportSelectedDiagnosticsButton"))->setEnabled(enabled);
+        renderDiagnosticSelection();
     });
     connect(diagnostics_, &DiagnosticService::exported, this, [this](const QString &file) {
-        const auto text = tr("诊断已保存：%1").arg(file);
-        auto *label = findChild<QLabel *>(QStringLiteral("diagnosticState"));
-        setStatusText(label, text);
-        statusProperties(label, QStringLiteral("success"));
+        const auto summary = diagnostic_export_summary_;
+        diagnostic_export_summary_.clear();
+        auto *dialog = new QDialog(this);
+        dialog->setObjectName(QStringLiteral("diagnosticExportResult"));
+        dialog->setWindowTitle(tr("诊断已导出")); dialog->setAttribute(Qt::WA_DeleteOnClose);
+        auto *layout = new QVBoxLayout(dialog);
+        const auto path = QDir::toNativeSeparators(file);
+        auto *result = textLabel(summary.isEmpty() ? tr("诊断已导出") : summary, dialog, "pageTitle");
+        result->setObjectName(QStringLiteral("diagnosticExportSummary"));
+        result->setAccessibleDescription(result->text());
+        layout->addWidget(result);
+        layout->addWidget(textLabel(tr("保存位置"), dialog));
+        auto *location = textLabel(path, dialog);
+        location->setObjectName(QStringLiteral("diagnosticExportPath"));
+        location->setAccessibleName(tr("保存位置"));
+        location->setAccessibleDescription(location->text()); location->setFocusPolicy(Qt::StrongFocus);
+        layout->addWidget(location);
+        auto *feedback = textLabel({}, dialog); feedback->setObjectName(QStringLiteral("diagnosticExportFeedback"));
+        feedback->hide(); layout->addWidget(feedback);
+        auto *actions = new QHBoxLayout;
+        auto *copy = new QPushButton(tr("复制路径"), dialog); copy->setObjectName(QStringLiteral("copyDiagnosticPathButton"));
+        auto *open = new QPushButton(tr("打开所在文件夹"), dialog); open->setObjectName(QStringLiteral("openDiagnosticDirectoryButton"));
+        auto *close = new QPushButton(tr("关闭"), dialog); close->setObjectName(QStringLiteral("closeDiagnosticExportButton"));
+        for (auto *button : {copy, open, close}) {
+            button->setAccessibleName(button->text()); button->setAccessibleDescription(button->text());
+            actions->addWidget(button);
+        }
+        layout->addLayout(actions);
+        connect(copy, &QPushButton::clicked, dialog, [path] { QApplication::clipboard()->setText(path); });
+        connect(open, &QPushButton::clicked, dialog, [this, path, feedback] {
+            const auto directory = QFileInfo(path).absolutePath();
+            if (!QFileInfo(directory).isDir() || !QDesktopServices::openUrl(QUrl::fromLocalFile(directory))) {
+                setStatusText(feedback, tr("无法打开文件夹，请复制路径后手动打开。"));
+                feedback->setAccessibleDescription(feedback->text()); feedback->show();
+                presentError(QStringLiteral("DIAGNOSTIC_OPEN_DIRECTORY_FAILED"), QStringLiteral("diagnostic-open"));
+            }
+        });
+        connect(close, &QPushButton::clicked, dialog, &QDialog::accept);
+        applyTypography(*dialog);
+        dialog->open();
     });
-    connect(diagnostics_, &DiagnosticService::failed, this, [this](const QString &code) { presentError(code, QStringLiteral("diagnostic-export")); });
+    connect(diagnostics_, &DiagnosticService::failed, this, [this](const QString &code) {
+        diagnostic_export_summary_.clear();
+        presentError(code, QStringLiteral("diagnostic-export"));
+    });
     connect(controller_, &AppController::errorOccurred, this, [this](const QString &code, const QString &stage) {
         if (closing_) {
             closing_ = false; close_requested_ = false; close_waiting_ = false; close_save_discarded_ = false;
@@ -359,7 +391,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     });
     connect(instance_watcher_, &QFileSystemWatcher::directoryChanged, this, [this] { pollRuntime(); });
     connect(instance_watcher_, &QFileSystemWatcher::fileChanged, this, [this] { pollRuntime(); });
-    connectActions();
     connect(parameter_edit_model_, &ParameterEditModel::changed, this, [this] {
         if (profiles_) { renderProfile(); configureStartup(); }
     });
@@ -378,48 +409,64 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent),
     connect(logs_, &LogService::changed, this, &MainWindow::renderLogs);
     connect(logs_, &LogService::errorOccurred, this,
         [this](const QString &code) { presentError(code, QStringLiteral("log-read")); });
-    auto *level = findChild<QComboBox *>(QStringLiteral("logLevelFilter"));
-    log_filter_->setMinimumLevel(level->currentIndex());
-    connect(level, &QComboBox::currentIndexChanged,
-        log_filter_, &LogFilterModel::setMinimumLevel);
+    log_filter_->setMinimumLevel(1);
     auto *producer = findChild<QComboBox *>(QStringLiteral("logProducerFilter"));
     connect(producer, &QComboBox::currentIndexChanged, this, [this, producer] {
+        findChild<QListView *>(QStringLiteral("logView"))->selectionModel()->clearSelection();
         log_filter_->setProducerFilter(producer->currentData().toString());
     });
-    connect(findChild<QLineEdit *>(QStringLiteral("logModuleFilter")), &QLineEdit::textChanged,
-        log_filter_, &LogFilterModel::setModuleFilter);
-    connect(findChild<QCheckBox *>(QStringLiteral("logPause")), &QCheckBox::toggled, logs_, &LogService::setPaused);
     const auto followLogs = [this, logView] {
-        if (findChild<QCheckBox *>(QStringLiteral("logFollow"))->isChecked()) logView->scrollToBottom();
+        if (log_following_ && logView->selectionModel()->selectedRows().isEmpty())
+            QTimer::singleShot(0, this, [this, logView] {
+                if (log_following_ && logView->selectionModel()->selectedRows().isEmpty()) logView->scrollToBottom();
+            });
     };
     connect(log_filter_, &QAbstractItemModel::rowsInserted, this, followLogs);
-    connect(findChild<QCheckBox *>(QStringLiteral("logFollow")), &QCheckBox::toggled, this, followLogs);
-    auto *copyLog = findChild<QPushButton *>(QStringLiteral("copyLogButton"));
-    connect(logView->selectionModel(), &QItemSelectionModel::selectionChanged, this, [copyLog, logView] {
-        copyLog->setEnabled(!logView->selectionModel()->selectedRows().isEmpty());
+    connect(logView->verticalScrollBar(), &QScrollBar::valueChanged, this, [this, logView](int value) {
+        log_following_ = value == logView->verticalScrollBar()->maximum();
     });
+    connect(logView->selectionModel(), &QItemSelectionModel::selectionChanged, this, &MainWindow::renderDiagnosticSelection);
+    connect(log_filter_, &QAbstractItemModel::rowsRemoved, this, &MainWindow::renderDiagnosticSelection);
+    connect(log_filter_, &QAbstractItemModel::modelReset, this, &MainWindow::renderDiagnosticSelection);
+    auto *copyLog = findChild<QPushButton *>(QStringLiteral("copyLogButton"));
     connect(copyLog, &QPushButton::clicked, this, [logView] {
         auto rows = logView->selectionModel()->selectedRows();
         std::sort(rows.begin(), rows.end(), [](const QModelIndex &left, const QModelIndex &right) { return left.row() < right.row(); });
         QStringList text; for (const auto &row : std::as_const(rows)) text.append(row.data().toString());
         if (!text.isEmpty()) QApplication::clipboard()->setText(text.join(QLatin1Char('\n')));
     });
-    auto *errorHistory = findChild<QComboBox *>(QStringLiteral("diagnosticErrorHistory"));
-    auto *copyError = findChild<QPushButton *>(QStringLiteral("copyErrorCodeButton"));
-    auto *errorDetails = findChild<QPushButton *>(QStringLiteral("errorDetailsButton"));
-    auto *detailText = findChild<QLabel *>(QStringLiteral("diagnosticErrorDetails"));
-    const auto errorSelection = [errorHistory, copyError, errorDetails, detailText] {
-        const auto selected = errorHistory->currentData().toMap();
-        copyError->setEnabled(!selected.isEmpty()); errorDetails->setEnabled(!selected.isEmpty());
-        setStatusText(detailText, selected.value(QStringLiteral("details")).toString());
-        detailText->setAccessibleDescription(detailText->text());
-    };
-    connect(errorHistory, &QComboBox::currentIndexChanged, this, errorSelection);
-    connect(errorDetails, &QPushButton::toggled, detailText, &QWidget::setVisible);
-    connect(copyError, &QPushButton::clicked, this, [errorHistory] {
-        const auto code = errorHistory->currentData().toMap().value(QStringLiteral("code")).toString();
-        if (!code.isEmpty()) QApplication::clipboard()->setText(code);
+    connect(findChild<QPushButton *>(QStringLiteral("copyErrorCodeButton")), &QPushButton::clicked, this, [this] {
+        if (const auto error = selectedDiagnosticError()) QApplication::clipboard()->setText(error->code);
     });
+    auto *details = new QDialog(this);
+    details->setObjectName(QStringLiteral("diagnosticDetailsDialog")); details->setWindowTitle(tr("错误详情"));
+    details->resize(680, 440);
+    auto *detailLayout = new QVBoxLayout(details);
+    auto *detailScroll = new QScrollArea(details); detailScroll->setWidgetResizable(true);
+    auto *detailContent = new QWidget(detailScroll);
+    auto *detailContentLayout = new QVBoxLayout(detailContent);
+    detailContentLayout->setContentsMargins(0, 0, 0, 0);
+    auto *reason = textLabel({}, detailContent, "pageTitle"); reason->setObjectName(QStringLiteral("diagnosticErrorReason"));
+    auto *action = textLabel({}, detailContent); action->setObjectName(QStringLiteral("diagnosticErrorAction"));
+    auto *divider = new QFrame(detailContent); divider->setFrameShape(QFrame::HLine);
+    auto *detailText = textLabel({}, detailContent, "secondary"); detailText->setObjectName(QStringLiteral("diagnosticErrorDetails"));
+    for (auto *label : {reason, action, detailText}) label->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    detailContentLayout->addWidget(reason); detailContentLayout->addWidget(action);
+    detailContentLayout->addWidget(divider); detailContentLayout->addWidget(detailText); detailContentLayout->addStretch();
+    detailText->setFocusPolicy(Qt::StrongFocus); detailScroll->setWidget(detailContent); detailLayout->addWidget(detailScroll, 1);
+    for (const auto &[name, caption] : {std::pair{"retryLogitechButton", "重新检测 Logitech"},
+            std::pair{"switchWindowsInputButton", "切换至 Windows Standard Input"}, std::pair{"verifyCurrentInputButton", "验证当前输入"}}) {
+        auto *button = new QPushButton(tr(caption), details); button->setObjectName(QString::fromLatin1(name));
+        button->setAccessibleName(button->text()); button->setAccessibleDescription(button->text());
+        button->setEnabled(false); detailLayout->addWidget(button, 0, Qt::AlignLeft);
+    }
+    auto *closeDetails = new QPushButton(tr("关闭"), details);
+    closeDetails->setObjectName(QStringLiteral("closeDiagnosticDetailsButton"));
+    closeDetails->setAccessibleName(closeDetails->text()); closeDetails->setAccessibleDescription(tr("关闭当前错误详情"));
+    detailLayout->addWidget(closeDetails, 0, Qt::AlignRight);
+    connect(closeDetails, &QPushButton::clicked, details, &QDialog::reject);
+    connect(findChild<QPushButton *>(QStringLiteral("errorDetailsButton")), &QPushButton::clicked, this, &MainWindow::showDiagnosticDetails);
+    connectActions();
     applyTypography(*this);
     renderBodyHeight();
     renderAxisControls();
@@ -589,9 +636,10 @@ void MainWindow::connectActions() {
             finishHotkeyRecording();
         }
     });
-    connect(findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck")), &QCheckBox::clicked, this, [this] {
-        findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"))->setProperty("draftDirty", true);
-        hotkey_message_.clear(); renderControls();
+    connect(findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck")), &QCheckBox::clicked, this, [this](bool enabled) {
+        if (canEditHotkeys() && client_->supportsHotkeyVoice() && !hotkeyCaptureActive() && !recording_pending_)
+            changePreference("hotkey_voice_enabled", enabled);
+        renderControls();
     });
     connect(findChild<QCheckBox *>(QStringLiteral("keyTrackingCheck")), &QCheckBox::clicked, this, [this](bool enabled) {
         const auto status = state_->snapshot();
@@ -683,6 +731,9 @@ void MainWindow::connectActions() {
     });
     connect(controller_, &AppController::instanceChanged, this, [this] {
         input_failure_events_.clear(); pending_input_failure_.clear();
+        if (log_model_) log_model_->clear();
+        errors_.clear(); log_health_message_.clear(); log_following_ = true;
+        findChild<QDialog *>(QStringLiteral("diagnosticDetailsDialog"))->reject();
         if (input_dialog_) input_dialog_->close();
         if (input_verification_window_) input_verification_window_->close();
         QPointer<MainWindow> guard(this);
@@ -707,6 +758,7 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
                              const QString &contextFile, const runtime::LoadOptions &options, bool automaticConfiguration) {
     if (client_) throw std::runtime_error("WINDOW_RUNTIME_ALREADY_BOUND");
     client_ = &client; context_ = context; automatic_polling_ = automaticPolling;
+    desktop_instance_id_ = QString::fromStdString(context.instance_id);
     connect(&client, &ControlClient::commandAck, this, [this](const QString &command, const QByteArray &response, bool accepted) {
         if (command != QStringLiteral("set_hotkey_recording")) return;
         const auto value = runtime::detail::objectFromJson(response.toStdString());
@@ -744,7 +796,7 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
             (void)client_->sendCommand(QStringLiteral("set_hotkey_recording"), false);
     });
     findChild<QPushButton *>(QStringLiteral("exportDiagnosticsButton"))->setEnabled(true);
-    findChild<QPushButton *>(QStringLiteral("exportSelectedDiagnosticsButton"))->setEnabled(true);
+    renderDiagnosticSelection();
     if (!context.logs_root.empty()) {
         try {
             log_writer_ = std::make_unique<runtime::RuntimeLog>(context, "desktop");
@@ -999,14 +1051,15 @@ void MainWindow::bindRuntime(ControlClient &client, const runtime::RuntimeContex
     if (automaticPolling) { poll_timer_->start(); QTimer::singleShot(0, this, &MainWindow::pollRuntime); }
 }
 void MainWindow::changePreference(const char *key, const QVariant &value) {
-    if (!profiles_ || controller_->inputOperationActive()) return;
+    if (!profiles_ || !state_->isFresh() || !client_ || !client_->canWrite() || controller_->inputOperationActive()) return;
     auto preferences = runtime::detail::objectFromJson(profiles_->preferences().toStdString());
     const auto status = state_->snapshot();
     if (!status) return;
     for (const auto *field : {"target", "game_sensitivity", "tracking_strength", "hotkey_pause", "hotkey_resume", "hotkey_ct_head", "hotkey_t_head", "hotkey_head_body_adaptive",
-                            "key_tracking_enabled", "hotkey_tracking_trigger", "hotkey_voice_enabled"}) {
+                            "hotkey_key_tracking_toggle", "key_tracking_enabled", "hotkey_tracking_trigger", "hotkey_voice_enabled"}) {
         if (!status->contains(field) && (std::string_view(field) == "key_tracking_enabled"
-            || std::string_view(field) == "hotkey_tracking_trigger" || std::string_view(field) == "hotkey_voice_enabled")) continue;
+            || std::string_view(field) == "hotkey_tracking_trigger" || std::string_view(field) == "hotkey_voice_enabled"
+            || std::string_view(field) == "hotkey_key_tracking_toggle")) continue;
         if (!status->contains(field)) return;
         preferences[field] = status->at(field);
     }
@@ -1017,10 +1070,11 @@ void MainWindow::changePreference(const char *key, const QVariant &value) {
         findChild<QLabel *>(QStringLiteral("operationState"))->setText(tr("设置未提交，请先处理跟踪草稿、冲突或输入"));
 }
 void MainWindow::presentError(const QString &code, const QString &stage, const QString &request, const QString &operation) {
-    const auto instance = context_ ? QString::fromStdString(controller_->context().instance_id) : QString{};
+    const auto instance = desktop_instance_id_;
+    const auto coreInstance = context_ ? QString::fromStdString(controller_->context().instance_id) : QString{};
     auto error = ErrorPresenter::describe(code, stage, instance, request, operation);
     if (stage == QStringLiteral("core-exit") && std::any_of(errors_.begin(), errors_.end(),
-            [&](const PresentedError &source) { return source.instanceId == instance && source.event && source.code == error.code; })) return;
+            [&](const PresentedError &source) { return source.instanceId == coreInstance && source.event && source.code == error.code; })) return;
     runtime::ErrorEvent event;
     event.event_id = error.eventId.toStdString();
     event.module = runtime::ErrorModule::Desktop;
@@ -1040,7 +1094,7 @@ void MainWindow::presentError(const QString &code, const QString &stage, const Q
     }
     event.request_id = error.requestId.toStdString(); event.operation_id = error.operationId.toStdString();
     for (auto it = errors_.crbegin(); it != errors_.crend(); ++it) {
-        if (it->instanceId == instance && it->event && it->event->module != runtime::ErrorModule::Desktop) {
+        if (it->instanceId == coreInstance && it->event && it->event->module != runtime::ErrorModule::Desktop) {
             event.parent_event_id = it->eventId.toStdString(); break;
         }
     }
@@ -1054,14 +1108,24 @@ void MainWindow::presentError(const PresentedError &error) {
     const auto &stage = error.stage;
     if (errors_.size() == 64) errors_.removeFirst();
     errors_.append(error);
-    const auto text = ErrorPresenter::text(error);
-    auto detail = text + tr("\n事件：%1").arg(error.eventId);
-    if (!error.instanceId.isEmpty()) detail += tr("\n实例：%1").arg(error.instanceId);
-    if (!error.requestId.isEmpty()) detail += tr("\n请求：%1").arg(error.requestId);
-    if (!error.operationId.isEmpty()) detail += tr("\n操作：%1").arg(error.operationId);
-    auto *label = findChild<QLabel *>(QStringLiteral("diagnosticState"));
-    setStatusText(label, tr("%1 · %2\n%3\n下一步：%4").arg(error.stage).arg(error.code).arg(error.reason).arg(error.action));
-    statusProperties(label, QStringLiteral("error"));
+    bool alreadyLoaded = false;
+    if (log_model_ && error.event) {
+        for (int row = 0; row < log_model_->rowCount(); ++row) {
+            const auto index = log_model_->index(row);
+            if (index.data(LogModel::InstanceRole).toString() == error.instanceId
+                    && index.data(LogModel::EventIdRole).toString() == error.eventId) { alreadyLoaded = true; break; }
+        }
+    }
+    if (log_model_ && error.event && !alreadyLoaded) {
+        LogEntry entry;
+        entry.time = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+        entry.level = QStringLiteral("error");
+        entry.module = QString::fromLatin1(runtime::errorName(error.event->module));
+        entry.producer = error.event->module == runtime::ErrorModule::Desktop ? QStringLiteral("desktop") : QStringLiteral("core");
+        entry.instance = error.instanceId; entry.message = error.code;
+        entry.event = error.event; entry.sourceSchema = QStringLiteral("aime.v2.log.v2");
+        log_model_->appendBatch({entry});
+    }
     if (stage == QStringLiteral("core-startup") || code.startsWith(QStringLiteral("STATE_"))
             || code == QStringLiteral("CONTROL_AUTHENTICATION")
             || code.startsWith(QStringLiteral("CTRL_AUTH")) || code.startsWith(QStringLiteral("CTRL_PROTOCOL"))) {
@@ -1070,35 +1134,85 @@ void MainWindow::presentError(const PresentedError &error) {
         statusProperties(banner, QStringLiteral("error")); banner->show();
         findChild<QScrollArea *>(QStringLiteral("summaryArea"))->ensureWidgetVisible(banner);
     }
-    QPointer<MainWindow> guard(this);
-    QPointer<QComboBox> history(findChild<QComboBox *>(QStringLiteral("diagnosticErrorHistory")));
-    const bool follow = history->currentIndex() == history->count() - 1;
-    if (history->count() == 64) history->removeItem(0);
-    if (!guard || !history) return;
-    history->addItem(tr("%1 · %2").arg(error.code).arg(error.reason),
-        QVariantMap{{QStringLiteral("code"), error.code}, {QStringLiteral("details"), detail}});
-    if (!guard || !history) return;
-    if (follow) history->setCurrentIndex(history->count() - 1);
-    if (guard) findChild<QWidget *>(QStringLiteral("diagnosticErrorsGroup"))->show();
+}
+std::optional<PresentedError> MainWindow::selectedDiagnosticError() const {
+    const auto rows = findChild<QListView *>(QStringLiteral("logView"))->selectionModel()->selectedRows();
+    if (rows.size() != 1) return std::nullopt;
+    const auto entry = rows.first().data(LogModel::EntryRole).value<LogEntry>();
+    return entry.event ? std::optional{ErrorPresenter::describe(*entry.event, entry.instance)} : std::nullopt;
+}
+void MainWindow::renderDiagnosticSelection() {
+    const bool selected = !findChild<QListView *>(QStringLiteral("logView"))->selectionModel()->selectedRows().isEmpty();
+    findChild<QPushButton *>(QStringLiteral("copyLogButton"))->setEnabled(selected);
+    findChild<QPushButton *>(QStringLiteral("copyErrorCodeButton"))->setEnabled(selectedDiagnosticError().has_value());
+    findChild<QPushButton *>(QStringLiteral("errorDetailsButton"))->setEnabled(selectedDiagnosticError().has_value());
+    findChild<QPushButton *>(QStringLiteral("exportSelectedDiagnosticsButton"))->setEnabled(selected && context_ && !diagnostics_->busy());
+}
+void MainWindow::showDiagnosticDetails() {
+    const auto error = selectedDiagnosticError();
+    if (!error) return;
+    for (const auto &[name, text] : {std::pair{QStringLiteral("diagnosticErrorReason"), error->reason},
+            std::pair{QStringLiteral("diagnosticErrorAction"), tr("下一步：%1").arg(error->action)}}) {
+        auto *label = findChild<QLabel *>(name);
+        setStatusText(label, text); label->setAccessibleDescription(text);
+    }
+    auto text = ErrorPresenter::text(*error).section(QLatin1Char('\n'), 0, 0)
+        + tr("\n事件：%1\n实例：%2").arg(error->eventId, error->instanceId);
+    if (!error->requestId.isEmpty()) text += tr("\n请求：%1").arg(error->requestId);
+    if (!error->operationId.isEmpty()) text += tr("\n操作：%1").arg(error->operationId);
+    if (error->event && !error->event->parent_event_id.empty())
+        text += tr("\n关联事件：%1").arg(QString::fromStdString(error->event->parent_event_id));
+    auto *label = findChild<QLabel *>(QStringLiteral("diagnosticErrorDetails"));
+    setStatusText(label, text);
+    label->setAccessibleDescription(text);
+    auto *dialog = findChild<QDialog *>(QStringLiteral("diagnosticDetailsDialog"));
+    for (const auto *name : {"retryLogitechButton", "switchWindowsInputButton", "verifyCurrentInputButton"})
+        findChild<QPushButton *>(QString::fromLatin1(name))->setVisible(error->event && error->event->module == runtime::ErrorModule::Input);
+    renderInputBackend();
+    dialog->show(); dialog->raise(); dialog->activateWindow();
 }
 void MainWindow::exportDiagnostics(bool includeSelectedLogs) {
     if (!context_ || diagnostics_->busy()) return;
     QList<LogEntry> selected;
     if (includeSelectedLogs) {
         const auto *view = findChild<QListView *>(QStringLiteral("logView"));
-        const auto rows = view->selectionModel()->selectedRows();
+        auto rows = view->selectionModel()->selectedRows();
+        if (rows.isEmpty()) return;
+        std::sort(rows.begin(), rows.end(), [](const QModelIndex &left, const QModelIndex &right) { return left.row() < right.row(); });
         for (const auto &row : rows) {
-            auto entry = row.data(LogModel::EntryRole).value<LogEntry>();
-            if (log_writer_) entry.message = QString::fromStdString(log_writer_->redact(entry.message.toUtf8().toStdString()));
-            selected.append(std::move(entry));
+            selected.append(row.data(LogModel::EntryRole).value<LogEntry>());
         }
+    } else {
+        for (int row = 0; row < log_model_->rowCount(); ++row)
+            selected.append(log_model_->index(row).data(LogModel::EntryRole).value<LogEntry>());
     }
-    (void)diagnostics_->exportSelected(controller_->context(), errors_, selected);
+    QList<PresentedError> associated;
+    QSet<QString> identities;
+    for (auto &entry : selected) {
+        if (log_writer_) entry.message = QString::fromStdString(log_writer_->redact(entry.message.toUtf8().toStdString()));
+        if (!entry.event) continue;
+        const auto identity = entry.instance + QChar(u'\0') + QString::fromStdString(entry.event->event_id);
+        if (identities.contains(identity)) continue;
+        identities.insert(identity);
+        associated.append(ErrorPresenter::describe(*entry.event, entry.instance));
+    }
+    const DiagnosticRange range{includeSelectedLogs, log_model_->rowCount(), log_model_->evictedCount()};
+    diagnostic_export_summary_ = (includeSelectedLogs ? tr("所选记录：%1 条 · 关联事件：%2 个")
+        : tr("全部已加载记录：%1 条 · 关联事件：%2 个")).arg(selected.size()).arg(associated.size());
+    (void)diagnostics_->exportSelected(controller_->context(), associated, selected, range);
 }
 void MainWindow::renderInputBackend() {
     const auto snapshot = controller_->inputBackendJson();
-    const auto text = DiagnosticService::inputBackendText(snapshot);
-    setStatusText(findChild<QLabel *>(QStringLiteral("inputBackendState")), text);
+    auto text = tr("等待验证结果");
+    if (!snapshot.isEmpty()) {
+        const auto value = runtime::detail::objectFromJson(snapshot.toStdString());
+        if (value.contains("event") && !value.at("event").is_null()) {
+            const auto event = runtime::parseErrorEvent(value.at("event").dump());
+            const auto error = ErrorPresenter::describe(event);
+            text = error.code + QStringLiteral(" · ") + error.reason;
+        } else if (value.at("effect") == "desktop_observed") text = tr("已观察到桌面位移；游戏接收仍待验证。");
+        else if (value.at("stage") == "ready") text = tr("输入后端已初始化，实际效果尚未确认。");
+    }
     if (input_verification_window_ && !input_verification_window_->property("operationId").toString().isEmpty())
         input_verification_window_->findChild<QLabel *>(QStringLiteral("inputVerificationResult"))->setText(text);
     const bool available = client_ && client_->canWrite() && client_->supportsInputBackend() && state_->isFresh()
@@ -1129,8 +1243,8 @@ void MainWindow::promptWindowsInput(const QString &eventId) {
                 || value.at("event").at("event_id") != eventId.toStdString()) return;
     }
     auto *dialog = new QMessageBox(QMessageBox::Question, tr("输入后端选择"),
-        DiagnosticService::inputBackendText(controller_->inputBackendJson())
-            + tr("\n\n是否切换至 Windows Standard Input？本次选择只作用于当前实例，切换后保持原暂停状态。"),
+        tr("是否切换至 Windows Standard Input？本次选择只作用于当前实例，暂停状态保持。")
+            + (eventId.isEmpty() ? QString{} : tr("\nLogitech 初始化未完成，请核对所选事件的错误详情。")),
         QMessageBox::NoButton, this);
     dialog->setObjectName(QStringLiteral("inputBackendConfirmation"));
     dialog->setTextFormat(Qt::PlainText); dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -1195,6 +1309,7 @@ void MainWindow::renderProfile() {
     if (state == ProfileCoordinator::State::Idle) close_save_failed_ = false;
     const bool unsaved = state == ProfileCoordinator::State::AppliedUnsaved || state == ProfileCoordinator::State::DraftUnsaved;
     const bool error = state == ProfileCoordinator::State::Conflict || state == ProfileCoordinator::State::RecoveryRequired;
+    label->setVisible(error || unsaved || profiles_->isBusy() || parameter_edit_model_->hasDraft());
     statusProperties(label, error ? QStringLiteral("error") : unsaved || profiles_->isBusy() || parameter_edit_model_->hasDraft()
         ? QStringLiteral("warning") : QString{}, profiles_->isBusy(), unsaved || parameter_edit_model_->hasDraft());
     findChild<QPushButton *>(QStringLiteral("retrySettingsButton"))->setEnabled(profiles_->canRetrySave() && !closing_ && !close_waiting_);
@@ -1263,7 +1378,7 @@ bool MainWindow::hotkeyCaptureActive() const {
     return false;
 }
 bool MainWindow::hotkeyDraftActive() const {
-    if (recording_pending_ || findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"))->property("draftDirty").toBool()) return true;
+    if (recording_pending_) return true;
     for (const auto &option : hotkeyOptions) {
         const auto *editor = findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"));
         if (editor->isCapturing() || editor->hasFocus() || editor->property("draftDirty").toBool()) return true;
@@ -1285,6 +1400,8 @@ bool MainWindow::canEditHotkeys() const {
     HotkeyValues values;
     for (std::size_t index = 0; index < hotkeyOptions.size(); ++index) {
         const auto *field = hotkeyOptions[index].field;
+        if (std::string_view(field) == "hotkey_key_tracking_toggle" && !client_->supportsKeyTrackingToggle()
+            && !status->contains(field)) { values[index] = QStringLiteral("none"); continue; }
         if (!status->contains(field) || !status->at(field).is_string()) return false;
         values[index] = QString::fromStdString(status->at(field).get<std::string>());
     }
@@ -1306,15 +1423,17 @@ void MainWindow::renderFeaturePreferences() {
     auto *voice = findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"));
     auto *voiceState = findChild<QLabel *>(QStringLiteral("hotkeyVoiceState"));
     const bool voiceKnown = fresh && status->contains("hotkey_voice_enabled") && status->at("hotkey_voice_enabled").is_boolean();
-    if (voiceKnown && !voice->property("draftDirty").toBool()) {
+    if (voiceKnown) {
         QSignalBlocker blocker(voice); voice->setChecked(status->at("hotkey_voice_enabled").get<bool>());
     }
     voice->setEnabled(voiceKnown && canEditHotkeys() && client_->supportsHotkeyVoice()
+        && profiles_->canApply() && !parameter_edit_model_->hasDraft()
         && !hotkeyCaptureActive() && !recording_pending_);
+    voice->setToolTip(voice->isEnabled() ? tr("确认后保存语音偏好")
+        : tr("请先处理参数草稿、配置事务或运行保护；热键草稿保持"));
     QString voiceText = tr("等待 Core 确认。");
     if (client_ && client_->isConnected() && !client_->supportsHotkeyVoice()) voiceText = tr("当前 Core 不支持语音提示。");
-    else if (voiceKnown && status->at("hotkey_voice_enabled") == false) voiceText = tr("语音提示已关闭。");
-    else if (voiceKnown && status->value("hotkey_voice_available", false)) voiceText = tr("中文语音可用。");
+    else if (voiceKnown && (status->at("hotkey_voice_enabled") == false || status->value("hotkey_voice_available", false))) voiceText.clear();
     else if (voiceKnown) {
         const auto code = status->value("hotkey_voice_error_code", std::string{});
         voiceText = code == "VOICE_ZH_CN_UNAVAILABLE" ? tr("未找到可用中文语音；启用偏好已保留。")
@@ -1322,8 +1441,11 @@ void MainWindow::renderFeaturePreferences() {
             : code == "VOICE_PLAYBACK_FAILED" ? tr("语音输出设备或播放失败；启用偏好已保留。")
             : tr("正在确认中文语音可用状态。");
     }
-    if (voice->property("draftDirty").toBool()) voiceText += tr(" 语音偏好未保存。");
+    if (profiles_ && profiles_->state() == ProfileCoordinator::State::AppliedUnsaved)
+        voiceText += tr(" 当前配置已应用，保存失败，可重试保存。");
+    else if (profiles_ && profiles_->isBusy()) voiceText = tr("正在确认并保存设置…");
     voiceState->setText(voiceText); voiceState->setAccessibleDescription(voiceText);
+    voiceState->setVisible(!voiceText.isEmpty());
 
     auto *hold = findChild<QCheckBox *>(QStringLiteral("keyTrackingCheck"));
     auto *holdState = findChild<QLabel *>(QStringLiteral("keyTrackingState"));
@@ -1335,19 +1457,19 @@ void MainWindow::renderFeaturePreferences() {
         && (triggerSet || status->at("key_tracking_enabled") == true));
     QString holdText = !known ? tr("等待 Core 确认。") : !client_ || !client_->supportsKeyTracking() ? tr("当前 Core 不支持按键跟踪。")
         : !triggerSet ? tr("请先在热键页设置并保存跟踪触发键。")
-        : status->at("key_tracking_enabled") == false ? tr("按键跟踪已关闭；保留原自动跟踪条件。")
-        : tr("按键跟踪已开启；等待完整触发组合及其它安全条件。");
+        : QString{};
     if (known && status->at("key_tracking_enabled") == true && status->contains("output_permission")) {
         const auto phase = status->at("output_permission").value("phase", std::string{});
         if (phase == "waiting_release") holdText = tr("请先释放触发键，再重新按住。");
-        else if (phase == "held") holdText = tr("触发组合已按住；辅助输出仍须满足全部安全条件。");
     }
     if (profiles_ && profiles_->state() == ProfileCoordinator::State::AppliedUnsaved) holdText += tr(" 当前配置已应用，等待重试保存。");
     holdState->setText(holdText); holdState->setAccessibleDescription(holdText);
+    holdState->setVisible(!holdText.isEmpty());
     auto *protection = findChild<QLabel *>(QStringLiteral("previewOutputProtection"));
     protection->setText(fresh ? QString::fromStdString(status->value("preview_output_message", std::string{}))
         : tr("辅助输出保护等待 Core 确认。"));
     protection->setAccessibleDescription(protection->text());
+    protection->setVisible(!protection->text().isEmpty());
 }
 
 void MainWindow::renderHotkeys() {
@@ -1358,20 +1480,20 @@ void MainWindow::renderHotkeys() {
         ? runtime::detail::objectFromJson(profiles_->preferences().toStdString()) : runtime::detail::Json::object();
     bool allKnown = fresh;
     bool savedMatches = fresh && profiles_ && profiles_->state() == ProfileCoordinator::State::Idle;
-    auto *voiceCheck = findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"));
-    const bool voiceKnown = fresh && status->contains("hotkey_voice_enabled") && status->at("hotkey_voice_enabled").is_boolean();
-    if (voiceKnown) savedMatches = savedMatches && saved.contains("hotkey_voice_enabled")
-        && saved.at("hotkey_voice_enabled") == status->at("hotkey_voice_enabled")
-        && (!voiceCheck->property("draftDirty").toBool() || voiceCheck->isChecked() == status->at("hotkey_voice_enabled").get<bool>());
     bool submissionMatches = hotkey_apply_pending_ && submitted_hotkeys_.has_value();
     std::size_t hotkeyIndex = 0;
     for (const auto &option : hotkeyOptions) {
         auto *editor = findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"));
         QString current;
+        const bool allowPrimaryMouse = std::string_view(option.field) == "hotkey_tracking_trigger";
         bool known = false;
+        if (fresh && std::string_view(option.field) == "hotkey_key_tracking_toggle"
+            && client_ && !client_->supportsKeyTrackingToggle() && !status->contains(option.field)) {
+            current = QStringLiteral("none"); known = true;
+        }
         if (fresh && status->contains(option.field) && status->at(option.field).is_string()) {
             current = QString::fromStdString(status->at(option.field).get<std::string>());
-            try { known = normalizeHotkey(current) == current; }
+            try { known = normalizeHotkey(current, allowPrimaryMouse) == current; }
             catch (const std::invalid_argument &) { known = false; }
         }
         allKnown = allKnown && known;
@@ -1379,7 +1501,7 @@ void MainWindow::renderHotkeys() {
             && saved.at(option.field) == current.toStdString();
         submissionMatches = submissionMatches && known && current == (*submitted_hotkeys_)[hotkeyIndex];
         if (submissionMatches) {
-            try { submissionMatches = normalizeHotkey(editor->text()) == (*submitted_hotkeys_)[hotkeyIndex]; }
+            try { submissionMatches = normalizeHotkey(editor->text(), allowPrimaryMouse) == (*submitted_hotkeys_)[hotkeyIndex]; }
             catch (const std::invalid_argument &) { submissionMatches = false; }
         }
         ++hotkeyIndex;
@@ -1388,16 +1510,10 @@ void MainWindow::renderHotkeys() {
             if (!editor->hasFocus() && !editor->isCapturing() && !editor->property("draftDirty").toBool())
                 editor->setText(current == QStringLiteral("none") ? tr("未设置") : current);
         }
-        auto *label = findChild<QLabel *>(QString::fromLatin1(option.field) + QStringLiteral("Runtime"));
-        label->setText(known ? tr("当前 Core：%1").arg(current == QStringLiteral("none") ? tr("未设置") : current)
-            : tr("当前 Core：未知或状态已过期"));
-        label->setToolTip(known ? current : QString{});
-        label->setAccessibleDescription(label->text());
     }
     if (hotkey_apply_pending_ && savedMatches && submissionMatches && !profiles_->isBusy()) {
-        hotkey_apply_pending_ = false; hotkey_message_ = tr("热键已确认并保存。");
+        hotkey_apply_pending_ = false; hotkey_message_.clear();
         submitted_hotkeys_.reset();
-        voiceCheck->setProperty("draftDirty", false);
         for (const auto &option : hotkeyOptions) {
             auto *editor = findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"));
             editor->setProperty("draftDirty", false);
@@ -1417,12 +1533,13 @@ void MainWindow::renderHotkeys() {
         return;
     }
     const bool capturing = hotkeyCaptureActive();
-    bool dirty = voiceCheck->property("draftDirty").toBool();
+    bool dirty = false;
     HotkeyValues values;
     for (std::size_t index = 0; index < hotkeyOptions.size(); ++index) {
         const auto name = QString::fromLatin1(hotkeyOptions[index].field);
         auto *editor = findChild<HotkeyEditor *>(name + QStringLiteral("Editor"));
-        const bool supported = index + 1 != hotkeyOptions.size() || (client_ && client_->supportsKeyTracking());
+        const bool supported = client_ && (name == QStringLiteral("hotkey_tracking_trigger") ? client_->supportsKeyTracking()
+            : name == QStringLiteral("hotkey_key_tracking_toggle") ? client_->supportsKeyTrackingToggle() : true);
         dirty = dirty || editor->property("draftDirty").toBool(); values[index] = editor->text();
         editor->setEnabled(ready && supported && !recording_pending_ && (!capturing || editor->isCapturing()));
         findChild<QPushButton *>(name + QStringLiteral("RecordButton"))->setEnabled(ready && supported && client_->supportsKeyTracking() && !capturing && !recording_pending_);
@@ -1451,9 +1568,10 @@ void MainWindow::renderHotkeys() {
         : dirty ? tr("热键未保存")
         : !allKnown ? tr("等待热键确认")
         : !savedMatches ? tr("当前绑定尚未保存")
-        : tr("热键已确认并保存");
+        : QString{};
     auto *label = findChild<QLabel *>(QStringLiteral("hotkeyDraftState"));
     label->setText(text); label->setAccessibleDescription(text);
+    label->setVisible(!text.isEmpty());
 }
 void MainWindow::applyHotkeys() {
     if (!canEditHotkeys() || hotkeyCaptureActive() || !profiles_->canApply() || parameter_edit_model_->hasDraft()) return;
@@ -1474,8 +1592,8 @@ void MainWindow::applyHotkeys() {
         }
         for (std::size_t index = 0; index < hotkeyOptions.size(); ++index)
             preferences[hotkeyOptions[index].field] = values[index].toStdString();
-        preferences["hotkey_voice_enabled"] = findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"))->isChecked();
-        preferences["key_tracking_enabled"] = status->value("key_tracking_enabled", false) && values.back() != QStringLiteral("none");
+        preferences["hotkey_voice_enabled"] = status->value("hotkey_voice_enabled", false);
+        preferences["key_tracking_enabled"] = status->value("key_tracking_enabled", false) && values[trackingTriggerIndex] != QStringLiteral("none");
         if (profiles_->applyPreferences(QByteArray::fromStdString(preferences.dump()))) {
             submitted_hotkeys_ = values; hotkey_apply_pending_ = true; hotkey_message_.clear();
         } else hotkey_message_ = tr("热键未提交，请核对状态或草稿冲突。");
@@ -1487,8 +1605,6 @@ void MainWindow::cancelHotkeyDraft() {
     const auto saved = profiles_ && profiles_->isLoaded()
         ? runtime::detail::objectFromJson(profiles_->preferences().toStdString()) : runtime::detail::Json::object();
     finishHotkeyRecording();
-    auto *voice = findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"));
-    voice->setProperty("draftDirty", false);
     for (const auto &option : hotkeyOptions) {
         auto *editor = findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"));
         editor->cancelCapture();
@@ -1498,7 +1614,7 @@ void MainWindow::cancelHotkeyDraft() {
         editor->setProperty("draftDirty", false);
     }
     hotkey_apply_pending_ = false; submitted_hotkeys_.reset();
-    hotkey_message_ = tr("热键草稿已恢复为最近确认值。"); renderControls();
+    hotkey_message_.clear(); renderControls();
 }
 void MainWindow::changePreview(const QString &command, bool enabled) {
     const auto *option = previewOption(command.toStdString());
@@ -1550,38 +1666,26 @@ void MainWindow::renderPreview() {
             : !enabledKnown ? tr("等待 Core 确认预览开关") : tr("当前状态或待确认请求不允许此操作");
         button->setToolTip(reason); button->setAccessibleDescription(reason);
     }
-    QString lifecycle = tr("未知");
-    if (fresh && status->contains("preview_state") && status->at("preview_state").is_string()) {
-        const auto value = status->at("preview_state").get<std::string>();
-        if (value == "disabled") lifecycle = tr("已关闭");
-        else if (value == "opening") lifecycle = tr("正在打开");
-        else if (value == "waiting_frame") lifecycle = tr("等待画面");
-        else if (value == "rendering") lifecycle = tr("正在渲染");
-        else if (value == "error") lifecycle = tr("预览错误");
-        else lifecycle = tr("未知状态：%1").arg(QString::fromStdString(value));
-    }
-    const auto metric = [&status, fresh](const char *field, bool floating = false) {
+    const auto metric = [&status, fresh](const char *field) {
         if (!fresh || !status->contains(field)) return QStringLiteral("未知");
         const auto &value = status->at(field);
         if (value.is_number_unsigned()) return QString::number(value.get<std::uint64_t>());
         if (value.is_number_integer() && value.get<std::int64_t>() >= 0) return QString::number(value.get<std::int64_t>());
-        if (floating && value.is_number_float() && std::isfinite(value.get<double>()) && value.get<double>() >= 0.0)
-            return QString::number(value.get<double>(), 'f', 1);
         return QStringLiteral("未知");
     };
-    auto text = tr("原生窗口：%1 · 帧率 %2 FPS").arg(lifecycle, metric("preview_fps", true));
+    QStringList issues;
     if (fresh && status->contains("preview_error") && status->at("preview_error").is_string()
             && !status->at("preview_error").get_ref<const std::string &>().empty())
-        text += tr("\n错误：%1").arg(QString::fromStdString(status->at("preview_error").get<std::string>()));
+        issues.push_back(tr("%1：预览异常，请查看诊断。").arg(QString::fromStdString(status->at("preview_error").get<std::string>()).left(512)));
     if (fresh && status->contains("capture_config_valid") && status->at("capture_config_valid").is_boolean()
             && !status->at("capture_config_valid").get<bool>()) {
-        text += tr("\n捕获配置无效：请核对目标窗口和捕获输出。");
-        if (status->contains("capture_fallback_reason") && status->at("capture_fallback_reason").is_string())
-            text += tr(" 回退原因：%1").arg(QString::fromStdString(status->at("capture_fallback_reason").get<std::string>()).left(512));
+        issues.push_back(tr("捕获配置无效；请核对目标窗口和输出，原因见捕获与帧详情。"));
     }
-    if (!fresh) text += tr("\n预览控制不可用：%1；等待已验证连接和新鲜状态。").arg(state_->sourceText());
-    else if (!ready) text += tr("\n预览控制不可用：等待运行操作或关闭流程结束。");
-    updateLabel("previewState", text);
+    if (!fresh) issues.push_back(state_->connection() == RuntimeStateModel::Connection::Connected
+        ? tr("状态已过期，请刷新。") : tr("未连接，预览操作不可用。"));
+    else if (!ready) issues.push_back(tr("操作待确认，预览暂不可操作。"));
+    updateLabel("previewFeedback", issues.join(QLatin1Char('\n')));
+    findChild<QLabel *>(QStringLiteral("previewFeedback"))->setVisible(!issues.isEmpty());
     updateLabel("previewCaptureState", tr("捕获状态：%1").arg(state_->groupText(5)));
     updateLabel("previewCounters", tr("发布 %1 · 覆盖 %2 · 克隆 %3\n%4")
         .arg(metric("preview_publish_count"), metric("preview_overwrite_count"), metric("preview_clone_count"), state_->sourceText()));
@@ -1592,7 +1696,7 @@ void MainWindow::renderAxisControls() {
         const auto *value = parameter_edit_model_->currentValue(axis_request_->first);
         const bool confirmed = fresh && value && *value == axis_request_->second;
         axis_message_ = confirmed
-            ? tr("本轴运行值已确认。") : tr("修改尚未确认，请核对配置状态。");
+            ? QString{} : tr("修改尚未确认，请核对配置状态。");
         if (confirmed)
             for (const auto *axis : {"X", "Y"})
                 if (axis_request_->first == "control." + QString::fromLatin1(axis).toLower().toStdString() + "_tracking_ratio")
@@ -1618,10 +1722,6 @@ void MainWindow::renderAxisControls() {
             : tr("需要确认运行配置，且没有草稿、活动编辑或测试保护。");
         check->setToolTip(help); check->setAccessibleDescription(help);
         const auto *ratioValue = parameter_edit_model_->currentValue(parameter + "_tracking_ratio");
-        auto *ratio = findChild<QLabel *>(prefix + QStringLiteral("RatioCurrent"));
-        setStatusText(ratio, ratioValue ? tr("%1跟踪需求比例：%2")
-            .arg(fresh ? tr("运行") : tr("上次"), parameter_edit_model_->valueText(parameter + "_tracking_ratio", *ratioValue))
-            : tr("运行跟踪需求比例：未知"));
         auto *editor = findChild<QLineEdit *>(prefix + QStringLiteral("RatioEditor"));
         const auto *currentRatio = ratioValue ? std::get_if<double>(ratioValue) : nullptr;
         if (editor->property("draftDirty").toBool() && close_save_pending_ && profiles_ && !profiles_->isBusy()
@@ -1662,7 +1762,6 @@ void MainWindow::renderBodyHeight() {
     auto *adaptive = findChild<QCheckBox *>(QStringLiteral("headBodyAdaptiveCheck"));
     auto *height = findChild<QSlider *>(QStringLiteral("bodyHeightSlider"));
     auto *percent = findChild<QSpinBox *>(QStringLiteral("bodyHeightPercent"));
-    auto *current = findChild<QLabel *>(QStringLiteral("bodyHeightCurrent"));
     auto *feedback = findChild<QLabel *>(QStringLiteral("bodyHeightFeedback"));
     const auto *value = parameter_edit_model_->currentValue("control.body_anchor_offset_ratio");
     const auto *offset = value ? std::get_if<double>(value) : nullptr;
@@ -1670,7 +1769,7 @@ void MainWindow::renderBodyHeight() {
     if (body_height_request_ && profiles_ && !profiles_->isBusy()) {
         const bool confirmed = validCurrent && parameter_edit_model_->runtimeConnected() && *offset == *body_height_request_;
         if (confirmed) body_height_dirty_ = false;
-        body_height_message_ = confirmed ? tr("运行值已确认。") : tr("本次修改尚未确认，选择值已保留，请核对配置状态。");
+        body_height_message_ = confirmed ? QString{} : tr("本次修改尚未确认，选择值已保留，请核对配置状态。");
         body_height_request_.reset();
     }
     if (!body_height_dirty_) {
@@ -1683,7 +1782,7 @@ void MainWindow::renderBodyHeight() {
     const auto *enabled = adaptiveValue ? std::get_if<bool>(adaptiveValue) : nullptr;
     if (head_body_request_ && profiles_ && !profiles_->isBusy()) {
         const bool confirmed = fresh && enabled && *enabled == *head_body_request_;
-        body_height_message_ = confirmed ? tr("运行值已确认。") : tr("修改尚未确认，请核对配置状态。");
+        body_height_message_ = confirmed ? QString{} : tr("修改尚未确认，请核对配置状态。");
         head_body_request_.reset();
     }
     {
@@ -1691,12 +1790,6 @@ void MainWindow::renderBodyHeight() {
         adaptive->setTristate(!fresh || !enabled);
         adaptive->setCheckState(fresh && enabled ? *enabled ? Qt::Checked : Qt::Unchecked : Qt::PartiallyChecked);
     }
-    setStatusText(current, validCurrent ? tr("%1：%2%")
-        .arg(fresh ? tr("运行高度") : tr("上次高度"), QString::number((0.5 - *offset) * 100.0, 'g', 6)) : tr("运行高度：未知"));
-    current->setToolTip(validCurrent ? tr("身体偏移比例：%1；精确值可在跟踪参数中查看。")
-        .arg(parameter_edit_model_->valueText("control.body_anchor_offset_ratio", *value)) : QString{});
-    current->setAccessibleDescription(current->toolTip());
-    setStatusText(findChild<QLabel *>(QStringLiteral("currentAimPoint")), tr("当前瞄点：%1").arg(state_->aimPointText()));
     const bool available = profiles_ && profiles_->canApply() && fresh && validCurrent && !controller_->hasPending()
         && !controller_->isBusy() && !parameter_edit_model_->hasDraft() && !basicDraftActive(false)
         && !startup_pending_ && !closing_ && !close_requested_ && !close_waiting_ && !body_height_request_ && !head_body_request_;
@@ -1805,14 +1898,12 @@ void MainWindow::renderControls() {
         }
     }
     auto *operation = findChild<QLabel *>(QStringLiteral("operationState"));
-    const auto text = controller_->operationText();
     const bool pendingOperation = controller_->isBusy() || controller_->hasPending();
-    auto operationSummary = protectedSession ? tr("性能测试保护中：请等待收尾，或明确选择后台继续")
-        : !ready ? tr("运行状态尚未确认，请查看运行页状态") : tr("运行状态已确认，可在运行页操作");
-    if (!text.isEmpty()) operationSummary += tr(" · 最近结果：%1").arg(text);
+    auto operationSummary = pendingOperation ? tr("操作待确认，请稍候")
+        : protectedSession ? tr("性能测试保护中，请等待收尾") : QString{};
     if (close_save_failed_) operationSummary += tr(" · 关闭已取消：配置尚未保存");
     if (close_benchmark_failed_) operationSummary += tr(" · 关闭已取消：测试收尾未确认");
-    setStatusText(operation, pendingOperation ? text : operationSummary);
+    setStatusText(operation, operationSummary);
     statusProperties(operation, pendingOperation || protectedSession ? QStringLiteral("warning") : QString{}, pendingOperation);
     updateSummary();
     renderAxisControls();
@@ -2090,14 +2181,13 @@ QByteArray MainWindow::closeDraftPreferences() const {
         const auto *field = hotkeyOptions[index].field;
         const auto *editor = findChild<HotkeyEditor *>(QString::fromLatin1(field) + QStringLiteral("Editor"));
         hotkeys[index] = editor->property("draftDirty").toBool() ? editor->text()
-            : QString::fromStdString(status->at(field).get<std::string>());
+            : QString::fromStdString(std::string_view(field) == "hotkey_key_tracking_toggle" && client_ && !client_->supportsKeyTrackingToggle()
+                && !status->contains(field) ? std::string("none") : status->at(field).get<std::string>());
     }
     hotkeys = normalizeHotkeySet(hotkeys);
     for (std::size_t index = 0; index < hotkeyOptions.size(); ++index) values[hotkeyOptions[index].field] = hotkeys[index].toStdString();
-    const auto *voice = findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"));
-    values["hotkey_voice_enabled"] = voice->property("draftDirty").toBool()
-        ? voice->isChecked() : status->value("hotkey_voice_enabled", false);
-    values["key_tracking_enabled"] = status->value("key_tracking_enabled", false) && hotkeys.back() != QStringLiteral("none");
+    values["hotkey_voice_enabled"] = status->value("hotkey_voice_enabled", false);
+    values["key_tracking_enabled"] = status->value("key_tracking_enabled", false) && hotkeys[trackingTriggerIndex] != QStringLiteral("none");
     return QByteArray::fromStdString(SettingsStore::validateValues(values.dump()));
 }
 
@@ -2179,40 +2269,42 @@ void MainWindow::pollRuntime() {
 }
 void MainWindow::renderLogs() {
     if (!logs_) return;
-    auto text = logs_->stateText() + tr("；界面已移出 %1 条").arg(log_model_->evictedCount());
-    if (!log_error_.isEmpty()) text += tr("；%1").arg(log_error_);
+    QStringList issues;
+    if (!log_error_.isEmpty()) issues.append(log_error_);
+    if (logs_->stateText().startsWith(tr("读取失败"))) issues.append(tr("日志文件读取失败"));
     const auto health = log_writer_ ? log_writer_->health() : runtime::LogHealth{};
     if (log_writer_) {
-        text += tr("；GUI 丢弃 %1 / IO 错误 %2").arg(health.overrun).arg(health.errors);
-        if (!health.last_error.empty()) text += tr("；%1").arg(QString::fromStdString(health.last_error));
+        if (health.overrun) issues.append(tr("GUI日志曾发生丢弃"));
+        if (health.errors) issues.append(tr("GUI日志写入异常"));
+        if (!health.last_error.empty()) issues.append(QString::fromStdString(health.last_error));
     }
     const auto status = state_->snapshot();
-    bool coreLogIssue = false;
     if (state_->isFresh() && status && status->contains("runtime_log_overrun_count")
             && status->at("runtime_log_overrun_count").is_number_unsigned()
             && status->contains("runtime_log_error_count") && status->at("runtime_log_error_count").is_number_unsigned()) {
-        coreLogIssue = status->at("runtime_log_overrun_count").get<std::uint64_t>() != 0
-            || status->at("runtime_log_error_count").get<std::uint64_t>() != 0;
-        text += tr("；Core 丢弃 %1 / IO 错误 %2")
-            .arg(status->at("runtime_log_overrun_count").get<std::uint64_t>())
-            .arg(status->at("runtime_log_error_count").get<std::uint64_t>());
-        for (const auto *key : {"runtime_log_last_error", "runtime_log_last_critical_error"}) {
+        if (status->at("runtime_log_overrun_count").get<std::uint64_t>()) issues.append(tr("Core日志曾发生丢弃"));
+        if (status->at("runtime_log_error_count").get<std::uint64_t>()) issues.append(tr("Core日志写入异常"));
+        for (const auto *key : {"runtime_log_last_error"}) {
             if (status->contains(key) && status->at(key).is_string()) {
                 const auto value = QString::fromStdString(status->at(key).get<std::string>()).left(1024);
-                if (!value.isEmpty()) { coreLogIssue = true; text += tr("；%1").arg(value); }
+                if (!value.isEmpty()) issues.append(value);
             }
         }
-    } else text += tr("；Core 日志健康状态未知");
-    auto *label = findChild<QLabel *>(QStringLiteral("logState"));
-    label->setTextFormat(Qt::PlainText);
-    if (label->text() != text) { label->setText(text); label->setAccessibleDescription(text); }
-    const bool recordedErrors = logs_->errorCount() || health.errors || health.overrun || health.critical
-        || !log_error_.isEmpty() || coreLogIssue;
-    const auto summary = recordedErrors ? tr("日志服务有诊断记录，请展开技术详情")
-        : !log_writer_ ? tr("等待日志来源") : logs_->isPaused() ? tr("显示已暂停；各进程继续保存日志")
-        : tr("最近日志实时更新；各进程独立保存");
-    auto *overview = findChild<QLabel *>(QStringLiteral("logSummary"));
-    setStatusText(overview, summary); statusProperties(overview, recordedErrors ? QStringLiteral("warning") : QString{});
+    }
+    const auto text = issues.join(QStringLiteral("；"));
+    if (text != log_health_message_) {
+        const bool recovering = text.isEmpty() && !log_health_message_.isEmpty();
+        log_health_message_ = text;
+        if (text.isEmpty() && !recovering) return;
+        LogEntry entry;
+        entry.time = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+        entry.level = recovering ? QStringLiteral("info") : QStringLiteral("warning"); entry.module = QStringLiteral("diagnostic");
+        entry.producer = QStringLiteral("desktop"); entry.instance = context_ ? QString::fromStdString(context_->instance_id) : QString{};
+        entry.message = recovering ? tr("LOG_SERVICE_RECOVERED · 当前日志读写异常已解除")
+            : tr("LOG_SERVICE_DEGRADED · 日志读写异常；%1").arg(text);
+        entry.message = ErrorPresenter::redact(entry.message);
+        log_model_->appendBatch({entry});
+    }
 }
 void MainWindow::renderRuntime() {
     renderLogs();
@@ -2249,7 +2341,6 @@ void MainWindow::renderRuntime() {
     }
     findChild<QProgressBar *>(QStringLiteral("connectingProgress"))->setVisible(connecting);
     if (connecting || connected) findChild<QLabel *>(QStringLiteral("instanceErrorBanner"))->hide();
-    update(QStringLiteral("runStateSummary"), state_->connectionText() + tr(" · ") + state_->coreText() + tr("。新启动的 Core 在配置确认后运行；编辑或恢复冲突时保持暂停。"));
     QStringList runIssues;
     bool runError = false;
     if (state_->isFresh() && snapshot) {
@@ -2265,7 +2356,7 @@ void MainWindow::renderRuntime() {
         const auto fallback = textField("capture_fallback_reason");
         if ((!requested.isEmpty() && !effective.isEmpty() && requested != effective)
                 || (!fallback.isEmpty() && fallback != QStringLiteral("none")))
-            runIssues.push_back(tr("捕获已回退；请核对目标窗口和输出，在运行环境详情查看原因。"));
+            runIssues.push_back(tr("捕获已回退；原因见运行环境与状态详情。"));
         const auto error = textField("last_error");
         if (!error.isEmpty()) { runError = true; runIssues.push_back(tr("Core 报告错误：%1；请查看诊断。").arg(error.left(512))); }
     }
@@ -2278,16 +2369,12 @@ void MainWindow::renderRuntime() {
     for (int index = 0; index < 8; ++index) update(QStringLiteral("statusDetail%1").arg(index), index == 0
         ? state_->connectionText() + tr(" · ") + state_->coreText() : state_->groupText(index));
     update(QStringLiteral("statusDataSource"), source);
-    update(QStringLiteral("statusCardsSource"), source);
     bool typographyChanged = false;
     for (int index = 0; index < 4; ++index) {
         auto *value = statusCards_.at(index)->findChild<QLabel *>(QStringLiteral("metricValue"));
-        auto *origin = statusCards_.at(index)->findChild<QLabel *>(QStringLiteral("metricSource"));
-        if (!value || !origin) throw std::runtime_error("WINDOW_STATE_CARD");
+        if (!value) throw std::runtime_error("WINDOW_STATE_CARD");
         const auto text = state_->cardValue(index);
         if (value->text() != text) value->setText(text);
-        if (origin->text() != source) origin->setText(source);
-        origin->hide();
         value->setToolTip(text + QLatin1Char('\n') + source);
         value->setAccessibleDescription(value->toolTip());
         const bool unavailable = !state_->isFresh() || text.contains(tr("未获取"));
@@ -2297,25 +2384,16 @@ void MainWindow::renderRuntime() {
         }
     }
     if (typographyChanged) applyTypography(*cards_);
-    const auto compact = tr("性能 %1 · 延迟 %2 · GPU/Runtime %3 · 捕获/跟踪 %4 · %5")
-        .arg(state_->cardValue(0), state_->cardValue(1), state_->cardValue(2), state_->cardValue(3), source);
+    const auto compact = tr("性能 %1 · 延迟 %2 · GPU/Runtime %3 · 捕获/跟踪 %4")
+        .arg(state_->cardValue(0), state_->cardValue(1), state_->cardValue(2), state_->cardValue(3));
     if (compactSummary_->text() != compact) compactSummary_->setText(compact);
-    if (instanceLocation_->text() != state_->instanceText()) instanceLocation_->setText(state_->instanceText());
-    instanceLocation_->setAccessibleDescription(instanceLocation_->text());
-    auto *identity = findChild<QLabel *>(QStringLiteral("diagnosticIdentity"));
-    const auto identityText = !context_ ? tr("运行身份：尚未加载")
-        : tr("应用：%1\nRuntime：%2\n发行：%3\n构建：%4\n数据域：%5")
-            .arg(QString::fromStdString(context_->app_version)).arg(QString::fromStdString(context_->runtime_id))
-            .arg(QString::fromStdString(context_->release_id)).arg(QString::fromStdString(context_->build_id))
-            .arg(QString::fromStdString(context_->namespace_id));
-    setStatusText(identity, identityText); identity->setAccessibleDescription(identity->text());
     updatePollingBudget();
     renderControls();
 }
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
     if (event->type() == QEvent::Resize) {
-        for (const auto *name : {"runPage", "previewPage", "trackingContentScroll", "parameterTable"}) {
+        for (const auto *name : {"runPage", "previewPage", "otherFeaturesPage", "hotkeysPage", "trackingContentScroll", "parameterTable"}) {
             auto *page = findChild<QAbstractScrollArea *>(QString::fromLatin1(name));
             if (page && watched == page->viewport()) {
                 QTimer::singleShot(0, this, &MainWindow::updateSummary);
@@ -2331,8 +2409,7 @@ void MainWindow::resizeEvent(QResizeEvent *event) {
 }
 
 void MainWindow::setDataLocation(const QString &path) {
-    dataLocation_->setText(tr("数据位置：%1").arg(path));
-    dataLocation_->setAccessibleDescription(dataLocation_->text());
+    statusBar()->setAccessibleDescription(tr("数据位置：%1").arg(path));
 }
 
 void MainWindow::showEvent(QShowEvent *event) {
@@ -2351,7 +2428,7 @@ void MainWindow::showEvent(QShowEvent *event) {
 }
 
 void MainWindow::updateSummary() {
-    if (!cards_ || !compactSummary_ || !dataLocation_)
+    if (!cards_ || !compactSummary_)
         return;
     auto *runPage = findChild<QScrollArea *>(QStringLiteral("runPage"));
     const auto runMargins = runPage->widget()->layout()->contentsMargins();
@@ -2400,12 +2477,10 @@ void MainWindow::updateSummary() {
     const bool compact = height() < 600;
     auto *summary = findChild<QScrollArea *>(QStringLiteral("summaryArea"));
     auto *operation = findChild<QLabel *>(QStringLiteral("operationState"));
-    operation->setVisible(!operation->text().isEmpty() && operation->text() != tr("等待连接 Core；启动保持暂停")
-        && operation->text() != tr("运行状态已确认，可在运行页操作"));
+    operation->setVisible(!operation->text().isEmpty());
     auto *header = findChild<QGridLayout *>(QStringLiteral("summaryHeaderLayout"));
-    const QStringList headerNames = {QStringLiteral("windowTitleLabel"), QStringLiteral("connectionState"),
-        QStringLiteral("coreState"), QStringLiteral("saveState")};
-    int headerWidth = header->horizontalSpacing() * 3;
+    const QStringList headerNames = {QStringLiteral("windowTitleLabel"), QStringLiteral("connectionState")};
+    int headerWidth = header->horizontalSpacing();
     for (const auto &name : headerNames) headerWidth += findChild<QLabel *>(name)->sizeHint().width();
     const bool wrapHeader = headerWidth > width() - 24;
     if (!header->property("wrapped").isValid() || header->property("wrapped").toBool() != wrapHeader) {
@@ -2414,7 +2489,6 @@ void MainWindow::updateSummary() {
             header->removeWidget(label); header->addWidget(label, wrapHeader ? index / 2 : 0, wrapHeader ? index % 2 : index);
         }
         header->setColumnStretch(1, 1);
-        header->setColumnStretch(3, wrapHeader ? 0 : 1);
         header->setProperty("wrapped", wrapHeader);
     }
     auto *summaryLayout = summary->widget()->layout();
@@ -2426,7 +2500,6 @@ void MainWindow::updateSummary() {
     layout->setSpacing(compact ? 8 : 12);
     cards_->setVisible(!compact);
     compactSummary_->setVisible(compact);
-    findChild<QLabel *>(QStringLiteral("statusCardsSource"))->setVisible(!compact);
     auto *navigation = findChild<QListWidget *>(QStringLiteral("pageNavigation"));
     navigation->setFixedWidth((std::max)(136, navigation->fontMetrics().horizontalAdvance(tr("实时预览")) + 32));
     for (int row = 0; row < navigation->count(); ++row)
@@ -2434,12 +2507,10 @@ void MainWindow::updateSummary() {
     for (const auto *name : {"runPage", "previewPage", "otherFeaturesPage", "hotkeysPage", "diagnosticsPage"}) {
         auto *page = findChild<QScrollArea *>(QString::fromLatin1(name));
         const bool small = compact || page->viewport()->height() < page->fontMetrics().height() * 16;
-        for (const auto *suffix : {"Title", "Subtitle"})
-            findChild<QLabel *>(page->objectName() + QString::fromLatin1(suffix))->setVisible(!small);
+        findChild<QLabel *>(page->objectName() + QStringLiteral("Title"))->setVisible(!small);
         page->widget()->layout()->setContentsMargins(small ? 8 : 12, small ? 8 : 12, small ? 8 : 12, small ? 8 : 12);
         page->widget()->layout()->setSpacing(small ? 8 : 10);
     }
-    findChild<QLabel *>(QStringLiteral("runStateSummary"))->setVisible(!compact && !state_->isFresh());
     auto *previewGrid = findChild<QGridLayout *>(QStringLiteral("previewOptionsLayout"));
     int optionWidth = 0;
     for (const auto &option : previewOptions)
@@ -2460,17 +2531,70 @@ void MainWindow::updateSummary() {
         auto *editor = findChild<HotkeyEditor *>(QString::fromLatin1(option.field) + QStringLiteral("Editor"));
         editor->setMaximumWidth(editor->fontMetrics().horizontalAdvance(QStringLiteral("Ctrl+Shift+NumPadEnter")) + 32);
     }
+    const auto reflow = [this](const char *layoutName, const QStringList &names, int maximumColumns, int availableWidth) {
+        auto *grid = findChild<QGridLayout *>(QString::fromLatin1(layoutName));
+        int columns = 1;
+        for (int candidate = maximumColumns; candidate > 1; --candidate) {
+            QList<int> widths(candidate, 0);
+            for (int index = 0; index < names.size(); ++index)
+                widths[index % candidate] = (std::max)(widths[index % candidate],
+                    findChild<QWidget *>(names[index])->sizeHint().width());
+            int required = (candidate - 1) * grid->horizontalSpacing();
+            for (int width : widths) required += width;
+            if (required <= availableWidth) { columns = candidate; break; }
+        }
+        if (grid->property("columns").toInt() != columns) {
+            for (int index = 0; index < names.size(); ++index) {
+                auto *widget = findChild<QWidget *>(names[index]);
+                grid->removeWidget(widget); grid->addWidget(widget, index / columns, index % columns);
+            }
+            for (int column = 0; column < maximumColumns; ++column)
+                grid->setColumnStretch(column, column < columns ? 1 : 0);
+            grid->setProperty("columns", columns);
+        }
+        return columns;
+    };
+    auto *otherPage = findChild<QScrollArea *>(QStringLiteral("otherFeaturesPage"));
+    const int moduleColumns = reflow("otherFeatureModulesLayout",
+        {QStringLiteral("headBodyGroup"), QStringLiteral("keyTrackingGroup"), QStringLiteral("hotkeyVoiceGroup")},
+        3, otherPage->viewport()->width() - 32);
+    auto *modules = findChild<QGridLayout *>(QStringLiteral("otherFeatureModulesLayout"));
+    auto *axes = findChild<QWidget *>(QStringLiteral("axisControlsGroup"));
+    modules->removeWidget(axes); modules->addWidget(axes, (3 + moduleColumns - 1) / moduleColumns, 0, 1, moduleColumns);
+    const int axisColumns = reflow("axisControlsLayout", {QStringLiteral("axisXControls"), QStringLiteral("axisYControls")},
+        2, otherPage->viewport()->width() - 64);
+    auto *axisGrid = findChild<QGridLayout *>(QStringLiteral("axisControlsLayout"));
+    for (int column = 0; column <= 2; ++column)
+        axisGrid->setColumnStretch(column, column == axisColumns ? 1 : 0);
+    QStringList bindingRows;
+    for (auto index : hotkeyDisplayOrder)
+        bindingRows.push_back(QString::fromLatin1(hotkeyOptions[index].field) + QStringLiteral("Row"));
+    const int bindingColumns = reflow("hotkeyBindingsLayout", bindingRows, 2,
+        findChild<QScrollArea *>(QStringLiteral("hotkeysPage"))->viewport()->width() - 64);
+    auto *bindingGrid = findChild<QGridLayout *>(QStringLiteral("hotkeyBindingsLayout"));
+    for (int column = 0; column <= 2; ++column)
+        bindingGrid->setColumnStretch(column, column == bindingColumns ? 1 : 0);
+    QWidget *previous = nullptr;
+    for (auto index : hotkeyDisplayOrder)
+        for (const auto *suffix : {"Editor", "RecordButton", "ClearButton"}) {
+            auto *widget = findChild<QWidget *>(QString::fromLatin1(hotkeyOptions[index].field) + QString::fromLatin1(suffix));
+            if (previous) QWidget::setTabOrder(previous, widget);
+            previous = widget;
+        }
+    QWidget::setTabOrder(previous, findChild<QWidget *>(QStringLiteral("applyHotkeysButton")));
+    reflow("diagnosticActionsLayout",
+        {QStringLiteral("logProducerFilter"), QStringLiteral("copyLogButton"), QStringLiteral("copyErrorCodeButton"),
+            QStringLiteral("errorDetailsButton"), QStringLiteral("exportDiagnosticsButton"), QStringLiteral("exportSelectedDiagnosticsButton")},
+        6, findChild<QScrollArea *>(QStringLiteral("diagnosticsPage"))->viewport()->width() - 32);
     auto *benchmarkPage = findChild<QScrollArea *>(QStringLiteral("benchmarkPage"));
     const bool compactBenchmark = compact || benchmarkPage->viewport()->height() < benchmarkPage->fontMetrics().height() * 16;
-    for (const auto *name : {"benchmarkPageTitle", "benchmarkPageSubtitle"})
-        findChild<QLabel *>(QString::fromLatin1(name))->setVisible(!compactBenchmark);
+    findChild<QLabel *>(QStringLiteral("benchmarkPageTitle"))->setVisible(!compactBenchmark);
     benchmarkPage->widget()->layout()->setContentsMargins(compactBenchmark ? 8 : 16, compactBenchmark ? 8 : 16,
         compactBenchmark ? 8 : 16, compactBenchmark ? 8 : 16);
     benchmarkPage->widget()->layout()->setSpacing(compactBenchmark ? 8 : 16);
     auto *tracking = findChild<QScrollArea *>(QStringLiteral("trackingPage"));
     const bool compactTracking = compact || tracking->viewport()->height() < tracking->fontMetrics().height() * 16;
-    for (const auto *name : {"trackingPageTitle", "trackingPageSubtitle"})
-        findChild<QLabel *>(QString::fromLatin1(name))->setVisible(!compactTracking);
+    findChild<QLabel *>(QStringLiteral("trackingPageTitle"))->setVisible(!compactTracking);
     auto *trackingLayout = tracking->widget()->layout();
     trackingLayout->setContentsMargins(compactTracking ? 8 : 16, compactTracking ? 8 : 16,
         compactTracking ? 8 : 16, compactTracking ? 8 : 16);

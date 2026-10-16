@@ -94,10 +94,11 @@ if(BUILD_TESTING)
     find_package(Qt6 6.11.3 EXACT REQUIRED COMPONENTS Test)
     qt_add_executable(DiagnosticServiceTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/DiagnosticServiceTests.cpp"
+        models/LogModel.cpp models/LogModel.hpp
         services/ErrorPresenter.cpp services/ErrorPresenter.hpp
         services/DiagnosticService.cpp services/DiagnosticService.hpp
         services/StoreFiles.cpp services/StoreFiles.hpp)
-    target_link_libraries(DiagnosticServiceTests PRIVATE Qt6::Core Qt6::Test aime_runtime)
+    target_link_libraries(DiagnosticServiceTests PRIVATE Qt6::Gui Qt6::Test aime_runtime)
     target_include_directories(DiagnosticServiceTests PRIVATE services "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     set_target_properties(DiagnosticServiceTests PROPERTIES WIN32_EXECUTABLE FALSE
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
@@ -132,7 +133,8 @@ if(BUILD_TESTING)
     set_tests_properties(BenchmarkResultsViewTests PROPERTIES FIXTURES_REQUIRED AnalysisPackageFixtures)
     qt_add_executable(LogServiceTests MANUAL_FINALIZATION
         "${PROJECT_SOURCE_DIR}/tests/desktop/LogServiceTests.cpp"
-        services/LogService.cpp services/LogService.hpp models/LogModel.cpp models/LogModel.hpp)
+        services/LogService.cpp services/LogService.hpp models/LogModel.cpp models/LogModel.hpp
+        services/ErrorPresenter.cpp services/ErrorPresenter.hpp)
     target_link_libraries(LogServiceTests PRIVATE Qt6::Widgets Qt6::Test aime_runtime)
     target_include_directories(LogServiceTests PRIVATE "${AIME_NLOHMANN_JSON_INCLUDE_DIR}")
     target_compile_definitions(LogServiceTests PRIVATE "AIME_LOG_GUI_FIXTURES=\"${CMAKE_BINARY_DIR}/log-gui-fixtures\"")

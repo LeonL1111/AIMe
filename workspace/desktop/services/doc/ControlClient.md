@@ -22,7 +22,7 @@ The nine original preview commands are whitelisted through PreviewOptions. `send
 
 The original parameter ack has revision/manifest/profile/lock fields, independently of ordinary status. `commandAck` carries it without changing `statusJson` or inventing runtime values. A subsequent parameter read is coalesced automatically. Parameter CAS uses the separate large-response budget. After an unconfirmed CAS, writes are blocked until a parameter snapshot is read; the client does not retry the mutation. The operation coordinator must still verify expected hashes/revision and decide whether disk saving is permitted.
 
-`sendCommand` also carries the four original `set_hotkey_*` commands with nonempty, NUL-free strings of at most64 UTF-8 bytes. The coordinator validates the complete hotkey set with SettingsStore before submission; Core retains its original grammar and conflict validation. Each accepted response is still an authoritative status ack.
+`sendCommand` carries the existing action-binding commands and `set_hotkey_key_tracking_toggle` with nonempty, NUL-free strings of at most64 UTF-8 bytes. `supportsKeyTrackingToggle()` reports the authenticated `key_tracking_toggle.v1` capability. `configureKeyTracking` sends the complete supported action set and the tracking trigger through the existing atomic command; peers without the new capability receive the previous action set. The coordinator validates complete Settings preferences before submission, and Core retains grammar and conflict validation. Each accepted response is still an authoritative status ack.
 
 ## Class Overview
 

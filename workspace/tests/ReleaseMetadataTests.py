@@ -8,7 +8,7 @@ def main():
     project = json.loads((ROOT / "AIMe.json").read_text(encoding="utf-8"))
     contract = json.loads((ROOT / "workspace/MODEL_CONTRACT.json").read_text(encoding="utf-8"))
     assert project["name"] == "AIMe"
-    assert project["version"] == "v2.1.1" and project["runtime"] == "r2"
+    assert project["version"] == "v2.1.2" and project["runtime"] == "r2"
     context_schema = json.loads((ROOT / "workspace/contracts/RuntimeContext.schema.json").read_text(encoding="utf-8"))
     assert context_schema["properties"]["app_version"]["const"] == project["version"]
     release_pattern = context_schema["properties"]["release_id"]["anyOf"][0]["pattern"]

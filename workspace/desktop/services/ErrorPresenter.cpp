@@ -16,6 +16,8 @@ namespace {
 QString tr(const char *source) { return QCoreApplication::translate("ErrorPresenter", source); }
 struct Explanation { const char *code, *reason, *action; };
 constexpr Explanation eventExplanations[] = {
+    {"IMPORT_JSON_INVALID", "所选文件不是有效的 JSON 配置，导入未完成。", "选择有效的 v1 settings.json 后重试；当前配置已保留。"},
+    {"DIAGNOSTIC_OPEN_DIRECTORY_FAILED", "诊断文件已保存，但无法打开所在文件夹。", "复制保存路径，在文件管理器中打开。"},
     {"CORE_INPUT_LIBRARY_SHA256", "输入库完整性校验失败，输入输出已关闭。", "使用完整且匹配的当前版本载荷，核对输入库完整性后重试。"},
     {"INPUT_LIBRARY_LOAD_FAILED", "输入库加载失败，输入输出已关闭。", "检查输入库、依赖和原生加载错误，再重新检查输入后端。"},
     {"INPUT_EXPORT_MISSING", "输入库缺少所需导出接口。", "使用当前版本匹配的完整输入库，不要从其他版本复制 DLL。"},
@@ -94,7 +96,7 @@ PresentedError ErrorPresenter::describe(const QString &raw, const QString &stage
     } else if (c.contains(QStringLiteral("CREDENTIAL")) || c.contains(QStringLiteral("AUTHENTICATION")) || c.contains(QStringLiteral("AUTHORIZATION"))) {
         result.reason = tr("当前实例的凭据不可用或授权校验失败。");
         result.action = tr("重新连接同一版本的已验证实例；不要复制或手动编辑凭据文件。");
-    } else if (c.contains(QStringLiteral("HARDWARE_BUSY")) || c.contains(QStringLiteral("PORT")) || c.contains(QStringLiteral("ENDPOINT"))) {
+    } else if (c.contains(QStringLiteral("HARDWARE_BUSY")) || c.split(QLatin1Char('_')).contains(QStringLiteral("PORT")) || c.contains(QStringLiteral("ENDPOINT"))) {
         result.reason = tr("硬件资源或控制端口已被占用，或端点不符合当前协议。");
         result.action = tr("正常停止占用资源的 AIMe 实例，再通过当前面板启动或重新连接。");
     } else if (c.contains(QStringLiteral("GPU")) || c.contains(QStringLiteral("CUDA")) || c.contains(QStringLiteral("DRIVER")) || c.contains(QStringLiteral("HARDWARE"))) {
@@ -159,7 +161,26 @@ PresentedError ErrorPresenter::describe(const runtime::ErrorEvent &event, const 
     result.eventId = QString::fromStdString(event.event_id);
     result.nativeDomain = event.native_domain == runtime::NativeErrorDomain::None ? QString{} : QString::fromLatin1(runtime::errorName(event.native_domain));
     result.nativeCode = event.native_value ? QString::fromStdString(std::to_string(*event.native_value)) : QString{};
-    result.event = event; return result;
+    result.event = event;
+    if (event.result == runtime::ErrorResult::Cancelled) {
+        result.reason = tr("操作已取消。");
+        result.action = tr("按需重新发起操作；原事件证据可在详情中查看。");
+    } else if (event.result == runtime::ErrorResult::Succeeded) {
+        result.reason = tr("操作已完成；当前事件代码尚无专用说明。");
+        result.action = tr("核对当前状态；必要时导出诊断了解事件详情。");
+        if (event.code == "INPUT_BACKEND_READY") {
+            result.reason = event.stage == runtime::ErrorStage::Initialize ? tr("输入后端已初始化。")
+                : event.stage == runtime::ErrorStage::SwitchBackend ? tr("输入后端已切换。") : tr("输入后端已就绪。");
+            result.action = tr("核对当前输入后端，再按需进行受控验证。");
+        } else if (event.code == "INPUT_DESKTOP_OBSERVED" && event.stage == runtime::ErrorStage::Verify) {
+            result.reason = tr("受控输入验证已观察到预期桌面效果。");
+            result.action = tr("核对验证结果，再按需继续操作。");
+        } else if (event.code == "INPUT_DISPATCH_FAILED" && event.state == runtime::ErrorState::Ready) {
+            result.reason = tr("输入分发已恢复。");
+            result.action = tr("核对输入状态，再按需继续操作。");
+        }
+    }
+    return result;
 }
 QString ErrorPresenter::text(const PresentedError &error) {
     return tr("阶段：%1 · %2%3\n%4\n下一步：%5").arg(error.stage, error.code,
