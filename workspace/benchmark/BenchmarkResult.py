@@ -24,6 +24,118 @@ def require(condition, code):
         raise contracts.ContractError(code)
 
 
+_BACKENDS = ('none', 'logitech', 'windows_standard')
+_NATIVE_DOMAINS = ('none', 'Win32', 'NTSTATUS', 'HRESULT', 'IbInputSimulator',
+                   'QFileDevice', 'ExitStatus', 'Socket')
+_INPUT_EVENT_FIELDS = {
+    'event_id': str, 'module': ('core', 'input', 'capture', 'hotkey', 'configuration',
+                              'voice', 'control', 'desktop', 'detection', 'diagnostic'),
+    'stage': ('launch', 'load', 'initialize', 'self-test', 'connect', 'switch-backend',
+              'dispatch', 'verify', 'monitor', 'apply', 'capture', 'detect', 'pause',
+              'resume', 'shutdown', 'playback', 'read', 'save', 'export'),
+    'code': str, 'native_domain': _NATIVE_DOMAINS, 'native_value': (str, type(None)),
+    'state': ('failed', 'degraded', 'unavailable', 'rejected', 'ready', 'paused', 'stopped'),
+    'result': ('failed', 'rejected', 'inconclusive', 'succeeded', 'cancelled', 'timed-out'),
+    'backend': ('none', 'logitech', 'windows'), 'parent_event_id': str,
+    'operation_id': str, 'request_id': str, 'occurrence_count': int,
+}
+RUNTIME_CONDITION_FIELDS = {
+    'key_tracking_enabled': bool, 'key_tracking_revision': int, 'hotkey_tracking_trigger': str,
+    'paused': bool, 'running': bool, 'output_permission_revision': int,
+    'input_backend': {
+        'supported': bool, 'revision': int,
+        'requested_backend': ('logitech', 'windows_standard'), 'active_backend': _BACKENDS,
+        'stage': ('ready', 'unavailable', 'switching', 'verifying'),
+        'effect': ('unverified', 'api_accepted', 'desktop_observed', 'not_observed', 'inconclusive'),
+        'error_code': str, 'native_domain': _NATIVE_DOMAINS, 'native_value': (str, type(None)),
+        'event': _INPUT_EVENT_FIELDS,
+    },
+    'output_permission': {
+        'backend_available': bool, 'preview_safe': bool,
+        'preview_protection': ('safe', 'dragging', 'overlap', 'capture_unknown'),
+        'key_tracking_enabled': bool, 'trigger_held': bool, 'hotkey_recording': bool,
+        'configuration_applying': bool, 'allowed': bool,
+        'phase': ('waiting_release', 'released', 'held'),
+        'capture_sequence_floor': int, 'frame_not_before_ms': (int, float),
+    },
+}
+OPTIONAL_TRACE_FIELDS = {
+    'output_permission_revision': int, 'key_tracking_enabled': bool, 'trigger_held': bool,
+    'output_allowed': bool, 'no_output_reason': str,
+}
+
+
+def _validate_runtime_fields(value, fields):
+    require(isinstance(value, dict) and not set(value) - set(fields), 'BENCH_RUNTIME_CONDITIONS')
+    for key, item in value.items():
+        expected = fields[key]
+        if isinstance(expected, dict):
+            if key == 'event' and item is None:
+                continue
+            _validate_runtime_fields(item, expected)
+        elif isinstance(expected, tuple):
+            if all(isinstance(kind, type) for kind in expected):
+                require(type(item) in expected, 'BENCH_RUNTIME_CONDITIONS')
+            else:
+                require(type(item) is str and item in expected, 'BENCH_RUNTIME_CONDITIONS')
+        else:
+            require(type(item) is expected, 'BENCH_RUNTIME_CONDITIONS')
+        if type(item) in (int, float):
+            require(0 <= item < (1 << 64) and (type(item) is int or math.isfinite(item)), 'BENCH_RUNTIME_CONDITIONS')
+        if isinstance(item, str):
+            require(len(item) <= 256 and '\x00' not in item, 'BENCH_RUNTIME_CONDITIONS')
+
+
+def validate_runtime_metadata(metadata):
+    """Old metadata stays valid; new condition fields have a bounded, strict wire format."""
+    require(isinstance(metadata, dict), 'BENCH_RUNTIME_CONDITIONS')
+    if 'runtime_conditions' in metadata:
+        _validate_runtime_fields(metadata['runtime_conditions'], RUNTIME_CONDITION_FIELDS)
+    if 'tracking_output_conditions_last' in metadata:
+        record = metadata['tracking_output_conditions_last']
+        fields = {**OPTIONAL_TRACE_FIELDS, 'session_id': int, 'record_id': int, 'sequence_id': int}
+        _validate_runtime_fields(record, fields)
+        require(bool(set(record) & set(OPTIONAL_TRACE_FIELDS)), 'BENCH_RUNTIME_CONDITIONS')
+
+
+def runtime_conditions_from_status(status):
+    """Project only fields actually supplied by get_status; never infer a legacy Core's mode."""
+    def project(value, fields):
+        require(isinstance(value, dict), 'BENCH_RUNTIME_CONDITIONS')
+        return {key: project(item, fields[key]) if isinstance(fields[key], dict) and item is not None else item
+                for key, item in value.items() if key in fields}
+    conditions = project(status, RUNTIME_CONDITION_FIELDS)
+    # paused/running exist in old Core and do not imply support for the new conditions.
+    if not set(conditions) - {'paused', 'running'}:
+        return None
+    _validate_runtime_fields(conditions, RUNTIME_CONDITION_FIELDS)
+    return json.loads(contracts.canonical(conditions))
+
+
+def optional_trace_conditions(record):
+    conditions = {key: value for key, value in record.items() if key in OPTIONAL_TRACE_FIELDS}
+    if not conditions:
+        return None
+    fields = {**OPTIONAL_TRACE_FIELDS, 'session_id': int, 'record_id': int, 'sequence_id': int}
+    conditions.update({key: record[key] for key in ('session_id', 'record_id', 'sequence_id') if key in record})
+    _validate_runtime_fields(conditions, fields)
+    return conditions
+
+
+def runtime_conditions_markdown(metadata):
+    validate_runtime_metadata(metadata)
+    conditions = metadata.get('runtime_conditions')
+    last = metadata.get('tracking_output_conditions_last')
+    if conditions is None and last is None:
+        return ''
+    text = '\n\n## 运行条件\n\n缺失字段表示 unavailable。\n'
+    for label, value in (('采集前 Core 状态', conditions), ('末条 Trace 输出许可', last)):
+        if value is not None:
+            text += ('\n' + label + '：\n\n```json\n'
+                     + json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + '\n```\n')
+    return text
+
+
 def require_public_document(document, code='BENCH_RESULT_SECRET', secrets=()):
     """Check decoded JSON so escaped keys and values cannot conceal private state."""
     if isinstance(document, dict):
@@ -290,6 +402,7 @@ class ResultWriter:
         return state if state in ('finalizing', 'complete', 'interrupted', 'failed') else 'collecting'
 
     def publish_run(self, metadata, *, final=False):
+        validate_runtime_metadata(metadata)
         state = self.state(metadata)
         if self._published:
             require(state == 'failed', 'BENCH_RESULT_PUBLISHED')
@@ -345,7 +458,7 @@ class ResultWriter:
             '- producer/renderer: `' + source['producer_id'] + '`', '- evaluation_config SHA: `' + self.snapshot.evaluation['sha256'] + '`',
             '- source run.json SHA: `' + run_hash + '`', '- state: `' + state + '`']) + '\n\n'
         body = self.analysis.markdown if self.analysis is not None else '# Benchmark\n\n' + str(metadata.get('report_error', '数据未完成采集')) + '\n'
-        self.write_bytes('summary.md', (header + body).encode('utf-8'))
+        self.write_bytes('summary.md', (header + body + runtime_conditions_markdown(metadata)).encode('utf-8'))
         members = [{**member, **self.file_record(member['path'])} for member in self.snapshot.definition('package')['members']]
         manifest = {'schema': contracts.FAMILIES['package'], 'schema_version': '1.0.0',
                     'benchmark_versions': self.snapshot.versions, 'source': source, 'state': result['state'], 'members': members}

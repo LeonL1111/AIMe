@@ -90,7 +90,20 @@ def check_golden(registry, definitions):
     for case in golden['cases']:
         actual = {}
         metadata = copy.deepcopy(case['metadata'])
-        analysis = benchmark.analyze_summary(copy.deepcopy(case['rows']), copy.deepcopy(case['traces']), metadata)
+        traces = copy.deepcopy(case['traces'])
+        if case['id'] == 'observational-tracking':
+            # Runtime permission evidence must not change the established sample meaning or metric formulas.
+            metadata['runtime_conditions'] = {
+                'key_tracking_enabled': True, 'hotkey_tracking_trigger': 'MouseRight',
+                'input_backend': {'requested_backend': 'windows_standard', 'active_backend': 'windows_standard',
+                                  'effect': 'api_accepted'},
+                'output_permission_revision': 9,
+                'output_permission': {'allowed': False, 'trigger_held': False, 'preview_safe': True},
+            }
+            for record in traces:
+                record.update(output_permission_revision=9, key_tracking_enabled=True, trigger_held=False,
+                              output_allowed=False, no_output_reason='trigger_not_held')
+        analysis = benchmark.analyze_summary(copy.deepcopy(case['rows']), traces, metadata)
         actual.update(analysis.metrics)
         require(analysis.verdicts == metadata['verdicts'], 'DTO verdict identity')
         require(analysis.data_sufficiency == metadata['data_sufficiency'], 'DTO sufficiency identity')

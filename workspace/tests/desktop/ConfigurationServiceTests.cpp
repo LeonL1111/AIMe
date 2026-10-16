@@ -39,6 +39,8 @@ dt::CommittedSettings commit(const rt::RuntimeContext &ctx, const aimer::Trackin
     const auto profile = dt::ProfileService(ctx, config).prepare(profileBytes(config));
     auto values = Json::parse(dt::SettingsStore::defaultValues()); values["game_sensitivity"] = 1.23456789;
     values["tracking_profile_name"] = "继承配置";
+    values["hotkey_voice_enabled"] = true; values["key_tracking_enabled"] = true;
+    values["hotkey_tracking_trigger"] = "Ctrl+Mouse5";
     return dt::SettingsStore(ctx, config).commit(profile, values.dump(), expected);
 }
 void write(const rt::RuntimeContext &ctx, const rt::fs::path &file, std::string_view text) {
@@ -81,11 +83,13 @@ Json legacySlot(const rt::RuntimeContext &ctx, const aimer::TrackingConfig &conf
     document["profile_sha256"] = aimer::TrackingConfig::canonicalProfileSha256(canonical);
     const auto raw = document.dump(2) + "\n", digest = rt::sha256Text(raw);
     auto contract = Json::parse(dt::dataContractsJson(dt::SettingsStore::contracts(config)));
+    contract["settings_definition_sha256"] = "30f7ba7480163880a47dfbfa5a226b0a82b225225af8c6fd6787e80fbb99fb4e";
     contract["parameters_manifest_sha256"] = QString::fromStdString(profile.manifestSha256).toLower().toStdString();
     auto values = Json::parse(dt::SettingsStore::defaultValues());
     values["game_sensitivity"] = 1.23456789; values["tracking_strength"] = 1.125;
     values["hotkey_pause"] = "F8"; values["hotkey_head_body_adaptive"] = "F9";
     values["benchmark_draft"]["scenario"] = "旧槽草稿";
+    for (const auto *key : {"hotkey_voice_enabled", "key_tracking_enabled", "hotkey_tracking_trigger"}) values.erase(key);
     if (priorDefinition) {
         contract["settings_definition_sha256"] = "cc2f6e78197d8e0e0e1ebf9bb7de485f5c862eb3bcb52524fe2538947ce7c805";
         values.erase("hotkey_head_body_adaptive");
@@ -118,6 +122,83 @@ private slots:
         QVERIFY(!QFile::exists(dt::storage::name(ctx.data_root / "history")));
         QVERIFY(!QFile::exists(dt::storage::name(ctx.data_root / "catalog.json")));
     }
+    void explicitModernSettingsPreservesWholeConfiguration_data() {
+        QTest::addColumn<bool>("priorDefinition");
+        QTest::newRow("current Settings") << false;
+        QTest::newRow("five hotkey Settings") << true;
+    }
+    void explicitModernSettingsPreservesWholeConfiguration() {
+        QFETCH(bool, priorDefinition);
+        QTemporaryDir temp(pattern()); QVERIFY(temp.isValid()); aimer::TrackingConfig config;
+        const auto old = context(temp.path(), "release", "source");
+        const auto target = context(temp.path(), "release", "target");
+        auto profile = aimer::ProfileCodec::defaults(config, "2026-10-03T00:00:00Z");
+        profile.parameters["control.x_enabled"] = true; profile.parameters["control.y_enabled"] = false;
+        profile.parameters["control.x_tracking_ratio"] = 0.65;
+        profile.parameters["control.y_tracking_ratio"] = 1.35;
+        profile.parameters["control.cs2_jacobian_calibration_x"] = 2.0;
+        profile.parameters["selection.body_first_head_fallback_enabled"] = true;
+        profile.profileSha256 = config.profileSha256(profile.parameters);
+        const auto bytes = aimer::ProfileCodec::encode(profile, config);
+        const auto reference = dt::ProfileService(old, config).prepare(bytes);
+        auto values = Json::parse(dt::SettingsStore::defaultValues());
+        values["hotkey_head_body_adaptive"] = "Alt+C";
+        values["hotkey_pause"] = "F9";
+        values["key_tracking_enabled"] = true; values["hotkey_tracking_trigger"] = "Ctrl+Mouse4";
+        values["hotkey_voice_enabled"] = true;
+        const auto saved = dt::SettingsStore(old, config).commit(reference, values.dump(), "");
+        const auto savedDocument = Json::parse(dt::storage::read(old, old.data_root / "settings.json").toStdString());
+        auto document = savedDocument;
+        if (priorDefinition) {
+            document["data_contract"]["settings_definition_sha256"] =
+                "30f7ba7480163880a47dfbfa5a226b0a82b225225af8c6fd6787e80fbb99fb4e";
+            for (const auto *key : {"hotkey_voice_enabled", "key_tracking_enabled", "hotkey_tracking_trigger"})
+                document["values"].erase(key);
+            values["hotkey_voice_enabled"] = false; values["key_tracking_enabled"] = false;
+            values["hotkey_tracking_trigger"] = "none";
+        }
+        const auto selected = old.data_root / "settings.json";
+        write(old, selected, document.dump());
+        const auto settingsHash = rt::sha256File(selected);
+        const auto profileHash = rt::sha256File(old.data_root / rt::pathFromUtf8(reference.relative_profile_path));
+        const auto imported = dt::ConfigurationService(target, config).readV1(selected);
+        QCOMPARE(Json::parse(imported.values_json), values);
+        QCOMPARE(aimer::ProfileCodec::decodeCompatible(imported.profile_document, config).parameters, profile.parameters);
+        QVERIFY(!dt::SettingsStore(target, config).inspect().current);
+        QCOMPARE(rt::sha256File(selected), settingsHash);
+        QCOMPARE(rt::sha256File(old.data_root / rt::pathFromUtf8(reference.relative_profile_path)), profileHash);
+        document["profile"]["profile_sha256"] = std::string(64, 'A');
+        write(old, selected, document.dump());
+        rejects([&] { (void)dt::ConfigurationService(target, config).readV1(selected); }, "CONFIG_IMPORT_PROFILE_HASH");
+        document = savedDocument;
+        document["data_contract"]["settings_definition_sha256"] = std::string(64, '0');
+        write(old, selected, document.dump());
+        rejects([&] { (void)dt::ConfigurationService(target, config).readV1(selected); }, "SETTINGS_CONTRACT");
+        document = savedDocument;
+        document["profile"]["relative_profile_path"] = "../outside.json";
+        write(old, selected, document.dump());
+        QVERIFY_EXCEPTION_THROWN((void)dt::ConfigurationService(target, config).readV1(selected), std::runtime_error);
+        QVERIFY(!dt::SettingsStore(target, config).inspect().current);
+    }
+    void explicitSelectedSettingsReadOnlyProbe() {
+        const auto selection = qEnvironmentVariable("AIME_TEST_SELECTED_SETTINGS");
+        if (selection.isEmpty()) QSKIP("Optional explicitly selected Settings source not supplied");
+        QTemporaryDir temp(pattern()); QVERIFY(temp.isValid()); aimer::TrackingConfig config;
+        const auto target = context(temp.path(), "release", "selected-target");
+        const auto selected = rt::fs::path(selection.toStdWString());
+        auto sourceContext = target;
+        sourceContext.data_root = selected.parent_path();
+        const auto raw = dt::storage::read(sourceContext, selected).toStdString();
+        const auto settings = dt::SettingsStore(target, config).decodeForInheritance(raw);
+        const auto profileFile = selected.parent_path() / rt::pathFromUtf8(settings.profile.relative_profile_path);
+        const auto settingsHash = rt::sha256File(selected), profileHash = rt::sha256File(profileFile);
+        const auto imported = dt::ConfigurationService(target, config).readV1(selected);
+        QCOMPARE(Json::parse(imported.values_json), Json::parse(settings.values_json));
+        QCOMPARE(imported.profile_document, dt::storage::read(sourceContext, profileFile).toStdString());
+        QCOMPARE(aimer::ProfileCodec::decodeCompatible(imported.profile_document, config).parameters.size(), std::size_t{133});
+        QCOMPARE(rt::sha256File(selected), settingsHash); QCOMPARE(rt::sha256File(profileFile), profileHash);
+        QVERIFY(!dt::SettingsStore(target, config).inspect().current);
+    }
     void explicitV1ReadPreservesAllInputs() {
         QTemporaryDir temp(pattern()); QVERIFY(temp.isValid()); aimer::TrackingConfig config;
         const auto ctx = context(temp.path()); const auto old = ctx.data_root / "旧版 数据";
@@ -129,6 +210,9 @@ private slots:
         const auto values = Json::parse(parsed.values_json);
         QCOMPARE(values.at("target").get<std::string>(), std::string("t_head"));
         QCOMPARE(values.at("hotkey_pause").get<std::string>(), std::string("F8"));
+        QCOMPARE(values.at("hotkey_voice_enabled"), Json(false));
+        QCOMPARE(values.at("key_tracking_enabled"), Json(false));
+        QCOMPARE(values.at("hotkey_tracking_trigger"), Json("none"));
         QCOMPARE(values.at("benchmark_draft").at("scenario").get<std::string>(), std::string("旧版场景"));
         QVERIFY(!values.contains("core_pid")); QVERIFY(!values.contains("port"));
         QVERIFY(!values.at("benchmark_draft").contains("ignored"));
@@ -263,27 +347,47 @@ private slots:
         QCOMPARE(rt::sha256File(old.data_root / "settings.json"), priorHash);
         QCOMPARE(dt::ConfigurationService(old, config).initialize().current->settings.values_json, saved.settings.values_json);
     }
-    void priorHotkeyDefinitionInheritanceKeepsSourceIdentity() {
+    void priorHotkeyDefinitionsInheritanceKeepSourceIdentity_data() {
+        QTest::addColumn<QString>("definition");
+        QTest::newRow("four-hotkey") << QStringLiteral("cc2f6e78197d8e0e0e1ebf9bb7de485f5c862eb3bcb52524fe2538947ce7c805");
+        QTest::newRow("five-hotkey") << QStringLiteral("30f7ba7480163880a47dfbfa5a226b0a82b225225af8c6fd6787e80fbb99fb4e");
+    }
+    void priorHotkeyDefinitionsInheritanceKeepSourceIdentity() {
+        QFETCH(QString, definition);
         QTemporaryDir temp(pattern()); QVERIFY(temp.isValid()); aimer::TrackingConfig config;
         const auto old = context(temp.path(), "release", "old-definition"); const auto saved = commit(old, config);
         auto document = Json::parse(dt::SettingsStore(old, config).encode(saved.settings));
-        document["data_contract"]["settings_definition_sha256"] = "cc2f6e78197d8e0e0e1ebf9bb7de485f5c862eb3bcb52524fe2538947ce7c805";
-        document["values"].erase("hotkey_head_body_adaptive");
+        document["data_contract"]["settings_definition_sha256"] = definition.toStdString();
+        const bool fourHotkey = definition.startsWith("cc2f6e");
+        if (fourHotkey) document["values"].erase("hotkey_head_body_adaptive");
+        else document["values"]["hotkey_head_body_adaptive"] = "Alt+C";
+        for (const auto *key : {"hotkey_voice_enabled", "key_tracking_enabled", "hotkey_tracking_trigger"})
+            document["values"].erase(key);
         const auto file = old.data_root / "settings.json"; write(old, file, document.dump());
         const auto sourceHash = rt::sha256File(file);
         const auto loaded = dt::ConfigurationService(old, config).initialize(); QVERIFY(loaded.current);
         QCOMPARE(loaded.current->document_sha256, sourceHash); QCOMPARE(rt::sha256File(file), sourceHash);
         const auto next = context(temp.path(), "release", "new-definition");
         const auto inherited = dt::ConfigurationService(next, config).initialize(); QVERIFY(inherited.current);
-        QCOMPARE(Json::parse(inherited.current->settings.values_json).at("hotkey_head_body_adaptive").get<std::string>(), std::string("none"));
+        auto expected = document["values"];
+        if (fourHotkey) expected["hotkey_head_body_adaptive"] = "none";
+        expected["hotkey_voice_enabled"] = false; expected["key_tracking_enabled"] = false;
+        expected["hotkey_tracking_trigger"] = "none";
+        QCOMPARE(Json::parse(loaded.current->settings.values_json), expected);
+        QCOMPARE(Json::parse(inherited.current->settings.values_json), expected);
+        QCOMPARE(dt::ProfileService(next, config).load(inherited.current->settings.profile).parameters,
+            dt::ProfileService(old, config).load(saved.settings.profile).parameters);
+        QVERIFY(old.data_root != next.data_root);
+        const auto targetDocument = rt::detail::objectFromFile(next.data_root / "settings.json");
+        QCOMPARE(targetDocument.at("data_contract"), Json::parse(dt::dataContractsJson(dt::SettingsStore::contracts(config))));
         QCOMPARE(rt::sha256File(file), sourceHash);
         auto catalog = rt::detail::objectFromFile(old.data_root.parent_path().parent_path() / "catalog.json");
         QCOMPARE(catalog.at("releases").at("old-definition").at("data_contract"), document.at("data_contract"));
     }
     void legacyManifestInheritancePreservesRollback_data() {
         QTest::addColumn<bool>("priorDefinition");
-        QTest::newRow("current-settings-definition") << false;
-        QTest::newRow("prior-settings-definition") << true;
+        QTest::newRow("five-hotkey-definition") << false;
+        QTest::newRow("four-hotkey-definition") << true;
     }
     void legacyManifestInheritancePreservesRollback() {
         QFETCH(bool, priorDefinition);

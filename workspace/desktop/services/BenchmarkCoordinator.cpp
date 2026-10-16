@@ -298,6 +298,9 @@ void BenchmarkCoordinator::validateCapabilities(const QByteArray &bytes, const Q
     for (const auto *field : {"raw_input_qpc_time_ms", "raw_input_qpc_to_steady_offset_ms"}) expected.at("raw_input_trace").erase(field);
     for (const auto *field : {"active_region_candidate", "detection_role", "pair_ambiguous", "pair_cost", "paired", "person_tracklet_id"})
         expected.at("acquisition_trace").insert(field);
+    auto requiredTrace = expected.at("tracking_trace");
+    for (const auto *field : {"output_permission_revision", "key_tracking_enabled", "trigger_held", "output_allowed", "no_output_reason"})
+        if (!requiredTrace.contains(field)) available.at("tracking_trace").erase(field);
     for (const auto *stream : {"tracking_trace", "raw_input_trace", "acquisition_trace"})
         if (available.at(stream) != expected.at(stream)) reject("BENCH_CORE_STREAM_FIELDS");
     const auto &candidates = available.at("selection_candidates");

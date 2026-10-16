@@ -7,6 +7,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "DiagnosticService.hpp"
 #include "ErrorCode.hpp"
 #include "JsonSupport.hpp"
+#include "RuntimeLog.hpp"
 #include <QDirIterator>
 #include <QFile>
 #include <QSignalSpy>
@@ -38,6 +39,105 @@ template<class F> void rejects(F operation, const std::string &code) {
 class DiagnosticServiceTests final : public QObject {
     Q_OBJECT
 private slots:
+    void inputEvidenceDoesNotClaimGameEffectAndPreservesNativeStatus() {
+        Json input = {{"schema", "aime.v2.input-backend.v1"}, {"revision", std::uint64_t{3}}, {"supported", true},
+            {"requested_backend", "logitech"}, {"active_backend", "logitech"}, {"stage", "ready"},
+            {"effect", "unverified"}, {"error_code", ""}, {"native_domain", "none"}, {"native_value", nullptr},
+            {"event", nullptr}, {"operation", nullptr}};
+        auto text = dt::DiagnosticService::inputBackendText(QByteArray::fromStdString(input.dump()));
+        QVERIFY(text.contains(QStringLiteral("Logitech · 已初始化"))); QVERIFY(text.contains(QStringLiteral("实际输入效果待验证")));
+        QVERIFY(text.contains(QStringLiteral("端点归属、驱动活动及目标游戏接收：未知")));
+        input["effect"] = "api_accepted";
+        text = dt::DiagnosticService::inputBackendText(QByteArray::fromStdString(input.dump()));
+        QVERIFY(text.contains(QStringLiteral("接口接受，实际输入效果待验证")));
+        input["effect"] = "desktop_observed";
+        text = dt::DiagnosticService::inputBackendText(QByteArray::fromStdString(input.dump()));
+        QVERIFY(text.contains(QStringLiteral("已观察到桌面位移；游戏内效果需实测确认")));
+        input["effect"] = "not_observed";
+        QVERIFY(dt::DiagnosticService::inputBackendText(QByteArray::fromStdString(input.dump())).contains(QStringLiteral("未观察到桌面位移")));
+        input["effect"] = "inconclusive";
+        input["error_code"] = "INPUT_BACKEND_INIT_FAILED"; input["native_domain"] = "IbInputSimulator"; input["native_value"] = "7";
+        text = dt::DiagnosticService::inputBackendText(QByteArray::fromStdString(input.dump()));
+        QVERIFY(text.contains(QStringLiteral("结果不确定"))); QVERIFY(text.contains(QStringLiteral("IbInputSimulator:7")));
+        QVERIFY(!text.contains(QStringLiteral("Win32:7")));
+        input["operation"] = {{"operation_id", "cancelled-observation"}, {"state", "cancelling"}};
+        QVERIFY(dt::DiagnosticService::inputBackendText(QByteArray::fromStdString(input.dump())).contains(QStringLiteral("正在取消并恢复鼠标位置")));
+    }
+    void repeatedFaultReturnsIdentityUsedByPresentationAndExport() {
+        QTemporaryDir dir; QVERIFY(dir.isValid()); auto ctx = context(dir.path()); ctx.logs_root = ctx.data_root / "logs";
+        rt::LogOptions options; options.event_clock = [] { return std::chrono::steady_clock::time_point{}; };
+        rt::RuntimeLog source(ctx, "core", options);
+        rt::ErrorEvent event; event.event_id = "source-first-event"; event.code = "INPUT_DISPATCH_FAILED";
+        event.module = rt::ErrorModule::Input; event.stage = rt::ErrorStage::Dispatch;
+        QVERIFY(source.writeEvent(event)); event.event_id = "new-repeated-fault-id";
+        QVERIFY(source.writeEvent(event)); QCOMPARE(event.event_id, std::string("source-first-event"));
+        QCOMPARE(event.occurrence_count, std::uint64_t{2}); QVERIFY(source.flush());
+        const auto error = dt::ErrorPresenter::describe(event, QString::fromStdString(ctx.instance_id));
+        dt::LogEntry entry{{}, "error", "input", "core", {}, "INPUT_DISPATCH_FAILED"};
+        entry.event = event; entry.sourceSchema = "aime.v2.log.v2";
+        const auto path = dt::DiagnosticService::write(ctx, {error}, {entry});
+        const auto document = Json::parse(dt::storage::read(ctx, rt::fs::path(path.toStdWString())).toStdString());
+        const auto record = Json::parse(dt::storage::read(ctx, source.file()).toStdString());
+        QVERIFY(record.at("event").at("event_id") == document.at("errors").at(0).at("event_id"));
+        QVERIFY(record.at("event").at("event_id") == document.at("selected_logs").at(0).at("event").at("event_id"));
+    }
+    void eventIdentityNativeDomainsAndLegacyExport() {
+        QTemporaryDir dir; QVERIFY(dir.isValid()); const auto ctx = context(dir.path());
+        const QList<std::pair<rt::NativeErrorDomain, std::int64_t>> domains = {
+            {rt::NativeErrorDomain::Win32, 5}, {rt::NativeErrorDomain::NTSTATUS, 3221225781LL},
+            {rt::NativeErrorDomain::HRESULT, -2147467259LL}, {rt::NativeErrorDomain::IbInputSimulator, -7}};
+        QList<dt::PresentedError> errors; QList<dt::LogEntry> selected;
+        for (const auto &[domain, native] : domains) {
+            rt::ErrorEvent event; event.event_id = std::string("source-") + rt::errorName(domain);
+            event.module = rt::ErrorModule::Input; event.stage = rt::ErrorStage::Initialize;
+            event.code = "INPUT_BACKEND_INIT_FAILED"; event.native_domain = domain; event.native_value = native;
+            event.backend = rt::InputBackend::Logitech; event.request_id = "input-request";
+            event.operation_id = "input-operation"; event.parent_event_id = "first-cause";
+            const auto error = dt::ErrorPresenter::describe(event, QString::fromStdString(ctx.instance_id));
+            QCOMPARE(error.eventId.toStdString(), event.event_id);
+            QCOMPARE(error.nativeDomain, QString::fromLatin1(rt::errorName(domain)));
+            QCOMPARE(error.nativeCode.toStdString(), std::to_string(native)); QVERIFY(error.reason.contains(QStringLiteral("初始化")));
+            errors.append(error);
+            dt::LogEntry entry{"2026-10-13T01:00:00Z", "error", "input", "core", QString::fromStdString(ctx.instance_id), "source", true, true};
+            entry.event = event; entry.sourceSchema = "aime.v2.log.v2"; selected.append(entry);
+        }
+        selected.append({"2026-10-13T01:00:00Z", "info", "legacy", "core", {}, "old record"});
+        const auto file = dt::DiagnosticService::write(ctx, errors, selected);
+        const auto doc = Json::parse(dt::storage::read(ctx, rt::fs::path(file.toStdWString())).toStdString());
+        QCOMPARE(doc.at("schema").get<std::string>(), std::string("aime.v2.diagnostic.v2"));
+        for (std::size_t index = 0; index < 4; ++index) {
+            const auto &error = doc.at("errors").at(index); const auto &log = doc.at("selected_logs").at(index);
+            QVERIFY(error.at("event_id") == log.at("event").at("event_id"));
+            QVERIFY(error.at("event") == log.at("event"));
+            QVERIFY(error.at("native_domain") == log.at("event").at("native_domain"));
+            QVERIFY(error.at("native_code") == log.at("event").at("native_value"));
+            QVERIFY(log.at("truncated") == true && log.at("encoding_replaced") == true);
+            QVERIFY(rt::serializeErrorEvent(rt::parseErrorEvent(log.at("event").dump())) == log.at("event").dump());
+        }
+        QVERIFY(doc.at("selected_logs").back().at("event").is_null());
+        QCOMPARE(doc.at("selected_logs").back().at("source_schema").get<std::string>(), std::string("aime.v2.log.v1"));
+        auto invalid = selected.front(); invalid.sourceSchema = "aime.v2.log.v1";
+        rejects([&] { dt::DiagnosticService::write(ctx, {}, {invalid}); }, "DIAGNOSTIC_LOG_EVENT");
+        invalid = selected.front(); invalid.event->event_id = "C:/Users/Private";
+        rejects([&] { dt::DiagnosticService::write(ctx, {}, {invalid}); }, "ERROR_EVENT_FIELDS");
+        auto legacy = dt::ErrorPresenter::describe("CORE_PROCESS_EXITED:5", "core-exit"); legacy.nativeDomain = "HRESULT";
+        const auto legacyFile = dt::DiagnosticService::write(ctx, {legacy}, {});
+        const auto legacyDoc = Json::parse(dt::storage::read(ctx, rt::fs::path(legacyFile.toStdWString())).toStdString());
+        QCOMPARE(legacyDoc.at("errors").at(0).at("native_domain").get<std::string>(), std::string("HRESULT"));
+    }
+    void catalogHasChineseActionsAndEventsRejectSecrets() {
+        for (const auto *code : rt::errorCodeCatalog) {
+            const auto error = dt::ErrorPresenter::describe(QString::fromLatin1(code), "initialize");
+            QVERIFY(!error.reason.contains(QStringLiteral("尚无专用说明"))); QVERIFY(!error.action.isEmpty());
+        }
+        QTemporaryDir dir; QVERIFY(dir.isValid()); auto ctx = context(dir.path());
+        ctx.credentials_file = ctx.data_root / "credentials.json";
+        dt::storage::atomicWrite(ctx, ctx.credentials_file, QByteArray::fromStdString(Json{{"schema", "aime.v2.credentials.v1"},
+            {"namespace_id", ctx.namespace_id}, {"instance_id", ctx.instance_id}, {"auth_token", "diagnostic-event-secret"}}.dump()), "TEST");
+        rt::ErrorEvent event; event.event_id = "diagnostic-event-secret"; event.code = "INPUT_DEVICE_NOT_FOUND";
+        const auto error = dt::ErrorPresenter::describe(event);
+        rejects([&] { dt::DiagnosticService::write(ctx, {error}, {}); }, "DIAGNOSTIC_EVENT_SECRET");
+    }
     void faultMatrix() {
         const QList<std::pair<QString, QString>> cases = {
             {"CTX_PATH_ESCAPE", "路径"}, {"CORE_DLL_LOAD", "运行库"}, {"CORE_CUDA_DEVICE", "GPU"},

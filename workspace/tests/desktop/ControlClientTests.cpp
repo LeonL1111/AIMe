@@ -35,6 +35,13 @@ class ControlClientTests final : public QObject {
     QString scenario_;
     QStringList commands_;
     QList<QByteArray> payloads_;
+    static Json inputSnapshot() {
+        return {{"schema", "aime.v2.input-backend.v1"}, {"revision", std::uint64_t{9007199254740993ULL}},
+            {"supported", true}, {"requested_backend", "logitech"}, {"active_backend", "logitech"},
+            {"stage", "ready"}, {"effect", "unverified"}, {"error_code", ""}, {"native_domain", "none"},
+            {"native_value", nullptr}, {"event", nullptr}, {"operation", nullptr}};
+    }
+    Json input_ = inputSnapshot();
     static QByteArray validParameters() {
         const aimer::TrackingConfig config;
         const auto profile = aimer::ProfileCodec::defaults(config, "2026-10-03T00:00:00Z");
@@ -67,7 +74,7 @@ class ControlClientTests final : public QObject {
         }
         do { server_.close(); QVERIFY(server_.listen(QHostAddress::LocalHost, 0)); } while (server_.serverPort() == 47639);
         core_ = std::make_unique<rt::CoreInstance>(context_, context_.components.at("core").component_id,
-                                                  R"({"schema":"aime.v2.capture-capabilities.v1"})");
+                                                  R"({"schema":"aime.v2.capture-capabilities.v1","features":["input_backend_choice.v1","key_tracking_hold.v1","hotkey_voice.v1"]})");
         core_->publish("ready", server_.serverPort());
     }
     void reply(QTcpSocket *socket, const QByteArray &request) {
@@ -81,8 +88,10 @@ class ControlClientTests final : public QObject {
             if (scenario_ == QStringLiteral("status-timeout") && command == "get_status") return;
             if (scenario_ == QStringLiteral("apply-timeout") && command == "apply_tracking_parameters") return;
             Json result = {{"ok", true}};
+            if (scenario_ == QStringLiteral("malformed-event")) result["control_event"] = Json{{"code", "CONFIG_APPLY_REJECTED"}};
             if (command == "get_identity") {
                 auto identity = rt::detail::objectFromJson(core_->identityJson());
+                if (scenario_ == QStringLiteral("input-unsupported")) identity["capture_capabilities"]["features"] = Json::array();
                 if (scenario_ == QStringLiteral("core")) identity["component_ids"]["core"] = rt::sha256Text("wrong Core");
                 if (scenario_ == QStringLiteral("gui")) identity["component_ids"]["desktop"] = rt::sha256Text("old GUI");
                 if (scenario_ == QStringLiteral("contract")) identity["parameter_manifest_sha256"] = rt::sha256Text("wrong parameters");
@@ -93,10 +102,19 @@ class ControlClientTests final : public QObject {
             } else {
                 if (command == "get_status" || command == "pause" || command == "resume"
                         || command == "shutdown" || command == "set_target"
-                        || command == "set_game_sensitivity" || command == "set_tracking_strength" || dt::previewOption(command)) {
+                        || command == "set_game_sensitivity" || command == "set_tracking_strength" || dt::previewOption(command)
+                        || command == "configure_key_tracking" || command == "set_hotkey_voice_enabled"
+                        || command == "set_hotkey_recording" || command == "set_configuration_applying") {
                     result["paused"] = command == "pause" || command == "get_status";
                     result["running"] = command != "shutdown";
                     result["aim_anchor_revision"] = std::uint64_t{9007199254740993ULL};
+                    result["key_tracking_revision"] = std::uint64_t{9007199254740993ULL};
+                    if (command == "set_hotkey_recording") result["hotkey_recording"] = payload.at("value");
+                    if (command == "set_configuration_applying") result["configuration_applying"] = payload.at("value");
+                    if (scenario_.startsWith(QStringLiteral("input"))) {
+                        result["input_backend"] = input_;
+                        if (scenario_ == QStringLiteral("input-not-paused")) result["paused"] = false;
+                    }
                     if (const auto *option = dt::previewOption(command)) {
                         if (!payload.at("value").is_boolean()) throw std::runtime_error("PREVIEW_BOOL_REQUIRED");
                         result[option->field] = payload.at("value");
@@ -106,6 +124,31 @@ class ControlClientTests final : public QObject {
                         result["ok"] = false;
                         result["message"] = "range rejected";
                     }
+                } else if (command == "set_input_backend" || command == "verify_current_input") {
+                    const auto backend = command == "set_input_backend" ? payload.at("backend") : input_.at("active_backend");
+                    input_["revision"] = input_.at("revision").get<std::uint64_t>() + 1;
+                    input_["requested_backend"] = backend;
+                    input_["stage"] = command == "set_input_backend" ? "switching" : "verifying";
+                    input_["operation"] = {{"operation_id", payload.at("operation_id")}, {"backend", backend},
+                        {"base_revision", payload.at("base_revision")}, {"state", "pending"},
+                        {"kind", command == "set_input_backend" ? "set_backend" : "verify_input"}};
+                    if (scenario_ == QStringLiteral("input-timeout")) return;
+                    result["input_backend"] = input_;
+                } else if (command == "get_input_backend_operation" || command == "cancel_input_verification") {
+                    result["ok"] = !input_.at("operation").is_null()
+                        && input_.at("operation").at("operation_id") == payload.at("operation_id");
+                    result["error_code"] = result.at("ok").get<bool>() ? "" : "INPUT_OPERATION_UNKNOWN";
+                    if (result.at("ok").get<bool>()) {
+                        input_["operation"]["state"] = command == "cancel_input_verification" ? "cancelled"
+                            : scenario_ == QStringLiteral("input-running") ? "running" : "succeeded";
+                        if (input_.at("operation").at("state") != "running") {
+                            input_["stage"] = "ready";
+                            input_["active_backend"] = input_.at("requested_backend");
+                            input_["effect"] = command == "cancel_input_verification" ? "inconclusive" : "unverified";
+                        }
+                    }
+                    result["input_backend"] = input_;
+                    if (scenario_ == QStringLiteral("input-wrong-operation")) result["input_backend"]["operation"]["operation_id"] = "other-operation";
                 } else if (command == "get_benchmark_capabilities") {
                     result["schema"] = "aime.v2.benchmark-collection.v1";
                     result["fields"] = Json::object();
@@ -171,6 +214,40 @@ class ControlClientTests final : public QObject {
         }
     }
 private slots:
+    void typedVoiceAndAtomicTriggerCommands() {
+        dt::ControlClient client;
+        QSignalSpy status(&client, &dt::ControlClient::statusReady);
+        QSignalSpy ack(&client, &dt::ControlClient::commandAck);
+        QVERIFY(client.attach(context_)); QTRY_VERIFY(!status.isEmpty());
+        QVERIFY(client.supportsKeyTracking()); QVERIFY(client.supportsHotkeyVoice());
+        QVERIFY(!client.sendCommand(QStringLiteral("set_hotkey_voice_enabled"), 1));
+        QVERIFY(!client.configureKeyTracking(true, QStringLiteral("none")));
+        QVERIFY(client.sendCommand(QStringLiteral("set_hotkey_voice_enabled"), true));
+        QTRY_COMPARE(ack.size(), 1);
+        QVERIFY(client.configureKeyTracking(true, QStringLiteral("Ctrl+Mouse4")));
+        QTRY_COMPARE(ack.size(), 2);
+        Json voice, trigger;
+        for (const auto &payload : payloads_) {
+            const auto value = Json::parse(payload.toStdString());
+            if (value.at("command") == "set_hotkey_voice_enabled") voice = value;
+            if (value.at("command") == "configure_key_tracking") trigger = value;
+        }
+        QVERIFY(voice.at("value").is_boolean()); QCOMPARE(voice.at("value"), Json(true));
+        QVERIFY(trigger.at("enabled").is_boolean()); QCOMPARE(trigger.at("trigger"), Json("Ctrl+Mouse4"));
+        QCOMPARE(trigger.at("base_revision"), Json(std::uint64_t{9007199254740993ULL}));
+        QVERIFY(!trigger.contains("value"));
+        client.setBenchmarkProtected(true);
+        QVERIFY(!client.configureKeyTracking(false, QStringLiteral("none")));
+        QVERIFY(!client.sendCommand(QStringLiteral("set_hotkey_voice_enabled"), false));
+    }
+    void newPreferencesRequireAdvertisedCapabilities() {
+        scenario_ = QStringLiteral("input-unsupported");
+        dt::ControlClient client; QSignalSpy status(&client, &dt::ControlClient::statusReady);
+        QVERIFY(client.attach(context_)); QTRY_VERIFY(!status.isEmpty());
+        QVERIFY(!client.supportsKeyTracking()); QVERIFY(!client.supportsHotkeyVoice());
+        QVERIFY(!client.configureKeyTracking(true, QStringLiteral("F11")));
+        QVERIFY(!client.sendCommand(QStringLiteral("set_hotkey_voice_enabled"), true));
+    }
     void initTestCase() {
         connect(&server_, &QTcpServer::newConnection, this, [this] {
             while (server_.hasPendingConnections()) {
@@ -187,6 +264,7 @@ private slots:
     }
     void init() {
         scenario_.clear(); commands_.clear(); payloads_.clear();
+        input_ = inputSnapshot();
         try { createCore(); }
         catch (const std::exception &error) { QFAIL(error.what()); }
     }
@@ -221,6 +299,90 @@ private slots:
         QVERIFY(rt::detail::objectFromJson(delivered.toStdString()).at("paused").get<bool>());
         QVERIFY(!client.isConnected()); QVERIFY(!client.refreshStatus());
         QVERIFY(client.statusJson().isEmpty() && client.identityJson().isEmpty());
+    }
+    void inputBackendRequiresCapabilityConfirmationAndExactFields() {
+        scenario_ = QStringLiteral("input-running");
+        dt::ControlClient client; QSignalSpy status(&client, &dt::ControlClient::statusReady);
+        QVERIFY(client.attach(context_)); QTRY_VERIFY(!status.isEmpty()); QVERIFY(client.supportsInputBackend());
+        QVERIFY(!client.setInputBackend(QStringLiteral("windows_standard"), 9007199254740993ULL, QStringLiteral("choice-one"), false));
+        QVERIFY(!client.setInputBackend(QStringLiteral("automatic"), 9007199254740993ULL, QStringLiteral("choice-one"), true));
+        QVERIFY(!client.setInputBackend(QStringLiteral("logitech"), 9007199254740993ULL, QStringLiteral("bad id"), false));
+        QCOMPARE(commands_.count(QStringLiteral("set_input_backend")), 0);
+        QVERIFY(client.setInputBackend(QStringLiteral("windows_standard"), 9007199254740993ULL, QStringLiteral("choice-one"), true));
+        QTRY_COMPARE(commands_.count(QStringLiteral("set_input_backend")), 1);
+        const auto payload = Json::parse(payloads_.at(commands_.indexOf(QStringLiteral("set_input_backend"))).toStdString());
+        QCOMPARE(payload.at("base_revision").get<std::uint64_t>(), 9007199254740993ULL);
+        QVERIFY(payload.at("confirmed").get<bool>()); QVERIFY(!payload.contains("value"));
+        QCOMPARE(payload.at("operation_id").get<std::string>(), std::string("choice-one"));
+        client.disconnectCore(); scenario_ = QStringLiteral("input-unsupported");
+        QVERIFY(client.attach(context_)); QTRY_VERIFY(client.canWrite()); QVERIFY(!client.supportsInputBackend());
+        QVERIFY(!client.setInputBackend(QStringLiteral("logitech"), 1, QStringLiteral("unsupported"), false));
+    }
+    void inputBackendTimeoutQueriesOriginalOperationWithoutResubmitting() {
+        scenario_ = QStringLiteral("input-timeout");
+        dt::ControlClient client; client.setTimeouts(40ms, 2s);
+        dt::AppController controller; controller.bind(client, context_, {});
+        QSignalSpy status(&client, &dt::ControlClient::statusReady), uncertain(&client, &dt::ControlClient::commandUncertain);
+        QSignalSpy finished(&controller, &dt::AppController::inputOperationFinished);
+        QVERIFY(client.attach(context_)); QTRY_VERIFY(!status.isEmpty());
+        QVERIFY(!controller.setInputBackend(QStringLiteral("windows_standard"), false));
+        QVERIFY(controller.setInputBackend(QStringLiteral("windows_standard"), true));
+        const auto id = controller.inputOperationId();
+        QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 3000);
+        QCOMPARE(uncertain.size(), 1); QCOMPARE(commands_.count(QStringLiteral("set_input_backend")), 1);
+        QCOMPARE(commands_.count(QStringLiteral("get_input_backend_operation")), 1);
+        const auto query = Json::parse(payloads_.at(commands_.indexOf(QStringLiteral("get_input_backend_operation"))).toStdString());
+        QCOMPARE(QString::fromStdString(query.at("operation_id").get<std::string>()), id);
+        QVERIFY(!controller.inputOperationActive()); QVERIFY(!controller.hasPending());
+        QVERIFY(client.isConnected()); QVERIFY(Json::parse(client.statusJson().toStdString()).at("paused").get<bool>());
+        client.disconnectCore();
+    }
+    void inputVerificationQueriesAndCancelsSameOperation() {
+        scenario_ = QStringLiteral("input-running");
+        dt::ControlClient client; dt::AppController controller; controller.bind(client, context_, {});
+        QSignalSpy status(&client, &dt::ControlClient::statusReady), finished(&controller, &dt::AppController::inputOperationFinished);
+        QVERIFY(client.attach(context_)); QTRY_VERIFY(!status.isEmpty());
+        QVERIFY(!controller.verifyCurrentInput(0, 1));
+        QVERIFY(controller.verifyCurrentInput(1234, 5678)); const auto id = controller.inputOperationId();
+        QTRY_VERIFY(commands_.contains(QStringLiteral("get_input_backend_operation")));
+        QVERIFY(controller.inputOperationActive()); QVERIFY(!controller.resume());
+        const auto request = Json::parse(payloads_.at(commands_.indexOf(QStringLiteral("verify_current_input"))).toStdString());
+        QCOMPARE(request.at("diagnostic_window").get<std::uint64_t>(), std::uint64_t{1234});
+        QCOMPARE(request.at("process_id").get<std::uint32_t>(), std::uint32_t{5678});
+        QVERIFY(!request.contains("backend")); QVERIFY(controller.cancelInputVerification());
+        QTRY_VERIFY(!controller.inputOperationActive()); QCOMPARE(finished.size(), 1);
+        const auto cancel = Json::parse(payloads_.at(commands_.indexOf(QStringLiteral("cancel_input_verification"))).toStdString());
+        QCOMPARE(QString::fromStdString(cancel.at("operation_id").get<std::string>()), id);
+        QCOMPARE(commands_.count(QStringLiteral("verify_current_input")), 1); QVERIFY(!controller.cancelInputVerification());
+        client.disconnectCore();
+    }
+    void inputVerificationRequiresPausedCoreAndNoBenchmark() {
+        scenario_ = QStringLiteral("input-not-paused");
+        dt::ControlClient client; dt::AppController controller; controller.bind(client, context_, {});
+        QSignalSpy status(&client, &dt::ControlClient::statusReady);
+        QVERIFY(client.attach(context_)); QTRY_VERIFY(!status.isEmpty());
+        QVERIFY(!controller.verifyCurrentInput(123, 456));
+        scenario_ = QStringLiteral("input-running"); QVERIFY(client.refreshStatus()); QTRY_COMPARE(status.size(), 2);
+        client.setBenchmarkProtected(true); QVERIFY(!controller.verifyCurrentInput(123, 456));
+        QVERIFY(!controller.setInputBackend(QStringLiteral("logitech"))); QCOMPARE(commands_.count(QStringLiteral("verify_current_input")), 0);
+        client.disconnectCore();
+    }
+    void inputSnapshotRejectsInvalidNativeEvidenceAndOperationRoute() {
+        auto value = inputSnapshot(); value["native_domain"] = "IbInputSimulator"; value["native_value"] = "7";
+        dt::ControlClient::validateInputBackend(QByteArray::fromStdString(value.dump()));
+        value["native_value"] = 7;
+        QVERIFY_EXCEPTION_THROWN(dt::ControlClient::validateInputBackend(QByteArray::fromStdString(value.dump())), std::exception);
+        for (const auto *number : {"07", "-0", "9223372036854775808"}) {
+            value["native_value"] = number;
+            QVERIFY_EXCEPTION_THROWN(dt::ControlClient::validateInputBackend(QByteArray::fromStdString(value.dump())), std::exception);
+        }
+        scenario_ = QStringLiteral("input-wrong-operation"); dt::ControlClient client;
+        QSignalSpy status(&client, &dt::ControlClient::statusReady), failed(&client, &dt::ControlClient::operationFailed);
+        QVERIFY(client.attach(context_)); QTRY_VERIFY(!status.isEmpty());
+        QVERIFY(client.setInputBackend(QStringLiteral("logitech"), 9007199254740993ULL, QStringLiteral("expected-operation"), false));
+        QTRY_COMPARE(commands_.count(QStringLiteral("set_input_backend")), 1);
+        QVERIFY(client.queryInputBackendOperation(QStringLiteral("expected-operation")));
+        QTRY_COMPARE(failed.size(), 1); QVERIFY(!client.isConnected());
     }
     void cancelPeerAttachment_data() {
         QTest::addColumn<QString>("scenario");
@@ -450,6 +612,9 @@ private slots:
     }
     void commandTimeoutIsUncertain() {
         dt::ControlClient client; QSignalSpy status(&client, &dt::ControlClient::statusReady);
+        QSignalSpy failures(&client, &dt::ControlClient::requestFailed);
+        qint64 failedElapsed = -1;
+        connect(&client, &dt::ControlClient::requestFailed, this, [&] { failedElapsed = client.requestElapsedMs(); });
         QSignalSpy uncertain(&client, &dt::ControlClient::commandUncertain);
         scenario_.clear(); client.setTimeouts(100ms, 2000ms);
         QVERIFY(client.attach(context_)); QTRY_COMPARE_WITH_TIMEOUT(status.size(), 1, 3000);
@@ -461,6 +626,10 @@ private slots:
         QVERIFY(client.sendCommand(QStringLiteral("pause")));
         QVERIFY(client.sendCommand(QStringLiteral("set_target"), QStringLiteral("t")));
         QTRY_COMPARE_WITH_TIMEOUT(uncertain.size(), 1, 1000);
+        QCOMPARE(failures.size(), 1);
+        QCOMPARE(failures.at(0).at(0).toString(), QStringLiteral("CONTROL_TIMEOUT"));
+        QVERIFY(!failures.at(0).at(1).toString().isEmpty());
+        QVERIFY(failedElapsed >= 90 && failedElapsed < 1000);
         QTRY_COMPARE_WITH_TIMEOUT(status.size(), 2, 1000);
         QVERIFY(writesBlocked); QVERIFY(client.canWrite());
         QCOMPARE(commands_.last(), QStringLiteral("get_status"));
@@ -602,7 +771,7 @@ private slots:
         QTest::addColumn<QString>("scenario");
         for (const auto *name : {"protocol", "instance", "request", "core", "contract", "not-ready", "secret",
                                  "duplicate", "utf8", "depth", "size", "truncated", "framing", "revision-type",
-                                 "namespace", "creation-time", "escaped-secret"})
+                                 "namespace", "creation-time", "escaped-secret", "malformed-event"})
             QTest::newRow(name) << QString::fromLatin1(name);
     }
     void malformedReplies() {

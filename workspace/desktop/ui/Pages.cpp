@@ -20,6 +20,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QSignalBlocker>
 #include <algorithm>
 #include <tuple>
+#include <utility>
 #include <stdexcept>
 #include <QSortFilterProxyModel>
 #include <QCheckBox>
@@ -226,6 +227,7 @@ QWidget *createPreviewPage(QWidget *parent) {
     for (const auto &[name, text] : {std::pair{"openPreviewButton", "打开预览窗口"}, std::pair{"closePreviewButton", "关闭预览窗口"}}) {
         auto *button = new QPushButton(QObject::tr(text), box);
         button->setObjectName(QString::fromLatin1(name)); button->setAccessibleName(button->text());
+        button->setAccessibleDescription(QObject::tr("作用于当前已验证实例；输入操作、配置事务或 Benchmark 保护期间不可提交。Windows 切换需要单独确认。"));
         button->setAccessibleDescription(QObject::tr("Core 未连接，等待预览开关状态。"));
         button->setProperty("requiresCore", true); button->setEnabled(false); button->setMinimumHeight(36);
         buttons->addWidget(button);
@@ -251,6 +253,9 @@ QWidget *createPreviewPage(QWidget *parent) {
         else displayGrid->addWidget(check, displayGrid->count(), 0);
     }
     layout->addWidget(displayBox);
+    auto *protection = description(QObject::tr("辅助输出保护等待 Core 确认。"), content);
+    protection->setObjectName(QStringLiteral("previewOutputProtection"));
+    layout->addWidget(protection);
     auto *showDetails = new QPushButton(QObject::tr("捕获与帧详情"), content);
     showDetails->setObjectName(QStringLiteral("previewDetailsButton"));
     showDetails->setCheckable(true); showDetails->setMinimumHeight(36);
@@ -436,10 +441,10 @@ QWidget *createTrackingPage(QWidget *parent, ParameterEditModel *model) {
     fileFeedback->addWidget(fileStatus, 1); fileFeedback->addWidget(cancelImport);
     layout->addLayout(fileFeedback);
     auto *otherActions = new QHBoxLayout;
-    auto *importV1 = new QPushButton(QObject::tr("导入旧版基础配置"), files);
+    auto *importV1 = new QPushButton(QObject::tr("导入完整设置"), files);
     importV1->setObjectName(QStringLiteral("importV1SettingsButton"));
     importV1->setAccessibleName(importV1->text());
-    importV1->setAccessibleDescription(QObject::tr("选择旧版 settings.json；校验 Profile，等待 Core 确认后保存到当前配置。请先完成或取消草稿。"));
+    importV1->setAccessibleDescription(QObject::tr("选择 settings.json 和它引用的唯一 Profile；核对完整设置，等待 Core 确认后保存到当前数据槽。仅导入跟踪配置时使用跟踪配置导入。"));
     importV1->setProperty("requiresCore", true);
     importV1->setMinimumHeight(36); importV1->setEnabled(false);
     otherActions->addWidget(importV1);
@@ -714,6 +719,20 @@ QWidget *createOtherFeaturesPage(QWidget *parent) {
     auto *axisRetry = unavailableAction(QObject::tr("重试保存"), axisBox);
     axisRetry->setObjectName(QStringLiteral("retryAxisSaveButton")); axisRetry->hide(); axes->addWidget(axisRetry, 0, Qt::AlignLeft);
     layout->addWidget(axisBox);
+    auto *holdDivider = new QFrame(content);
+    holdDivider->setObjectName(QStringLiteral("keyTrackingSectionDivider"));
+    holdDivider->setFixedHeight(1); holdDivider->setStyleSheet(QStringLiteral("background-color: palette(mid);"));
+    layout->addWidget(holdDivider);
+    QVBoxLayout *holdOptions;
+    auto *holdBox = group(QObject::tr("按键跟踪"), content, holdOptions);
+    auto *hold = new QCheckBox(QObject::tr("按键跟踪"), holdBox);
+    hold->setObjectName(QStringLiteral("keyTrackingCheck"));
+    hold->setAccessibleName(hold->text());
+    hold->setAccessibleDescription(QObject::tr("开启后仅在跟踪触发键完整按住时输出，原 X/Y 开关与比例保持。请先在热键页设置触发键。"));
+    hold->setProperty("requiresCore", true); hold->setEnabled(false); holdOptions->addWidget(hold);
+    auto *holdState = description(QObject::tr("默认关闭；等待 Core 确认。"), holdBox);
+    holdState->setObjectName(QStringLiteral("keyTrackingState")); holdOptions->addWidget(holdState);
+    layout->addWidget(holdBox);
     layout->addStretch();
     return scroll;
 }
@@ -722,6 +741,20 @@ QWidget *createHotkeysPage(QWidget *parent) {
     QWidget *content;
     QVBoxLayout *layout;
     auto *scroll = page(QStringLiteral("hotkeysPage"), QObject::tr("热键"), QObject::tr("先录制草稿，再应用并保存"), parent, content, layout);
+    QVBoxLayout *voiceOptions;
+    auto *voiceBox = group(QObject::tr("语音提示"), content, voiceOptions);
+    auto *voice = new QCheckBox(QObject::tr("语音提示"), voiceBox);
+    voice->setObjectName(QStringLiteral("hotkeyVoiceCheck"));
+    voice->setAccessibleName(voice->text());
+    voice->setAccessibleDescription(QObject::tr("默认关闭。启用后仅为成功且改变状态的热键动作播放简短中文提示，应用并保存后生效。"));
+    voice->setProperty("requiresCore", true); voice->setEnabled(false); voiceOptions->addWidget(voice);
+    auto *voiceState = description(QObject::tr("默认关闭；等待 Core 确认。"), voiceBox);
+    voiceState->setObjectName(QStringLiteral("hotkeyVoiceState")); voiceOptions->addWidget(voiceState);
+    layout->addWidget(voiceBox);
+    auto *voiceDivider = new QFrame(content);
+    voiceDivider->setObjectName(QStringLiteral("voiceSectionDivider"));
+    voiceDivider->setFixedHeight(1); voiceDivider->setStyleSheet(QStringLiteral("background-color: palette(mid);"));
+    layout->addWidget(voiceDivider);
     QVBoxLayout *hotkeys;
     auto *hotkeyBox = group(QObject::tr("热键"), content, hotkeys);
     hotkeyBox->setToolTip(QObject::tr("支持组合键、F1–F24、Mouse3/4/5和数字小键盘；Esc取消录制。"));
@@ -788,6 +821,27 @@ QWidget *createDiagnosticsPage(QWidget *parent) {
     QVBoxLayout *layout;
     auto *scroll = page(QStringLiteral("diagnosticsPage"), QObject::tr("诊断"), QObject::tr("筛选运行消息，查看详情并导出诊断"), parent, content, layout);
     layout->setSizeConstraint(QLayout::SetMinAndMaxSize);
+    QVBoxLayout *input;
+    auto *inputBox = group(QObject::tr("输入后端"), content, input);
+    inputBox->setObjectName(QStringLiteral("inputBackendGroup"));
+    auto *inputState = description(QObject::tr("输入后端：等待支持此功能的 Core 状态"), inputBox);
+    inputState->setObjectName(QStringLiteral("inputBackendState"));
+    inputState->setTextFormat(Qt::PlainText);
+    inputState->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    inputState->setAccessibleName(QObject::tr("请求后端、实际后端与输入证据"));
+    input->addWidget(inputState);
+    for (const auto &[name, caption] : {std::pair{"retryLogitechButton", "重新检测 Logitech"},
+            std::pair{"switchWindowsInputButton", "切换至 Windows Standard Input"},
+            std::pair{"verifyCurrentInputButton", "验证当前输入"}}) {
+        auto *button = new QPushButton(QObject::tr(caption), inputBox);
+        button->setObjectName(QString::fromLatin1(name)); button->setAccessibleName(button->text());
+        button->setAccessibleDescription(QObject::tr("需连接并确认 Core 后执行；结果会保留真实后端和输入效果证据。"));
+        button->setProperty("requiresCore", true); button->setMinimumHeight(36); button->setEnabled(false);
+        input->addWidget(button, 0, Qt::AlignLeft);
+    }
+    input->addWidget(description(QObject::tr("验证需先暂停 Core，在独立诊断窗口内观察有限位移。请释放鼠标按钮并保持鼠标静止；关闭窗口可取消。"), inputBox));
+    input->addWidget(description(QObject::tr("观察到无法区分来源的鼠标活动时，结果为不确定；桌面观察不能确认游戏收到输入。"), inputBox));
+    layout->addWidget(inputBox);
     QVBoxLayout *errors;
     auto *errorBox = group(QObject::tr("近期错误"), content, errors);
     errorBox->setObjectName(QStringLiteral("diagnosticErrorsGroup"));

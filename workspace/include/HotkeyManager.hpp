@@ -28,6 +28,8 @@ struct HotkeyBindings {
     std::string ctHead{"none"};
     std::string tHead{"none"};
     std::string headBodyAdaptive{"none"};
+    std::string trackingTrigger{"none"};
+    bool operator==(const HotkeyBindings &) const = default;
 };
 
 struct HotkeyChord {
@@ -44,11 +46,12 @@ struct HotkeyValidationResult {
     bool valid{false};
     std::string error;
     HotkeyBindings normalized;
-    std::array<HotkeyChord, 5> chords{};
+    std::array<HotkeyChord, 6> chords{};
 };
 
 [[nodiscard]] HotkeyValidationResult validateHotkeyBindings(
     const HotkeyBindings &bindings);
+[[nodiscard]] bool executeHotkeyAction(RuntimeState &runtimeState, HotkeyAction action);
 
 class HotkeyManager {
 public:

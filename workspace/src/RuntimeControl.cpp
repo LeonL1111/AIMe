@@ -5,6 +5,8 @@ Complete license text located at repository root LICENSE file
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "RuntimeControl.hpp"
+#include "Win32PreviewWindow.hpp"
+#include "HotkeyVoice.hpp"
 #include "CoreInstance.hpp"
 #include "RuntimeLog.hpp"
 #include "JsonSupport.hpp"
@@ -14,6 +16,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <WinSock2.h>
 #include <WS2tcpip.h>
 #include <Windows.h>
+#include "MouseController.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -103,6 +106,30 @@ constexpr size_t RAW_INPUT_TRACE_LIMIT = 32768;
 }
 
 using Json = nlohmann::json;
+
+const char *inputBackendName(aime::runtime::InputBackend backend) {
+    using aime::runtime::InputBackend;
+    return backend == InputBackend::Logitech ? "logitech" :
+        backend == InputBackend::Windows ? "windows_standard" : "none";
+}
+
+Json inputBackendJson(const InputBackendSnapshot &status) {
+    Json operation = nullptr;
+    if (status.operation) {
+        const auto &value = *status.operation;
+        operation = {{"operation_id", value.id}, {"backend", inputBackendName(value.backend)},
+            {"base_revision", value.baseRevision}, {"state", value.state},
+            {"kind", value.verification ? "verify_input" : "set_backend"}};
+    }
+    return {{"schema", "aime.v2.input-backend.v1"}, {"revision", status.revision},
+        {"supported", status.supported}, {"requested_backend", inputBackendName(status.requested)},
+        {"active_backend", inputBackendName(status.active)}, {"stage", status.stage},
+        {"effect", status.effect}, {"error_code", status.code},
+        {"native_domain", aime::runtime::errorName(status.nativeDomain)},
+        {"native_value", status.nativeValue ? Json(std::to_string(*status.nativeValue)) : Json(nullptr)},
+        {"event", status.event ? Json::parse(aime::runtime::serializeErrorEvent(*status.event)) : Json(nullptr)},
+        {"operation", operation}};
+}
 
 struct ProtocolError {
     std::string code;
@@ -496,6 +523,8 @@ RuntimeState::RuntimeState(std::vector<std::string> targets,
         throw std::invalid_argument("invalid hotkey configuration: " + validation.error);
     }
     m_hotkeyBindings = validation.normalized;
+    m_trackingChord = validation.chords[5];
+    m_keyTrackingQueries = nativeKeyTrackingQueries();
 }
 
 RuntimeState::~RuntimeState() {
@@ -566,16 +595,333 @@ TrackingParametersMutationResult RuntimeState::applyTrackingParameters(
     return result;
 }
 
-bool RuntimeState::dispatchTrackingMovement(
+OutputPermissionSnapshot RuntimeState::outputPermissionSnapshot() const {
+    std::scoped_lock lock(m_trackingParametersMutex);
+    auto snapshot = m_outputPermission;
+    snapshot.phase = m_keyTrackingPhase;
+    return snapshot;
+}
+
+bool synchronizeTrackingOutputDemand(const OutputPermissionSnapshot &permission,
+                                    std::uint64_t &revision,
+                                    ContinuousAimController &controller) {
+    const bool changed = revision != permission.revision;
+    if (changed || !permission.permitsTracking()) controller.cancel();
+    revision = permission.revision;
+    return changed;
+}
+
+void RuntimeState::setInputBackendAvailable(const bool available) {
+    std::scoped_lock lock(m_trackingParametersMutex);
+    const bool effective = available && !isShutdownRequested();
+    if (m_outputPermission.inputBackendAvailable != effective) {
+        m_outputPermission.inputBackendAvailable = effective;
+        invalidateKeyTrackingLocked();
+        ++m_outputPermission.revision;
+    }
+}
+
+void RuntimeState::setPreviewOutputSafe(const bool safe) {
+    setPreviewOutputProtection(safe ? PreviewOutputProtection::Safe : PreviewOutputProtection::Overlap);
+}
+
+void RuntimeState::setPreviewOutputProtection(const PreviewOutputProtection protection) {
+    std::scoped_lock lock(m_trackingParametersMutex);
+    setPreviewOutputProtectionLocked(protection);
+}
+
+void RuntimeState::setPreviewOutputProtectionLocked(const PreviewOutputProtection protection) {
+    const bool safe = protection == PreviewOutputProtection::Safe;
+    if (m_outputPermission.previewProtection != protection) {
+        if (!m_outputPermission.previewSafe && safe) requireFreshFrameLocked();
+        m_outputPermission.previewProtection = protection;
+        m_outputPermission.previewSafe = safe;
+        ++m_outputPermission.revision;
+    }
+}
+
+void RuntimeState::setPreviewOutputGeometry(const PreviewOutputSafety &safety) {
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
+    std::scoped_lock stateLock(m_mutex);
+    m_previewGeometryKnown = true;
+    m_previewWindowRect = safety.windowRect;
+    m_previewWindowVisible = safety.visible;
+    m_previewWindowDragging = safety.dragging;
+    refreshPreviewProtectionLocked();
+}
+
+void RuntimeState::refreshPreviewProtectionLocked() {
+    if (!m_previewGeometryKnown) return;
+    const auto capture = m_captureStatus.desktopCaptureRegion;
+    const auto protection = !m_previewWindowVisible ? PreviewOutputProtection::Safe
+        : m_previewWindowDragging ? PreviewOutputProtection::Dragging
+        : !capture.valid() || !m_previewWindowRect.valid() ? PreviewOutputProtection::CaptureUnknown
+        : !Win32PreviewWindow::hasCaptureClearance(m_previewWindowRect, capture)
+            ? PreviewOutputProtection::Overlap : PreviewOutputProtection::Safe;
+    setPreviewOutputProtectionLocked(protection);
+}
+
+void RuntimeState::noteCapturedFrame(const std::uint64_t sequence) {
+    std::scoped_lock lock(m_trackingParametersMutex);
+    m_latestCaptureSequence = std::max(m_latestCaptureSequence, sequence);
+}
+
+void RuntimeState::requireFreshFrameLocked() {
+    m_outputPermission.captureSequenceFloor = m_latestCaptureSequence;
+    m_outputPermission.frameNotBefore = std::chrono::steady_clock::now();
+    ++m_outputPermission.revision;
+}
+
+void RuntimeState::invalidateKeyTrackingLocked() {
+    m_keyTrackingPhase = KeyTrackingPhase::WaitingRelease;
+    m_trackingFocus = {};
+    if (m_outputPermission.triggerHeld) {
+        m_outputPermission.triggerHeld = false;
+        ++m_outputPermission.revision;
+    }
+}
+
+void RuntimeState::invalidateKeyTracking() {
+    std::scoped_lock lock(m_trackingParametersMutex);
+    invalidateKeyTrackingLocked();
+}
+
+bool RuntimeState::configureKeyTracking(const bool enabled, const std::string &binding,
+                                       std::string *error, const HotkeyBindings *bindings,
+                                       const std::optional<std::uint64_t> baseRevision) {
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
+    std::scoped_lock stateLock(m_mutex);
+    if (baseRevision && *baseRevision != m_outputPermission.keyTrackingRevision) {
+        if (error) *error = "CONFIG_STATE_MISMATCH";
+        return false;
+    }
+    HotkeyBindings proposed = bindings ? *bindings : m_hotkeyBindings;
+    proposed.trackingTrigger = binding;
+    const auto validation = validateHotkeyBindings(proposed);
+    if (!validation.valid || (enabled && !validation.chords[5].enabled())) {
+        if (error) *error = validation.valid ? "key tracking requires a trigger" : validation.error;
+        return false;
+    }
+    expireTrackingParametersLockLocked(std::chrono::steady_clock::now());
+    if (m_trackingParametersLock || isShutdownRequested()) {
+        if (error) *error = "key tracking configuration is protected";
+        return false;
+    }
+    if (m_hotkeyBindings == validation.normalized &&
+        m_outputPermission.keyTrackingEnabled == enabled) return true;
+    m_hotkeyBindings = validation.normalized;
+    m_trackingChord = validation.chords[5];
+    m_outputPermission.keyTrackingEnabled = enabled;
+    ++m_outputPermission.keyTrackingRevision;
+    invalidateKeyTrackingLocked();
+    ++m_outputPermission.revision;
+    m_hotkeyGeneration.fetch_add(1, std::memory_order_release);
+    return true;
+}
+
+void RuntimeState::setKeyTrackingQueries(KeyTrackingQueries queries) {
+    std::scoped_lock lock(m_trackingParametersMutex);
+    invalidateKeyTrackingLocked();
+    m_keyTrackingQueries = std::move(queries);
+}
+
+void RuntimeState::synchronizeKeyTrackingLocked() {
+    if (!m_outputPermission.keyTrackingEnabled) return;
+    if (!m_trackingChord.enabled() || !m_keyTrackingQueries.keyDown || !m_keyTrackingQueries.focus ||
+        !isRawInputMonitorRegistered() || !isTriggerInputMonitorReady() || isPaused() || isShutdownRequested() ||
+        isHotkeyRecording() || m_outputPermission.configurationApplying || !m_outputPermission.inputBackendAvailable) {
+        invalidateKeyTrackingLocked();
+        return;
+    }
+    CaptureRuntimeStatus capture;
+    {
+        std::scoped_lock stateLock(m_mutex);
+        capture = m_captureStatus;
+    }
+    const auto focus = m_keyTrackingQueries.focus(capture);
+    const KeyTrackingFocus observed = focus.eligible && focus.window && focus.processId
+        ? focus : KeyTrackingFocus{};
+    if (m_trackingFocusObserved && observed != m_observedTrackingFocus) requireFreshFrameLocked();
+    m_observedTrackingFocus = observed;
+    m_trackingFocusObserved = true;
+    const bool trigger = m_keyTrackingQueries.keyDown(m_trackingChord.triggerVirtualKey);
+    const bool newPress = trigger && !m_trackingTriggerDown;
+    m_trackingTriggerDown = trigger;
+    if (!focus.eligible || !focus.window || !focus.processId ||
+        (m_keyTrackingPhase == KeyTrackingPhase::Held && focus != m_trackingFocus)) {
+        invalidateKeyTrackingLocked();
+        return;
+    }
+    const bool chordDown = trigger && std::all_of(m_trackingChord.modifiers.begin(),
+        m_trackingChord.modifiers.end(), m_keyTrackingQueries.keyDown);
+    if (!trigger) {
+        if (m_outputPermission.triggerHeld) {
+            m_outputPermission.triggerHeld = false;
+            ++m_outputPermission.revision;
+        }
+        m_keyTrackingPhase = KeyTrackingPhase::Released;
+        m_trackingFocus = {};
+    } else if (m_keyTrackingPhase == KeyTrackingPhase::Held && !chordDown) {
+        invalidateKeyTrackingLocked();
+    } else if (m_keyTrackingPhase == KeyTrackingPhase::Released && newPress && chordDown) {
+        m_keyTrackingPhase = KeyTrackingPhase::Held;
+        m_trackingFocus = focus;
+        m_outputPermission.triggerHeld = true;
+        ++m_outputPermission.revision;
+    }
+}
+
+void RuntimeState::synchronizeKeyTracking() {
+    std::scoped_lock lock(m_trackingParametersMutex);
+    synchronizeKeyTrackingLocked();
+}
+
+void RuntimeState::onTrackingKeyEvent(const int virtualKey, const bool down) {
+    std::scoped_lock lock(m_trackingParametersMutex);
+    if (!m_outputPermission.keyTrackingEnabled || !m_trackingChord.enabled()) return;
+    const auto modifierMatches = [virtualKey](const int modifier) {
+        return virtualKey == modifier ||
+            (modifier == VK_CONTROL && (virtualKey == VK_LCONTROL || virtualKey == VK_RCONTROL)) ||
+            (modifier == VK_MENU && (virtualKey == VK_LMENU || virtualKey == VK_RMENU)) ||
+            (modifier == VK_SHIFT && (virtualKey == VK_LSHIFT || virtualKey == VK_RSHIFT));
+    };
+    const bool main = virtualKey == m_trackingChord.triggerVirtualKey;
+    if (!main && !std::any_of(m_trackingChord.modifiers.begin(), m_trackingChord.modifiers.end(), modifierMatches)) return;
+    if (!down) {
+        invalidateKeyTrackingLocked();
+        if (main) {
+            m_trackingTriggerDown = false;
+            // Preserve a release shorter than the polling interval; key-down still checks all guards.
+            m_keyTrackingPhase = KeyTrackingPhase::Released;
+        }
+    } else if (main) {
+        synchronizeKeyTrackingLocked();
+    }
+}
+
+KeyTrackingPhase RuntimeState::keyTrackingPhase() const {
+    std::scoped_lock lock(m_trackingParametersMutex);
+    return m_keyTrackingPhase;
+}
+
+bool RuntimeState::setHotkeyRecording(const bool recording) {
+    // Recording/action lock precedes dispatch and general-state locks.
+    std::scoped_lock actionLock(m_hotkeyActionMutex);
+    std::scoped_lock lock(m_trackingParametersMutex);
+    if (recording) {
+        std::scoped_lock stateLock(m_mutex);
+        expireTrackingParametersLockLocked(std::chrono::steady_clock::now());
+        if (m_trackingParametersLock || isShutdownRequested()) return false;
+    }
+    m_hotkeyRecordingDeadline = recording ? std::chrono::steady_clock::now() + std::chrono::seconds(2)
+        : std::chrono::steady_clock::time_point{};
+    if (m_hotkeyRecording.exchange(recording, std::memory_order_acq_rel) != recording) {
+        m_outputPermission.hotkeyRecording = recording;
+        invalidateKeyTrackingLocked();
+        ++m_outputPermission.revision;
+        m_hotkeyGeneration.fetch_add(1, std::memory_order_release);
+    }
+    return true;
+}
+
+void RuntimeState::expireHotkeyRecording(const std::chrono::steady_clock::time_point now) {
+    std::scoped_lock actionLock(m_hotkeyActionMutex);
+    std::scoped_lock lock(m_trackingParametersMutex);
+    if (m_hotkeyRecording.load(std::memory_order_acquire) && now >= m_hotkeyRecordingDeadline) {
+        m_hotkeyRecording.store(false, std::memory_order_release);
+        m_hotkeyRecordingDeadline = {};
+        m_outputPermission.hotkeyRecording = false;
+        invalidateKeyTrackingLocked();
+        ++m_outputPermission.revision;
+        m_hotkeyGeneration.fetch_add(1, std::memory_order_release);
+    }
+}
+
+bool RuntimeState::setConfigurationApplying(const bool applying) {
+    std::scoped_lock actionLock(m_hotkeyActionMutex);
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
+    if (applying) {
+        std::scoped_lock stateLock(m_mutex);
+        expireTrackingParametersLockLocked(std::chrono::steady_clock::now());
+        if (m_trackingParametersLock || isShutdownRequested()) return false;
+    }
+    if (m_outputPermission.configurationApplying != applying) {
+        m_outputPermission.configurationApplying = applying;
+        invalidateKeyTrackingLocked();
+        ++m_outputPermission.revision;
+    }
+    return true;
+}
+
+bool RuntimeState::isHotkeyRecording() const noexcept {
+    return m_hotkeyRecording.load(std::memory_order_acquire);
+}
+
+bool RuntimeState::performHotkeyAction(const std::function<void()> &action) {
+    std::scoped_lock lock(m_hotkeyActionMutex);
+    if (isHotkeyRecording() || !action) return false;
+    {
+        std::scoped_lock dispatchLock(m_trackingParametersMutex);
+        if (m_outputPermission.configurationApplying) return false;
+    }
+    action();
+    return true;
+}
+
+TrackingDispatchResult RuntimeState::dispatchTrackingMovement(
     const std::uint64_t revision, const std::uint64_t resetToken,
-    int dx, int dy, const std::function<bool(int, int)> &dispatch) const {
+    const std::uint64_t permissionRevision,
+    int dx, int dy, const std::function<bool(int, int)> &dispatch,
+    const std::uint64_t captureSequence,
+    const std::chrono::steady_clock::time_point captureTime) {
     std::scoped_lock lock(m_trackingParametersMutex);
     const auto current = m_trackingConfig.snapshot();
-    if (!dispatch || current->revision() != revision ||
-        getResetToken() != resetToken || isPaused()) return false;
+    if (current->revision() != revision) return {TrackingDispatchStatus::StalePlan, "config_revision_changed", {}};
+    if (getResetToken() != resetToken) return {TrackingDispatchStatus::StalePlan, "generation_reset", {}};
+    if (m_outputPermission.revision != permissionRevision) return {TrackingDispatchStatus::StalePlan, "permission_revision_changed", {}};
+    if (isShutdownRequested()) return {TrackingDispatchStatus::Blocked, "shutdown", {}};
+    if (isPaused()) return {TrackingDispatchStatus::Blocked, "paused", {}};
+    if (!m_outputPermission.inputBackendAvailable) return {TrackingDispatchStatus::Blocked, "input_backend_unavailable", {}};
+    if (!m_outputPermission.previewSafe) return {TrackingDispatchStatus::Blocked, "preview_output_unsafe", {}};
+    if (isHotkeyRecording()) return {TrackingDispatchStatus::Blocked, "hotkey_recording", {}};
+    if (m_outputPermission.configurationApplying) return {TrackingDispatchStatus::Blocked, "configuration_applying", {}};
+    if (m_outputPermission.keyTrackingEnabled) {
+        const bool wasHeld = m_outputPermission.triggerHeld;
+        synchronizeKeyTrackingLocked();
+        if (!wasHeld || !m_outputPermission.triggerHeld)
+            return {TrackingDispatchStatus::Blocked, "trigger_not_held", {}};
+        if (m_outputPermission.revision != permissionRevision)
+            return {TrackingDispatchStatus::StalePlan, "permission_revision_changed", {}};
+    }
+    if (!m_outputPermission.acceptsFrame(captureSequence, captureTime))
+        return {TrackingDispatchStatus::Blocked, "waiting_safe_frame", {}};
+    if (!dispatch) return {TrackingDispatchStatus::Blocked, "dispatcher_unavailable", {}};
     if (!current->boolean("control.x_enabled")) dx = 0;
     if (!current->boolean("control.y_enabled")) dy = 0;
-    return (dx != 0 || dy != 0) && dispatch(dx, dy);
+    if (dx == 0 && dy == 0)
+        return {TrackingDispatchStatus::Blocked,
+            !current->boolean("control.x_enabled") && !current->boolean("control.y_enabled") ? "axes_disabled" : "zero_movement", {}};
+    if (dispatch(dx, dy)) {
+        std::scoped_lock stateLock(m_mutex);
+        if (m_inputBackend.supported) m_inputBackend.effect = "api_accepted";
+        return {TrackingDispatchStatus::Dispatched, {}, {}};
+    }
+    m_outputPermission.inputBackendAvailable = false;
+    invalidateKeyTrackingLocked();
+    ++m_outputPermission.revision;
+    {
+        std::scoped_lock stateLock(m_mutex);
+        if (m_inputBackend.supported) {
+            m_inputBackend.stage = "unavailable";
+            m_inputBackend.effect = "inconclusive";
+            m_inputBackend.code = "INPUT_DISPATCH_FAILED";
+            m_inputBackend.nativeDomain = aime::runtime::NativeErrorDomain::None;
+            m_inputBackend.nativeValue.reset();
+            m_inputBackend.event.reset();
+            ++m_inputBackend.revision;
+        }
+    }
+    return {TrackingDispatchStatus::DriverRejected, "move_relative_failed", "INPUT_DISPATCH_FAILED"};
 }
 
 TrackingParametersMutationResult RuntimeState::resetTrackingParameters(
@@ -638,6 +984,18 @@ TrackingParametersLockOperationResult RuntimeState::lockTrackingParameters(
     std::scoped_lock lock(m_trackingParametersMutex);
     const auto now = std::chrono::steady_clock::now();
     expireTrackingParametersLockLocked(now);
+    {
+        std::scoped_lock stateLock(m_mutex);
+        if (m_outputPermission.configurationApplying || m_outputPermission.hotkeyRecording ||
+            (m_inputBackend.operation && (m_inputBackend.operation->state == "pending" ||
+             m_inputBackend.operation->state == "running" || m_inputBackend.operation->state == "cancelling"))) {
+            CloseHandle(ownerProcess);
+            result.errorCode = "configuration_busy";
+            result.error = "output conditions are being configured";
+            result.lock = trackingParametersLockInfoLocked(now);
+            return result;
+        }
+    }
     if (m_trackingParametersLock.has_value()) {
         CloseHandle(ownerProcess);
         result.errorCode = "already_locked";
@@ -719,12 +1077,15 @@ void RuntimeState::expireTrackingParametersLock() noexcept {
     expireTrackingParametersLockLocked(std::chrono::steady_clock::now());
 }
 
-bool RuntimeState::setTarget(const std::string &target) {
+bool RuntimeState::setTarget(const std::string &target, bool *changed) {
+    std::scoped_lock lock(m_trackingParametersMutex);
+    if (changed) *changed = false;
     for (size_t index = 0; index < m_targets.size(); ++index) {
         if (m_targets[index] == target) {
             const int previous = m_targetIndex.load(std::memory_order_acquire);
             m_targetIndex.store(static_cast<int>(index), std::memory_order_release);
             if (previous != static_cast<int>(index)) {
+                if (changed) *changed = true;
                 m_resetToken.fetch_add(1, std::memory_order_release);
             }
             return true;
@@ -762,11 +1123,14 @@ bool RuntimeState::setTrackingStrength(const float value) {
     return true;
 }
 
-void RuntimeState::setPaused(const bool value) {
+bool RuntimeState::setPaused(const bool value) {
+    std::scoped_lock lock(m_trackingParametersMutex);
     const bool previous = m_paused.exchange(value, std::memory_order_acq_rel);
     if (previous != value) {
+        invalidateKeyTrackingLocked();
         m_resetToken.fetch_add(1, std::memory_order_release);
     }
+    return previous != value;
 }
 
 bool RuntimeState::isPaused() const {
@@ -776,6 +1140,7 @@ bool RuntimeState::isPaused() const {
 bool RuntimeState::setHotkeyBinding(const HotkeyAction action,
                                     const std::string &binding,
                                     std::string *error) {
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
     std::scoped_lock lock(m_mutex);
     HotkeyBindings proposed = m_hotkeyBindings;
     switch (action) {
@@ -810,6 +1175,7 @@ bool RuntimeState::setHotkeyBinding(const HotkeyAction action,
     }
     m_hotkeyBindings = validation.normalized;
     m_hotkeyGeneration.fetch_add(1, std::memory_order_release);
+    ++m_outputPermission.keyTrackingRevision;
     return true;
 }
 
@@ -818,13 +1184,57 @@ HotkeyBindings RuntimeState::getHotkeyBindings() const {
     return m_hotkeyBindings;
 }
 
-bool RuntimeState::toggleHeadBodyAdaptive() {
+bool RuntimeState::toggleHeadBodyAdaptive(bool *enabledAfter) {
     const auto snapshot = m_trackingConfig.snapshot();
     auto values = snapshot->values();
     auto &enabled = std::get<bool>(values.at("selection.body_first_head_fallback_enabled"));
     enabled = !enabled;
     const auto mutation = applyTrackingParameters(values, snapshot->revision());
-    return !mutation.rejectedByLock && mutation.result.ok();
+    const bool applied = !mutation.rejectedByLock && mutation.result.ok();
+    if (applied && enabledAfter) *enabledAfter = enabled;
+    return applied;
+}
+
+void RuntimeState::bindHotkeyVoice(HotkeyVoice &voice) {
+    std::scoped_lock lock(m_mutex);
+    m_hotkeyVoice = &voice;
+}
+
+bool RuntimeState::configureHotkeyVoice(const bool enabled, std::string *error) {
+    std::scoped_lock actionLock(m_hotkeyActionMutex);
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
+    HotkeyVoice *voice = nullptr;
+    {
+        std::scoped_lock stateLock(m_mutex);
+        expireTrackingParametersLockLocked(std::chrono::steady_clock::now());
+        if (m_trackingParametersLock || isShutdownRequested() || !m_hotkeyVoice) {
+            if (error) *error = "hotkey voice configuration is protected or unsupported";
+            return false;
+        }
+        voice = m_hotkeyVoice;
+    }
+    voice->setEnabled(enabled);
+    return true;
+}
+
+HotkeyVoiceStatus RuntimeState::hotkeyVoiceStatus() const {
+    HotkeyVoice *voice = nullptr;
+    {
+        std::scoped_lock lock(m_mutex);
+        voice = m_hotkeyVoice;
+    }
+    return voice ? voice->snapshot() : HotkeyVoiceStatus{};
+}
+
+void RuntimeState::announceHotkeyAction(const std::wstring_view phrase) {
+    HotkeyVoice *voice = nullptr;
+    {
+        std::scoped_lock lock(m_mutex);
+        voice = m_hotkeyVoice;
+    }
+    if (voice) (void)voice->submit(phrase,
+        m_hotkeyVoiceActionSequence.fetch_add(1, std::memory_order_relaxed) + 1,
+        std::chrono::steady_clock::now());
 }
 
 std::uint64_t RuntimeState::getHotkeyGeneration() const {
@@ -832,7 +1242,20 @@ std::uint64_t RuntimeState::getHotkeyGeneration() const {
 }
 
 void RuntimeState::requestShutdown() {
+    std::scoped_lock lock(m_trackingParametersMutex);
+    if (isShutdownRequested()) return;
     m_shutdownRequested.store(true, std::memory_order_release);
+    invalidateKeyTrackingLocked();
+    m_outputPermission.inputBackendAvailable = false;
+    ++m_outputPermission.revision;
+    std::scoped_lock stateLock(m_mutex);
+    if (m_inputBackend.operation &&
+        (m_inputBackend.operation->state == "pending" || m_inputBackend.operation->state == "running"
+            || m_inputBackend.operation->state == "cancelling")) {
+        m_inputBackend.operation->state = "cancelled";
+        m_inputBackend.stage = "unavailable";
+        ++m_inputBackend.revision;
+    }
 }
 
 bool RuntimeState::isShutdownRequested() const {
@@ -847,6 +1270,155 @@ void RuntimeState::setDriver(std::string driverName) {
 std::string RuntimeState::getDriver() const {
     std::scoped_lock lock(m_mutex);
     return m_driver;
+}
+
+InputBackendSnapshot RuntimeState::inputBackendSnapshot() const {
+    std::scoped_lock lock(m_mutex);
+    return m_inputBackend;
+}
+
+void RuntimeState::initializeInputBackendState(const MouseInitializationResult &result,
+    std::string driver, std::optional<aime::runtime::ErrorEvent> event) {
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
+    std::scoped_lock stateLock(m_mutex);
+    m_inputBackend.supported = true;
+    m_inputBackend.requested = result.backend;
+    m_inputBackend.active = result.ok ? result.backend : aime::runtime::InputBackend::None;
+    m_inputBackend.stage = result.ok ? "ready" : "unavailable";
+    m_inputBackend.effect = "unverified";
+    m_inputBackend.code = result.code;
+    m_inputBackend.nativeDomain = result.native_domain;
+    m_inputBackend.nativeValue = result.native_value;
+    m_inputBackend.event = std::move(event);
+    ++m_inputBackend.revision;
+    m_driver = std::move(driver);
+    m_outputPermission.inputBackendAvailable = result.ok && !isShutdownRequested();
+    invalidateKeyTrackingLocked();
+    ++m_outputPermission.revision;
+}
+
+std::string RuntimeState::queueInputBackendOperation(InputBackendOperation operation) {
+    using aime::runtime::InputBackend;
+    if (!aime::runtime::errorIdentifier(operation.id) ||
+        !aime::runtime::errorIdentifier(operation.requestId, true) ||
+        (operation.backend != InputBackend::Logitech && operation.backend != InputBackend::Windows))
+        return "INPUT_OPERATION_INVALID";
+    if (!operation.verification && operation.backend == InputBackend::Windows && !operation.confirmed)
+        return "INPUT_CONFIRMATION_REQUIRED";
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
+    std::scoped_lock stateLock(m_mutex);
+    if (!m_inputBackend.supported) return "INPUT_BACKEND_UNSUPPORTED";
+    if (isShutdownRequested()) return "INPUT_SHUTDOWN";
+    if (m_inputBackend.operation && m_inputBackend.operation->id == operation.id) {
+        const auto &current = *m_inputBackend.operation;
+        return current.backend == operation.backend && current.baseRevision == operation.baseRevision &&
+            current.confirmed == operation.confirmed && current.verification == operation.verification &&
+            current.diagnosticWindow == operation.diagnosticWindow && current.processId == operation.processId
+            ? "" : "INPUT_OPERATION_CONFLICT";
+    }
+    if (m_inputBackend.operation &&
+        (m_inputBackend.operation->state == "pending" || m_inputBackend.operation->state == "running"
+            || m_inputBackend.operation->state == "cancelling"))
+        return "INPUT_OPERATION_BUSY";
+    if (operation.baseRevision != m_inputBackend.revision) return "INPUT_REVISION_STALE";
+    expireTrackingParametersLockLocked(std::chrono::steady_clock::now());
+    if (m_trackingParametersLock) return "INPUT_BENCHMARK_LOCKED";
+    if (operation.verification) {
+        if (!isPaused() || isHotkeyRecording() || m_outputPermission.configurationApplying || m_inputBackend.stage != "ready" ||
+            !m_outputPermission.inputBackendAvailable || operation.backend != m_inputBackend.active ||
+            !operation.diagnosticWindow || !operation.processId) return "INPUT_VERIFICATION_REJECTED";
+        operation.trackingRevision = m_trackingConfig.snapshot()->revision();
+    }
+    operation.state = "pending";
+    m_inputBackend.operation = std::move(operation);
+    m_inputBackend.requested = m_inputBackend.operation->backend;
+    m_inputBackend.stage = m_inputBackend.operation->verification ? "verifying" : "switching";
+    m_inputBackend.effect = "unverified";
+    m_inputBackend.event.reset();
+    m_inputBackend.code.clear();
+    m_inputBackend.nativeDomain = aime::runtime::NativeErrorDomain::None;
+    m_inputBackend.nativeValue.reset();
+    ++m_inputBackend.revision;
+    m_outputPermission.inputBackendAvailable = false;
+    m_outputPermission.triggerHeld = false;
+    invalidateKeyTrackingLocked();
+    if (!m_paused.exchange(true, std::memory_order_acq_rel))
+        m_resetToken.fetch_add(1, std::memory_order_release);
+    ++m_outputPermission.revision;
+    return {};
+}
+
+std::optional<InputBackendOperation> RuntimeState::takeInputBackendOperation() {
+    std::scoped_lock lock(m_mutex);
+    if (isShutdownRequested() || !m_inputBackend.operation || m_inputBackend.operation->state != "pending")
+        return std::nullopt;
+    m_inputBackend.operation->state = "running";
+    return m_inputBackend.operation;
+}
+
+bool RuntimeState::completeInputBackendOperation(const std::string &id,
+    const MouseInitializationResult &result, std::string driver,
+    std::optional<aime::runtime::ErrorEvent> event, std::string effect) {
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
+    std::scoped_lock stateLock(m_mutex);
+    if (isShutdownRequested() || !m_inputBackend.operation ||
+        m_inputBackend.operation->id != id ||
+        (m_inputBackend.operation->state != "running" && m_inputBackend.operation->state != "cancelling") ||
+        m_inputBackend.operation->backend != result.backend) return false;
+    const bool verification = m_inputBackend.operation->verification;
+    if (verification && effect != "desktop_observed" && effect != "not_observed" && effect != "inconclusive") return false;
+    m_inputBackend.operation->state = m_inputBackend.operation->state == "cancelling" ? "cancelled" :
+        (result.ok && (!verification || effect == "desktop_observed") ? "succeeded" : "failed");
+    if (!verification) m_inputBackend.active = result.ok ? result.backend : aime::runtime::InputBackend::None;
+    m_inputBackend.stage = result.ok ? "ready" : "unavailable";
+    m_inputBackend.effect = verification ? std::move(effect) : "unverified";
+    m_inputBackend.code = result.code;
+    m_inputBackend.nativeDomain = result.native_domain;
+    m_inputBackend.nativeValue = result.native_value;
+    m_inputBackend.event = std::move(event);
+    ++m_inputBackend.revision;
+    m_driver = std::move(driver);
+    m_outputPermission.inputBackendAvailable = result.ok;
+    m_outputPermission.triggerHeld = false;
+    invalidateKeyTrackingLocked();
+    ++m_outputPermission.revision;
+    return true;
+}
+
+bool RuntimeState::cancelInputVerification(const std::string &id) {
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
+    std::scoped_lock stateLock(m_mutex);
+    if (!m_inputBackend.operation || !m_inputBackend.operation->verification || m_inputBackend.operation->id != id)
+        return false;
+    if (m_inputBackend.operation->state == "pending") {
+        m_inputBackend.operation->state = "cancelled";
+        m_inputBackend.stage = "ready";
+        m_inputBackend.effect = "inconclusive";
+        m_outputPermission.inputBackendAvailable = !isShutdownRequested();
+        ++m_outputPermission.revision;
+        ++m_inputBackend.revision;
+    } else if (m_inputBackend.operation->state == "running") {
+        m_inputBackend.operation->state = "cancelling";
+    }
+    return true;
+}
+
+TrackingDispatchResult RuntimeState::dispatchInputVerification(const std::string &id,
+    const std::function<bool()> &safe, const std::function<bool()> &dispatch) {
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
+    {
+        std::scoped_lock stateLock(m_mutex);
+        if (!m_inputBackend.operation || !m_inputBackend.operation->verification ||
+            m_inputBackend.operation->id != id || m_inputBackend.operation->state != "running" ||
+            isShutdownRequested() || !isPaused() || isHotkeyRecording() || m_outputPermission.configurationApplying)
+        return {TrackingDispatchStatus::Blocked, "verification_cancelled", {}};
+        expireTrackingParametersLockLocked(std::chrono::steady_clock::now());
+        if (m_trackingParametersLock || m_trackingConfig.snapshot()->revision() != m_inputBackend.operation->trackingRevision)
+            return {TrackingDispatchStatus::Blocked, "verification_configuration_changed", {}};
+    }
+    if (!safe || !safe() || !dispatch) return {TrackingDispatchStatus::Blocked, "verification_unsafe", {}};
+    if (dispatch()) return {TrackingDispatchStatus::Dispatched, {}, {}};
+    return {TrackingDispatchStatus::DriverRejected, "move_relative_failed", "INPUT_DISPATCH_FAILED"};
 }
 
 void RuntimeState::updateFps(const double fps1s, const double fps5s) {
@@ -869,17 +1441,100 @@ long long RuntimeState::getUptimeSeconds() const {
 
 void RuntimeState::setLastError(std::string error) {
     std::scoped_lock lock(m_mutex);
+    if (m_runtimeFailure) return;
     m_lastError = std::move(error);
 }
 
 void RuntimeState::clearLastError() {
     std::scoped_lock lock(m_mutex);
+    if (m_runtimeFailure) return;
     m_lastError.clear();
 }
 
 std::string RuntimeState::getLastError() const {
     std::scoped_lock lock(m_mutex);
     return m_lastError;
+}
+
+void RuntimeState::bindRuntimeLog(aime::runtime::RuntimeLog &log) {
+    std::scoped_lock lock(m_mutex);
+    m_runtimeLog = &log;
+}
+
+void RuntimeState::reportRuntimeFailure(aime::runtime::ErrorEvent event) {
+    static std::atomic<std::uint64_t> nextEvent{0};
+    if (event.event_id.empty()) event.event_id = "runtime-failure-" + std::to_string(++nextEvent);
+    aime::runtime::validateErrorEvent(event);
+    aime::runtime::RuntimeLog *log = nullptr;
+    bool first = false;
+    {
+        std::scoped_lock dispatchLock(m_trackingParametersMutex);
+        std::scoped_lock stateLock(m_mutex);
+        if (!m_runtimeFailure) {
+            first = true; m_runtimeFailure = event; m_lastError = event.code;
+        } else event.parent_event_id = m_runtimeFailure->event_id;
+        m_outputPermission.inputBackendAvailable = false;
+        invalidateKeyTrackingLocked();
+        ++m_outputPermission.revision;
+        log = m_runtimeLog;
+    }
+    requestShutdown();
+    if (log) (void)log->writeEvent(event);
+    if (first) {
+        std::scoped_lock lock(m_mutex);
+        m_runtimeFailure = std::move(event);
+    }
+}
+
+std::optional<aime::runtime::ErrorEvent> RuntimeState::runtimeFailure() const {
+    std::scoped_lock lock(m_mutex);
+    return m_runtimeFailure;
+}
+
+void RuntimeState::reportInputFailure(aime::runtime::ErrorEvent event) {
+    static std::atomic<std::uint64_t> nextEvent{0};
+    if (event.event_id.empty()) event.event_id = "input-failure-" + std::to_string(++nextEvent);
+    aime::runtime::RuntimeLog *log = nullptr;
+    {
+        std::scoped_lock lock(m_mutex);
+        event.backend = m_inputBackend.active;
+        m_inputBackend.event = event;
+        log = m_runtimeLog;
+        if (!m_runtimeFailure) m_lastError = event.code;
+    }
+    const auto sourceId = event.event_id;
+    if (log) (void)log->writeEvent(event);
+    {
+        std::scoped_lock lock(m_mutex);
+        if (m_inputBackend.event && m_inputBackend.event->event_id == sourceId) m_inputBackend.event = std::move(event);
+    }
+}
+
+void RuntimeState::reportMonitorFailure(std::optional<std::uint32_t> native) {
+    static std::atomic<std::uint64_t> sequence{0};
+    aime::runtime::ErrorEvent event;
+    event.event_id = "trigger-monitor-" + std::to_string(++sequence);
+    event.module = aime::runtime::ErrorModule::Hotkey;
+    event.stage = aime::runtime::ErrorStage::Monitor;
+    event.code = "INPUT_TRIGGER_MONITOR_UNAVAILABLE";
+    event.state = aime::runtime::ErrorState::Unavailable;
+    if (native) { event.native_domain = aime::runtime::NativeErrorDomain::Win32; event.native_value = *native; }
+    aime::runtime::RuntimeLog *log = nullptr;
+    {
+        std::scoped_lock lock(m_mutex);
+        log = m_runtimeLog;
+    }
+    setTriggerInputMonitorStatus(false, event.code);
+    if (log) (void)log->writeEvent(event);
+    {
+        std::scoped_lock lock(m_mutex);
+        m_monitorFailure = std::move(event);
+    }
+}
+
+std::optional<aime::runtime::ErrorEvent> RuntimeState::monitorFailure() const {
+    std::scoped_lock lock(m_mutex);
+    return m_monitorFailure;
 }
 
 void RuntimeState::setCaptureFps(const double fps) {
@@ -1116,8 +1771,27 @@ AimRegionRuntimeStatus RuntimeState::getAimRegionStatus() const {
 }
 
 void RuntimeState::setCaptureStatus(CaptureRuntimeStatus status) {
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
     std::scoped_lock lock(m_mutex);
+    const auto &previous = m_captureStatus;
+    if (previous.configValid != status.configValid || previous.outputMatch != status.outputMatch ||
+        previous.requestedMode != status.requestedMode ||
+        previous.windowFound != status.windowFound ||
+        previous.effectiveMode != status.effectiveMode || previous.windowHandle != status.windowHandle ||
+        previous.windowPid != status.windowPid ||
+        previous.outputDesktopRegion.left != status.outputDesktopRegion.left ||
+        previous.outputDesktopRegion.top != status.outputDesktopRegion.top ||
+        previous.outputDesktopRegion.width != status.outputDesktopRegion.width ||
+        previous.outputDesktopRegion.height != status.outputDesktopRegion.height ||
+        previous.desktopCaptureRegion.left != status.desktopCaptureRegion.left ||
+        previous.desktopCaptureRegion.top != status.desktopCaptureRegion.top ||
+        previous.desktopCaptureRegion.width != status.desktopCaptureRegion.width ||
+        previous.desktopCaptureRegion.height != status.desktopCaptureRegion.height) {
+        invalidateKeyTrackingLocked();
+        requireFreshFrameLocked();
+    }
     m_captureStatus = std::move(status);
+    refreshPreviewProtectionLocked();
 }
 
 CaptureRuntimeStatus RuntimeState::getCaptureStatus() const {
@@ -1616,6 +2290,7 @@ uint64_t RuntimeState::getAcquisitionTraceDroppedCount() const {
 }
 
 bool RuntimeState::pushRawInputTrace(RawInputTraceRecord record) {
+    m_rawInputActivityRevision.fetch_add(1, std::memory_order_release);
     std::scoped_lock lock(m_rawInputTraceMutex);
     if (!m_rawInputTraceRecording) return false;
     record.sessionId = m_rawInputTraceSessionId;
@@ -1657,7 +2332,11 @@ uint64_t RuntimeState::getRawInputTraceDroppedCount() const {
 
 void RuntimeState::setRawInputMonitorStatus(
     const bool registered, std::string error) {
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
+    if (!registered || registered != m_rawInputMonitorRegistered.load(std::memory_order_acquire))
+        invalidateKeyTrackingLocked();
     m_rawInputMonitorRegistered.store(registered, std::memory_order_release);
+    if (!registered) m_triggerInputMonitorReady.store(false, std::memory_order_release);
     std::scoped_lock lock(m_mutex);
     m_rawInputMonitorError = std::move(error);
 }
@@ -1669,6 +2348,29 @@ bool RuntimeState::isRawInputMonitorRegistered() const {
 std::string RuntimeState::getRawInputMonitorError() const {
     std::scoped_lock lock(m_mutex);
     return m_rawInputMonitorError;
+}
+
+void RuntimeState::setTriggerInputMonitorStatus(const bool ready, std::string error) {
+    std::scoped_lock dispatchLock(m_trackingParametersMutex);
+    if (!ready || ready != m_triggerInputMonitorReady.load(std::memory_order_acquire))
+        invalidateKeyTrackingLocked();
+    m_triggerInputMonitorReady.store(ready, std::memory_order_release);
+    std::scoped_lock stateLock(m_mutex);
+    m_triggerInputMonitorError = std::move(error);
+    if (ready) m_monitorFailure.reset();
+}
+
+bool RuntimeState::isTriggerInputMonitorReady() const noexcept {
+    return m_triggerInputMonitorReady.load(std::memory_order_acquire);
+}
+
+std::string RuntimeState::getTriggerInputMonitorError() const {
+    std::scoped_lock lock(m_mutex);
+    return m_triggerInputMonitorError;
+}
+
+std::uint64_t RuntimeState::getRawInputActivityRevision() const noexcept {
+    return m_rawInputActivityRevision.load(std::memory_order_acquire);
 }
 
 const std::string &RuntimeState::getBackend() const {
@@ -1836,6 +2538,10 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
     const AimRegionRuntimeStatus aimRegion =
         m_runtimeState.getAimRegionStatus();
     const auto logHealth = m_log ? m_log->health() : aime::runtime::LogHealth{};
+    const auto outputPermission = m_runtimeState.outputPermissionSnapshot();
+    const auto voice = m_runtimeState.hotkeyVoiceStatus();
+    const auto fatal = m_runtimeState.runtimeFailure();
+    const auto monitorFailure = m_runtimeState.monitorFailure();
     std::ostringstream oss;
     oss.setf(std::ios::fixed);
     oss.precision(3);
@@ -1844,11 +2550,45 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
         << ",\"message\":\"" << escapeJson(message) << "\""
         << ",\"running\":" << (m_running.load(std::memory_order_acquire) && !m_runtimeState.isShutdownRequested() ? "true" : "false")
         << ",\"paused\":" << (m_runtimeState.isPaused() ? "true" : "false")
+        << ",\"input_backend\":" << inputBackendJson(m_runtimeState.inputBackendSnapshot()).dump()
+        << ",\"runtime_failure_event\":" << (fatal ? aime::runtime::serializeErrorEvent(*fatal) : "null")
+        << ",\"output_permission_revision\":" << outputPermission.revision
+        << ",\"output_permission\":{\"backend_available\":" << (outputPermission.inputBackendAvailable ? "true" : "false")
+        << ",\"phase\":\"" << (outputPermission.phase == KeyTrackingPhase::Held ? "held"
+            : outputPermission.phase == KeyTrackingPhase::Released ? "released" : "waiting_release") << "\""
+        << ",\"preview_safe\":" << (outputPermission.previewSafe ? "true" : "false")
+        << ",\"capture_sequence_floor\":" << outputPermission.captureSequenceFloor
+        << ",\"frame_not_before_ms\":" << std::chrono::duration<double, std::milli>(outputPermission.frameNotBefore.time_since_epoch()).count()
+        << ",\"preview_protection\":\"" << (outputPermission.previewProtection == PreviewOutputProtection::Dragging ? "dragging"
+            : outputPermission.previewProtection == PreviewOutputProtection::Overlap ? "overlap"
+            : outputPermission.previewProtection == PreviewOutputProtection::CaptureUnknown ? "capture_unknown" : "safe") << "\""
+        << ",\"key_tracking_enabled\":" << (outputPermission.keyTrackingEnabled ? "true" : "false")
+        << ",\"trigger_held\":" << (outputPermission.triggerHeld ? "true" : "false")
+        << ",\"hotkey_recording\":" << (outputPermission.hotkeyRecording ? "true" : "false")
+        << ",\"configuration_applying\":" << (outputPermission.configurationApplying ? "true" : "false")
+        << ",\"allowed\":" << (outputPermission.permitsTracking() && !m_runtimeState.isPaused()
+            && !m_runtimeState.isShutdownRequested() ? "true" : "false") << "}"
         << ",\"hotkey_pause\":\"" << escapeJson(hotkeys.pause) << "\""
         << ",\"hotkey_resume\":\"" << escapeJson(hotkeys.resume) << "\""
         << ",\"hotkey_ct_head\":\"" << escapeJson(hotkeys.ctHead) << "\""
         << ",\"hotkey_t_head\":\"" << escapeJson(hotkeys.tHead) << "\""
         << ",\"hotkey_head_body_adaptive\":\"" << escapeJson(hotkeys.headBodyAdaptive) << "\""
+        << ",\"hotkey_tracking_trigger\":\"" << escapeJson(hotkeys.trackingTrigger) << "\""
+        << ",\"configuration_applying\":" << (outputPermission.configurationApplying ? "true" : "false")
+        << ",\"key_tracking_revision\":" << outputPermission.keyTrackingRevision
+        << ",\"key_tracking_enabled\":" << (outputPermission.keyTrackingEnabled ? "true" : "false")
+        << ",\"hotkey_recording\":" << (outputPermission.hotkeyRecording ? "true" : "false")
+        << ",\"hotkey_voice_enabled\":" << (voice.enabled ? "true" : "false")
+        << ",\"hotkey_voice_available\":" << (voice.available ? "true" : "false")
+        << ",\"hotkey_voice_stage\":\"" << escapeJson(voice.stage) << "\""
+        << ",\"hotkey_voice_error_code\":\"" << escapeJson(voice.error_code) << "\""
+        << ",\"hotkey_voice_native_domain\":\"" << aime::runtime::errorName(voice.native_domain) << "\""
+        << ",\"hotkey_voice_native_value\":" << (voice.native_value ? Json(std::to_string(*voice.native_value)).dump() : "null")
+        << ",\"hotkey_voice_event\":" << (voice.error_event ? aime::runtime::serializeErrorEvent(*voice.error_event) : "null")
+        << ",\"trigger_monitor_available\":" << (m_runtimeState.isTriggerInputMonitorReady() ? "true" : "false")
+        << ",\"trigger_monitor_error\":\"" << escapeJson(m_runtimeState.getTriggerInputMonitorError()) << "\""
+        << ",\"trigger_monitor_event\":" << (monitorFailure
+            ? aime::runtime::serializeErrorEvent(*monitorFailure) : "null")
         << ",\"fps_1s\":" << m_runtimeState.getFps1s()
         << ",\"fps_5s\":" << m_runtimeState.getFps5s()
         << ",\"target\":\"" << escapeJson(m_runtimeState.getTarget()) << "\""
@@ -1896,6 +2636,10 @@ std::string ControlServer::buildStatusResponse(const bool ok, const std::string 
         << ",\"preview_state\":\""
         << debugPreviewLifecycleStateName(previewStatus.state) << "\""
         << ",\"preview_error\":\"" << escapeJson(previewStatus.error) << "\""
+        << ",\"preview_output_message\":\"" << (outputPermission.previewProtection == PreviewOutputProtection::Overlap
+            ? "预览与捕获区域重叠，辅助输出已停止" : outputPermission.previewProtection == PreviewOutputProtection::Dragging
+            ? "预览正在移动或缩放，辅助输出已停止" : outputPermission.previewProtection == PreviewOutputProtection::CaptureUnknown
+            ? "捕获区域尚未确认，辅助输出已停止" : "") << "\""
         << ",\"preview_show_detections\":"
         << (preview.showDetections ? "true" : "false")
         << ",\"preview_show_active_track\":"
@@ -2062,6 +2806,11 @@ std::string ControlServer::serializeTrackingTrace(const TrackingTraceDrainResult
             << ",\"record_id\":" << record.recordId
             << ",\"sequence_id\":" << record.sequenceId
             << ",\"generation\":" << record.generation
+            << ",\"output_permission_revision\":" << record.outputPermissionRevision
+            << ",\"key_tracking_enabled\":" << (record.keyTrackingEnabled ? "true" : "false")
+            << ",\"trigger_held\":" << (record.triggerHeld ? "true" : "false")
+            << ",\"output_allowed\":" << (record.outputAllowed ? "true" : "false")
+            << ",\"no_output_reason\":\"" << escapeJson(record.noOutputReason) << "\""
             << ",\"event_type\":\"" << escapeJson(record.eventType) << "\""
             << ",\"end_reason\":\"" << escapeJson(record.endReason) << "\""
             << ",\"target_name\":\"" << escapeJson(record.targetName) << "\""
@@ -2756,7 +3505,7 @@ std::string ControlServer::handleRequest(const std::string &request) {
             return m_instance->response(requestId, Json({{"ok", true}, {"identity", identity}}).dump());
         }
         if (identity.at("ready") != true) throw std::runtime_error("CONTROL_CORE_NOT_READY");
-        const auto reply = handleBusinessRequest(route.payload_json);
+        const auto reply = handleBusinessRequest(route.payload_json, requestId);
         const bool trace = command == "drain_tracking_trace" || command == "drain_acquisition_trace" || command == "drain_raw_input_trace";
         return m_instance->response(requestId, reply, trace ? 8 * 1024 * 1024 : 1024 * 1024);
     } catch (const std::exception &error) {
@@ -2768,7 +3517,61 @@ std::string ControlServer::handleRequest(const std::string &request) {
     }
 }
 
-std::string ControlServer::handleBusinessRequest(const std::string &request) {
+std::string ControlServer::handleBusinessRequest(const std::string &request,
+                                               const std::string &requestId) {
+    const auto began = std::chrono::steady_clock::now();
+    auto response = handleCommand(request, requestId);
+    if (!m_log) return response;
+    try {
+        const auto input = parseStrictJsonObject(request);
+        const auto command = requireStringField(input, "command");
+        if (!aime::runtime::errorIdentifier(command)) return response;
+        if (command.starts_with("get_") || command.starts_with("drain_") ||
+            command == "heartbeat_tracking_parameters_lock") return response;
+        auto result = parseStrictJsonObject(response);
+        const bool accepted = result.value("ok", false);
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - began).count();
+        if (!accepted) {
+            static std::atomic<std::uint64_t> sequence{0};
+            aime::runtime::ErrorEvent event;
+            event.event_id = "control-result-" + std::to_string(++sequence);
+            event.module = aime::runtime::ErrorModule::Control;
+            event.stage = aime::runtime::ErrorStage::Apply;
+            event.code = aime::runtime::stableErrorCode(result.value("error_code", std::string{}), "CONFIG_APPLY_REJECTED");
+            if (const auto colon = event.code.find(':'); colon != std::string::npos) event.code.resize(colon);
+            event.state = aime::runtime::ErrorState::Rejected;
+            event.result = aime::runtime::ErrorResult::Rejected;
+            if (aime::runtime::errorIdentifier(requestId)) event.request_id = requestId;
+            if (const auto fatal = m_runtimeState.runtimeFailure()) event.parent_event_id = fatal->event_id;
+            bool existingSource = false;
+            if (result.contains("input_backend") && result.at("input_backend").contains("event") &&
+                !result.at("input_backend").at("event").is_null()) {
+                const auto source = aime::runtime::parseErrorEvent(result.at("input_backend").at("event").dump());
+                if (source.code == event.code && source.request_id == event.request_id &&
+                    input.contains("operation_id") && input.at("operation_id").is_string() &&
+                    source.operation_id == input.at("operation_id").get<std::string>()) {
+                    event = source; existingSource = true;
+                }
+            }
+            if (!existingSource) (void)m_log->writeEvent(event);
+            result["control_event"] = Json::parse(aime::runtime::serializeErrorEvent(event));
+            response = result.dump() + "\n";
+            (void)m_log->write(aime::runtime::LogLevel::Info, "core.control",
+                command + " rejected event=" + event.event_id + " elapsed_ms=" + std::to_string(elapsed));
+        } else {
+            (void)m_log->write(accepted ? aime::runtime::LogLevel::Info : aime::runtime::LogLevel::Error,
+                "core.control", command + (accepted ? " succeeded" : " rejected") + " elapsed_ms=" + std::to_string(elapsed));
+        }
+    } catch (const std::exception &) {
+        // The command response is authoritative even if diagnostic projection fails.
+        (void)m_log->write(aime::runtime::LogLevel::Error, "core.control", "CONTROL_RESULT_LOG_FAILED");
+    }
+    return response;
+}
+
+std::string ControlServer::handleCommand(const std::string &request,
+                                       const std::string &requestId) {
     if (request.size() > MAX_REQUEST_SIZE) {
         return buildStatusResponse(false, "request exceeds size limit");
     }
@@ -2776,11 +3579,58 @@ std::string ControlServer::handleBusinessRequest(const std::string &request) {
     try {
         const Json parsed = parseStrictJsonObject(request);
         const std::string command = requireStringField(parsed, "command");
+        if (command == "set_input_backend" || command == "get_input_backend_operation" ||
+            command == "verify_current_input" || command == "cancel_input_verification") {
+            std::string code;
+            try {
+                if (command == "cancel_input_verification") {
+                    requireAllowedFields(parsed, {"command", "operation_id"});
+                    const auto id = requireStringField(parsed, "operation_id");
+                    if (!aime::runtime::errorIdentifier(id) || !m_runtimeState.cancelInputVerification(id))
+                        code = "INPUT_OPERATION_UNKNOWN";
+                } else if (command == "verify_current_input") {
+                    requireAllowedFields(parsed, {"command", "base_revision", "operation_id", "diagnostic_window", "process_id"});
+                    InputBackendOperation operation;
+                    operation.id = requireStringField(parsed, "operation_id");
+                    operation.baseRevision = requireUnsignedIntegerField(parsed, "base_revision");
+                    operation.backend = m_runtimeState.inputBackendSnapshot().active;
+                    operation.requestId = requestId;
+                    operation.verification = true;
+                    operation.diagnosticWindow = requireUnsignedIntegerField(parsed, "diagnostic_window");
+                    const auto pid = requireUnsignedIntegerField(parsed, "process_id");
+                    if (!pid || pid > (std::numeric_limits<std::uint32_t>::max)())
+                        throw std::runtime_error("INPUT_OPERATION_INVALID");
+                    operation.processId = static_cast<std::uint32_t>(pid);
+                    code = m_runtimeState.queueInputBackendOperation(std::move(operation));
+                } else if (command == "set_input_backend") {
+                    requireAllowedFields(parsed, {"command", "backend", "base_revision", "operation_id", "confirmed"});
+                    const auto backend = requireStringField(parsed, "backend");
+                    if (backend != "logitech" && backend != "windows_standard")
+                        throw std::runtime_error("INPUT_OPERATION_INVALID");
+                    InputBackendOperation operation;
+                    operation.id = requireStringField(parsed, "operation_id");
+                    operation.backend = backend == "logitech" ? aime::runtime::InputBackend::Logitech : aime::runtime::InputBackend::Windows;
+                    operation.baseRevision = requireUnsignedIntegerField(parsed, "base_revision");
+                    operation.confirmed = requireBooleanField(parsed, "confirmed");
+                    operation.requestId = requestId;
+                    code = m_runtimeState.queueInputBackendOperation(std::move(operation));
+                } else {
+                    requireAllowedFields(parsed, {"command", "operation_id"});
+                    const auto id = requireStringField(parsed, "operation_id");
+                    const auto status = m_runtimeState.inputBackendSnapshot();
+                    if (!aime::runtime::errorIdentifier(id)) code = "INPUT_OPERATION_INVALID";
+                    else if (!status.operation || status.operation->id != id) code = "INPUT_OPERATION_UNKNOWN";
+                }
+            } catch (const std::exception &) {
+                code = "INPUT_OPERATION_INVALID";
+            }
+            return Json({{"ok", code.empty()}, {"error_code", code},
+                {"input_backend", inputBackendJson(m_runtimeState.inputBackendSnapshot())}}).dump() + "\n";
+        }
         if (command == "get_benchmark_capabilities") {
             requireAllowedFields(parsed, {"command"});
             return buildBenchmarkCapabilities();
         }
-        if (m_log) (void)m_log->write(aime::runtime::LogLevel::Debug, "core.control", "request: " + command);
         const auto isTrackingParametersCommand = [](const std::string &value) {
             return value == "get_tracking_parameters" ||
                 value == "apply_tracking_parameters" ||
@@ -2988,6 +3838,44 @@ std::string ControlServer::handleBusinessRequest(const std::string &request) {
             m_runtimeState.clearLastError();
             return buildStatusResponse(true, "target updated");
         }
+        if (command == "set_configuration_applying") {
+            requireAllowedFields(parsed, {"command", "value"});
+            const bool applying = requireBooleanField(parsed, "value");
+            const bool accepted = m_runtimeState.setConfigurationApplying(applying);
+            return buildStatusResponse(accepted, accepted ? "configuration protection updated" : "configuration protected");
+        }
+        if (command == "set_hotkey_recording") {
+            requireAllowedFields(parsed, {"command", "value"});
+            const bool recording = requireBooleanField(parsed, "value");
+            const bool accepted = m_runtimeState.setHotkeyRecording(recording);
+            return buildStatusResponse(accepted, accepted ? "hotkey recording updated" : "hotkey recording protected");
+        }
+        if (command == "set_hotkey_voice_enabled") {
+            requireAllowedFields(parsed, {"command", "value"});
+            const bool enabled = requireBooleanField(parsed, "value");
+            std::string error;
+            if (!m_runtimeState.configureHotkeyVoice(enabled, &error)) return buildStatusResponse(false, error);
+            return buildStatusResponse(true, "hotkey voice configured");
+        }
+        if (command == "configure_key_tracking") {
+            requireAllowedFields(parsed, {"command", "enabled", "trigger", "hotkeys", "base_revision"});
+            const bool enabled = requireBooleanField(parsed, "enabled");
+            const auto baseRevision = requireUnsignedIntegerField(parsed, "base_revision");
+            const std::string trigger = requireStringField(parsed, "trigger");
+            std::optional<HotkeyBindings> bindings;
+            if (parsed.contains("hotkeys")) {
+                const auto &keys = parsed.at("hotkeys");
+                if (!keys.is_object()) throw std::runtime_error("HOTKEY_CONFLICT");
+                requireAllowedFields(keys, {"pause", "resume", "ct_head", "t_head", "head_body_adaptive"});
+                bindings = HotkeyBindings{requireStringField(keys, "pause"), requireStringField(keys, "resume"),
+                    requireStringField(keys, "ct_head"), requireStringField(keys, "t_head"),
+                    requireStringField(keys, "head_body_adaptive"), trigger};
+            }
+            std::string error;
+            if (!m_runtimeState.configureKeyTracking(enabled, trigger, &error, bindings ? &*bindings : nullptr, baseRevision))
+                return buildStatusResponse(false, error);
+            return buildStatusResponse(true, "key tracking configured");
+        }
         if (command == "set_hotkey_pause" ||
             command == "set_hotkey_resume" ||
             command == "set_hotkey_ct_head" ||
@@ -3128,6 +4016,7 @@ std::string ControlServer::handleBusinessRequest(const std::string &request) {
 void ControlServer::run() {
     std::cout << "ControlServer: listening on 127.0.0.1:" << boundPort() << std::endl;
     std::string failureReason;
+    std::optional<std::int64_t> socketFailure;
 
     while (m_running.load(std::memory_order_acquire) &&
            !m_runtimeState.isShutdownRequested()) {
@@ -3147,8 +4036,8 @@ void ControlServer::run() {
         if (selectResult == 0) continue;
         if (selectResult == SOCKET_ERROR) {
             if (!m_expectedStop.load(std::memory_order_acquire)) {
-                failureReason = "control socket select failed, Winsock error=" +
-                                std::to_string(WSAGetLastError());
+                socketFailure = WSAGetLastError();
+                failureReason = "CORE_CONTROL_SERVER_FAILED";
             }
             break;
         }
@@ -3160,8 +4049,8 @@ void ControlServer::run() {
                                            &clientAddressLength);
         if (clientSocket == INVALID_SOCKET) {
             if (!m_expectedStop.load(std::memory_order_acquire)) {
-                failureReason = "control socket accept failed, Winsock error=" +
-                                std::to_string(WSAGetLastError());
+                socketFailure = WSAGetLastError();
+                failureReason = "CORE_CONTROL_SERVER_FAILED";
                 break;
             }
             continue;
@@ -3209,7 +4098,10 @@ void ControlServer::run() {
         if (failureReason.empty()) {
             failureReason = "control server thread exited unexpectedly";
         }
-        m_runtimeState.setLastError(std::move(failureReason));
-        m_runtimeState.requestShutdown();
+        aime::runtime::ErrorEvent event;
+        event.module = aime::runtime::ErrorModule::Control; event.stage = aime::runtime::ErrorStage::Connect;
+        event.code = "CORE_CONTROL_SERVER_FAILED";
+        if (socketFailure) { event.native_domain = aime::runtime::NativeErrorDomain::Socket; event.native_value = socketFailure; }
+        m_runtimeState.reportRuntimeFailure(std::move(event));
     }
 }

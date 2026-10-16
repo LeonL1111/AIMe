@@ -12,6 +12,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
+#include <QMessageBox>
 #include <QDialogButtonBox>
 #include <QPlainTextEdit>
 #include <QHeaderView>
@@ -86,6 +87,97 @@ double contrastRatio(const QColor &first, const QColor &second) {
 class GuiShellTests final : public QObject {
     Q_OBJECT
 private slots:
+    void newPreferencesStayInTheirExistingPages() {
+        aime::desktop::MainWindow window;
+        window.resize(1080, 900);
+        window.show();
+        auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs")); QVERIFY(tabs);
+        QCOMPARE(tabs->count(), 7);
+        auto *voice = window.findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"));
+        auto *hold = window.findChild<QCheckBox *>(QStringLiteral("keyTrackingCheck"));
+        auto *trigger = window.findChild<aime::desktop::HotkeyEditor *>(QStringLiteral("hotkey_tracking_triggerEditor"));
+        QVERIFY(voice && hold && trigger);
+        QVERIFY(!voice->isChecked() && !hold->isChecked());
+        QVERIFY(!voice->isEnabled() && !hold->isEnabled() && !trigger->isEnabled());
+        QCOMPARE(voice->text(), QStringLiteral("语音提示"));
+        QCOMPARE(hold->text(), QStringLiteral("按键跟踪"));
+        QVERIFY(!voice->accessibleDescription().isEmpty());
+        QVERIFY(!hold->accessibleDescription().isEmpty());
+        for (const auto &[page, file] : {std::pair{"hotkeysPage", "T14-hotkeys.png"},
+                                       std::pair{"otherFeaturesPage", "T14-other-features.png"}}) {
+            tabs->setCurrentWidget(window.findChild<QWidget *>(QString::fromLatin1(page)));
+            QCoreApplication::processEvents();
+            QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + '/' + QString::fromLatin1(file)));
+        }
+        auto font = window.font(); font.setPointSizeF(font.pointSizeF() * 1.5); window.setFont(font);
+        tabs->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("hotkeysPage")));
+        window.resize(760, 650); QCoreApplication::processEvents();
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + QStringLiteral("/T14-hotkeys-scaled.png")));
+        auto *scroll = window.findChild<QScrollArea *>(QStringLiteral("hotkeysPage")); QVERIFY(scroll);
+        QVERIFY(scroll->verticalScrollBar()->maximum() > 0);
+        scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
+        QCoreApplication::processEvents();
+        QVERIFY(scroll->viewport()->rect().contains(trigger->mapTo(scroll->viewport(), trigger->rect().center())));
+        QVERIFY(window.grab().save(QString::fromUtf8(AIME_GUI_TEST_ARTIFACT_DIR) + QStringLiteral("/T14-hotkeys-scaled-bottom.png")));
+        QVERIFY(trigger->minimumHeight() >= 32);
+    }
+    void inputFailurePreservesNativeEvidenceAndOnlyPresentsEachEventOnce() {
+        aime::desktop::MainWindow window; aime::desktop::ControlClient client;
+        aime::runtime::RuntimeContext context; context.instance_id = "input-ui-instance";
+        window.bindRuntime(client, context, false, {}, {}, false);
+        aime::runtime::ErrorEvent event; event.event_id = "input-first-failure"; event.code = "INPUT_DEVICE_NOT_FOUND";
+        event.module = aime::runtime::ErrorModule::Input; event.stage = aime::runtime::ErrorStage::Initialize;
+        event.backend = aime::runtime::InputBackend::Logitech;
+        event.native_domain = aime::runtime::NativeErrorDomain::IbInputSimulator; event.native_value = 6;
+        using Json = aime::runtime::detail::Json;
+        Json input = {{"schema", "aime.v2.input-backend.v1"}, {"revision", std::uint64_t{1}}, {"supported", true},
+            {"requested_backend", "logitech"}, {"active_backend", "none"}, {"stage", "unavailable"}, {"effect", "unverified"},
+            {"error_code", event.code}, {"native_domain", "IbInputSimulator"}, {"native_value", "6"},
+            {"event", Json::parse(aime::runtime::serializeErrorEvent(event))}, {"operation", nullptr}};
+        client.inputBackendReady(QByteArray::fromStdString(input.dump()));
+        auto *history = window.findChild<QComboBox *>(QStringLiteral("diagnosticErrorHistory")); QVERIFY(history);
+        QCOMPARE(history->count(), 1);
+        const auto details = history->currentData().toMap().value(QStringLiteral("details")).toString();
+        QVERIFY(details.contains(QStringLiteral("IbInputSimulator:6"))); QVERIFY(details.contains(QStringLiteral("input-first-failure")));
+        event.occurrence_count = 2; input["event"] = Json::parse(aime::runtime::serializeErrorEvent(event));
+        client.inputBackendReady(QByteArray::fromStdString(input.dump())); QCOMPARE(history->count(), 1);
+        const auto label = window.findChild<QLabel *>(QStringLiteral("inputBackendState")); QVERIFY(label);
+        QVERIFY(label->text().contains(QStringLiteral("实际后端：不可用")));
+        QVERIFY(label->text().contains(QStringLiteral("实际输入效果待验证")));
+        QVERIFY(window.findChild<QWidget *>(QStringLiteral("diagnosticsPage"))->isAncestorOf(
+            window.findChild<QWidget *>(QStringLiteral("inputBackendGroup"))));
+        auto *button = window.findChild<QPushButton *>(QStringLiteral("switchWindowsInputButton")); QVERIFY(button);
+        button->setEnabled(true); button->click();
+        auto *dialog = window.findChild<QMessageBox *>(QStringLiteral("inputBackendConfirmation")); QVERIFY(dialog);
+        QCOMPARE(dialog->defaultButton()->text(), QStringLiteral("保持当前状态"));
+        QVERIFY(dialog->text().contains(QStringLiteral("IbInputSimulator:6")));
+        const auto snapshot = window.findChild<aime::desktop::AppController *>()->inputBackendJson();
+        dialog->reject();
+        QCOMPARE(window.findChild<aime::desktop::AppController *>()->inputBackendJson(), snapshot);
+        QVERIFY(!window.findChild<aime::desktop::AppController *>()->inputOperationActive());
+        event.event_id = "input-second-failure"; input["revision"] = std::uint64_t{2};
+        input["event"] = Json::parse(aime::runtime::serializeErrorEvent(event));
+        client.inputBackendReady(QByteArray::fromStdString(input.dump())); QCOMPARE(history->count(), 2);
+    }
+    void inputVerificationUsesIndependentWindowAndCanCloseWithoutStarting() {
+        aime::desktop::MainWindow window; window.show();
+        auto *button = window.findChild<QPushButton *>(QStringLiteral("verifyCurrentInputButton")); QVERIFY(button);
+        QVERIFY(!button->isEnabled()); button->setEnabled(true); button->click();
+        auto *diagnostic = window.findChild<QDialog *>(QStringLiteral("inputVerificationWindow")); QVERIFY(diagnostic);
+        QCOMPARE(diagnostic->windowTitle(), QStringLiteral("AIMe 输入诊断")); QVERIFY(diagnostic->isWindow());
+        QCoreApplication::processEvents();
+        QVERIFY(diagnostic->findChild<QLabel *>(QStringLiteral("inputVerificationResult"))->text().contains(QStringLiteral("验证未开始")));
+        QPointer<QDialog> guard(diagnostic); diagnostic->reject();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); QVERIFY(guard.isNull());
+        QVERIFY(!window.findChild<aime::desktop::AppController *>()->inputOperationActive());
+    }
+    void windowVersionMatchesBuildIdentity() {
+        aime::desktop::MainWindow window;
+        QCOMPARE(window.windowTitle(), QStringLiteral("AIMe v2.1.1"));
+        auto *title = window.findChild<QLabel *>(QStringLiteral("windowTitleLabel"));
+        QVERIFY(title);
+        QCOMPARE(title->text(), window.windowTitle());
+    }
     void secondaryActionsKeepIntrinsicWidthsAndTechnicalDetails() {
         aime::desktop::MainWindow window; window.resize(1120, 800); window.show();
         QVERIFY(QTest::qWaitForWindowExposed(&window));
@@ -102,9 +194,11 @@ private slots:
             }
         tabs->setCurrentIndex(3); QCoreApplication::processEvents();
         const auto sections = tabs->widget(3)->findChildren<QGroupBox *>();
-        QCOMPARE(sections.size(), 2);
+        QCOMPARE(sections.size(), 3);
         QCOMPARE(sections[0]->title(), QStringLiteral("头身自适应"));
         QCOMPARE(sections[1]->title(), QStringLiteral("水平 / 垂直辅助"));
+        QCOMPARE(sections[2]->title(), QStringLiteral("按键跟踪"));
+        QVERIFY(sections[2]->isAncestorOf(window.findChild<QCheckBox *>(QStringLiteral("keyTrackingCheck"))));
         QVERIFY(sections[0]->isAncestorOf(window.findChild<QSlider *>(QStringLiteral("bodyHeightSlider"))));
         for (const auto *name : {"axisXEnabled", "axisYEnabled"})
             QVERIFY(sections[1]->isAncestorOf(window.findChild<QCheckBox *>(QString::fromLatin1(name))));
@@ -665,7 +759,14 @@ private slots:
         aime::desktop::ControlClient client(&window);
         window.bindRuntime(client, context, false, {}, {}, false);
         auto *model = window.findChild<aime::desktop::LogModel *>(); QVERIFY(model);
-        model->appendBatch({{{}, QStringLiteral("error"), QStringLiteral("selected"), QStringLiteral("core"), {}, QStringLiteral("selected message password=private-secret")},
+        aime::runtime::ErrorEvent event; event.event_id = "selected-source-event"; event.code = "VOICE_PLAYBACK_FAILED";
+        event.module = aime::runtime::ErrorModule::Voice; event.stage = aime::runtime::ErrorStage::Playback;
+        event.native_domain = aime::runtime::NativeErrorDomain::HRESULT; event.native_value = -2147467259LL;
+        event.request_id = "source-request"; event.parent_event_id = "source-first-cause";
+        aime::desktop::LogEntry selected{{}, QStringLiteral("error"), QStringLiteral("voice"), QStringLiteral("core"), {},
+            QStringLiteral("selected message password=private-secret"), true, true};
+        selected.event = event; selected.sourceSchema = "aime.v2.log.v2";
+        model->appendBatch({selected,
             {{}, QStringLiteral("error"), QStringLiteral("unselected"), QStringLiteral("desktop"), {}, QStringLiteral("unselected private text")}});
         auto *producer = window.findChild<QComboBox *>(QStringLiteral("logProducerFilter")); QVERIFY(producer);
         producer->setCurrentIndex(producer->findData(QStringLiteral("core")));
@@ -682,6 +783,11 @@ private slots:
         const auto result = aime::runtime::detail::Json::parse(bytes.toStdString());
         QCOMPARE(result.at("selected_logs").size(), std::size_t{1}); QCOMPARE(result.at("errors").size(), std::size_t{1});
         QCOMPARE(result.at("selected_logs").at(0).at("producer").get<std::string>(), std::string("core"));
+        const auto &exported = result.at("selected_logs").at(0);
+        QCOMPARE(exported.at("event").at("event_id").get<std::string>(), event.event_id);
+        QCOMPARE(exported.at("event").at("native_domain").get<std::string>(), std::string("HRESULT"));
+        QCOMPARE(exported.at("event").at("native_value").get<std::string>(), std::string("-2147467259"));
+        QVERIFY(exported.at("truncated") == true && exported.at("encoding_replaced") == true);
         QVERIFY(!bytes.contains("private-secret")); QVERIFY(!bytes.contains("unselected private text"));
         QVERIFY(bytes.contains("selected message"));
         QVERIFY(!files.hasNext());
@@ -776,10 +882,12 @@ private slots:
         window->bindRuntime(client, context, false, {}, {}, false);
         client.requestFailed(QStringLiteral("CONTROL_TIMEOUT"), QStringLiteral("request-one"), QStringLiteral("operation-one"));
         auto *history = window->findChild<QComboBox *>(QStringLiteral("diagnosticErrorHistory")); QVERIFY(history);
+        QTRY_COMPARE(history->count(), 1);
         const auto first = history->currentData().toMap().value(QStringLiteral("details")).toString();
         QVERIFY(first.contains(QString::fromStdString(context.instance_id)));
         QVERIFY(first.contains(QStringLiteral("请求：request-one"))); QVERIFY(first.contains(QStringLiteral("操作：operation-one")));
         client.requestFailed(QStringLiteral("CONTROL_TIMEOUT"), QStringLiteral("request-two"), QStringLiteral("operation-two"));
+        QTRY_COMPARE(history->count(), 2);
         const auto second = history->currentData().toMap().value(QStringLiteral("details")).toString();
         QVERIFY(second.contains(QStringLiteral("请求：request-two"))); QVERIFY(!second.contains(QStringLiteral("request-one")));
         history->setCurrentIndex(0);
@@ -797,6 +905,60 @@ private slots:
         QVERIFY(reentered); QVERIFY(!guard.isNull()); QCOMPARE(history->count(), 3);
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         QVERIFY(guard.isNull());
+    }
+    void runtimeFailureSourceSurvivesExitAndTimeoutExport() {
+        namespace rt = aime::runtime;
+        QTemporaryDir dir(QApplication::applicationDirPath() + QStringLiteral("/runtime-error-XXXXXX")); QVERIFY(dir.isValid());
+        rt::RuntimeContext context;
+        context.data_root = rt::fs::path(dir.path().toStdWString()) / "data";
+        context.package_root = rt::fs::path(dir.path().toStdWString()) / "payload";
+        context.mode = "test"; context.app_version = "v2.1.1"; context.runtime_id = "r2";
+        context.instance_id = "10000000-0000-4000-8000-000000000001";
+        aime::desktop::MainWindow window;
+        aime::desktop::ControlClient client(&window);
+        window.bindRuntime(client, context, false, {}, {}, false);
+        rt::ErrorEvent source;
+        source.event_id = "capture-first-source"; source.module = rt::ErrorModule::Capture; source.stage = rt::ErrorStage::Capture;
+        source.code = "CAPTURE_API_FAILED"; source.native_domain = rt::NativeErrorDomain::HRESULT; source.native_value = -2147024891LL;
+        const auto status = rt::detail::Json{{"last_error", source.code},
+            {"runtime_failure_event", rt::detail::Json::parse(rt::serializeErrorEvent(source))}}.dump();
+        client.statusReady(QByteArray::fromStdString(status));
+        auto *history = window.findChild<QComboBox *>(QStringLiteral("diagnosticErrorHistory")); QVERIFY(history);
+        QCOMPARE(history->count(), 1);
+        QVERIFY(history->currentData().toMap().value(QStringLiteral("details")).toString().contains(QStringLiteral("capture-first-source")));
+        aime::desktop::LogEntry record{{}, QStringLiteral("error"), QStringLiteral("capture"), QStringLiteral("core"),
+            QString::fromStdString(context.instance_id), QStringLiteral("CAPTURE_API_FAILED"), false, false};
+        record.event = source; record.sourceSchema = "aime.v2.log.v2";
+        window.findChild<aime::desktop::LogService *>()->batchReady({record});
+        QCOMPARE(history->count(), 1);
+        window.findChild<aime::desktop::AppController *>()->errorOccurred(QStringLiteral("CAPTURE_API_FAILED"), QStringLiteral("core-exit"));
+        client.requestFailed(QStringLiteral("CONTROL_TIMEOUT"), QStringLiteral("later-timeout"), QStringLiteral("get_status"));
+        QTRY_COMPARE(history->count(), 2);
+        QTest::qWait(550);
+        QCOMPARE(history->count(), 2);
+        rt::ErrorEvent rejected;
+        rejected.event_id = "configuration-source"; rejected.code = "HOTKEY_TRIGGER_REQUIRED";
+        rejected.module = rt::ErrorModule::Control; rejected.stage = rt::ErrorStage::Apply;
+        rejected.state = rt::ErrorState::Rejected; rejected.result = rt::ErrorResult::Rejected;
+        rejected.request_id = "configuration-request";
+        client.requestFailed(QStringLiteral("HOTKEY_TRIGGER_REQUIRED"), QStringLiteral("configuration-request"), QStringLiteral("configure_key_tracking"));
+        client.commandAck(QStringLiteral("configure_key_tracking"), QByteArray::fromStdString(rt::detail::Json{
+            {"ok", false}, {"control_event", rt::detail::Json::parse(rt::serializeErrorEvent(rejected))}}.dump()), false);
+        QCoreApplication::processEvents();
+        QCOMPARE(history->count(), 3);
+        window.findChild<QPushButton *>(QStringLiteral("exportDiagnosticsButton"))->click();
+        auto *label = window.findChild<QLabel *>(QStringLiteral("diagnosticState"));
+        QTRY_VERIFY_WITH_TIMEOUT(label->text().contains(QStringLiteral("诊断已保存")), 5000);
+        QDirIterator files(aime::desktop::storage::name(context.data_root / "diagnostics"),
+            {"diagnostic.json"}, QDir::Files, QDirIterator::Subdirectories);
+        QVERIFY(files.hasNext());
+        const auto bytes = aime::desktop::storage::read(context, rt::fs::path(files.next().toStdWString()));
+        const auto exported = rt::detail::Json::parse(bytes.toStdString()).at("errors");
+        QCOMPARE(exported.size(), std::size_t{3});
+        QCOMPARE(exported.at(0).at("event"), rt::detail::Json::parse(rt::serializeErrorEvent(source)));
+        QCOMPARE(exported.at(1).at("event").at("parent_event_id").get<std::string>(), source.event_id);
+        QCOMPARE(exported.at(1).at("event").at("request_id").get<std::string>(), std::string("later-timeout"));
+        QCOMPARE(exported.at(2).at("event"), rt::detail::Json::parse(rt::serializeErrorEvent(rejected)));
     }
     void diagnosticTechnicalDetailsKeepIdentityAndPathsLocal() {
         aime::desktop::MainWindow window;
@@ -1584,7 +1746,7 @@ private slots:
             }
             QVERIFY(!button->isEnabled());
             QVERIFY(!button->accessibleName().isEmpty());
-            QVERIFY(!button->accessibleDescription().isEmpty());
+            QVERIFY2(!button->accessibleDescription().isEmpty(), qPrintable(button->objectName()));
             if (button->objectName() != QStringLiteral("cancelDraftButton")
                     && button->objectName() != QStringLiteral("cancelHotkeysButton")
                     && button->objectName() != QStringLiteral("copyLogButton")
@@ -1599,7 +1761,8 @@ private slots:
                 QVERIFY(box->isEnabled()); QVERIFY(!box->isTristate()); continue;
             }
             QVERIFY(!box->isEnabled());
-            QCOMPARE(box->checkState(), Qt::PartiallyChecked);
+            QCOMPARE(box->checkState(), box->objectName() == QStringLiteral("hotkeyVoiceCheck")
+                || box->objectName() == QStringLiteral("keyTrackingCheck") ? Qt::Unchecked : Qt::PartiallyChecked);
         }
         auto *table = window.findChild<QTableView *>(QStringLiteral("parameterTable"));
         QVERIFY(table);

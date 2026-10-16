@@ -16,6 +16,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -24,8 +25,14 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "DesktopRect.hpp"
 #include "HotkeyManager.hpp"
 #include "TrackingConfig.hpp"
+#include "ErrorCode.hpp"
 
 class Detector;
+namespace aime::runtime { class RuntimeLog; }
+struct MouseInitializationResult;
+struct PreviewOutputSafety;
+class HotkeyVoice;
+struct HotkeyVoiceStatus;
 
 struct TrackingParametersLockInfo {
     bool locked{false};
@@ -120,6 +127,8 @@ struct CaptureRuntimeStatus {
     int cropWidth{0};
     int cropHeight{0};
     DesktopRect desktopCaptureRegion{};
+    std::uintptr_t windowHandle{0};
+    DesktopRect outputDesktopRegion{};
 };
 
 struct AimRegionRuntimeStatus {
@@ -148,6 +157,11 @@ struct TrackingTraceRecord {
     std::uint64_t recordId{0};
     std::uint64_t sequenceId{0};
     std::uint64_t generation{0};
+    std::uint64_t outputPermissionRevision{0};
+    bool keyTrackingEnabled{false};
+    bool triggerHeld{false};
+    bool outputAllowed{false};
+    std::string noOutputReason;
     std::string eventType{"sample"};
     std::string endReason;
     std::string targetName;
@@ -476,6 +490,101 @@ struct RawInputTraceDrainResult {
     TrackingTraceSessionInfo session;
 };
 
+enum class KeyTrackingPhase { WaitingRelease, Released, Held };
+enum class PreviewOutputProtection { Safe, Dragging, Overlap, CaptureUnknown };
+
+struct OutputPermissionSnapshot {
+    std::uint64_t revision{1};
+    std::uint64_t keyTrackingRevision{1};
+    bool inputBackendAvailable{false};
+    bool previewSafe{true};
+    bool keyTrackingEnabled{false};
+    bool triggerHeld{false};
+    bool hotkeyRecording{false};
+    bool configurationApplying{false};
+    KeyTrackingPhase phase{KeyTrackingPhase::WaitingRelease};
+    PreviewOutputProtection previewProtection{PreviewOutputProtection::Safe};
+    std::uint64_t captureSequenceFloor{0};
+    std::chrono::steady_clock::time_point frameNotBefore{};
+
+    [[nodiscard]] bool acceptsFrame(std::uint64_t sequence,
+                                   std::chrono::steady_clock::time_point captured) const noexcept {
+        return frameNotBefore == std::chrono::steady_clock::time_point{} ||
+            (sequence > captureSequenceFloor && captured > frameNotBefore);
+    }
+
+    [[nodiscard]] bool permitsTracking() const noexcept {
+        return inputBackendAvailable && previewSafe && !hotkeyRecording && !configurationApplying && (!keyTrackingEnabled || triggerHeld);
+    }
+    [[nodiscard]] std::string_view blockReason() const noexcept {
+        if (!inputBackendAvailable) return "input_backend_unavailable";
+        if (!previewSafe) return "preview_output_unsafe";
+        if (hotkeyRecording) return "hotkey_recording";
+        if (configurationApplying) return "configuration_applying";
+        if (keyTrackingEnabled && !triggerHeld) return "trigger_not_held";
+        return {};
+    }
+};
+
+// Only pending demand is cancelled; successful command effects retain their lifetime.
+[[nodiscard]] bool synchronizeTrackingOutputDemand(
+    const OutputPermissionSnapshot &permission, std::uint64_t &revision,
+    ContinuousAimController &controller);
+
+struct KeyTrackingFocus {
+    std::uintptr_t window{0};
+    std::uint32_t processId{0};
+    bool eligible{false};
+    bool operator==(const KeyTrackingFocus &) const = default;
+};
+
+struct KeyTrackingQueries {
+    // Queries run under the dispatch lock and must not re-enter RuntimeState.
+    std::function<bool(int)> keyDown;
+    std::function<KeyTrackingFocus(const CaptureRuntimeStatus &)> focus;
+};
+
+[[nodiscard]] KeyTrackingQueries nativeKeyTrackingQueries(std::wstring desktopExecutable = {});
+
+enum class TrackingDispatchStatus { Dispatched, Blocked, StalePlan, DriverRejected };
+
+struct TrackingDispatchResult {
+    TrackingDispatchStatus status{TrackingDispatchStatus::Blocked};
+    std::string_view reason;
+    std::string_view errorCode;
+
+    [[nodiscard]] bool dispatched() const noexcept {
+        return status == TrackingDispatchStatus::Dispatched;
+    }
+};
+
+struct InputBackendOperation {
+    std::string id;
+    aime::runtime::InputBackend backend{aime::runtime::InputBackend::None};
+    std::uint64_t baseRevision{0};
+    bool confirmed{false};
+    std::string requestId;
+    std::string state{"pending"};
+    bool verification{false};
+    std::uintptr_t diagnosticWindow{0};
+    std::uint32_t processId{0};
+    std::uint64_t trackingRevision{0};
+};
+
+struct InputBackendSnapshot {
+    std::uint64_t revision{1};
+    bool supported{false};
+    aime::runtime::InputBackend requested{aime::runtime::InputBackend::Logitech};
+    aime::runtime::InputBackend active{aime::runtime::InputBackend::None};
+    std::string stage{"unavailable"};
+    std::string effect{"unverified"};
+    std::string code;
+    aime::runtime::NativeErrorDomain nativeDomain{aime::runtime::NativeErrorDomain::None};
+    std::optional<std::int64_t> nativeValue;
+    std::optional<aime::runtime::ErrorEvent> event;
+    std::optional<InputBackendOperation> operation;
+};
+
 class RuntimeState {
 public:
     RuntimeState(std::vector<std::string> targets,
@@ -491,7 +600,7 @@ public:
     RuntimeState(const RuntimeState &) = delete;
     RuntimeState &operator=(const RuntimeState &) = delete;
 
-    [[nodiscard]] bool setTarget(const std::string &target);
+    [[nodiscard]] bool setTarget(const std::string &target, bool *changed = nullptr);
     [[nodiscard]] std::string getTarget() const;
     [[nodiscard]] const std::vector<std::string> &getTargets() const;
 
@@ -500,14 +609,18 @@ public:
     [[nodiscard]] float getTrackingStrength() const;
     [[nodiscard]] bool setTrackingStrength(float value);
 
-    void setPaused(bool value);
+    bool setPaused(bool value);
     [[nodiscard]] bool isPaused() const;
 
     [[nodiscard]] bool setHotkeyBinding(HotkeyAction action,
                                         const std::string &binding,
                                         std::string *error = nullptr);
     [[nodiscard]] HotkeyBindings getHotkeyBindings() const;
-    [[nodiscard]] bool toggleHeadBodyAdaptive();
+    [[nodiscard]] bool toggleHeadBodyAdaptive(bool *enabledAfter = nullptr);
+    void bindHotkeyVoice(HotkeyVoice &voice);
+    [[nodiscard]] bool configureHotkeyVoice(bool enabled, std::string *error = nullptr);
+    [[nodiscard]] HotkeyVoiceStatus hotkeyVoiceStatus() const;
+    void announceHotkeyAction(std::wstring_view phrase);
     [[nodiscard]] std::uint64_t getHotkeyGeneration() const;
 
     void requestShutdown();
@@ -515,6 +628,18 @@ public:
 
     void setDriver(std::string driverName);
     [[nodiscard]] std::string getDriver() const;
+    [[nodiscard]] InputBackendSnapshot inputBackendSnapshot() const;
+    void initializeInputBackendState(const MouseInitializationResult &result,
+                                     std::string driver,
+                                     std::optional<aime::runtime::ErrorEvent> event);
+    [[nodiscard]] std::string queueInputBackendOperation(InputBackendOperation operation);
+    [[nodiscard]] std::optional<InputBackendOperation> takeInputBackendOperation();
+    [[nodiscard]] bool completeInputBackendOperation(const std::string &id,
+        const MouseInitializationResult &result, std::string driver,
+        std::optional<aime::runtime::ErrorEvent> event, std::string effect = {});
+    [[nodiscard]] bool cancelInputVerification(const std::string &id);
+    [[nodiscard]] TrackingDispatchResult dispatchInputVerification(const std::string &id,
+        const std::function<bool()> &safe, const std::function<bool()> &dispatch);
 
     void updateFps(double fps1s, double fps5s);
     [[nodiscard]] double getFps1s() const;
@@ -524,6 +649,12 @@ public:
     void setLastError(std::string error);
     void clearLastError();
     [[nodiscard]] std::string getLastError() const;
+    void bindRuntimeLog(aime::runtime::RuntimeLog &log);
+    void reportRuntimeFailure(aime::runtime::ErrorEvent event);
+    void reportInputFailure(aime::runtime::ErrorEvent event);
+    void reportMonitorFailure(std::optional<std::uint32_t> native = std::nullopt);
+    [[nodiscard]] std::optional<aime::runtime::ErrorEvent> monitorFailure() const;
+    [[nodiscard]] std::optional<aime::runtime::ErrorEvent> runtimeFailure() const;
 
     void setCaptureFps(double fps);
     [[nodiscard]] double getCaptureFps() const;
@@ -665,6 +796,10 @@ public:
     void setRawInputMonitorStatus(bool registered, std::string error);
     [[nodiscard]] bool isRawInputMonitorRegistered() const;
     [[nodiscard]] std::string getRawInputMonitorError() const;
+    void setTriggerInputMonitorStatus(bool ready, std::string error);
+    [[nodiscard]] bool isTriggerInputMonitorReady() const noexcept;
+    [[nodiscard]] std::string getTriggerInputMonitorError() const;
+    [[nodiscard]] std::uint64_t getRawInputActivityRevision() const noexcept;
 
     [[nodiscard]] const std::string &getBackend() const;
     [[nodiscard]] int getOutputIndex() const;
@@ -672,10 +807,33 @@ public:
     [[nodiscard]] std::uint64_t getResetToken() const;
 
     [[nodiscard]] const aimer::TrackingConfig &trackingConfig() const noexcept;
-    // Serialize final dispatch with parameter commits; callbacks must not re-enter mutation.
-    [[nodiscard]] bool dispatchTrackingMovement(
-        std::uint64_t revision, std::uint64_t resetToken, int dx, int dy,
-        const std::function<bool(int, int)> &dispatch) const;
+    [[nodiscard]] OutputPermissionSnapshot outputPermissionSnapshot() const;
+    void setInputBackendAvailable(bool available);
+    void setPreviewOutputSafe(bool safe);
+    void setPreviewOutputProtection(PreviewOutputProtection protection);
+    void setPreviewOutputGeometry(const PreviewOutputSafety &safety);
+    void noteCapturedFrame(std::uint64_t sequence);
+    [[nodiscard]] bool configureKeyTracking(bool enabled, const std::string &binding,
+                                           std::string *error = nullptr,
+                                           const HotkeyBindings *bindings = nullptr,
+                                           std::optional<std::uint64_t> baseRevision = std::nullopt);
+    void setKeyTrackingQueries(KeyTrackingQueries queries);
+    void synchronizeKeyTracking();
+    void onTrackingKeyEvent(int virtualKey, bool down);
+    void invalidateKeyTracking();
+    [[nodiscard]] KeyTrackingPhase keyTrackingPhase() const;
+    bool setHotkeyRecording(bool recording);
+    bool setConfigurationApplying(bool applying);
+    void expireHotkeyRecording(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+    [[nodiscard]] bool isHotkeyRecording() const noexcept;
+    // Action callbacks may use normal state methods, but must not change recording state.
+    [[nodiscard]] bool performHotkeyAction(const std::function<void()> &action);
+    // Callbacks must not re-enter parameter or output-permission methods under the dispatch lock.
+    [[nodiscard]] TrackingDispatchResult dispatchTrackingMovement(
+        std::uint64_t revision, std::uint64_t resetToken, std::uint64_t permissionRevision,
+        int dx, int dy, const std::function<bool(int, int)> &dispatch,
+        std::uint64_t captureSequence = 0,
+        std::chrono::steady_clock::time_point captureTime = {});
 
     [[nodiscard]] TrackingParametersLockInfo
     trackingParametersLockInfo();
@@ -695,6 +853,11 @@ public:
     void expireTrackingParametersLock() noexcept;
 
 private:
+    void invalidateKeyTrackingLocked();
+    void requireFreshFrameLocked();
+    void setPreviewOutputProtectionLocked(PreviewOutputProtection protection);
+    void refreshPreviewProtectionLocked();
+    void synchronizeKeyTrackingLocked();
     void releaseTrackingParametersLockLocked() noexcept;
     void expireTrackingParametersLockLocked(
         std::chrono::steady_clock::time_point now) noexcept;
@@ -769,6 +932,8 @@ private:
     std::atomic<std::uint64_t> m_acquisitionTraceDroppedCount{0};
     std::atomic<std::uint64_t> m_rawInputTraceDroppedCount{0};
     std::atomic<bool> m_rawInputMonitorRegistered{false};
+    std::atomic<bool> m_triggerInputMonitorReady{false};
+    std::atomic<std::uint64_t> m_rawInputActivityRevision{0};
 
     std::chrono::steady_clock::time_point m_startTime;
     mutable std::mutex m_mutex;
@@ -783,15 +948,38 @@ private:
         std::uintptr_t ownerProcessHandle{0};
     };
     mutable std::mutex m_trackingParametersMutex;
+    OutputPermissionSnapshot m_outputPermission;
+    KeyTrackingQueries m_keyTrackingQueries;
+    HotkeyChord m_trackingChord;
+    KeyTrackingPhase m_keyTrackingPhase{KeyTrackingPhase::WaitingRelease};
+    KeyTrackingFocus m_trackingFocus;
+    KeyTrackingFocus m_observedTrackingFocus;
+    bool m_trackingFocusObserved{false};
+    std::uint64_t m_latestCaptureSequence{0};
+    DesktopRect m_previewWindowRect{};
+    bool m_previewGeometryKnown{false};
+    bool m_previewWindowVisible{false};
+    bool m_previewWindowDragging{false};
+    bool m_trackingTriggerDown{false};
+    std::atomic<bool> m_hotkeyRecording{false};
+    std::chrono::steady_clock::time_point m_hotkeyRecordingDeadline{};
+    std::mutex m_hotkeyActionMutex;
+    HotkeyVoice *m_hotkeyVoice{nullptr};
+    std::atomic<std::uint64_t> m_hotkeyVoiceActionSequence{0};
+    InputBackendSnapshot m_inputBackend;
     std::optional<TrackingParametersLockState> m_trackingParametersLock;
     mutable std::mutex m_trackingTraceMutex;
     mutable std::mutex m_rawInputTraceMutex;
     std::string m_driver;
     std::string m_lastError;
+    aime::runtime::RuntimeLog *m_runtimeLog{nullptr};
+    std::optional<aime::runtime::ErrorEvent> m_runtimeFailure;
+    std::optional<aime::runtime::ErrorEvent> m_monitorFailure;
     std::string m_backend;
     CaptureRuntimeStatus m_captureStatus{};
     std::string m_settingsSource;
     std::string m_rawInputMonitorError;
+    std::string m_triggerInputMonitorError;
     HotkeyBindings m_hotkeyBindings;
 
     std::deque<double> m_inferFpsSamples;
@@ -862,7 +1050,10 @@ private:
 
     void run();
     [[nodiscard]] std::string handleRequest(const std::string &request);
-    [[nodiscard]] std::string handleBusinessRequest(const std::string &request);
+    [[nodiscard]] std::string handleBusinessRequest(const std::string &request,
+                                                   const std::string &requestId = {});
+    [[nodiscard]] std::string handleCommand(const std::string &request,
+                                            const std::string &requestId);
     [[nodiscard]] std::string buildStatusResponse(bool ok,
                                                   const std::string &message) const;
     [[nodiscard]] std::string buildTrackingTraceResponse(

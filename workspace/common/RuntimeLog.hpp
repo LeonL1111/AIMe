@@ -6,6 +6,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #pragma once
 #include "RuntimeContext.hpp"
+#include "ErrorCode.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <chrono>
@@ -35,6 +36,7 @@ struct LogOptions {
     // An IO fault/delay observer for deterministic validation; production leaves it empty.
     std::function<void()> before_write;
     std::streambuf *error_channel = nullptr;
+    std::function<std::chrono::steady_clock::time_point()> event_clock;
 };
 class RuntimeLog final {
 public:
@@ -45,6 +47,8 @@ public:
     RuntimeLog(RuntimeLog &&) = delete;
     RuntimeLog &operator=(RuntimeLog &&) = delete;
     bool write(LogLevel level, std::string_view module, std::string_view message, bool source_truncated = false);
+    // On success, returns the canonical event identity/count through event, including suppressed repetitions.
+    bool writeEvent(ErrorEvent &event);
     bool flush();
     bool refreshSecrets();
     bool refreshSecrets(const RuntimeContext &source);
@@ -53,6 +57,8 @@ public:
     LogHealth health() const;
     const fs::path &file() const;
 private:
+    bool writeRecord(LogLevel level, std::string_view module, std::string_view message,
+        bool source_truncated, const ErrorEvent *event);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

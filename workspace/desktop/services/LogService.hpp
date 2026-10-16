@@ -28,7 +28,7 @@ public:
     [[nodiscard]] QString stateText() const;
     [[nodiscard]] quint64 errorCount() const;
     [[nodiscard]] quint64 rotationCount() const;
-    void poll();
+    void poll(bool terminal = false);
 signals:
     void errorOccurred(const QString &code);
     void batchReady(const QList<aime::desktop::LogEntry> &entries);

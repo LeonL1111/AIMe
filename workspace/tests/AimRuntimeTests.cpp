@@ -17,7 +17,13 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "HotkeyManager.hpp"
 #include "RawInputMonitor.hpp"
 #include "RuntimeControl.hpp"
+#include "RuntimeLog.hpp"
+#include "WindowsPath.hpp"
+#include <fstream>
+#include "Win32PreviewWindow.hpp"
+#include "HotkeyVoice.hpp"
 #include "RuntimeContext.hpp"
+#include "MouseController.hpp"
 #include "detector/EndToEndTopK300Adapter.hpp"
 
 #include <nlohmann/json.hpp>
@@ -43,8 +49,9 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <opencv2/imgproc.hpp>
 
 struct ControlServerTestAccess {
-    static ControlServer make(RuntimeState &state, Detector &detector, unsigned short port) {
-        return ControlServer(state, detector, port, {}, nullptr);
+    static ControlServer make(RuntimeState &state, Detector &detector, unsigned short port,
+                              aime::runtime::RuntimeLog *log = nullptr) {
+        return ControlServer(state, detector, port, {}, nullptr, log);
     }
     static std::string request(ControlServer &server, const std::string &request) {
         return server.handleRequest(request);
@@ -4338,6 +4345,7 @@ void testAxisDemandRatiosAndIndependentDisable() {
 
 void testTrackingDispatchUsesCurrentCommittedAxes() {
     RuntimeState state({"head", "body"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    state.setInputBackendAvailable(true);
     const auto original = state.trackingConfig().snapshot();
     int calls = 0;
     cv::Point dispatched{};
@@ -4346,32 +4354,33 @@ void testTrackingDispatchUsesCurrentCommittedAxes() {
         dispatched = {dx, dy};
         return true;
     };
-    require(state.dispatchTrackingMovement(original->revision(), state.getResetToken(), 8, -9, sink)
+    require(state.dispatchTrackingMovement(original->revision(), state.getResetToken(), state.outputPermissionSnapshot().revision, 8, -9, sink).dispatched()
                 && calls == 1 && dispatched == cv::Point(8, -9),
             "default dispatch must preserve actual signed coordinates");
     auto values = original->values();
     values["control.x_enabled"] = false;
     auto changed = state.applyTrackingParameters(values, original->revision());
     require(changed.result.ok(), "axis disable must commit through the existing parameter transaction");
-    require(!state.dispatchTrackingMovement(original->revision(), state.getResetToken(), 8, -9, sink)
+    require(!state.dispatchTrackingMovement(original->revision(), state.getResetToken(), state.outputPermissionSnapshot().revision, 8, -9, sink).dispatched()
                 && calls == 1, "old revision must never dispatch after a new profile commits");
     auto current = changed.result.snapshot;
-    require(state.dispatchTrackingMovement(current->revision(), state.getResetToken(), 8, -9, sink)
+    require(state.dispatchTrackingMovement(current->revision(), state.getResetToken(), state.outputPermissionSnapshot().revision, 8, -9, sink).dispatched()
                 && calls == 2 && dispatched == cv::Point(0, -9),
             "final dispatch must mask disabled axes even if its caller supplies stale movement");
     state.setPaused(true);
-    require(!state.dispatchTrackingMovement(current->revision(), state.getResetToken(), 8, -9, sink),
+    require(!state.dispatchTrackingMovement(current->revision(), state.getResetToken(), state.outputPermissionSnapshot().revision, 8, -9, sink).dispatched(),
             "paused state must reject final dispatch");
     state.setPaused(false);
     const auto generation = state.getResetToken();
     require(state.setTarget("body") &&
-                !state.dispatchTrackingMovement(current->revision(), generation, 8, -9, sink),
+                !state.dispatchTrackingMovement(current->revision(), generation, state.outputPermissionSnapshot().revision, 8, -9, sink).dispatched(),
             "old target generation must reject final dispatch");
-    require(!state.dispatchTrackingMovement(current->revision(), state.getResetToken(), 0, 0, sink) &&
-                !state.dispatchTrackingMovement(current->revision(), state.getResetToken(), 8, -9, {}) &&
-                !state.dispatchTrackingMovement(current->revision(), state.getResetToken(), 8, -9,
-                    [](int, int) { return false; }),
+    require(!state.dispatchTrackingMovement(current->revision(), state.getResetToken(), state.outputPermissionSnapshot().revision, 0, 0, sink).dispatched() &&
+                !state.dispatchTrackingMovement(current->revision(), state.getResetToken(), state.outputPermissionSnapshot().revision, 8, -9, {}).dispatched() &&
+                !state.dispatchTrackingMovement(current->revision(), state.getResetToken(), state.outputPermissionSnapshot().revision, 8, -9,
+                    [](int, int) { return false; }).dispatched(),
             "zero movement, absent sink and failed driver must not report successful output");
+    state.setInputBackendAvailable(true);
 
     std::promise<void> entered, release, updateStarted, updateCompleted;
     auto enteredFuture = entered.get_future();
@@ -4383,10 +4392,10 @@ void testTrackingDispatchUsesCurrentCommittedAxes() {
     values["control.y_enabled"] = false;
     std::thread output([&] {
         dispatchedBeforeCommit = state.dispatchTrackingMovement(
-            current->revision(), state.getResetToken(), 8, -9, [&](int, int) {
+            current->revision(), state.getResetToken(), state.outputPermissionSnapshot().revision, 8, -9, [&](int, int) {
                 entered.set_value();
                 return releaseFuture.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
-            });
+            }).dispatched();
     });
     const bool reached = enteredFuture.wait_for(std::chrono::seconds(1)) == std::future_status::ready;
     std::thread update([&] {
@@ -4403,8 +4412,884 @@ void testTrackingDispatchUsesCurrentCommittedAxes() {
     require(reached && started && serialized && dispatchedBeforeCommit && committed,
             "parameter publication must wait until the preceding physical dispatch completes");
     require(!state.dispatchTrackingMovement(state.trackingConfig().snapshot()->revision(),
-                state.getResetToken(), 8, -9, sink),
+                state.getResetToken(), state.outputPermissionSnapshot().revision, 8, -9, sink).dispatched(),
             "both disabled axes must reject output after their commit completes");
+}
+
+void testInputBackendOperationProtocolAndRetry() {
+    using aime::runtime::InputBackend;
+    using aime::runtime::NativeErrorDomain;
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    FakeDetector detector;
+    auto server = ControlServerTestAccess::make(state, detector, 0);
+    auto request = TestJson{{"command", "set_input_backend"}, {"backend", "logitech"},
+        {"base_revision", 1}, {"operation_id", "retry.1"}, {"confirmed", false}};
+    require(controlJson(server, request).at("error_code") == "INPUT_BACKEND_UNSUPPORTED",
+        "control smoke without an input owner must reject backend operations");
+    state.initializeInputBackendState({false, InputBackend::Logitech, "INPUT_DEVICE_NOT_FOUND",
+        NativeErrorDomain::IbInputSimulator, static_cast<std::int64_t>(Send::Error::DeviceNotFound)}, {}, std::nullopt);
+    const auto startup = controlJson(server, TestJson{{"command", "get_status"}}).at("input_backend");
+    require(startup.at("requested_backend") == "logitech" && startup.at("active_backend") == "none"
+        && startup.at("native_domain") == "IbInputSimulator" && startup.at("native_value") == "6"
+        && startup.at("effect") == "unverified" && !state.outputPermissionSnapshot().permitsTracking(),
+        "failed default Logitech initialization must remain queryable with its real native domain");
+    request["base_revision"] = state.inputBackendSnapshot().revision;
+    for (const auto backend : {"windows", "auto", "none"}) {
+        auto invalid = request; invalid["backend"] = backend;
+        require(controlJson(server, invalid).at("error_code") == "INPUT_OPERATION_INVALID",
+            "only the two exact public backend values are valid");
+    }
+    auto windows = request; windows["backend"] = "windows_standard";
+    require(controlJson(server, windows).at("error_code") == "INPUT_CONFIRMATION_REQUIRED",
+        "Windows must have explicit current-request confirmation");
+    auto bad = request; bad["confirmed"] = "true";
+    require(controlJson(server, bad).at("error_code") == "INPUT_OPERATION_INVALID",
+        "confirmation must be a boolean");
+    bad = request; bad["operation_id"] = "bad id";
+    require(controlJson(server, bad).at("error_code") == "INPUT_OPERATION_INVALID",
+        "operation identifiers must be bounded and canonical");
+    bad = request; bad["extra"] = true;
+    require(controlJson(server, bad).at("error_code") == "INPUT_OPERATION_INVALID",
+        "backend requests must reject unknown fields");
+    const auto token = state.getResetToken();
+    state.setPaused(true);
+    const auto pausedToken = state.getResetToken();
+    require(state.lockTrackingParameters("input-test-lock", GetCurrentProcessId(), 1000).ok,
+        "the existing benchmark lease must be available for the boundary test");
+    require(controlJson(server, request).at("error_code") == "INPUT_BENCHMARK_LOCKED",
+        "backend operations must respect an active benchmark owner");
+    require(state.unlockTrackingParameters("input-test-lock").ok, "the test must release its lease");
+    require(controlJson(server, request).at("ok").get<bool>(), "Logitech retry must be accepted");
+    const auto revision = state.inputBackendSnapshot().revision;
+    require(controlJson(server, request).at("ok").get<bool>() && state.inputBackendSnapshot().revision == revision,
+        "a repeated operation ID must be idempotent");
+    auto competing = request; competing["operation_id"] = "retry.2";
+    require(controlJson(server, competing).at("error_code") == "INPUT_OPERATION_BUSY",
+        "at most one backend operation can be pending or running");
+    const auto operation = state.takeInputBackendOperation();
+    require(operation && !state.takeInputBackendOperation(), "the lifecycle owner must take an operation once");
+    const auto switching = controlJson(server, TestJson{{"command", "get_input_backend_operation"},
+        {"operation_id", "retry.1"}});
+    require(switching.at("ok").get<bool>() && switching.at("input_backend").at("stage") == "switching"
+        && switching.at("input_backend").at("operation").at("state") == "running",
+        "status queries must remain available while initialization is running");
+    const MouseInitializationResult failed{false, InputBackend::Logitech, "INPUT_DEVICE_OPEN_FAILED",
+        NativeErrorDomain::IbInputSimulator, static_cast<std::int64_t>(Send::Error::DeviceOpenFailed)};
+    require(!state.completeInputBackendOperation("old", failed, {}, std::nullopt),
+        "an old operation cannot commit a current result");
+    require(state.completeInputBackendOperation("retry.1", failed, {}, std::nullopt),
+        "failure must commit its exact result");
+    require(state.inputBackendSnapshot().active == InputBackend::None && state.isPaused()
+        && state.getResetToken() == pausedToken && pausedToken > token
+        && !state.outputPermissionSnapshot().permitsTracking(),
+        "switch failure must preserve pause and stay closed without fallback or algorithm reset");
+    request["operation_id"] = "retry.2";
+    require(controlJson(server, request).at("error_code") == "INPUT_REVISION_STALE",
+        "completed operations must make previous state revisions stale");
+    request["base_revision"] = state.inputBackendSnapshot().revision;
+    request["backend"] = "windows_standard"; request["confirmed"] = true;
+    require(controlJson(server, request).at("ok").get<bool>(), "explicit Windows choice must be accepted");
+    require(state.takeInputBackendOperation().has_value(), "Windows operation must reach the same owner");
+    const MouseInitializationResult ready{true, InputBackend::Windows, {}, NativeErrorDomain::IbInputSimulator, 0};
+    require(state.completeInputBackendOperation("retry.2", ready, "Windows Standard Input", std::nullopt),
+        "successful explicit selection must commit");
+    require(state.isPaused() && state.inputBackendSnapshot().effect == "unverified"
+        && state.inputBackendSnapshot().active == InputBackend::Windows && state.getResetToken() == pausedToken,
+        "initialization success cannot imply effect verification or resume control");
+    require(!state.completeInputBackendOperation("retry.1", failed, {}, std::nullopt)
+        && state.inputBackendSnapshot().active == InputBackend::Windows,
+        "an older completion cannot overwrite the new backend");
+    require(controlJson(server, TestJson{{"command", "get_input_backend_operation"},
+        {"operation_id", "retry.1"}}).at("error_code") == "INPUT_OPERATION_UNKNOWN",
+        "bounded operation storage must not return a new result for an old ID");
+    state.setPaused(false);
+    const auto config = state.trackingConfig().snapshot();
+    require(state.dispatchTrackingMovement(config->revision(), state.getResetToken(),
+        state.outputPermissionSnapshot().revision, 2, -3, [](int, int) { return true; }).dispatched()
+        && state.inputBackendSnapshot().effect == "api_accepted",
+        "successful nonzero API dispatch must report only API acceptance");
+    require(state.dispatchTrackingMovement(config->revision(), state.getResetToken(),
+        state.outputPermissionSnapshot().revision, 2, -3, [](int, int) { return false; }).status == TrackingDispatchStatus::DriverRejected
+        && state.inputBackendSnapshot().code == "INPUT_DISPATCH_FAILED"
+        && !state.outputPermissionSnapshot().permitsTracking(),
+        "API rejection must invalidate input state and close output atomically");
+}
+
+void testInputBackendShutdownAndDispatchBoundary() {
+    using aime::runtime::InputBackend;
+    using aime::runtime::NativeErrorDomain;
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    const MouseInitializationResult ready{true, InputBackend::Logitech, {}, NativeErrorDomain::IbInputSimulator, 0};
+    state.initializeInputBackendState(ready, "Logitech", std::nullopt);
+    const auto config = state.trackingConfig().snapshot();
+    const auto permission = state.outputPermissionSnapshot();
+    const auto token = state.getResetToken();
+    std::promise<void> entered, release;
+    auto released = release.get_future();
+    auto dispatch = std::async(std::launch::async, [&] {
+        return state.dispatchTrackingMovement(config->revision(), token, permission.revision,
+            4, 3, [&](int, int) { entered.set_value(); released.wait(); return true; });
+    });
+    entered.get_future().wait();
+    std::promise<void> attempting;
+    InputBackendOperation operation{"switch.1", InputBackend::Logitech, state.inputBackendSnapshot().revision, false};
+    auto queued = std::async(std::launch::async, [&] { attempting.set_value(); return state.queueInputBackendOperation(operation); });
+    attempting.get_future().wait();
+    const auto waiting = queued.wait_for(std::chrono::milliseconds(20));
+    release.set_value();
+    require(dispatch.get().dispatched() && queued.get().empty() && waiting == std::future_status::timeout,
+        "backend acceptance must wait for the previous dispatch protected boundary");
+    require(!state.outputPermissionSnapshot().permitsTracking() && state.takeInputBackendOperation(),
+        "the accepted switch must revoke output before the owner starts initialization");
+    int calls = 0;
+    const auto stale = state.dispatchTrackingMovement(config->revision(), token, permission.revision,
+        4, 3, [&](int, int) { ++calls; return true; });
+    require(stale.status == TrackingDispatchStatus::StalePlan && calls == 0,
+        "old planned movements cannot be dispatched during a switch");
+    state.requestShutdown();
+    require(!state.completeInputBackendOperation("switch.1", ready, "Logitech", std::nullopt)
+        && state.inputBackendSnapshot().operation->state == "cancelled"
+        && !state.outputPermissionSnapshot().permitsTracking() && !state.takeInputBackendOperation(),
+        "shutdown must cancel the operation and prevent late initialization reopening output");
+    RuntimeState pending({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    pending.initializeInputBackendState(ready, "Logitech", std::nullopt);
+    require(pending.queueInputBackendOperation({"pending.1", InputBackend::Logitech,
+        pending.inputBackendSnapshot().revision, false}).empty(), "pending shutdown fixture must accept");
+    pending.requestShutdown();
+    const auto cancelledRevision = pending.outputPermissionSnapshot().revision;
+    pending.requestShutdown();
+    require(!pending.takeInputBackendOperation() && pending.inputBackendSnapshot().operation->state == "cancelled"
+        && pending.outputPermissionSnapshot().revision == cancelledRevision
+        && pending.queueInputBackendOperation({"pending.2", InputBackend::Logitech,
+            pending.inputBackendSnapshot().revision, false}) == "INPUT_SHUTDOWN",
+        "pending operations and duplicate shutdown must remain cancelled without starting the DLL");
+}
+
+void testControlledInputVerificationProtocol() {
+    using aime::runtime::InputBackend;
+    using aime::runtime::NativeErrorDomain;
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    const MouseInitializationResult ready{true, InputBackend::Windows, {}, NativeErrorDomain::IbInputSimulator, 0};
+    state.initializeInputBackendState(ready, "Windows Standard Input", std::nullopt);
+    FakeDetector detector;
+    auto server = ControlServerTestAccess::make(state, detector, 0);
+    auto request = TestJson{{"command", "verify_current_input"}, {"operation_id", "verify.1"},
+        {"base_revision", state.inputBackendSnapshot().revision}, {"diagnostic_window", 123},
+        {"process_id", GetCurrentProcessId()}};
+    require(controlJson(server, request).at("error_code") == "INPUT_VERIFICATION_REJECTED",
+        "input verification requires pause without changing that preference");
+    state.setPaused(true);
+    auto invalid = request; invalid["process_id"] = std::uint64_t{1} << 32;
+    require(controlJson(server, invalid).at("error_code") == "INPUT_OPERATION_INVALID",
+        "verification cannot accept overflowing process identifiers");
+    require(controlJson(server, request).at("ok").get<bool>(),
+        "current Windows verification must not request backend initialization or confirmation again");
+    const auto accepted = controlJson(server, TestJson{{"command", "get_status"}}).at("input_backend");
+    require(accepted.at("stage") == "verifying" && accepted.at("operation").at("kind") == "verify_input"
+        && !state.outputPermissionSnapshot().permitsTracking(), "verification must close normal tracking output");
+    require(state.takeInputBackendOperation().has_value(), "verification must use the lifecycle owner");
+    int calls = 0;
+    auto result = state.dispatchInputVerification("verify.1", [] { return false; }, [&] { ++calls; return true; });
+    require(result.status == TrackingDispatchStatus::Blocked && calls == 0,
+        "an unsafe diagnostic window must never reach the input API");
+    result = state.dispatchInputVerification("verify.1", [] { return true; }, [&] { ++calls; return true; });
+    require(result.dispatched() && calls == 1, "a guarded explicit diagnostic may dispatch while paused");
+    const MouseInitializationResult observed{true, InputBackend::Windows, "INPUT_DESKTOP_OBSERVED", NativeErrorDomain::None, {}};
+    require(state.completeInputBackendOperation("verify.1", observed, "Windows Standard Input", {}, "desktop_observed")
+        && state.inputBackendSnapshot().effect == "desktop_observed" && state.isPaused(),
+        "observed evidence must commit without changing backend or pause");
+    request["operation_id"] = "verify.2"; request["base_revision"] = state.inputBackendSnapshot().revision;
+    require(controlJson(server, request).at("ok").get<bool>() && state.takeInputBackendOperation(),
+        "next diagnostic fixture must be running");
+    require(controlJson(server, TestJson{{"command", "cancel_input_verification"},
+        {"operation_id", "verify.2"}}).at("ok").get<bool>() && state.inputBackendSnapshot().operation->state == "cancelling",
+        "running cancellation must retain ownership until cursor recovery finishes");
+    require(!state.dispatchInputVerification("verify.2", [] { return true; }, [&] { ++calls; return true; }).dispatched()
+        && calls == 1, "cancelled verification cannot inject another displacement");
+    require(state.queueInputBackendOperation({"switch.during.verify", InputBackend::Logitech,
+        state.inputBackendSnapshot().revision, false}) == "INPUT_OPERATION_BUSY",
+        "backend initialization cannot overlap diagnostic recovery");
+    const MouseInitializationResult uncertain{true, InputBackend::Windows, "INPUT_EFFECT_INCONCLUSIVE", NativeErrorDomain::None, {}};
+    require(state.completeInputBackendOperation("verify.2", uncertain, "Windows Standard Input", {}, "inconclusive")
+        && state.inputBackendSnapshot().operation->state == "cancelled" && state.isPaused(),
+        "cancelled observation must release ownership and preserve pause");
+    request["operation_id"] = "verify.3"; request["base_revision"] = state.inputBackendSnapshot().revision;
+    require(controlJson(server, request).at("ok").get<bool>(), "pending verification fixture must be accepted");
+    require(controlJson(server, TestJson{{"command", "cancel_input_verification"},
+        {"operation_id", "verify.3"}}).at("ok").get<bool>() && !state.takeInputBackendOperation()
+        && state.inputBackendSnapshot().stage == "ready", "pending cancellation must not start native work");
+    request["operation_id"] = "verify.4"; request["base_revision"] = state.inputBackendSnapshot().revision;
+    require(controlJson(server, request).at("ok").get<bool>() && state.takeInputBackendOperation(),
+        "configuration change fixture must be running");
+    const auto config = state.trackingConfig().snapshot();
+    auto values = config->values(); values["control.x_enabled"] = false;
+    require(state.applyTrackingParameters(values, config->revision()).result.ok(), "fixture configuration must commit");
+    require(state.dispatchInputVerification("verify.4", [] { return true; }, [&] { ++calls; return true; }).reason
+        == "verification_configuration_changed" && calls == 1,
+        "configuration changes must abort a diagnostic at its final dispatch boundary");
+    require(state.completeInputBackendOperation("verify.4", uncertain, "Windows Standard Input", {}, "inconclusive"),
+        "aborted configuration fixture must finish safely");
+    request["operation_id"] = "verify.5"; request["base_revision"] = state.inputBackendSnapshot().revision;
+    require(controlJson(server, request).at("ok").get<bool>() && state.takeInputBackendOperation(),
+        "API rejection fixture must be running");
+    require(state.dispatchInputVerification("verify.5", [] { return true; }, [&] { ++calls; return false; }).status
+        == TrackingDispatchStatus::DriverRejected && calls == 2, "only actual API rejection is a dispatch failure");
+    const MouseInitializationResult rejected{false, InputBackend::Windows, "INPUT_DISPATCH_FAILED", NativeErrorDomain::None, {}};
+    require(state.completeInputBackendOperation("verify.5", rejected, "Windows Standard Input", {}, "inconclusive")
+        && state.inputBackendSnapshot().stage == "unavailable" && state.inputBackendSnapshot().active == InputBackend::Windows
+        && !state.outputPermissionSnapshot().permitsTracking() && state.isPaused(),
+        "diagnostic dispatch failure must close output and retain the actually selected backend without fallback");
+    const auto activity = state.getRawInputActivityRevision();
+    state.pushRawInputTrace(RawInputTraceRecord{});
+    require(state.getRawInputActivityRevision() == activity + 1,
+        "activity evidence must remain available without starting or consuming a trace session");
+}
+
+void testTrackingOutputPermissionReasonsAndRevisions() {
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    const auto config = state.trackingConfig().snapshot();
+    const auto generation = state.getResetToken();
+    int calls = 0;
+    const auto sink = [&](int dx, int dy) { ++calls; return dx == 8 && dy == -9; };
+    const auto dispatch = [&](std::uint64_t permission) {
+        const auto boundary = state.outputPermissionSnapshot();
+        return state.dispatchTrackingMovement(config->revision(), generation, permission, 8, -9, sink,
+            boundary.captureSequenceFloor + 1, boundary.frameNotBefore + std::chrono::nanoseconds(1));
+    };
+    bool triggerDown = false;
+    state.setKeyTrackingQueries({[&](int key) { return key == VK_F10 && triggerDown; },
+        [](const CaptureRuntimeStatus &) { return KeyTrackingFocus{10, 20, true}; }});
+    state.setRawInputMonitorStatus(true, {});
+    state.setTriggerInputMonitorStatus(true, {});
+    auto permission = state.outputPermissionSnapshot();
+    auto result = dispatch(permission.revision);
+    require(!permission.permitsTracking() && result.status == TrackingDispatchStatus::Blocked
+        && result.reason == "input_backend_unavailable" && result.errorCode.empty() && calls == 0,
+        "uninitialized backend must block without claiming a driver failure");
+    state.setInputBackendAvailable(true);
+    result = dispatch(permission.revision);
+    require(result.status == TrackingDispatchStatus::StalePlan && result.errorCode.empty() && calls == 0,
+        "backend changes must invalidate previously planned output");
+    permission = state.outputPermissionSnapshot();
+    require(dispatch(permission.revision).dispatched() && calls == 1,
+        "disabled new features must preserve the existing signed output");
+    state.setInputBackendAvailable(true);
+    require(state.outputPermissionSnapshot().revision == permission.revision,
+        "unchanged permission state must not invalidate a plan");
+    require(state.configureKeyTracking(true, "F10"), "valid trigger configuration must succeed");
+    state.synchronizeKeyTracking();
+    permission = state.outputPermissionSnapshot();
+    result = dispatch(permission.revision);
+    require(result.status == TrackingDispatchStatus::Blocked && result.reason == "trigger_not_held"
+        && result.errorCode.empty() && calls == 1, "unheld trigger is a normal output block");
+    triggerDown = true;
+    state.onTrackingKeyEvent(VK_F10, true);
+    permission = state.outputPermissionSnapshot();
+    require(dispatch(permission.revision).dispatched() && calls == 2, "held permission must permit fresh output");
+    state.setPreviewOutputSafe(false);
+    result = dispatch(state.outputPermissionSnapshot().revision);
+    require(result.status == TrackingDispatchStatus::Blocked && result.reason == "preview_output_unsafe"
+        && result.errorCode.empty() && calls == 2, "preview protection must not dispatch or claim driver failure");
+    state.setPreviewOutputSafe(true);
+    result = dispatch(permission.revision);
+    require(result.status == TrackingDispatchStatus::StalePlan && result.reason == "permission_revision_changed"
+        && calls == 2, "revoked then restored permission must never replay an older plan");
+    require(state.configureKeyTracking(false, "none"), "key tracking disable must succeed");
+    require(dispatch(state.outputPermissionSnapshot().revision).dispatched() && calls == 3,
+        "turning off key tracking must restore the original output condition");
+    const auto beforeFailure = state.outputPermissionSnapshot();
+    result = state.dispatchTrackingMovement(config->revision(), generation, beforeFailure.revision, 8, -9,
+        [&](int, int) { ++calls; return false; }, beforeFailure.captureSequenceFloor + 1,
+        beforeFailure.frameNotBefore + std::chrono::nanoseconds(1));
+    require(result.status == TrackingDispatchStatus::DriverRejected && result.errorCode == "INPUT_DISPATCH_FAILED"
+        && !state.outputPermissionSnapshot().inputBackendAvailable && calls == 4,
+        "only driver rejection may report dispatch failure and it must close output permission");
+    result = dispatch(state.outputPermissionSnapshot().revision);
+    require(result.status == TrackingDispatchStatus::Blocked && result.errorCode.empty() && calls == 4,
+        "a rejected backend must stay closed until explicitly made available");
+    require(state.getResetToken() == generation && state.trackingConfig().snapshot()->revision() == config->revision()
+        && state.trackingConfig().snapshot()->profileSha256() == config->profileSha256(),
+        "permission changes must not reset the algorithm or modify the profile");
+}
+
+void testPreviewProtectionRequiresFreshFrames() {
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    state.setInputBackendAvailable(true);
+    const auto profile = state.trackingConfig().snapshot();
+    const auto generation = state.getResetToken();
+    state.noteCapturedFrame(10);
+    int calls = 0;
+    const auto dispatch = [&](std::uint64_t sequence, std::chrono::steady_clock::time_point captured) {
+        return state.dispatchTrackingMovement(profile->revision(), generation,
+            state.outputPermissionSnapshot().revision, 8, -9, [&](int, int) { ++calls; return true; }, sequence, captured);
+    };
+    const auto originalTime = std::chrono::steady_clock::now();
+    require(dispatch(10, originalTime).dispatched(), "baseline without preview protection");
+    for (const auto protection : {PreviewOutputProtection::Dragging, PreviewOutputProtection::Overlap,
+                                 PreviewOutputProtection::CaptureUnknown}) {
+        state.setPreviewOutputProtection(protection);
+        const auto unsafe = state.outputPermissionSnapshot();
+        const int before = calls;
+        require(!unsafe.permitsTracking() && !dispatch(11, originalTime).dispatched() && calls == before,
+            "preview geometry must synchronously revoke output without moving or pausing");
+        state.setPreviewOutputProtection(PreviewOutputProtection::Safe);
+        const auto boundary = state.outputPermissionSnapshot();
+        require(boundary.captureSequenceFloor == 10 && !boundary.acceptsFrame(10, originalTime)
+            && !dispatch(10, boundary.frameNotBefore + std::chrono::nanoseconds(1)).dispatched()
+            && !dispatch(11, boundary.frameNotBefore).dispatched(),
+            "safe geometry must reject both old sequences and pre-boundary presentation times");
+        const auto fresh = boundary.frameNotBefore + std::chrono::nanoseconds(1);
+        require(dispatch(11, fresh).dispatched(), "fresh safe frame did not restore output");
+        const auto stable = state.outputPermissionSnapshot();
+        state.setPreviewOutputProtection(PreviewOutputProtection::Safe);
+        require(state.outputPermissionSnapshot().revision == stable.revision, "same geometry should not reset demand");
+    }
+    CaptureRuntimeStatus capture;
+    capture.windowHandle = 30; capture.windowPid = 40;
+    capture.desktopCaptureRegion = {0, 0, 320, 320};
+    capture.outputDesktopRegion = {0, 0, 1920, 1080};
+    state.setCaptureStatus(capture);
+    auto boundary = state.outputPermissionSnapshot();
+    require(!dispatch(11, originalTime).dispatched() && dispatch(11, boundary.frameNotBefore + std::chrono::nanoseconds(1)).dispatched(),
+        "capture identity change must wait for a new frame");
+    const auto same = boundary.revision;
+    state.setCaptureStatus(capture);
+    require(state.outputPermissionSnapshot().revision == same, "capture status polling must not advance safety boundary");
+    capture.desktopCaptureRegion.left = 80;
+    state.setCaptureStatus(capture);
+    require(state.outputPermissionSnapshot().revision > same, "capture crop movement must advance safety boundary");
+
+    bool down = false;
+    KeyTrackingFocus focus{50, 60, true};
+    state.setKeyTrackingQueries({[&](int key) { return key == VK_F10 && down; },
+        [&](const CaptureRuntimeStatus &) { return focus; }});
+    state.setRawInputMonitorStatus(true, {}); state.setTriggerInputMonitorStatus(true, {});
+    require(state.configureKeyTracking(true, "F10"), "focus safety fixture configuration");
+    state.synchronizeKeyTracking(); down = true; state.onTrackingKeyEvent(VK_F10, true);
+    boundary = state.outputPermissionSnapshot();
+    const auto pureHoldBoundary = boundary.frameNotBefore;
+    down = false; state.onTrackingKeyEvent(VK_F10, false);
+    down = true; state.onTrackingKeyEvent(VK_F10, true);
+    require(state.outputPermissionSnapshot().frameNotBefore == pureHoldBoundary,
+        "pure trigger press must reuse a current valid snapshot without a full detector reset");
+    focus = {70, 80, true}; state.synchronizeKeyTracking();
+    require(!state.outputPermissionSnapshot().triggerHeld && !dispatch(11, originalTime).dispatched(),
+        "a new foreground identity must revoke an existing hold");
+    down = false; state.onTrackingKeyEvent(VK_F10, false);
+    down = true; state.onTrackingKeyEvent(VK_F10, true);
+    boundary = state.outputPermissionSnapshot();
+    require(!dispatch(11, pureHoldBoundary).dispatched() &&
+        dispatch(11, boundary.frameNotBefore + std::chrono::nanoseconds(1)).dispatched(),
+        "new foreground hold may only use a frame after its identity boundary");
+    require(state.getResetToken() == generation && state.trackingConfig().snapshot()->profileSha256() == profile->profileSha256(),
+        "preview and frame safety must not reset tracking or change parameters");
+    state.setPaused(true);
+    state.setPreviewOutputProtection(PreviewOutputProtection::Overlap);
+    state.setPreviewOutputProtection(PreviewOutputProtection::Safe);
+    require(state.isPaused() && !dispatch(12, std::chrono::steady_clock::now()).dispatched(),
+        "clearing preview protection must preserve the user's pause preference");
+}
+
+void testCaptureChangesRefreshPreviewGeometryImmediately() {
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    state.setInputBackendAvailable(true);
+    CaptureRuntimeStatus capture;
+    capture.desktopCaptureRegion = {0, 0, 320, 320};
+    state.setCaptureStatus(capture);
+    PreviewOutputSafety geometry;
+    geometry.windowRect = {400, 0, 200, 200};
+    geometry.visible = true;
+    state.setPreviewOutputGeometry(geometry);
+    require(state.outputPermissionSnapshot().previewSafe, "valid separated physical geometry should be safe");
+    geometry.dragging = true;
+    state.setPreviewOutputGeometry(geometry);
+    require(state.outputPermissionSnapshot().previewProtection == PreviewOutputProtection::Dragging,
+        "native drag notification must close output before another frame");
+    geometry.dragging = false;
+    state.setPreviewOutputGeometry(geometry);
+    capture.desktopCaptureRegion.left = 450;
+    state.setCaptureStatus(capture);
+    require(!state.outputPermissionSnapshot().previewSafe &&
+        state.outputPermissionSnapshot().previewProtection == PreviewOutputProtection::Overlap,
+        "capture region change must protect output using stored geometry without waiting for preview polling");
+    FakeDetector detector;
+    auto server = ControlServerTestAccess::make(state, detector, 0);
+    require(controlJson(server, {{"command", "get_status"}}).at("preview_output_message") ==
+        "预览与捕获区域重叠，辅助输出已停止", "overlap status must carry the specified Chinese message");
+    geometry.visible = false;
+    state.setPreviewOutputGeometry(geometry);
+    const auto boundary = state.outputPermissionSnapshot();
+    require(boundary.previewSafe && boundary.frameNotBefore != std::chrono::steady_clock::time_point{},
+        "hidden or closed preview clears geometry protection but requires a fresh frame");
+    capture.desktopCaptureRegion = {};
+    state.setCaptureStatus(capture);
+    geometry.visible = true;
+    state.setPreviewOutputGeometry(geometry);
+    require(state.outputPermissionSnapshot().previewProtection == PreviewOutputProtection::CaptureUnknown,
+        "visible preview with unknown actual capture must not permit output");
+    geometry.visible = false;
+    state.setPreviewOutputGeometry(geometry);
+    require(state.outputPermissionSnapshot().previewSafe && !state.isPaused(),
+        "closed preview should preserve normal capture and user pause state");
+}
+
+void testHotkeyRecordingProtocolAndLease() {
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    state.setInputBackendAvailable(true);
+    FakeDetector detector;
+    auto server = ControlServerTestAccess::make(state, detector, 0);
+    const auto generation = state.getResetToken();
+    require(controlJson(server, {{"command", "set_hotkey_recording"}, {"value", true}}).at("hotkey_recording") == true,
+        "recording protection should be confirmed before local capture");
+    const auto revision = state.outputPermissionSnapshot().revision;
+    int actions = 0, outputs = 0;
+    require(!state.performHotkeyAction([&] { ++actions; }) && actions == 0 &&
+        !state.dispatchTrackingMovement(state.trackingConfig().snapshot()->revision(), generation, revision,
+            8, -9, [&](int, int) { ++outputs; return true; }).dispatched() && outputs == 0,
+        "recording must suppress original actions and output");
+    require(controlJson(server, {{"command", "set_hotkey_recording"}, {"value", true}}).at("ok") == true
+        && state.outputPermissionSnapshot().revision == revision, "lease renewal should not generate new output generations");
+    state.expireHotkeyRecording(std::chrono::steady_clock::now() + std::chrono::seconds(3));
+    require(!state.isHotkeyRecording() && state.outputPermissionSnapshot().revision > revision &&
+        state.getResetToken() == generation && !state.isPaused(), "lost GUI lease must release without resetting detection or pause");
+    require(state.lockTrackingParameters("recording-test-lock", GetCurrentProcessId(), 1000).ok, "recording lock fixture");
+    require(!controlJson(server, {{"command", "set_hotkey_recording"}, {"value", true}}).at("ok").get<bool>()
+        && !state.isHotkeyRecording(), "Benchmark lock must reject recording start");
+    require(controlJson(server, {{"command", "set_hotkey_recording"}, {"value", false}}).at("ok") == true,
+        "recording cleanup should remain accepted under protection");
+    require(state.unlockTrackingParameters("recording-test-lock").ok, "recording fixture release");
+    require(!controlJson(server, {{"command", "set_hotkey_recording"}, {"value", 1}}).at("ok").get<bool>(),
+        "recording flag must reject a numeric substitute");
+}
+
+void testAtomicHotkeyPreferencesDoNotEnableAutomaticOutput() {
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    state.setInputBackendAvailable(true);
+    const HotkeyBindings initial{"F10", "none", "none", "none", "none", "F11"};
+    require(state.configureKeyTracking(true, "F11", nullptr, &initial), "atomic hotkey fixture");
+    const auto before = state.outputPermissionSnapshot();
+    FakeDetector detector;
+    auto server = ControlServerTestAccess::make(state, detector, 0);
+    const TestJson keys{{"pause", "F11"}, {"resume", "none"}, {"ct_head", "none"},
+        {"t_head", "none"}, {"head_body_adaptive", "none"}};
+    auto request = TestJson{{"command", "configure_key_tracking"}, {"enabled", true},
+        {"trigger", "F10"}, {"hotkeys", keys}, {"base_revision", before.keyTrackingRevision}};
+    require(controlJson(server, request).at("ok").get<bool>(), "atomic key swap should avoid intermediate conflicts");
+    require(state.getHotkeyBindings().pause == "F11" && state.getHotkeyBindings().trackingTrigger == "F10"
+        && state.outputPermissionSnapshot().keyTrackingEnabled && !state.outputPermissionSnapshot().permitsTracking()
+        && state.outputPermissionSnapshot().revision > before.revision, "atomic swap briefly enabled automatic output");
+    const auto committed = state.getHotkeyBindings();
+    const auto permission = state.outputPermissionSnapshot().revision;
+    request["hotkeys"]["pause"] = "Ctrl+F10";
+    request["base_revision"] = state.outputPermissionSnapshot().keyTrackingRevision;
+    require(!controlJson(server, request).at("ok").get<bool>() && state.getHotkeyBindings() == committed
+        && state.outputPermissionSnapshot().revision == permission, "invalid complete bundle partially applied");
+    request["hotkeys"] = keys; request["hotkeys"].erase("resume");
+    require(!controlJson(server, request).at("ok").get<bool>() && state.getHotkeyBindings() == committed,
+        "incomplete full bundle should leave every setting intact");
+}
+
+void testRuntimeFailureKeepsTypedFirstCause() {
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    state.setInputBackendAvailable(true);
+    const auto revision = state.outputPermissionSnapshot().revision;
+    const aime::runtime::NativeRuntimeError source("CAPTURE_API_FAILED",
+        aime::runtime::NativeErrorDomain::HRESULT, static_cast<std::int64_t>(E_ACCESSDENIED));
+    state.reportRuntimeFailure(aime::runtime::exceptionEvent(source, aime::runtime::ErrorModule::Capture,
+        aime::runtime::ErrorStage::Capture, "CORE_CAPTURE_FAILED"));
+    const auto first = state.runtimeFailure();
+    require(first && first->native_domain == aime::runtime::NativeErrorDomain::HRESULT
+        && first->native_value == static_cast<std::int64_t>(E_ACCESSDENIED) && first->code == "CAPTURE_API_FAILED"
+        && first->stage == aime::runtime::ErrorStage::Capture && state.isShutdownRequested()
+        && !state.outputPermissionSnapshot().permitsTracking() && state.outputPermissionSnapshot().revision > revision,
+        "fatal capture must retain its actual HRESULT and revoke before shutdown");
+    state.setLastError("CONTROL_TIMEOUT"); state.clearLastError();
+    state.reportRuntimeFailure(aime::runtime::exceptionEvent(std::runtime_error("arbitrary exception text"),
+        aime::runtime::ErrorModule::Control, aime::runtime::ErrorStage::Connect, "CORE_CONTROL_SERVER_FAILED"));
+    require(state.runtimeFailure()->event_id == first->event_id && state.getLastError() == first->code
+        && state.runtimeFailure()->native_value == first->native_value, "secondary failure or clearing must not replace the first cause");
+    FakeDetector detector; auto server = ControlServerTestAccess::make(state, detector, 0);
+    const auto status = controlJson(server, {{"command", "get_status"}});
+    require(aime::runtime::parseErrorEvent(status.at("runtime_failure_event").dump()).event_id == first->event_id,
+        "GUI status must retain the same source failure event");
+    RuntimeState normal({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    normal.requestShutdown();
+    require(!normal.runtimeFailure(), "normal shutdown must not synthesize a failure event");
+    const auto unknown = aime::runtime::exceptionEvent(std::runtime_error("API failed HRESULT=0x80070005"),
+        aime::runtime::ErrorModule::Detection, aime::runtime::ErrorStage::Detect, "CORE_DETECTION_FAILED");
+    require(unknown.native_domain == aime::runtime::NativeErrorDomain::None && !unknown.native_value,
+        "exception text must never be reinterpreted as a claimed native result");
+}
+
+void testRuntimeDiagnosticSourceAndPolling() {
+    namespace rt = aime::runtime;
+    rt::RuntimeContext context;
+    context.mode = "dev"; context.namespace_id = "dev:runtime-diagnostic-tests";
+    context.instance_id = "runtime-diagnostic";
+    context.build_id = rt::sha256Text("runtime diagnostics");
+    context.package_root = rt::currentExecutable().parent_path();
+    context.data_root = context.package_root.parent_path() / "diagnostic-fixtures" /
+        (std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
+    context.logs_root = context.data_root / "logs"; context.state_root = context.data_root / "state";
+    context.credentials_file = context.state_root / "credentials.json";
+    rt::RuntimeLog log(context, "core");
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    state.bindRuntimeLog(log);
+    FakeDetector detector; auto server = ControlServerTestAccess::make(state, detector, 0, &log);
+    require(log.flush(), "diagnostic producer initial flush");
+    const auto before = rt::fs::file_size(log.file());
+    for (int i = 0; i < 8; ++i) {
+        require(controlJson(server, {{"command", "get_status"}}).at("ok") == true, "status fixture");
+        require(controlJson(server, {{"command", "get_tracking_parameters"}}).at("ok") == true, "parameter fixture");
+    }
+    require(log.flush() && rt::fs::file_size(log.file()) == before, "normal polling must not write per-request records");
+    const auto rejected = controlJson(server, {{"command", "configure_key_tracking"}, {"enabled", true},
+        {"trigger", "none"}, {"base_revision", state.outputPermissionSnapshot().keyTrackingRevision}});
+    require(rejected.at("ok") == false && rejected.contains("control_event"), "rejected transaction has source result");
+    state.reportMonitorFailure(ERROR_ACCESS_DENIED);
+    const auto monitor = state.monitorFailure();
+    require(monitor && monitor->native_domain == rt::NativeErrorDomain::Win32 &&
+        monitor->native_value == ERROR_ACCESS_DENIED, "monitor source carries actual Win32 domain");
+    state.reportMonitorFailure(ERROR_ACCESS_DENIED);
+    require(state.monitorFailure()->event_id == monitor->event_id && state.monitorFailure()->occurrence_count == 2,
+        "repeated monitor failure must reuse bounded canonical event");
+    state.reportRuntimeFailure(rt::exceptionEvent(rt::NativeRuntimeError("CAPTURE_API_FAILED",
+        rt::NativeErrorDomain::HRESULT, E_ACCESSDENIED), rt::ErrorModule::Capture, rt::ErrorStage::Capture, "CORE_CAPTURE_FAILED"));
+    const auto first = state.runtimeFailure();
+    state.reportRuntimeFailure(rt::exceptionEvent(std::runtime_error("CONTROL_TIMEOUT"), rt::ErrorModule::Control,
+        rt::ErrorStage::Connect, "CORE_CONTROL_SERVER_FAILED"));
+    require(log.flush(), "diagnostic source flush");
+    std::ifstream file(log.file(), std::ios::binary); std::string line;
+    bool foundFirst = false, foundParent = false, foundResult = false;
+    while (std::getline(file, line)) {
+        const auto record = TestJson::parse(line);
+        if (record.at("event").is_null()) continue;
+        const auto event = rt::parseErrorEvent(record.at("event").dump());
+        if (event.event_id == first->event_id) {
+            foundFirst = true;
+            require(rt::serializeErrorEvent(event) == rt::serializeErrorEvent(*first), "source/read/status event identity and native fields agree");
+        }
+        foundParent |= event.parent_event_id == first->event_id;
+        foundResult |= record.at("event") == rejected.at("control_event");
+    }
+    require(file.eof() && foundFirst && foundParent && foundResult, "source first cause, later timeout parent and control result retained");
+}
+
+void testBasicConfigurationProtectionPreservesPauseAndTracking() {
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    state.setInputBackendAvailable(true);
+    const auto profile = state.trackingConfig().snapshot();
+    const auto token = state.getResetToken();
+    FakeDetector detector; auto server = ControlServerTestAccess::make(state, detector, 0);
+    require(controlJson(server, {{"command", "set_configuration_applying"}, {"value", true}})
+        .at("configuration_applying") == true, "preference transaction must confirm output protection");
+    require(state.lockTrackingParameters("guarded-capture", GetCurrentProcessId(), 1000).errorCode == "configuration_busy",
+        "Benchmark must not freeze half-applied output conditions");
+    auto permission = state.outputPermissionSnapshot();
+    int calls = 0;
+    const auto result = state.dispatchTrackingMovement(profile->revision(), token, permission.revision,
+        8, -9, [&](int, int) { ++calls; return true; });
+    require(result.reason == "configuration_applying" && result.errorCode.empty() && calls == 0
+        && !state.isPaused() && state.getResetToken() == token, "configuration protection must stop output without pausing detection");
+    require(controlJson(server, {{"command", "set_configuration_applying"}, {"value", false}}).at("ok") == true,
+        "completed preference transaction should clear output protection");
+    require(!state.isPaused() && state.outputPermissionSnapshot().permitsTracking(), "guard must preserve running pause preference");
+    state.setPaused(true);
+    require(state.setConfigurationApplying(true) && state.setConfigurationApplying(false) && state.isPaused(),
+        "guard release must preserve an existing user pause");
+}
+
+void testKeyTrackingConfigurationRevisionIsIndependentOfHold() {
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    state.setInputBackendAvailable(true); state.setRawInputMonitorStatus(true, {});
+    state.setTriggerInputMonitorStatus(true, {});
+    bool down = false;
+    state.setKeyTrackingQueries({[&](int key) { return key == VK_F10 && down; },
+        [](const CaptureRuntimeStatus &) { return KeyTrackingFocus{10, 20, true}; }});
+    FakeDetector detector; auto server = ControlServerTestAccess::make(state, detector, 0);
+    const auto base = state.outputPermissionSnapshot().keyTrackingRevision;
+    const auto request = TestJson{{"command", "configure_key_tracking"}, {"base_revision", base},
+        {"enabled", true}, {"trigger", "F10"}};
+    require(controlJson(server, request).at("ok") == true, "configuration compare-and-swap");
+    const auto committed = state.outputPermissionSnapshot().keyTrackingRevision;
+    require(committed > base && !controlJson(server, request).at("ok").get<bool>(),
+        "old configuration revision must reject after an acknowledged commit");
+    state.synchronizeKeyTracking(); down = true; state.onTrackingKeyEvent(VK_F10, true);
+    const auto heldRevision = state.outputPermissionSnapshot().revision;
+    down = false; state.onTrackingKeyEvent(VK_F10, false);
+    require(state.outputPermissionSnapshot().revision > heldRevision &&
+        state.outputPermissionSnapshot().keyTrackingRevision == committed, "physical release must not create a configuration revision");
+    require(controlJson(server, {{"command", "configure_key_tracking"}, {"base_revision", committed},
+        {"enabled", false}, {"trigger", "none"}}).at("ok") == true, "physical key state must not stale a configuration plan");
+    const auto before = state.getHotkeyBindings();
+    require(!controlJson(server, {{"command", "configure_key_tracking"}, {"enabled", true}, {"trigger", "F11"}})
+        .at("ok").get<bool>() && state.getHotkeyBindings() == before, "missing compare revision must not change configuration");
+}
+
+void testHotkeyVoiceUsesConfirmedActionChanges() {
+    struct Speech {
+        std::mutex mutex;
+        std::vector<std::wstring> phrases;
+    };
+    struct Backend final : HotkeyVoiceBackend {
+        Speech &speech;
+        explicit Backend(Speech &value) : speech(value) {}
+        HotkeyVoiceResult initialize() override { return {}; }
+        HotkeyVoiceResult speak(std::wstring_view phrase) override {
+            std::scoped_lock lock(speech.mutex);
+            speech.phrases.emplace_back(phrase);
+            return {};
+        }
+        HotkeyVoiceResult purge() override { return {}; }
+    };
+    Speech speech;
+    HotkeyVoice voice({}, [&] { return std::make_unique<Backend>(speech); });
+    RuntimeState state({"ct_head", "t_head"}, "ct_head", 1.0f, 1.0f, "gpu", 0, "test");
+    state.bindHotkeyVoice(voice);
+    FakeDetector detector;
+    auto server = ControlServerTestAccess::make(state, detector, 0);
+    require(!state.hotkeyVoiceStatus().enabled && !executeHotkeyAction(state, HotkeyAction::Resume),
+        "default voice must be disabled and an unchanged action must not count");
+    require(controlJson(server, {{"command", "set_hotkey_voice_enabled"}, {"value", true}})
+        .at("ok").get<bool>(), "voice preference RPC");
+    const auto waitFor = [&](std::size_t count) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        for (;;) {
+            { std::scoped_lock lock(speech.mutex); if (speech.phrases.size() == count) return; }
+            require(std::chrono::steady_clock::now() < deadline, "confirmed speech was not submitted");
+            std::this_thread::yield();
+        }
+    };
+    const auto readyDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!voice.snapshot().available) {
+        require(std::chrono::steady_clock::now() < readyDeadline, "fake voice readiness deadline");
+        require(voice.snapshot().stage != "failed", "fake voice failed");
+        std::this_thread::yield();
+    }
+    require(executeHotkeyAction(state, HotkeyAction::Pause), "pause change");
+    waitFor(1);
+    require(!executeHotkeyAction(state, HotkeyAction::Pause), "same pause counted as a change");
+    require(executeHotkeyAction(state, HotkeyAction::Resume), "resume change");
+    waitFor(2);
+    require(!executeHotkeyAction(state, HotkeyAction::SelectCtHead), "same target counted as a change");
+    require(executeHotkeyAction(state, HotkeyAction::SelectTHead), "T target change");
+    waitFor(3);
+    require(executeHotkeyAction(state, HotkeyAction::SelectCtHead), "CT target change");
+    waitFor(4);
+    const bool adaptive = state.trackingConfig().snapshot()->boolean("selection.body_first_head_fallback_enabled");
+    require(executeHotkeyAction(state, HotkeyAction::ToggleHeadBodyAdaptive), "adaptive commit");
+    waitFor(5);
+    require(state.lockTrackingParameters("voice-action-lock", GetCurrentProcessId(), 1000).ok, "voice lock");
+    require(!executeHotkeyAction(state, HotkeyAction::ToggleHeadBodyAdaptive) &&
+        !controlJson(server, {{"command", "set_hotkey_voice_enabled"}, {"value", false}}).at("ok").get<bool>(),
+        "Benchmark must reject voice changes and adaptive speech");
+    require(state.unlockTrackingParameters("voice-action-lock").ok, "voice lock release");
+    state.setHotkeyRecording(true);
+    require(!state.performHotkeyAction([&] { (void)executeHotkeyAction(state, HotkeyAction::Pause); }) &&
+        !state.isPaused(), "recording must suppress both action and speech");
+    state.setHotkeyRecording(false);
+    RuntimeState unavailable({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    unavailable.bindHotkeyVoice(voice);
+    require(!executeHotkeyAction(unavailable, HotkeyAction::SelectCtHead), "absent target counted as success");
+    require(!controlJson(server, {{"command", "set_hotkey_voice_enabled"}, {"value", 1}})
+        .at("ok").get<bool>() && state.hotkeyVoiceStatus().enabled, "voice bool type protection");
+    const auto status = controlJson(server, {{"command", "get_status"}});
+    require(status.at("hotkey_voice_enabled") == true && status.at("hotkey_voice_available") == true &&
+        status.at("hotkey_voice_stage") == "ready", "voice status projection");
+    require(controlJson(server, {{"command", "set_hotkey_voice_enabled"}, {"value", false}})
+        .at("ok").get<bool>(), "disable voice RPC");
+    voice.shutdown();
+    std::scoped_lock lock(speech.mutex);
+    require(speech.phrases == std::vector<std::wstring>{L"关", L"开", L"T头部", L"CT头部", adaptive ? L"关" : L"开"},
+        "speech must reflect only the exact committed actions");
+}
+
+void testKeyTrackingOutputDemandMatrix() {
+    const auto settings = GameSettings::getSettings("cs2");
+    for (int axes = 0; axes < 4; ++axes) {
+        for (const bool enabled : {false, true}) {
+            for (const bool held : {false, true}) {
+                for (const double calibration : {1.0, 2.0}) {
+                    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+                    state.setInputBackendAvailable(true);
+                    bool down = false;
+                    int keyQueries = 0;
+                    state.setKeyTrackingQueries({[&](int key) { ++keyQueries; return key == VK_F10 && down; },
+                        [](const CaptureRuntimeStatus &) { return KeyTrackingFocus{10, 20, true}; }});
+                    state.setTriggerInputMonitorStatus(true, {});
+                    state.setRawInputMonitorStatus(true, {});
+                    require(state.configureKeyTracking(enabled, enabled ? "F10" : "none"), "matrix configuration");
+                    state.synchronizeKeyTracking();
+                    down = held;
+                    if (held) state.onTrackingKeyEvent(VK_F10, true);
+                    const auto original = state.trackingConfig().snapshot();
+                    auto values = original->values();
+                    values["control.x_enabled"] = bool(axes & 1);
+                    values["control.y_enabled"] = bool(axes & 2);
+                    values["control.x_tracking_ratio"] = 0.65;
+                    values["control.y_tracking_ratio"] = 1.35;
+                    values["control.cs2_jacobian_calibration_x"] = calibration;
+                    values["control.cs2_jacobian_calibration_y"] = calibration;
+                    const auto changed = state.applyTrackingParameters(values, original->revision());
+                    require(changed.result.ok(), "matrix profile commit");
+                    const auto profile = changed.result.snapshot;
+                    const aimer::TrackingConfigScope scope(profile);
+                    ContinuousAimController controller;
+                    ContinuousAimController::Tuning tuning;
+                    tuning.xEnabled = axes & 1; tuning.yEnabled = axes & 2;
+                    tuning.xTrackingRatio = 0.65f; tuning.yTrackingRatio = 1.35f;
+                    const auto command = mapPixelsToCalibratedMouseCounts({80.0f, -70.0f}, settings,
+                        1.0f, 2560.0f, 1600.0f, AimMappingMode::AdaptiveResolution);
+                    const auto permission = state.outputPermissionSnapshot();
+                    std::uint64_t revision = 0;
+                    require(synchronizeTrackingOutputDemand(permission, revision, controller), "initial permission observed");
+                    int calls = 0, totalX = 0, totalY = 0;
+                    std::uint64_t trackingSequence = 0;
+                    for (int frame = 0; frame < 12; ++frame) {
+                        ++trackingSequence;
+                        (void)synchronizeTrackingOutputDemand(permission, revision, controller);
+                        if (permission.permitsTracking())
+                            controller.begin(trackingSequence, command, {}, 100.0f, 1.0f, 0.0f,
+                                false, false, true, tuning);
+                        for (int tick = 0; tick < 5; ++tick) {
+                            const auto movement = controller.step(0.002);
+                            if (!permission.permitsTracking()) require(controller.desiredRate() == cv::Point2f{}
+                                && movement.dx == 0 && movement.dy == 0 && !movement.coasting
+                                && !movement.directionBrakeTickX && !movement.directionBrakeTickY,
+                                "closed gate retains no demand, residual, rate or brake");
+                            if (movement.dx || movement.dy) {
+                                const auto result = state.dispatchTrackingMovement(profile->revision(), state.getResetToken(),
+                                    revision, movement.dx, movement.dy, [&](int dx, int dy) {
+                                        ++calls; totalX += std::abs(dx); totalY += std::abs(dy);
+                                        require((axes & 1) || dx == 0, "disabled X reached backend");
+                                        require((axes & 2) || dy == 0, "disabled Y reached backend");
+                                        return true;
+                                    });
+                                require(result.dispatched(), "matrix allowed movement rejected");
+                            }
+                        }
+                    }
+                    require(trackingSequence == 12, "tracking must advance independently of output");
+                    const bool allowed = !enabled || held;
+                    require(bool(totalX) == (allowed && bool(axes & 1)) &&
+                            bool(totalY) == (allowed && bool(axes & 2)), "XY by mode by hold output matrix");
+                    require(allowed || calls == 0, "unheld trigger must never invoke backend");
+                    if (!enabled) require(keyQueries == 0, "default mode added a keyboard condition");
+                    if (enabled && held) {
+                        controller.begin(99, -command, {}, 100.0f, 1.0f, 0.0f, true, true, true, tuning);
+                        const auto oldPermission = state.outputPermissionSnapshot();
+                        down = false; state.onTrackingKeyEvent(VK_F10, false);
+                        down = true; state.onTrackingKeyEvent(VK_F10, true);
+                        const auto next = state.outputPermissionSnapshot();
+                        const int beforeCalls = calls;
+                        require(!state.dispatchTrackingMovement(profile->revision(), state.getResetToken(),
+                            oldPermission.revision, 8, -9, [&](int, int) { ++calls; return true; }).dispatched()
+                            && calls == beforeCalls && next.revision != oldPermission.revision,
+                            "rapid release and press must invalidate the computed old plan");
+                        require(synchronizeTrackingOutputDemand(next, revision, controller), "new hold cancels old demand");
+                        for (int tick = 0; tick < 8; ++tick) {
+                            const auto step = controller.step(0.002);
+                            require(step.dx == 0 && step.dy == 0 && step.currentRateX == 0 && step.currentRateY == 0
+                                && !step.coasting && !step.directionBrakeTickX && !step.directionBrakeTickY,
+                                "cancelled residual or braking was replayed");
+                        }
+                        controller.begin(100, command, {}, 100.0f, 1.0f, 0.0f, false, false, true, tuning);
+                        int x = 0, y = 0;
+                        for (int tick = 0; tick < 20; ++tick) { const auto step = controller.step(0.002);
+                            x += std::abs(step.dx); y += std::abs(step.dy); }
+                        require(bool(x) == bool(axes & 1) && bool(y) == bool(axes & 2),
+                            "new demand must explicitly restore current axis tuning after cancel");
+                    }
+                    require(state.trackingConfig().snapshot()->profileSha256() == profile->profileSha256()
+                        && profile->floating("control.x_tracking_ratio") == 0.65
+                        && profile->floating("control.y_tracking_ratio") == 1.35
+                        && profile->floating("control.cs2_jacobian_calibration_x") == calibration,
+                        "output gate changed the ratios or calibration");
+                }
+            }
+        }
+    }
+}
+
+void testKeyTrackingConfigurationProtocol() {
+    RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+    state.setInputBackendAvailable(true);
+    FakeDetector detector;
+    auto server = ControlServerTestAccess::make(state, detector, 0);
+    const auto initial = state.outputPermissionSnapshot().revision;
+    const auto enabled = controlJson(server, {{"command", "configure_key_tracking"},
+        {"enabled", true}, {"trigger", "Ctrl+Mouse4"}, {"base_revision", state.outputPermissionSnapshot().keyTrackingRevision}});
+    require(enabled.at("ok").get<bool>() && enabled.at("hotkey_tracking_trigger") == "Ctrl+Mouse4"
+        && enabled.at("output_permission").at("phase") == "waiting_release"
+        && enabled.at("output_permission").at("key_tracking_enabled") == true
+        && state.outputPermissionSnapshot().revision > initial && !state.isPaused(), "atomic trigger RPC status");
+    const auto committed = state.outputPermissionSnapshot().revision;
+    for (auto request : std::vector<nlohmann::json>{
+            {{"command", "configure_key_tracking"}, {"enabled", true}, {"trigger", "none"}},
+            {{"command", "configure_key_tracking"}, {"enabled", 1}, {"trigger", "F11"}},
+            {{"command", "configure_key_tracking"}, {"enabled", true}, {"trigger", "Mouse1"}},
+            {{"command", "configure_key_tracking"}, {"enabled", true}},
+            {{"command", "configure_key_tracking"}, {"enabled", false}, {"trigger", "none"}, {"unexpected", true}}}) {
+        request["base_revision"] = state.outputPermissionSnapshot().keyTrackingRevision;
+        require(!controlJson(server, request).at("ok").get<bool>() &&
+            state.outputPermissionSnapshot().revision == committed &&
+            state.getHotkeyBindings().trackingTrigger == "Ctrl+Mouse4", "malformed RPC must leave both fields unchanged");
+    }
+    require(controlJson(server, {{"command", "configure_key_tracking"}, {"enabled", false}, {"trigger", "none"},
+        {"base_revision", state.outputPermissionSnapshot().keyTrackingRevision}})
+        .at("ok").get<bool>() && state.outputPermissionSnapshot().permitsTracking(), "disable RPC restores automatic mode");
+    const auto session = state.startTrackingTraceSession();
+    TrackingTraceRecord record;
+    record.outputPermissionRevision = committed; record.keyTrackingEnabled = true;
+    record.triggerHeld = false; record.outputAllowed = false; record.noOutputReason = "trigger_not_held";
+    require(state.pushTrackingTrace(record), "permission trace fixture");
+    require(state.lockTrackingParameters("key-protocol-lock", GetCurrentProcessId(), 1000).ok,
+        "configuration lock fixture");
+    require(!controlJson(server, {{"command", "configure_key_tracking"}, {"enabled", true}, {"trigger", "F11"},
+        {"base_revision", state.outputPermissionSnapshot().keyTrackingRevision}})
+        .at("ok").get<bool>() && !state.outputPermissionSnapshot().keyTrackingEnabled,
+        "Benchmark lock must reject key mode mutation");
+    require(state.unlockTrackingParameters("key-protocol-lock").ok, "configuration lease release");
+    const auto trace = controlJson(server, {{"command", "drain_tracking_trace"}});
+    require(trace.at("records").at(0).at("output_permission_revision") == committed &&
+        trace.at("records").at(0).at("no_output_reason") == "trigger_not_held", "Trace loses permission evidence");
+    (void)session;
+}
+
+void testTrackingOutputRevocationsSerializeWithDispatch() {
+    using Revoke = void (*)(RuntimeState &);
+    for (const auto revoke : std::array<Revoke, 5>{
+            [](RuntimeState &state) { state.setInputBackendAvailable(false); },
+            [](RuntimeState &state) { state.setPreviewOutputSafe(false); },
+            [](RuntimeState &state) { (void)state.configureKeyTracking(true, "F10"); },
+            [](RuntimeState &state) { state.setPaused(true); },
+            [](RuntimeState &state) { state.requestShutdown(); }}) {
+        RuntimeState state({"head"}, "head", 1.0f, 1.0f, "gpu", 0, "test");
+        state.setInputBackendAvailable(true);
+        const auto config = state.trackingConfig().snapshot();
+        const auto generation = state.getResetToken();
+        const auto permission = state.outputPermissionSnapshot();
+        std::promise<void> entered, release, started, committed;
+        auto enteredFuture = entered.get_future(); auto releaseFuture = release.get_future();
+        auto startedFuture = started.get_future(); auto committedFuture = committed.get_future();
+        TrackingDispatchResult dispatched;
+        std::thread output([&] {
+            dispatched = state.dispatchTrackingMovement(config->revision(), generation, permission.revision, 8, -9,
+                [&](int, int) { entered.set_value(); return releaseFuture.wait_for(std::chrono::seconds(2)) == std::future_status::ready; });
+        });
+        const bool reached = enteredFuture.wait_for(std::chrono::seconds(1)) == std::future_status::ready;
+        std::thread update([&] { started.set_value(); revoke(state); committed.set_value(); });
+        const bool updateStarted = startedFuture.wait_for(std::chrono::seconds(1)) == std::future_status::ready;
+        const bool serialized = committedFuture.wait_for(std::chrono::milliseconds(20)) == std::future_status::timeout;
+        release.set_value(); output.join(); update.join();
+        require(reached && updateStarted && serialized && dispatched.dispatched(),
+            "permission, pause and shutdown commits must wait for the preceding dispatch");
+        int laterCalls = 0;
+        const auto later = state.dispatchTrackingMovement(config->revision(), state.getResetToken(),
+            state.outputPermissionSnapshot().revision, 8, -9, [&](int, int) { ++laterCalls; return true; });
+        require(!later.dispatched() && later.errorCode.empty() && laterCalls == 0,
+            "no physical output may start after a revocation commits");
+    }
 }
 
 void testProfileChangePreservesDispatchedCalibrationAndTiming() {
@@ -5645,6 +6530,22 @@ int main() {
         RUN_TEST(testDefaultControllerTrajectoryGolden);
         RUN_TEST(testAxisDemandRatiosAndIndependentDisable);
         RUN_TEST(testTrackingDispatchUsesCurrentCommittedAxes);
+        RUN_TEST(testTrackingOutputPermissionReasonsAndRevisions);
+        RUN_TEST(testInputBackendOperationProtocolAndRetry);
+        RUN_TEST(testInputBackendShutdownAndDispatchBoundary);
+        RUN_TEST(testControlledInputVerificationProtocol);
+        RUN_TEST(testTrackingOutputRevocationsSerializeWithDispatch);
+        RUN_TEST(testKeyTrackingOutputDemandMatrix);
+        RUN_TEST(testPreviewProtectionRequiresFreshFrames);
+        RUN_TEST(testCaptureChangesRefreshPreviewGeometryImmediately);
+        RUN_TEST(testHotkeyVoiceUsesConfirmedActionChanges);
+        RUN_TEST(testAtomicHotkeyPreferencesDoNotEnableAutomaticOutput);
+        RUN_TEST(testHotkeyRecordingProtocolAndLease);
+        RUN_TEST(testKeyTrackingConfigurationRevisionIsIndependentOfHold);
+        RUN_TEST(testBasicConfigurationProtectionPreservesPauseAndTracking);
+        RUN_TEST(testRuntimeFailureKeepsTypedFirstCause);
+        RUN_TEST(testRuntimeDiagnosticSourceAndPolling);
+        RUN_TEST(testKeyTrackingConfigurationProtocol);
         RUN_TEST(testProfileChangePreservesDispatchedCalibrationAndTiming);
         RUN_TEST(testPendingCommandsPruneIndependentTimingAcrossProfiles);
         RUN_TEST(testAxisRatiosRetainOfflineStabilityAndSharedLimits);

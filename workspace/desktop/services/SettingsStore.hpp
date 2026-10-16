@@ -33,6 +33,7 @@ public:
     SettingsStore(runtime::RuntimeContext context, const aimer::TrackingConfig &config,
         storage::WriteObserver observer = {});
     [[nodiscard]] static DataContracts contracts(const aimer::TrackingConfig &config);
+    // Exact current/registered prior definitions only; decoding adds prior-version defaults in memory.
     [[nodiscard]] static bool canReadContracts(std::string_view contract, const aimer::TrackingConfig &config);
     [[nodiscard]] static std::string defaultValues();
     [[nodiscard]] static std::string validateValues(std::string_view values);

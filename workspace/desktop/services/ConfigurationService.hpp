@@ -22,7 +22,7 @@ public:
     ConfigurationService(runtime::RuntimeContext context, const aimer::TrackingConfig &config,
         storage::WriteObserver observer = {});
     [[nodiscard]] ConfigurationLoad initialize() const;
-    // Reads only the explicitly selected Settings and its named Profile; never scans old roots.
+    // Reads explicitly selected current/compatible Settings or legacy v1 and its unique Profile; never scans roots.
     [[nodiscard]] ImportedConfiguration readV1(const runtime::fs::path &settingsFile) const;
     // Compiled adapters supply an exact prior contract and a complete, side-effect-free validator.
     [[nodiscard]] bool migrateDev(const DataContracts &source,

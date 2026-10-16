@@ -60,6 +60,9 @@ class ProfileCoordinatorTests final : public QObject {
     std::unique_ptr<rt::CoreInstance> core_;
     std::unique_ptr<aimer::TrackingConfig> runtime_;
     Json preferences_;
+    bool recording_ = false;
+    std::uint64_t key_revision_ = 1;
+    bool configuration_applying_ = false;
     Json preview_;
     QStringList commands_;
     QString scenario_;
@@ -83,6 +86,9 @@ class ProfileCoordinatorTests final : public QObject {
         auto result = preferences_;
         result["ok"] = true; result["running"] = true; result["paused"] = paused_;
         result["aim_anchor_revision"] = std::uint64_t{1};
+        result["hotkey_recording"] = recording_;
+        result["key_tracking_revision"] = key_revision_;
+        result["configuration_applying"] = configuration_applying_;
         result.update(preview_);
         result["tracking_trace_recording"] = protection_ == "tracking";
         result["benchmark_session_active"] = protection_ == "benchmark";
@@ -96,6 +102,38 @@ class ProfileCoordinatorTests final : public QObject {
             commands_.append(QString::fromStdString(command));
             Json result;
             if (command == "get_identity") result = {{"ok", true}, {"identity", Json::parse(core_->identityJson())}};
+            else if (command == "set_configuration_applying") {
+                QVERIFY(payload.at("value").is_boolean());
+                configuration_applying_ = payload.at("value").get<bool>();
+                result = statusResult();
+                if (scenario_ == "guard-lost-ack" || scenario_ == "release-lost-ack") {
+                    if ((scenario_ == "guard-lost-ack" && configuration_applying_)
+                        || (scenario_ == "release-lost-ack" && !configuration_applying_)) return;
+                }
+            }
+            else if (command == "set_hotkey_recording") {
+                QVERIFY(payload.at("value").is_boolean());
+                recording_ = payload.at("value").get<bool>();
+                result = statusResult();
+            }
+            else if (command == "configure_key_tracking") {
+                QVERIFY(payload.at("enabled").is_boolean());
+                QVERIFY(payload.at("trigger").is_string());
+                auto proposed = preferences_;
+                proposed["key_tracking_enabled"] = payload.at("enabled");
+                proposed["hotkey_tracking_trigger"] = payload.at("trigger");
+                if (payload.contains("hotkeys")) {
+                    for (const auto &[key, value] : payload.at("hotkeys").items()) proposed["hotkey_" + key] = value;
+                }
+                bool valid = !locked_ && payload.at("base_revision") == key_revision_
+                    && (payload.at("enabled") == false || payload.at("trigger") != "none");
+                if (scenario_ == "hotkey-reject" && proposed.at("hotkey_pause") != "none") valid = false;
+                if (scenario_ == "trigger-reject" && payload.at("enabled") == true) valid = false;
+                if (valid) { preferences_ = proposed; ++key_revision_; }
+                result = statusResult(); result["ok"] = valid;
+                if (scenario_ == "trigger-lost-ack" && payload.at("enabled") == true) return;
+                if (scenario_ == "trigger-mismatch" && payload.at("enabled") == true) result["hotkey_tracking_trigger"] = "F12";
+            }
             else if (command == "get_tracking_parameters") {
                 if (scenario_ == "close-save-timeout") return;
                 result = parameterResult();
@@ -166,7 +204,7 @@ class ProfileCoordinatorTests final : public QObject {
     void createCore() {
         QVERIFY(root_.isValid());
         runtime_ = std::make_unique<aimer::TrackingConfig>();
-        preferences_ = Json::parse(dt::SettingsStore::defaultValues()); paused_ = true; locked_ = false; recovery_status_count_ = 0;
+        preferences_ = Json::parse(dt::SettingsStore::defaultValues()); paused_ = true; locked_ = false; recovery_status_count_ = 0; recording_ = false; key_revision_ = 1; configuration_applying_ = false;
         preview_ = {{"preview_state", "disabled"}, {"preview_error", ""}, {"preview_fps", 0.0},
             {"preview_publish_count", 0}, {"preview_overwrite_count", 0}, {"preview_clone_count", 0}};
         for (const auto &option : dt::previewOptions) preview_[option.field] = false;
@@ -190,7 +228,7 @@ class ProfileCoordinatorTests final : public QObject {
         }
         do { server_.close(); QVERIFY(server_.listen(QHostAddress::LocalHost, 0)); } while (server_.serverPort() == 47639);
         core_ = std::make_unique<rt::CoreInstance>(context_, context_.components.at("core").component_id,
-            R"({"schema":"aime.v2.capture-capabilities.v1"})");
+            R"({"schema":"aime.v2.capture-capabilities.v1","features":["key_tracking_hold.v1","hotkey_voice.v1"]})");
         core_->publish("ready", server_.serverPort());
     }
     void attach(dt::ControlClient &client, dt::ParameterEditModel &model) {
@@ -676,6 +714,55 @@ private slots:
         QCOMPARE(dt::SettingsStore(context_, config).inspect().current->document_sha256, savedState.document_sha256);
         QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
     }
+    void newPreferenceControlsPersistAndRecordingIsProtected() {
+        aimer::TrackingConfig config; saved(config, config.defaultValues(), preferences_);
+        dt::MainWindow window; dt::ControlClient client;
+        window.show(); window.activateWindow(); window.bindRuntime(client, context_);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        QTRY_VERIFY(operation->isLoaded()); QTRY_VERIFY(client.canWrite());
+        auto *voice = window.findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck")); QVERIFY(voice);
+        auto *hold = window.findChild<QCheckBox *>(QStringLiteral("keyTrackingCheck")); QVERIFY(hold);
+        auto *trigger = window.findChild<dt::HotkeyEditor *>(QStringLiteral("hotkey_tracking_triggerEditor")); QVERIFY(trigger);
+        auto *tabs = window.findChild<QTabWidget *>(QStringLiteral("pageTabs"));
+        tabs->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("hotkeysPage")));
+        QTRY_VERIFY(voice->isEnabled()); QVERIFY(!voice->isChecked()); QVERIFY(!hold->isChecked());
+        auto *record = window.findChild<QPushButton *>(QStringLiteral("hotkey_tracking_triggerRecordButton"));
+        QTRY_VERIFY(record->isEnabled()); record->click();
+        QTRY_VERIFY(trigger->isCapturing()); QVERIFY(recording_);
+        QTest::keyClick(trigger, Qt::Key_Escape);
+        QTRY_VERIFY(!trigger->isCapturing()); QTRY_VERIFY(!recording_);
+        trigger->setFocus(); trigger->setText(QStringLiteral("Ctrl+Mouse4")); trigger->setProperty("draftDirty", true);
+        voice->click();
+        auto *apply = window.findChild<QPushButton *>(QStringLiteral("applyHotkeysButton"));
+        QTRY_VERIFY(apply->isEnabled()); apply->click();
+        QTRY_VERIFY(!operation->isBusy()); QTRY_VERIFY(!voice->property("draftDirty").toBool());
+        QCOMPARE(preferences_.at("hotkey_voice_enabled"), Json(true));
+        QCOMPARE(preferences_.at("hotkey_tracking_trigger"), Json("Ctrl+Mouse4"));
+        tabs->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("otherFeaturesPage")));
+        hold->setFocus(); window.findChild<QLabel *>(QStringLiteral("keyTrackingState"))->setFocus();
+        QTRY_VERIFY(hold->isEnabled()); hold->click();
+        QTRY_VERIFY(operation->isBusy()); QTRY_VERIFY(!operation->isBusy());
+        QTRY_VERIFY(hold->isChecked()); QCOMPARE(preferences_.at("key_tracking_enabled"), Json(true));
+        const auto current = dt::SettingsStore(context_, config).inspect().current; QVERIFY(current);
+        QCOMPARE(Json::parse(current->settings.values_json).at("key_tracking_enabled"), Json(true));
+        QCOMPARE(runtime_->snapshot()->values(), config.defaultValues());
+        QVERIFY(paused_);
+        tabs->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("hotkeysPage")));
+        auto *clear = window.findChild<QPushButton *>(QStringLiteral("hotkey_tracking_triggerClearButton"));
+        QTRY_VERIFY(clear->isEnabled()); clear->click();
+        QTRY_VERIFY(apply->isEnabled()); apply->click();
+        QTRY_VERIFY(!operation->isBusy());
+        QTRY_COMPARE(preferences_.at("key_tracking_enabled"), Json(false));
+        QCOMPARE(preferences_.at("hotkey_tracking_trigger"), Json("none"));
+        trigger->setText(QStringLiteral("Ctrl+Mouse4")); trigger->setProperty("draftDirty", true);
+        QTRY_VERIFY(apply->isEnabled()); apply->click(); QTRY_VERIFY(!operation->isBusy());
+        tabs->setCurrentWidget(window.findChild<QWidget *>(QStringLiteral("otherFeaturesPage")));
+        QTRY_VERIFY(hold->isEnabled()); hold->click(); QTRY_VERIFY(!operation->isBusy()); QTRY_VERIFY(hold->isChecked());
+        dt::MainWindow reopened; dt::ControlClient reopenedClient; reopened.show(); reopened.bindRuntime(reopenedClient, context_);
+        QTRY_VERIFY(reopened.findChild<dt::ProfileCoordinator *>()->isLoaded());
+        QTRY_VERIFY(reopened.findChild<QCheckBox *>(QStringLiteral("hotkeyVoiceCheck"))->isChecked());
+        QTRY_VERIFY(reopened.findChild<QCheckBox *>(QStringLiteral("keyTrackingCheck"))->isChecked());
+    }
     void hotkeyDraftValidationApplyAndReload() {
         aimer::TrackingConfig config; saved(config, config.snapshot()->values(), preferences_);
         dt::MainWindow window; dt::ControlClient client; window.show(); window.bindRuntime(client, context_);
@@ -710,11 +797,13 @@ private slots:
         auto *editor = window.findChild<dt::HotkeyEditor *>("hotkey_pauseEditor"); QVERIFY(editor);
         QTRY_VERIFY(editor->isEnabled()); QTRY_VERIFY(window.isActiveWindow());
         auto *record = window.findChild<QPushButton *>("hotkey_pauseRecordButton"); QVERIFY(record);
-        const auto before = commands_.size(); record->click(); QVERIFY(editor->isCapturing());
+        const auto before = commands_.size(); record->click(); QTRY_VERIFY(editor->isCapturing()); QVERIFY(recording_);
         QTest::keyClick(editor, Qt::Key_Escape); QVERIFY(!editor->isCapturing()); QCOMPARE(editor->text(), QStringLiteral("未设置"));
-        record->click(); QVERIFY(editor->isCapturing()); window.close(); QVERIFY(window.isVisible()); QVERIFY(!editor->isCapturing());
+        record->click(); QTRY_VERIFY(editor->isCapturing()); QVERIFY(recording_);
+        window.close(); QVERIFY(window.isVisible()); QVERIFY(!editor->isCapturing());
         QVERIFY(!commands_.mid(before).contains("shutdown")); QVERIFY(!commands_.mid(before).contains("resume"));
-        record->click(); QVERIFY(editor->isCapturing()); QTest::keyClick(editor, Qt::Key_F9, Qt::ControlModifier);
+        record->click(); QTRY_VERIFY(editor->isCapturing()); QVERIFY(recording_);
+        QTest::keyClick(editor, Qt::Key_F9, Qt::ControlModifier);
         QCOMPARE(editor->text(), QStringLiteral("Ctrl+F9")); QVERIFY(editor->property("draftDirty").toBool());
         QCOMPARE(commands_.count("set_hotkey_pause"), 0);
         window.findChild<QPushButton *>("cancelHotkeysButton")->click();
@@ -728,7 +817,8 @@ private slots:
         auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
         QTRY_VERIFY(editor->isEnabled()); QTRY_VERIFY(window.isActiveWindow());
         window.findChild<QPushButton *>(QStringLiteral("hotkey_head_body_adaptiveRecordButton"))->click();
-        QVERIFY(editor->isCapturing()); QTest::keyClick(editor, Qt::Key_F11, Qt::ControlModifier);
+        QTRY_VERIFY(editor->isCapturing()); QVERIFY(recording_);
+        QTest::keyClick(editor, Qt::Key_F11, Qt::ControlModifier);
         QCOMPARE(editor->text(), QStringLiteral("Ctrl+F11"));
         QCOMPARE(preferences_.at("hotkey_head_body_adaptive").get<std::string>(), std::string("none"));
         auto *apply = window.findChild<QPushButton *>(QStringLiteral("applyHotkeysButton")); QTRY_VERIFY(apply->isEnabled()); apply->click();
@@ -1033,6 +1123,53 @@ private slots:
         const auto disk = dt::SettingsStore(context_, config).inspect(); QVERIFY(disk.current);
         QCOMPARE(dt::ProfileService(context_, config).load(disk.current->settings.profile).parameters, *model.currentValues());
         QCOMPARE(commands_.count("apply_tracking_parameters"), 1);
+    }
+    void modernSettingsImportPublishesOnlyAfterConfirmation_data() {
+        QTest::addColumn<bool>("saveFails");
+        QTest::newRow("complete import") << false;
+        QTest::newRow("interrupted save") << true;
+    }
+    void modernSettingsImportPublishesOnlyAfterConfirmation() {
+        QFETCH(bool, saveFails);
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        auto source = context_; source.data_root /= "selected-old-slot";
+        auto profile = aimer::ProfileCodec::defaults(config, "2026-10-03T00:00:00Z");
+        profile.parameters["control.x_enabled"] = true; profile.parameters["control.y_enabled"] = false;
+        profile.parameters["control.x_tracking_ratio"] = 0.65;
+        profile.parameters["control.y_tracking_ratio"] = 1.35;
+        profile.parameters["control.cs2_jacobian_calibration_x"] = 2.0;
+        profile.parameters["selection.body_first_head_fallback_enabled"] = true;
+        profile.profileSha256 = config.profileSha256(profile.parameters);
+        const auto bytes = aimer::ProfileCodec::encode(profile, config);
+        const auto reference = dt::ProfileService(source, config).prepare(bytes);
+        auto values = Json::parse(dt::SettingsStore::defaultValues());
+        values["target"] = "t_head"; values["hotkey_head_body_adaptive"] = "Alt+C";
+        (void)dt::SettingsStore(source, config).commit(reference, values.dump(), "");
+        auto document = Json::parse(dt::storage::read(source, source.data_root / "settings.json").toStdString());
+        document["data_contract"]["settings_definition_sha256"] =
+            "30f7ba7480163880a47dfbfa5a226b0a82b225225af8c6fd6787e80fbb99fb4e";
+        for (const auto *key : {"hotkey_voice_enabled", "key_tracking_enabled", "hotkey_tracking_trigger"})
+            document["values"].erase(key);
+        dt::storage::atomicWrite(source, source.data_root / "settings.json", frame(document), "fixture");
+        const auto sourceHash = rt::sha256File(source.data_root / "settings.json");
+        const auto observer = [saveFails](std::string_view phase, QSaveFile *file) {
+            if (saveFails && phase == "settings_partial") file->cancelWriting();
+        };
+        dt::ProfileCoordinator operation(model, config, nullptr, observer);
+        operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        QVERIFY(operation.importV1(source.data_root / "settings.json"));
+        QVERIFY(!dt::SettingsStore(context_, config).inspect().current);
+        QTRY_COMPARE(operation.state(), saveFails ? dt::ProfileCoordinator::State::AppliedUnsaved
+                                                  : dt::ProfileCoordinator::State::Idle);
+        QCOMPARE(*model.currentValues(), profile.parameters);
+        QCOMPARE(runtime_->snapshot()->values(), profile.parameters);
+        QCOMPARE(preferences_, values);
+        const auto result = dt::SettingsStore(context_, config).inspect().current;
+        if (saveFails) { QVERIFY(!result); QVERIFY(operation.canRetrySave()); }
+        else { QVERIFY(result); QCOMPARE(Json::parse(result->settings.values_json), values); }
+        QCOMPARE(rt::sha256File(source.data_root / "settings.json"), sourceHash);
+        QCOMPARE(rt::sha256File(source.data_root / rt::pathFromUtf8(reference.relative_profile_path)),
+            rt::sha256Text(bytes));
     }
     void v1ImportIsConfirmedBeforeSavingAndKeepsSource_data() {
         QTest::addColumn<QString>("sourceKind");
@@ -1856,6 +1993,12 @@ private slots:
             {"fields", {{"status", status}, {"tracking_trace", trace}, {"raw_input_trace", raw},
                 {"acquisition_trace", acquisition}, {"selection_candidates", candidates}}}};
         dt::BenchmarkCoordinator::validateCapabilities(frame(capabilities), frame(definition));
+        auto optional = capabilities;
+        for (const auto *field : {"output_permission_revision", "key_tracking_enabled", "trigger_held", "output_allowed"})
+            optional["fields"]["tracking_trace"].push_back(field);
+        dt::BenchmarkCoordinator::validateCapabilities(frame(optional), frame(definition));
+        auto futureOptional = optional; futureOptional["fields"]["tracking_trace"].push_back("future_unregistered");
+        QVERIFY_EXCEPTION_THROWN(dt::BenchmarkCoordinator::validateCapabilities(frame(futureOptional), frame(definition)), std::exception);
         for (const auto &[stream, fields] : capabilities.at("fields").items()) {
             auto missing = capabilities; missing["fields"][stream] = Json::array();
             QVERIFY_EXCEPTION_THROWN(dt::BenchmarkCoordinator::validateCapabilities(frame(missing), frame(definition)), std::exception);
@@ -1892,6 +2035,62 @@ private slots:
         QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Conflict);
         QVERIFY(!dt::SettingsStore(context_, config).inspect().current);
         QCOMPARE(commands_.count("apply_tracking_parameters"), 1); QVERIFY(!operation.canResume());
+    }
+    void holdAndVoicePreferences_data() {
+        QTest::addColumn<QString>("scenario"); QTest::addColumn<bool>("success");
+        QTest::newRow("confirmed") << QString{} << true;
+        QTest::newRow("lost trigger ack") << QStringLiteral("trigger-lost-ack") << true;
+        QTest::newRow("lost guard ack") << QStringLiteral("guard-lost-ack") << true;
+        QTest::newRow("lost release ack") << QStringLiteral("release-lost-ack") << true;
+        QTest::newRow("rejected trigger") << QStringLiteral("trigger-reject") << false;
+        QTest::newRow("mismatched trigger") << QStringLiteral("trigger-mismatch") << false;
+    }
+    void holdAndVoicePreferences() {
+        QFETCH(QString, scenario); QFETCH(bool, success); scenario_ = scenario;
+        aimer::TrackingConfig config;
+        dt::ParameterEditModel model(config); dt::ControlClient client;
+        client.setTimeouts(std::chrono::milliseconds(100), std::chrono::milliseconds(150)); attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        auto desired = preferences_;
+        desired["key_tracking_enabled"] = true; desired["hotkey_tracking_trigger"] = "Ctrl+Mouse4";
+        desired["hotkey_voice_enabled"] = true;
+        QVERIFY(operation.applyPreferences(frame(desired)));
+        QTRY_COMPARE(operation.state(), success ? dt::ProfileCoordinator::State::Idle : dt::ProfileCoordinator::State::Conflict);
+        const auto saved = dt::SettingsStore(context_, config).inspect().current;
+        if (success) {
+            QVERIFY(saved); QCOMPARE(Json::parse(saved->settings.values_json), desired);
+            QCOMPARE(preferences_, desired);
+            QCOMPARE(commands_.count("configure_key_tracking"), 1);
+            QVERIFY(paused_);
+            QCOMPARE(commands_.count("set_hotkey_voice_enabled"), 2);
+            QVERIFY(!configuration_applying_);
+        } else {
+            QVERIFY(!saved);
+            QVERIFY(!operation.canResume());
+            QVERIFY(configuration_applying_);
+            QCOMPARE(preferences_, Json::parse(dt::SettingsStore::defaultValues()));
+        }
+    }
+    void preferencesGuardDoesNotChangeActivePauseChoice() {
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client;
+        paused_ = false; attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        auto desired = preferences_; desired["tracking_strength"] = 1.25;
+        QVERIFY(operation.applyPreferences(frame(desired)));
+        QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
+        QVERIFY(!paused_); QVERIFY(!configuration_applying_);
+        QVERIFY(commands_.indexOf("set_configuration_applying") < commands_.indexOf("apply_tracking_parameters"));
+        QCOMPARE(commands_.count("set_configuration_applying"), 2);
+    }
+    void holdPreferencesRejectNoneAndSharedMainKey() {
+        aimer::TrackingConfig config; dt::ParameterEditModel model(config); dt::ControlClient client; attach(client, model);
+        dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
+        auto desired = preferences_; desired["key_tracking_enabled"] = true;
+        QVERIFY(!operation.applyPreferences(frame(desired)));
+        desired["hotkey_tracking_trigger"] = "Ctrl+F9"; desired["hotkey_pause"] = "F9";
+        QVERIFY(!operation.applyPreferences(frame(desired)));
+        QCOMPARE(commands_.count("configure_key_tracking"), 0);
+        QVERIFY(!dt::SettingsStore(context_, config).inspect().current);
     }
     void timeoutReconcilesWithoutResend() {
         scenario_ = "lost-ack";
@@ -2605,7 +2804,7 @@ private slots:
         dt::ProfileCoordinator operation(model, config); operation.bind(client, context_); QTRY_VERIFY(operation.isLoaded());
         QVERIFY(operation.restoreSaved()); QTRY_COMPARE(operation.state(), dt::ProfileCoordinator::State::Idle);
         QCOMPARE(preferences_, desired);
-        QCOMPARE(commands_.count("set_hotkey_pause"), 2); QCOMPARE(commands_.count("set_hotkey_resume"), 2);
+        QCOMPARE(commands_.count("set_hotkey_pause"), 0); QCOMPARE(commands_.count("set_hotkey_resume"), 0);
     }
     void retryRefusesExternalRevisionAndExplicitRestoreUsesFreshCas() {
         aimer::TrackingConfig config; auto stored = config.defaultValues(); stored["motion.ocm_history_capacity"] = std::int64_t{9};
@@ -2705,6 +2904,21 @@ private slots:
         QVERIFY(!operation.canResume()); QVERIFY(paused_); QVERIFY(!commands_.contains("resume"));
         QVERIFY(dt::SettingsStore(context_, config).inspect().current);
         QCOMPARE(std::get<std::int64_t>(*model.currentValue("motion.ocm_history_capacity")), std::int64_t{15});
+    }
+    void successfulWindowStartupRemainsPausedUntilExplicitResume() {
+        dt::MainWindow window; dt::ControlClient client; window.show();
+        window.bindRuntime(client, context_);
+        auto *operation = window.findChild<dt::ProfileCoordinator *>(); QVERIFY(operation);
+        QTRY_VERIFY(operation->isLoaded() && window.parameterEditModel()->runtimeConnected());
+        QVERIFY(operation->configureStartup(context_));
+        QTRY_COMPARE(operation->state(), dt::ProfileCoordinator::State::Idle);
+        QTest::qWait(100);
+        QVERIFY(paused_); QVERIFY(!commands_.contains("resume"));
+        auto *resume = window.findChild<QPushButton *>("resumeCoreButton"); QVERIFY(resume);
+        QTRY_VERIFY(resume->isEnabled()); resume->click();
+        QTRY_VERIFY(!paused_);
+        QCOMPARE(commands_.count("resume"), 1);
+        window.close(); QTRY_VERIFY(!window.isVisible());
     }
     void unfocusedInvalidBasicDraftKeepsStartupPaused() {
         dt::MainWindow window; dt::ControlClient client; window.show();

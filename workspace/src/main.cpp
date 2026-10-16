@@ -20,6 +20,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <thread>
 #include <stop_token>
 #include <vector>
@@ -34,6 +36,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "ScreenCapture.hpp"
 #include "GameSettings.hpp"
 #include "HotkeyManager.hpp"
+#include "HotkeyVoice.hpp"
 #include "MouseController.hpp"
 #include "ModelContract.hpp"
 #include "CoreRuntime.hpp"
@@ -379,6 +382,8 @@ void captureWorker(std::stop_token stopToken,
                 captureInfo.regionWidth,
                 captureInfo.regionHeight,
                 captureInfo.desktopRegion(),
+                captureInfo.windowHandle,
+                captureInfo.outputDesktopRegion,
             });
         };
         publishCaptureStatus();
@@ -414,6 +419,7 @@ void captureWorker(std::stop_token stopToken,
             std::optional<FramePacket> packet = makeFramePacket(
                 std::move(captureResult), nextCaptureSequence);
             if (!packet.has_value()) continue;
+            runtimeState.noteCapturedFrame(packet->captureSequence);
             if (!frameSlot.publish(std::move(*packet))) break;
 
             const auto now = std::chrono::steady_clock::now();
@@ -427,8 +433,8 @@ void captureWorker(std::stop_token stopToken,
         }
     } catch (const std::exception &ex) {
         frameSlot.close();
-        runtimeState.setLastError(ex.what());
-        runtimeState.requestShutdown();
+        runtimeState.reportRuntimeFailure(aime::runtime::exceptionEvent(ex,
+            aime::runtime::ErrorModule::Capture, aime::runtime::ErrorStage::Capture, "CORE_CAPTURE_FAILED"));
         return;
     }
     frameSlot.close();
@@ -1096,8 +1102,8 @@ void inferenceTrackingWorker(std::stop_token stopToken,
         }
     } catch (const std::exception &ex) {
         frameSlot.close();
-        runtimeState.setLastError(ex.what());
-        runtimeState.requestShutdown();
+        runtimeState.reportRuntimeFailure(aime::runtime::exceptionEvent(ex,
+            aime::runtime::ErrorModule::Detection, aime::runtime::ErrorStage::Detect, "CORE_DETECTION_FAILED"));
     }
 }
 
@@ -1122,6 +1128,7 @@ void controlWorker(std::stop_token stopToken,
             runtimeState.trackingConfig().snapshot()->revision();
         bool preserveSuccessfulCommands = false;
         std::uint64_t cachedSequence = 0;
+        std::uint64_t activeOutputPermissionRevision = 0;
         std::uint64_t consumedAimAnchorRevision = 0;
         int cachedTrackId = 0;
         AssistDecision cachedDecision;
@@ -1200,6 +1207,20 @@ void controlWorker(std::stop_token stopToken,
             const auto now = std::chrono::steady_clock::now();
             const aimer::TrackingConfigSnapshotPtr tickConfig =
                 runtimeState.trackingConfig().snapshot();
+            const auto outputPermission = runtimeState.outputPermissionSnapshot();
+            if (activeOutputPermissionRevision != 0 &&
+                (activeOutputPermissionRevision != outputPermission.revision ||
+                 !outputPermission.permitsTracking())) preserveSuccessfulCommands = true;
+            if (synchronizeTrackingOutputDemand(
+                    outputPermission, activeOutputPermissionRevision, controller)) {
+                cachedSequence = 0;
+                cachedDecision = {};
+                cachedControllerBegin = {};
+                lastControlRateX = lastControlRateY = 0.0f;
+                previousPixelSignX.reset();
+                previousPixelSignY.reset();
+            }
+            if (!outputPermission.permitsTracking()) cachedDecision = {};
             aimer::TrackingConfigScope tickConfigScope(tickConfig);
             if (tickConfig->revision() != activeConfigRevision) {
                 preserveSuccessfulCommands = true;
@@ -1262,6 +1283,7 @@ void controlWorker(std::stop_token stopToken,
             }
 
             const AimSnapshot snapshot = aimState.snapshot();
+            const bool snapshotFrameSafe = outputPermission.acceptsFrame(snapshot.captureSequence, snapshot.timestamp);
             bool snapshotCurrent = isAimSnapshotGenerationCurrent(
                 snapshot, currentGeneration) &&
                 snapshot.configRevision == tickConfig->revision();
@@ -1518,7 +1540,7 @@ void controlWorker(std::stop_token stopToken,
                     countStaleDrop = cachedDecision.staleDrop;
                     countUnstableSuppressed = cachedDecision.unstableSuppressed;
                     countAssistSuppressed = !cachedDecision.allowMouse;
-                    if (cachedDecision.allowMouse) {
+                    if (cachedDecision.allowMouse && outputPermission.permitsTracking() && snapshotFrameSafe) {
                         const cv::Point2f command =
                             mapPixelsToCalibratedMouseCounts(
                              cachedEffectivePixelDelta,
@@ -1793,7 +1815,7 @@ void controlWorker(std::stop_token stopToken,
                     const bool newTrackAcquired = trackerAccepted &&
                         snapshot.selectionReason != TargetSelectionReason::None;
                     const bool controlPlanEligible =
-                        snapshot.hasTarget && cachedDecision.allowMouse;
+                        snapshot.hasTarget && cachedDecision.allowMouse && outputPermission.permitsTracking() && snapshotFrameSafe;
                     const bool controllerStarted = controlPlanEligible;
                     const auto controlPlanTime = std::chrono::steady_clock::now();
                     const TargetCandidateDiagnostic *traceCandidate = nullptr;
@@ -1969,7 +1991,11 @@ void controlWorker(std::stop_token stopToken,
                         acquisition.rejectionReason = "tracker_not_accepted";
                     }
                     if (!controlPlanEligible) {
-                        if (!snapshot.observedThisFrame || snapshot.missedFrames > 0) {
+                        if (!outputPermission.permitsTracking()) {
+                            acquisition.noOutputReason = outputPermission.blockReason();
+                        } else if (!snapshotFrameSafe) {
+                            acquisition.noOutputReason = "waiting_safe_frame";
+                        } else if (!snapshot.observedThisFrame || snapshot.missedFrames > 0) {
                             acquisition.noOutputReason = "measurement_not_current";
                         } else if (!snapshot.observerMeasurementAccepted) {
                             acquisition.noOutputReason =
@@ -2024,8 +2050,21 @@ void controlWorker(std::stop_token stopToken,
 
             const auto resolvedTuning = resolveTickTuning();
             if (snapshotCurrent && snapshot.hasTarget &&
-                cachedDecision.allowMouse) {
+                cachedDecision.allowMouse && outputPermission.permitsTracking() && snapshotFrameSafe) {
                 controller.updateTuning(resolvedTuning);
+            }
+
+            const auto stepPermission = runtimeState.outputPermissionSnapshot();
+            const bool permissionChanged = synchronizeTrackingOutputDemand(
+                stepPermission, activeOutputPermissionRevision, controller);
+            if (permissionChanged) preserveSuccessfulCommands = true;
+            if (permissionChanged || !stepPermission.permitsTracking()) {
+                if (permissionChanged) cachedSequence = 0;
+                cachedDecision = {};
+                cachedControllerBegin = {};
+                lastControlRateX = lastControlRateY = 0.0f;
+                previousPixelSignX.reset();
+                previousPixelSignY.reset();
             }
 
             if (runtimeState.getResetToken() != currentGeneration ||
@@ -2035,18 +2074,21 @@ void controlWorker(std::stop_token stopToken,
                 snapshotCurrent = false;
             }
 
-            const auto movement = snapshotCurrent
+            const auto movement = snapshotCurrent && !permissionChanged && stepPermission.permitsTracking() && snapshotFrameSafe
                 ? controller.step(dtSeconds)
                 : ContinuousAimController::StepResult{};
             int emittedMouseX = 0;
             int emittedMouseY = 0;
             std::optional<std::chrono::steady_clock::time_point>
                 successfulDispatchTimestamp;
+            std::string tickNoOutputReason = permissionChanged
+                ? "permission_revision_changed" : std::string(stepPermission.blockReason());
+            if (tickNoOutputReason.empty() && !snapshotFrameSafe) tickNoOutputReason = "waiting_safe_frame";
             if (movement.dx != 0 || movement.dy != 0) {
                 int dispatchedX = 0;
                 int dispatchedY = 0;
-                const bool moved = runtimeState.dispatchTrackingMovement(
-                    tickConfig->revision(), currentGeneration, movement.dx, movement.dy,
+                const auto dispatchResult = runtimeState.dispatchTrackingMovement(
+                    tickConfig->revision(), currentGeneration, outputPermission.revision, movement.dx, movement.dy,
                     [&](const int dx, const int dy) {
                         const auto dispatchBegin = std::chrono::steady_clock::now();
                         const bool driverMoved = mouseController.MoveRelative(dx, dy);
@@ -2057,19 +2099,32 @@ void controlWorker(std::stop_token stopToken,
                         successfulDispatchTimestamp = dispatchBegin +
                             (dispatchEnd - dispatchBegin) / 2;
                         return true;
-                    });
-                if (moved) {
+                    }, snapshot.captureSequence, snapshot.timestamp);
+                if (dispatchResult.dispatched()) {
                     emittedMouseX = dispatchedX;
                     emittedMouseY = dispatchedY;
                     pendingCommandPredictor.recordSuccessfulCommand(
                         *successfulDispatchTimestamp, dispatchedX, dispatchedY);
                 } else {
                     controller.cancel();
+                    tickNoOutputReason = dispatchResult.reason;
+                    cachedSequence = 0;
+                    cachedDecision = {};
+                    cachedControllerBegin = {};
+                    previousPixelSignX.reset();
+                    previousPixelSignY.reset();
+                    if (dispatchResult.status == TrackingDispatchStatus::DriverRejected)
+                    {
+                        aime::runtime::ErrorEvent event;
+                        event.module = aime::runtime::ErrorModule::Input;
+                        event.stage = aime::runtime::ErrorStage::Dispatch;
+                        event.code = std::string(dispatchResult.errorCode);
+                        event.state = aime::runtime::ErrorState::Unavailable;
+                        runtimeState.reportInputFailure(std::move(event));
+                    }
                     if (acquisitionForCurrentTick.has_value() &&
                         acquisitionForCurrentTick->noOutputReason.empty()) {
-                        acquisitionForCurrentTick->noOutputReason =
-                            runtimeState.trackingConfig().snapshot()->revision() != tickConfig->revision()
-                                ? "config_revision_changed" : "move_relative_failed";
+                        acquisitionForCurrentTick->noOutputReason = dispatchResult.reason;
                     }
                 }
             }
@@ -2088,6 +2143,11 @@ void controlWorker(std::stop_token stopToken,
                     std::move(*acquisitionForCurrentTick));
             }
             if (pendingTrace.has_value()) {
+                pendingTrace->outputPermissionRevision = stepPermission.revision;
+                pendingTrace->keyTrackingEnabled = stepPermission.keyTrackingEnabled;
+                pendingTrace->triggerHeld = stepPermission.triggerHeld;
+                pendingTrace->outputAllowed = tickNoOutputReason.empty() && stepPermission.permitsTracking();
+                pendingTrace->noOutputReason = tickNoOutputReason;
                 if (successfulDispatchTimestamp.has_value() &&
                     pendingTrace->firstCommandDelayMs < 0.0) {
                     pendingTrace->firstCommandDelayMs =
@@ -2199,8 +2259,8 @@ void controlWorker(std::stop_token stopToken,
         }
     } catch (const std::exception &ex) {
         frameSlot.close();
-        runtimeState.setLastError(ex.what());
-        runtimeState.requestShutdown();
+        runtimeState.reportRuntimeFailure(aime::runtime::exceptionEvent(ex,
+            aime::runtime::ErrorModule::Control, aime::runtime::ErrorStage::Dispatch, "CORE_CONTROL_WORKER_FAILED"));
     }
 }
 
@@ -2210,6 +2270,7 @@ int wmain(const int argc, const wchar_t *const *argv) {
     std::unique_ptr<aime::runtime::CoreInstance> instance;
     MouseController *input = nullptr;
     std::string failureStage = "CORE_CONTEXT_FAILED";
+    bool startupFailureLogged = false;
     try {
         for (int index = 1; index < argc; ++index)
             if (std::wstring_view(argv[index]) == L"--help" || std::wstring_view(argv[index]) == L"-h")
@@ -2228,6 +2289,8 @@ int wmain(const int argc, const wchar_t *const *argv) {
         runtimeLog = std::make_unique<aime::runtime::RuntimeLog>(context, "core");
         auto capabilities = aime::runtime::detail::objectFromJson(aime::core::adopted::captureCapabilities);
         capabilities["execution_mode"] = args.controlSmoke ? "control-smoke" : args.inferenceSmoke ? "inference-smoke" : "normal";
+        if (!args.controlSmoke && !args.inferenceSmoke)
+            capabilities["features"] = nlohmann::json::array({"input_backend_choice.v1", "key_tracking_hold.v1", "hotkey_voice.v1"});
         instance = std::make_unique<aime::runtime::CoreInstance>(context, aime::core::adopted::componentId, capabilities.dump());
         if (!runtimeLog->refreshSecrets()) throw std::runtime_error("CORE_LOG_CREDENTIALS");
         logBridge = std::make_unique<aime::runtime::ConsoleLogBridge>(*runtimeLog, args.controlSmoke || args.inferenceSmoke);
@@ -2278,7 +2341,10 @@ int wmain(const int argc, const wchar_t *const *argv) {
                                       args.ctHeadHotkey,
                                       args.tHeadHotkey,
                                   });
+        runtimeState.bindRuntimeLog(*runtimeLog);
         runtimeState.setPaused(context.start_paused);
+        if (const auto desktop = context.components.find("desktop"); desktop != context.components.end())
+            runtimeState.setKeyTrackingQueries(nativeKeyTrackingQueries(desktop->second.file.wstring()));
         LatestFrameSlot frameSlot;
         LatestAimState aimState;
         LatestPreviewSlot previewSlot;
@@ -2310,10 +2376,144 @@ int wmain(const int argc, const wchar_t *const *argv) {
         }
 
         failureStage = "CORE_INPUT_INITIALIZATION_FAILED";
-        input = &MouseController::getInstance(aime::runtime::coreRuntimeFile(context, "IbInputSimulator.dll"), aime::core::adopted::inputLibrarySha256);
-        const MouseController &mouseController = *input;
-        runtimeState.setDriver(mouseController.getActiveDriverName());
+        const auto inputEvent = [&](const MouseInitializationResult &result,
+                                    const std::string &operationId, const std::string &requestId,
+                                    const aime::runtime::ErrorStage stage,
+                                    const std::string_view effect = {}) {
+            aime::runtime::ErrorEvent event;
+            const auto status = runtimeState.inputBackendSnapshot();
+            event.event_id = context.instance_id + ".input." + std::to_string(status.revision);
+            event.module = aime::runtime::ErrorModule::Input;
+            event.stage = stage;
+            event.code = result.code.empty() ? "INPUT_BACKEND_READY" : result.code;
+            event.native_domain = result.native_domain;
+            event.native_value = result.native_value;
+            event.state = result.ok ? aime::runtime::ErrorState::Ready : aime::runtime::ErrorState::Unavailable;
+            event.result = result.ok ? aime::runtime::ErrorResult::Succeeded : aime::runtime::ErrorResult::Failed;
+            if (stage == aime::runtime::ErrorStage::Verify)
+                event.result = effect == "desktop_observed" ? aime::runtime::ErrorResult::Succeeded :
+                    effect == "not_observed" || !result.ok ? aime::runtime::ErrorResult::Failed : aime::runtime::ErrorResult::Inconclusive;
+            if (stage == aime::runtime::ErrorStage::Verify && result.code == "INPUT_EFFECT_INCONCLUSIVE"
+                && !result.native_value && status.operation && status.operation->state == "cancelling")
+                event.result = aime::runtime::ErrorResult::Cancelled;
+            event.backend = result.backend;
+            event.operation_id = operationId;
+            event.request_id = requestId;
+            (void)runtimeLog->writeEvent(event);
+            return event;
+        };
+        try {
+            input = &MouseController::getInstance(aime::runtime::coreRuntimeFile(context, "IbInputSimulator.dll"), aime::core::adopted::inputLibrarySha256);
+        } catch (const MouseLibraryError &error) {
+            (void)inputEvent({false, aime::runtime::InputBackend::Logitech, error.what(),
+                error.native_domain, error.native_value}, context.instance_id + ".startup", {}, aime::runtime::ErrorStage::Load);
+            startupFailureLogged = true;
+            throw;
+        }
+        const auto initialInput = input->initialize(aime::runtime::InputBackend::Logitech);
+        runtimeState.initializeInputBackendState(initialInput, input->getActiveDriverName(),
+            inputEvent(initialInput, context.instance_id + ".startup", {}, aime::runtime::ErrorStage::Initialize));
 
+        std::optional<DWORD> inputRestoreFailure;
+        const auto verifyInput = [&](const InputBackendOperation &operation) {
+            inputRestoreFailure.reset();
+            MouseInitializationResult result{true, operation.backend, "INPUT_EFFECT_INCONCLUSIVE",
+                aime::runtime::NativeErrorDomain::None, std::nullopt};
+            std::string effect = "inconclusive";
+            const auto nativeFailure = [&] {
+                result.native_domain = aime::runtime::NativeErrorDomain::Win32;
+                result.native_value = GetLastError();
+            };
+            const HWND window = reinterpret_cast<HWND>(operation.diagnosticWindow);
+            const auto safe = [&] {
+                DWORD pid = 0;
+                wchar_t title[64]{};
+                GetWindowThreadProcessId(window, &pid);
+                GetWindowTextW(window, title, 64);
+                if (!IsWindow(window) || !IsWindowVisible(window) || IsIconic(window) ||
+                    GetForegroundWindow() != window || pid != operation.processId ||
+                    std::wstring_view(title) != L"AIMe 输入诊断" ||
+                    !runtimeState.isRawInputMonitorRegistered() || !runtimeState.isPaused() ||
+                    runtimeState.isShutdownRequested() || runtimeState.isHotkeyRecording()) return false;
+                for (const int key : {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2})
+                    if (GetAsyncKeyState(key) & 0x8000) return false;
+                return true;
+            };
+            if (!safe()) return std::pair{result, effect};
+            const auto desktop = context.components.find("desktop");
+            if (desktop == context.components.end()) return std::pair{result, effect};
+            const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, operation.processId);
+            if (!process) { nativeFailure(); return std::pair{result, effect}; }
+            std::wstring executable(32768, L'\0');
+            DWORD count = static_cast<DWORD>(executable.size());
+            const bool queried = QueryFullProcessImageNameW(process, 0, executable.data(), &count) != FALSE;
+            if (!queried) nativeFailure();
+            CloseHandle(process);
+            if (!queried) return std::pair{result, effect};
+            executable.resize(count);
+            const std::filesystem::path file(executable);
+            if (!aime::runtime::isWithin(file, desktop->second.file) ||
+                !aime::runtime::isWithin(desktop->second.file, file)) return std::pair{result, effect};
+            POINT original{};
+            if (!GetCursorPos(&original)) { nativeFailure(); return std::pair{result, effect}; }
+            const auto activity = runtimeState.getRawInputActivityRevision();
+            bool restore = false, observed = true, ambiguous = false;
+            const auto stillRunning = [&] {
+                const auto status = runtimeState.inputBackendSnapshot();
+                return safe() && status.operation && status.operation->id == operation.id &&
+                    status.operation->state == "running" && !runtimeState.trackingParametersLockInfo().locked &&
+                    runtimeState.trackingConfig().snapshot()->revision() == operation.trackingRevision;
+            };
+            for (const POINT delta : {POINT{32, 0}, POINT{0, 32}}) {
+                POINT before{}, after{};
+                if (!stillRunning()) { ambiguous = true; break; }
+                if (!GetCursorPos(&before)) { nativeFailure(); ambiguous = true; break; }
+                if (!restore && (before.x != original.x || before.y != original.y ||
+                    runtimeState.getRawInputActivityRevision() != activity)) { ambiguous = true; break; }
+                const auto dispatch = runtimeState.dispatchInputVerification(operation.id, safe,
+                    [&] { return input->MoveRelative(delta.x, delta.y); });
+                if (!dispatch.dispatched()) {
+                    ambiguous = true;
+                    if (dispatch.status == TrackingDispatchStatus::DriverRejected) {
+                        result.ok = false; result.code = "INPUT_DISPATCH_FAILED";
+                    }
+                    break;
+                }
+                restore = true;
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(120);
+                while (std::chrono::steady_clock::now() < deadline && stillRunning())
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                if (!stillRunning()) { ambiguous = true; break; }
+                if (!GetCursorPos(&after)) { nativeFailure(); ambiguous = true; break; }
+                const long along = delta.x ? after.x - before.x : after.y - before.y;
+                const long across = delta.x ? after.y - before.y : after.x - before.x;
+                if (along == 0 && across == 0) observed = false;
+                else if (along <= 0 || along > 256 || std::abs(across) > 2) ambiguous = true;
+                // Raw Input cannot attribute device movement to this frozen DLL.
+                if (runtimeState.getRawInputActivityRevision() != activity) ambiguous = true;
+                if (ambiguous) break;
+            }
+            if (restore && !SetCursorPos(original.x, original.y)) {
+                const auto error = GetLastError();
+                if (result.code == "INPUT_DISPATCH_FAILED" || result.native_value) inputRestoreFailure = error;
+                else {
+                    result.code = "INPUT_CURSOR_RESTORE_FAILED";
+                    result.native_domain = aime::runtime::NativeErrorDomain::Win32;
+                    result.native_value = error;
+                }
+                ambiguous = true;
+            }
+            if (!ambiguous && result.ok) {
+                effect = observed ? "desktop_observed" : "not_observed";
+                result.code = observed ? "INPUT_DESKTOP_OBSERVED" : "INPUT_EFFECT_NOT_OBSERVED";
+            }
+            return std::pair{result, effect};
+        };
+
+        HotkeyVoice hotkeyVoice([&runtimeLog](aime::runtime::ErrorEvent &event) {
+            (void)runtimeLog->writeEvent(event);
+        });
+        runtimeState.bindHotkeyVoice(hotkeyVoice);
         RawInputMonitor rawInputMonitor(runtimeState);
         rawInputMonitor.start();
 
@@ -2339,7 +2539,10 @@ int wmain(const int argc, const wchar_t *const *argv) {
                         runtimeState.setPreviewLifecycleState(state);
                     }
                 },
-                {}});
+                {},
+                [&runtimeState](const PreviewOutputSafety &safety) {
+                    runtimeState.setPreviewOutputGeometry(safety);
+                }});
         std::jthread previewThread(
             [&previewRenderer](const std::stop_token stopToken) {
                 previewRenderer.run(stopToken);
@@ -2378,6 +2581,34 @@ int wmain(const int argc, const wchar_t *const *argv) {
         failureStage = "CORE_RUNTIME_FAILED";
 
         while (!runtimeState.isShutdownRequested()) {
+            if (const auto operation = runtimeState.takeInputBackendOperation()) {
+                if (operation->verification) {
+                    const auto [result, effect] = verifyInput(*operation);
+                    if (runtimeState.isShutdownRequested()) continue;
+                    const auto event = inputEvent(result, operation->id, operation->requestId,
+                        aime::runtime::ErrorStage::Verify, effect);
+                    if (inputRestoreFailure) {
+                        auto recovery = event;
+                        recovery.event_id += ".restore";
+                        recovery.parent_event_id = event.event_id;
+                        recovery.code = "INPUT_CURSOR_RESTORE_FAILED";
+                        recovery.native_domain = aime::runtime::NativeErrorDomain::Win32;
+                        recovery.native_value = *inputRestoreFailure;
+                        recovery.state = aime::runtime::ErrorState::Degraded;
+                        recovery.result = aime::runtime::ErrorResult::Failed;
+                        (void)runtimeLog->writeEvent(recovery);
+                    }
+                    (void)runtimeState.completeInputBackendOperation(operation->id, result,
+                        input->getActiveDriverName(), event, effect);
+                    continue;
+                }
+                const auto result = input->initialize(operation->backend);
+                const auto driver = input->getActiveDriverName();
+                if (runtimeState.isShutdownRequested()) continue;
+                const auto event = inputEvent(result, operation->id, operation->requestId,
+                    aime::runtime::ErrorStage::SwitchBackend);
+                (void)runtimeState.completeInputBackendOperation(operation->id, result, driver, event);
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
 
@@ -2402,10 +2633,21 @@ int wmain(const int argc, const wchar_t *const *argv) {
         runtimeState.setInferFps(0.0);
         runtimeState.setControlHz(0.0);
         controlServer.stop();
+        hotkeyVoice.shutdown();
         input->close();
+        if (const auto failure = runtimeState.runtimeFailure()) {
+            instance->publish("failed", 0, failure->code);
+            return 1;
+        }
         return 0;
     } catch (const std::exception &ex) {
         if (input) input->close();
+        if (runtimeLog && !startupFailureLogged) {
+            auto event = aime::runtime::exceptionEvent(ex, aime::runtime::ErrorModule::Core,
+                aime::runtime::ErrorStage::Launch, failureStage);
+            event.event_id = "core-launch-failure";
+            (void)runtimeLog->writeEvent(event);
+        }
         if (instance) {
             try { instance->publish("failed", 0, aime::runtime::stableErrorCode(ex.what(), failureStage)); }
             catch (const std::exception &) { std::cerr << "CORE_FAILURE_STATE_WRITE_FAILED" << std::endl; }

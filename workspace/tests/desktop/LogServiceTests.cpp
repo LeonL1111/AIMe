@@ -49,6 +49,49 @@ class LogServiceTests final : public QObject {
     Q_OBJECT
 private slots:
     void initTestCase() { QVERIFY(QDir().mkpath(QString::fromUtf8(AIME_LOG_GUI_FIXTURES))); }
+    void structuredAndLegacyRecordsAreStrict() {
+        QTemporaryDir directory(QString::fromUtf8(AIME_LOG_GUI_FIXTURES) + QStringLiteral("/events-XXXXXX")); QVERIFY(directory.isValid());
+        const auto value = context(directory); const auto core = value.logs_root / ("core-" + value.instance_id + ".log");
+        rt::ErrorEvent event; event.event_id = "source-error-event"; event.code = "VOICE_PLAYBACK_FAILED";
+        event.module = rt::ErrorModule::Voice; event.stage = rt::ErrorStage::Playback;
+        event.native_domain = rt::NativeErrorDomain::HRESULT; event.native_value = -2147467259LL;
+        event.operation_id = "voice-operation"; event.request_id = "voice-request"; event.parent_event_id = "core-first-error";
+        auto v2 = Json::parse(record(value, "structured").toStdString());
+        v2["schema"] = "aime.v2.log.v2"; v2["module"] = "voice";
+        v2["truncated"] = true; v2["encoding_replaced"] = true; v2["event"] = Json::parse(rt::serializeErrorEvent(event));
+        auto plain = v2; plain["event"] = nullptr;
+        const auto line = [](const Json &json) { return QByteArray::fromStdString(json.dump()) + '\n'; };
+        append(core, record(value, "legacy") + line(v2) + line(plain));
+        dt::LogService service; dt::LogModel model;
+        connect(&service, &dt::LogService::batchReady, &model, &dt::LogModel::appendBatch);
+        service.bind(value, value.logs_root / "desktop-test.log"); service.setCoreContext(value);
+        QTRY_COMPARE_WITH_TIMEOUT(model.rowCount(), 3, 3000);
+        const auto legacy = model.index(0).data(dt::LogModel::EntryRole).value<dt::LogEntry>();
+        QVERIFY(!legacy.event); QCOMPARE(legacy.sourceSchema, QStringLiteral("aime.v2.log.v1"));
+        const auto entry = model.index(1).data(dt::LogModel::EntryRole).value<dt::LogEntry>();
+        QVERIFY(entry.event); QVERIFY(entry.truncated && entry.encodingReplaced);
+        QCOMPARE(entry.event->event_id, event.event_id); QVERIFY(entry.event->native_value == event.native_value);
+        QCOMPARE(entry.event->native_domain, rt::NativeErrorDomain::HRESULT);
+        QCOMPARE(entry.event->parent_event_id, event.parent_event_id);
+        QCOMPARE(model.index(1).data(dt::LogModel::EventIdRole).toString(), QString::fromStdString(event.event_id));
+        QCOMPARE(model.index(1).data(dt::LogModel::ErrorCodeRole).toString(), QString::fromStdString(event.code));
+        QVERIFY(!model.index(2).data(dt::LogModel::EntryRole).value<dt::LogEntry>().event);
+        QList<Json> invalid;
+        auto bad = v2; bad["schema"] = "aime.v2.log.v3"; invalid.append(bad);
+        bad = v2; bad["extra"] = true; invalid.append(bad);
+        bad = Json::parse(record(value, "bad legacy").toStdString()); bad["event"] = nullptr; invalid.append(bad);
+        bad = v2; bad.erase("event"); invalid.append(bad);
+        bad = v2; bad["event"]["extra"] = true; invalid.append(bad);
+        bad = v2; bad["event"]["native_domain"] = "vendor-text"; invalid.append(bad);
+        bad = v2; bad["event"]["native_value"] = -2147467259LL; invalid.append(bad);
+        bad = v2; bad["event"]["occurrence_count"] = 0; invalid.append(bad);
+        bad = v2; bad["event"]["event_id"] = "fixture-gui-secret-token"; invalid.append(bad);
+        bad = v2; bad["event"]["module"] = "input"; invalid.append(bad);
+        for (const auto &json : invalid) append(core, line(json));
+        append(core, record(value, "after malformed"));
+        QTRY_COMPARE_WITH_TIMEOUT(model.rowCount(), 4, 3000); QCOMPARE(service.errorCount(), static_cast<quint64>(invalid.size()));
+        QCOMPARE(model.index(3).data(dt::LogModel::MessageRole).toString(), QStringLiteral("after malformed"));
+    }
     void modelAndProxyContract() {
         dt::LogModel model; dt::LogFilterModel proxy; proxy.setSourceModel(&model);
         QAbstractItemModelTester tester(&model, QAbstractItemModelTester::FailureReportingMode::QtTest);
@@ -114,6 +157,29 @@ private slots:
         expanded["module"] = "password=;password=;password=;password=;password=;password=;";
         append(core, QByteArray::fromStdString(expanded.dump()) + '\n');
         QTest::qWait(350); QCOMPARE(model.rowCount(), 3); QVERIFY(service.errorCount() >= 4);
+    }
+    void terminalReadRetainsPauseAndSourceIdentity() {
+        QTemporaryDir directory(QString::fromUtf8(AIME_LOG_GUI_FIXTURES) + "/terminal-XXXXXX"); QVERIFY(directory.isValid());
+        const auto value = context(directory);
+        rt::RuntimeLog writer(value, "core");
+        dt::LogService service;
+        dt::LogModel model;
+        connect(&service, &dt::LogService::batchReady, &model, &dt::LogModel::appendBatch);
+        service.bind(value, value.logs_root / "desktop-gui-log-test.log");
+        service.setCoreContext(value);
+        service.setPaused(true);
+        rt::ErrorEvent event;
+        event.event_id = "terminal-first-source"; event.code = "CAPTURE_API_FAILED";
+        event.module = rt::ErrorModule::Capture; event.stage = rt::ErrorStage::Capture;
+        event.native_domain = rt::NativeErrorDomain::HRESULT; event.native_value = -2147024891LL;
+        QVERIFY(writer.writeEvent(event)); QVERIFY(writer.flush());
+        QTest::qWait(250); QCOMPARE(model.rowCount(), 0);
+        service.poll(true);
+        QTRY_COMPARE_WITH_TIMEOUT(model.rowCount(), 1, 3000);
+        QVERIFY(service.isPaused());
+        const auto read = model.data(model.index(0), dt::LogModel::EntryRole).value<dt::LogEntry>();
+        QVERIFY(read.event);
+        QCOMPARE(rt::serializeErrorEvent(*read.event), rt::serializeErrorEvent(event));
     }
     void rotationTruncationAndPermission() {
         QTemporaryDir directory(QString::fromUtf8(AIME_LOG_GUI_FIXTURES) + QStringLiteral("/rotation-XXXXXX")); QVERIFY(directory.isValid());

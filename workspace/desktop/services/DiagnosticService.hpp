@@ -21,6 +21,7 @@ public:
     bool exportSelected(const runtime::RuntimeContext &context, const QList<PresentedError> &errors,
         const QList<LogEntry> &selected);
     bool busy() const noexcept;
+    static QString inputBackendText(const QByteArray &snapshot);
     // The same bounded, atomic operation is used by the asynchronous service and fault tests.
     static QString write(const runtime::RuntimeContext &context, const QList<PresentedError> &errors,
         const QList<LogEntry> &selected, const storage::WriteObserver &observer = {});

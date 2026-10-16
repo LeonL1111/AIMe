@@ -1,19 +1,16 @@
 #include "RawInputMonitor.hpp"
 
 #include <chrono>
+#include <cstddef>
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
+#include <tuple>
 #include <vector>
 
 namespace {
 constexpr wchar_t WINDOW_CLASS_NAME[] = L"AIMeV121RawInputMessageWindow";
-
-[[nodiscard]] std::string windowsError(const char *operation) {
-    return std::string(operation) + " failed with Windows error " +
-           std::to_string(GetLastError());
-}
 
 [[nodiscard]] std::string utf8FromWide(const std::wstring &value) {
     if (value.empty()) return {};
@@ -144,11 +141,17 @@ LRESULT CALLBACK RawInputMonitor::windowProcedure(
         monitor->handleRawInput(reinterpret_cast<HRAWINPUT>(lParam));
         return DefWindowProcW(window, message, wParam, lParam);
     }
+    if (message == WM_INPUT_DEVICE_CHANGE && monitor != nullptr) {
+        monitor->m_runtimeState.invalidateKeyTracking();
+        monitor->m_deviceNames.clear();
+    }
     if (message == WM_CLOSE) {
+        if (monitor != nullptr) monitor->m_runtimeState.setRawInputMonitorStatus(false, {});
         DestroyWindow(window);
         return 0;
     }
     if (message == WM_DESTROY) {
+        if (monitor != nullptr) monitor->m_runtimeState.setRawInputMonitorStatus(false, {});
         PostQuitMessage(0);
         return 0;
     }
@@ -164,16 +167,27 @@ void RawInputMonitor::finishStartup(std::string error) {
     m_startupCondition.notify_all();
 }
 
+std::string RawInputMonitor::windowsError(const char *operation) {
+    const auto native = GetLastError();
+    m_runtimeState.reportMonitorFailure(native);
+    return std::string(operation) + " failed with Windows error " + std::to_string(native);
+}
+
 void RawInputMonitor::run() {
     m_threadId.store(GetCurrentThreadId(), std::memory_order_release);
     MSG queueMessage{};
     PeekMessageW(&queueMessage, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
 
     LARGE_INTEGER frequency{};
-    if (!QueryPerformanceFrequency(&frequency) || frequency.QuadPart <= 0) {
+    if (!QueryPerformanceFrequency(&frequency)) {
         const std::string error = windowsError("QueryPerformanceFrequency");
         m_runtimeState.setRawInputMonitorStatus(false, error);
         finishStartup(error);
+        return;
+    }
+    if (frequency.QuadPart <= 0) {
+        m_runtimeState.reportMonitorFailure();
+        finishStartup("INPUT_TRIGGER_MONITOR_UNAVAILABLE");
         return;
     }
     m_qpcFrequency = frequency.QuadPart;
@@ -203,12 +217,15 @@ void RawInputMonitor::run() {
     }
     m_window.store(window, std::memory_order_release);
 
-    RAWINPUTDEVICE device{};
-    device.usUsagePage = 0x01;
-    device.usUsage = 0x02;
-    device.dwFlags = RIDEV_INPUTSINK | RIDEV_DEVNOTIFY;
-    device.hwndTarget = window;
-    if (!RegisterRawInputDevices(&device, 1, sizeof(device))) {
+    RAWINPUTDEVICE devices[2]{};
+    for (auto &device : devices) {
+        device.usUsagePage = 0x01;
+        device.dwFlags = RIDEV_INPUTSINK | RIDEV_DEVNOTIFY;
+        device.hwndTarget = window;
+    }
+    devices[0].usUsage = 0x02;
+    devices[1].usUsage = 0x06;
+    if (!RegisterRawInputDevices(&devices[0], 1, sizeof(RAWINPUTDEVICE))) {
         const std::string error = windowsError("RegisterRawInputDevices");
         m_runtimeState.setRawInputMonitorStatus(false, error);
         m_window.store(nullptr, std::memory_order_release);
@@ -218,32 +235,72 @@ void RawInputMonitor::run() {
     }
 
     m_runtimeState.setRawInputMonitorStatus(true, {});
+    const bool keyboardRegistered = RegisterRawInputDevices(&devices[1], 1, sizeof(RAWINPUTDEVICE)) != FALSE;
+    m_runtimeState.setTriggerInputMonitorStatus(keyboardRegistered, keyboardRegistered ? std::string{} :
+        "INPUT_TRIGGER_MONITOR_UNAVAILABLE: " + windowsError("RegisterRawInputDevices keyboard"));
     finishStartup({});
 
     MSG message{};
-    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+    BOOL messageResult = 0;
+    while ((messageResult = GetMessageW(&message, nullptr, 0, 0)) > 0) {
         TranslateMessage(&message);
         DispatchMessageW(&message);
     }
-    m_runtimeState.setRawInputMonitorStatus(false, {});
+    std::string shutdownError = messageResult < 0 ? windowsError("GetMessageW") : std::string{};
+    m_runtimeState.setRawInputMonitorStatus(false, shutdownError);
+    for (auto &device : devices) {
+        device.dwFlags = RIDEV_REMOVE;
+        device.hwndTarget = nullptr;
+    }
+    const bool removed = RegisterRawInputDevices(devices, keyboardRegistered ? 2 : 1, sizeof(RAWINPUTDEVICE)) != FALSE;
+    if (!removed && shutdownError.empty()) shutdownError = windowsError("RegisterRawInputDevices remove");
+    if (IsWindow(window)) DestroyWindow(window);
+    m_runtimeState.setRawInputMonitorStatus(false, shutdownError);
     m_window.store(nullptr, std::memory_order_release);
 }
 
 void RawInputMonitor::handleRawInput(const HRAWINPUT input) {
     UINT size = 0;
-    if (GetRawInputData(
-            input, RID_INPUT, nullptr, &size,
-            sizeof(RAWINPUTHEADER)) != 0 || size < sizeof(RAWINPUTHEADER)) {
+    const auto measured = GetRawInputData(input, RID_INPUT, nullptr, &size, sizeof(RAWINPUTHEADER));
+    if (measured == static_cast<UINT>(-1)) {
+        m_runtimeState.setRawInputMonitorStatus(false, windowsError("GetRawInputData"));
+        return;
+    }
+    if (measured != 0 || size < sizeof(RAWINPUTHEADER)) {
+        m_runtimeState.reportMonitorFailure();
+        m_runtimeState.setRawInputMonitorStatus(false, "INPUT_TRIGGER_MONITOR_UNAVAILABLE");
         return;
     }
     std::vector<std::byte> storage(size);
-    if (GetRawInputData(
+    const auto received = GetRawInputData(
             input, RID_INPUT, storage.data(), &size,
-            sizeof(RAWINPUTHEADER)) != size) {
+            sizeof(RAWINPUTHEADER));
+    if (received == static_cast<UINT>(-1)) {
+        m_runtimeState.setRawInputMonitorStatus(false, windowsError("GetRawInputData"));
+        return;
+    }
+    if (received != size) {
+        m_runtimeState.reportMonitorFailure();
+        m_runtimeState.setRawInputMonitorStatus(false, "INPUT_TRIGGER_MONITOR_UNAVAILABLE");
         return;
     }
     const auto *raw = reinterpret_cast<const RAWINPUT *>(storage.data());
+    if (raw->header.dwType == RIM_TYPEKEYBOARD) {
+        if (size < offsetof(RAWINPUT, data) + sizeof(RAWKEYBOARD)) {
+            m_runtimeState.reportMonitorFailure();
+            m_runtimeState.setTriggerInputMonitorStatus(false, "INPUT_TRIGGER_MONITOR_UNAVAILABLE: Raw Input keyboard packet is incomplete");
+            return;
+        }
+        processTrackingPacket(m_runtimeState, *raw);
+        return;
+    }
     if (raw->header.dwType != RIM_TYPEMOUSE) return;
+    if (size < offsetof(RAWINPUT, data) + sizeof(RAWMOUSE)) {
+        m_runtimeState.reportMonitorFailure();
+        m_runtimeState.setRawInputMonitorStatus(false, "Raw Input mouse packet is incomplete");
+        return;
+    }
+    processTrackingPacket(m_runtimeState, *raw);
 
     LARGE_INTEGER counter{};
     if (!QueryPerformanceCounter(&counter)) return;
@@ -255,6 +312,22 @@ void RawInputMonitor::handleRawInput(const HRAWINPUT input) {
         resolveDeviceName(raw->header.hDevice));
     if (record.rawInputEventKind != "empty") {
         m_runtimeState.pushRawInputTrace(std::move(record));
+    }
+}
+
+void RawInputMonitor::processTrackingPacket(RuntimeState &runtimeState, const RAWINPUT &raw) {
+    if (raw.header.dwType == RIM_TYPEKEYBOARD) {
+        runtimeState.onTrackingKeyEvent(raw.data.keyboard.VKey, (raw.data.keyboard.Flags & RI_KEY_BREAK) == 0);
+        return;
+    }
+    if (raw.header.dwType != RIM_TYPEMOUSE) return;
+    const auto flags = raw.data.mouse.usButtonFlags;
+    for (const auto &[key, down, up] : {
+            std::tuple{VK_MBUTTON, RI_MOUSE_MIDDLE_BUTTON_DOWN, RI_MOUSE_MIDDLE_BUTTON_UP},
+            std::tuple{VK_XBUTTON1, RI_MOUSE_BUTTON_4_DOWN, RI_MOUSE_BUTTON_4_UP},
+            std::tuple{VK_XBUTTON2, RI_MOUSE_BUTTON_5_DOWN, RI_MOUSE_BUTTON_5_UP}}) {
+        if (flags & up) runtimeState.onTrackingKeyEvent(key, false);
+        if (flags & down) runtimeState.onTrackingKeyEvent(key, true);
     }
 }
 

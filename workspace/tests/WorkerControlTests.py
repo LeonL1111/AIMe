@@ -186,6 +186,38 @@ class WorkerControlTests(unittest.TestCase):
         with self.assertRaisesRegex(control.WorkerControlError, 'WORKER_REQUEST_ROUTING'):
             control.ControlClient(value).request_payload({'command': 'get_status', 'auth_token': self.token})
 
+    def test_key_tracking_status_retains_core_permission_revision(self):
+        client = control.ControlClient(self.activate())
+        for enabled, held, allowed, revision in (
+            (False, False, True, 1), (True, True, True, (1 << 63) - 2),
+            (True, False, False, (1 << 63) - 1),
+        ):
+            permission = {'backend_available': True, 'preview_safe': True,
+                          'key_tracking_enabled': enabled, 'trigger_held': held, 'allowed': allowed}
+            self.peer.business['get_status'].update(
+                output_permission=permission, output_permission_revision=revision,
+                hotkey_tracking_trigger='Ctrl+Mouse4' if enabled else 'none',
+                trigger_monitor_available=True, trigger_monitor_error='')
+            response = client.request('get_status')
+            self.assertEqual(response['output_permission'], permission)
+            self.assertEqual(response['output_permission_revision'], revision)
+            self.assertEqual(response['hotkey_tracking_trigger'], 'Ctrl+Mouse4' if enabled else 'none')
+            self.assertTrue(response['trigger_monitor_available'])
+            self.assertEqual(response['trigger_monitor_error'], '')
+
+    def test_key_tracking_transaction_preserves_both_fields(self):
+        client = control.ControlClient(self.activate())
+        self.peer.business['configure_key_tracking'] = {
+            'ok': True, 'output_permission': {'key_tracking_enabled': True, 'phase': 'waiting_release'},
+            'hotkey_tracking_trigger': 'Ctrl+Mouse4', 'output_permission_revision': (1 << 63) - 1}
+        response = client.request_payload({'command': 'configure_key_tracking',
+                                           'enabled': True, 'trigger': 'Ctrl+Mouse4'})
+        request = self.peer.requests[-1]
+        self.assertIs(request['enabled'], True)
+        self.assertEqual(request['trigger'], 'Ctrl+Mouse4')
+        self.assertEqual(response['output_permission']['phase'], 'waiting_release')
+        self.assertEqual(response['output_permission_revision'], (1 << 63) - 1)
+
     def test_stale_responses_and_credentials_are_rejected(self):
         value = self.activate()
         for key, wrong in [('request_id', str(uuid.uuid4())), ('instance_id', str(uuid.uuid4())),

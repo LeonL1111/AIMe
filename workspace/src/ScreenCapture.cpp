@@ -5,6 +5,7 @@ Complete license text located at repository root LICENSE file
 https://polyformproject.org/licenses/noncommercial/1.0.0
 */
 #include "ScreenCapture.hpp"
+#include "ErrorCode.hpp"
 #include "CoordinateTransform.hpp"
 
 #include <Windows.h>
@@ -14,10 +15,8 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <cmath>
 #include <cstdint>
 #include <cwctype>
-#include <iomanip>
 #include <iostream>
 #include <limits>
-#include <sstream>
 #include <stdexcept>
 #include <vector>
 #include <utility>
@@ -38,15 +37,9 @@ namespace {
     return static_cast<int>(rect.bottom - rect.top);
 }
 
-[[nodiscard]] std::string hrMessage(const char *operation, const HRESULT hr) {
-    std::ostringstream stream;
-    stream << operation << " failed, HRESULT=0x"
-           << std::hex << std::uppercase << static_cast<unsigned long>(hr);
-    return stream.str();
-}
-
-void requireSuccess(const HRESULT hr, const char *operation) {
-    if (FAILED(hr)) throw std::runtime_error(hrMessage(operation, hr));
+void requireSuccess(const HRESULT hr, const char *) {
+    if (FAILED(hr)) throw aime::runtime::NativeRuntimeError("CAPTURE_API_FAILED",
+        aime::runtime::NativeErrorDomain::HRESULT, static_cast<std::int64_t>(hr));
 }
 
 [[nodiscard]] std::wstring basenameLower(const std::wstring &path) {
@@ -91,6 +84,7 @@ struct InspectedCs2Window {
     inspection.window = window;
     inspection.candidate.processWindowFound = true;
     inspection.candidate.processId = processId;
+    inspection.candidate.windowHandle = reinterpret_cast<std::uintptr_t>(window);
     if (!IsWindowVisible(window) || IsIconic(window)) return true;
 
     RECT client{};
@@ -360,7 +354,8 @@ CaptureResult ScreenCapture::captureFrame() {
         return result;
     }
     if (FAILED(acquireHr)) {
-        throw std::runtime_error(hrMessage("AcquireNextFrame", acquireHr));
+        throw aime::runtime::NativeRuntimeError("CAPTURE_API_FAILED",
+            aime::runtime::NativeErrorDomain::HRESULT, static_cast<std::int64_t>(acquireHr));
     }
     AcquiredFrameGuard frameGuard(m_duplication.get());
 
@@ -381,9 +376,8 @@ CaptureResult ScreenCapture::captureFrame() {
     const HRESULT queryHr = desktopResource->QueryInterface(
         __uuidof(ID3D11Texture2D), desktopTexture.voidPtrAddress());
     if (FAILED(queryHr)) {
-        result.status = CaptureStatus::CopyFailed;
-        result.captureMs = elapsedMs(captureStart, std::chrono::steady_clock::now());
-        return result;
+        throw aime::runtime::NativeRuntimeError("CAPTURE_API_FAILED",
+            aime::runtime::NativeErrorDomain::HRESULT, static_cast<std::int64_t>(queryHr));
     }
 
     m_context->CopySubresourceRegion(m_texture.getAddress(), 0, 0, 0, 0,
@@ -393,9 +387,8 @@ CaptureResult ScreenCapture::captureFrame() {
     const HRESULT mapHr = m_context->Map(m_texture.getAddress(), 0,
                                          D3D11_MAP_READ, 0, &mapped);
     if (FAILED(mapHr)) {
-        result.status = CaptureStatus::CopyFailed;
-        result.captureMs = elapsedMs(captureStart, std::chrono::steady_clock::now());
-        return result;
+        throw aime::runtime::NativeRuntimeError("CAPTURE_API_FAILED",
+            aime::runtime::NativeErrorDomain::HRESULT, static_cast<std::int64_t>(mapHr));
     }
     MappedTextureGuard mappedGuard(m_context.getAddress(), m_texture.getAddress());
 
@@ -607,6 +600,8 @@ void ScreenCapture::updateCaptureRegion(const bool force) {
     info.mode = info.effectiveMode;
     info.windowFound = selection.windowFound;
     info.windowPid = selection.windowPid;
+    info.windowHandle = selection.windowFound ? windowCandidate.windowHandle : 0;
+    info.outputDesktopRegion = selectedOutput;
     info.outputMatch = selection.outputMatch;
     info.fallbackReason = selection.fallbackReason;
     info.configValid = selection.configValid;

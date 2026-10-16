@@ -30,6 +30,15 @@ public:
     bool refreshStatus();
     bool refreshParameters();
     bool refreshBenchmarkCapabilities();
+    bool supportsInputBackend() const;
+    bool supportsKeyTracking() const;
+    bool supportsHotkeyVoice() const;
+    bool configureKeyTracking(bool enabled, const QString &trigger, const QByteArray &hotkeys = {});
+    bool setInputBackend(const QString &backend, std::uint64_t baseRevision, const QString &operationId, bool confirmed);
+    bool queryInputBackendOperation(const QString &operationId);
+    bool verifyCurrentInput(std::uint64_t baseRevision, const QString &operationId, std::uint64_t window, std::uint32_t processId);
+    bool cancelInputVerification(const QString &operationId);
+    static void validateInputBackend(const QByteArray &snapshot);
     bool applyParameters(std::uint64_t baseRevision, const QByteArray &parametersJson);
     bool sendCommand(const QString &command, const QVariant &value = {});
     void disconnectCore();
@@ -43,12 +52,14 @@ public:
     QByteArray statusJson() const;
     QByteArray parametersJson() const;
     std::chrono::steady_clock::time_point parametersRequestedAt() const;
+    qint64 requestElapsedMs() const;
 signals:
     void requestFailed(const QString &code, const QString &requestId, const QString &operationId);
     void identityReady(const QByteArray &identityJson);
     void statusReady(const QByteArray &statusJson);
     void parametersReady(const QByteArray &parametersJson);
     void benchmarkCapabilitiesReady(const QByteArray &response);
+    void inputBackendReady(const QByteArray &snapshot);
     void operationFailed(const QString &code);
     void commandPending(const QString &command);
     void commandAck(const QString &command, const QByteArray &response, bool accepted);
@@ -65,6 +76,7 @@ private:
     void fail(const QString &code);
     void pump();
     bool enqueueCommand(const QString &command, const QVariant &value);
+    bool supportsFeature(const char *feature) const;
     void cancelQueued(const QString &code);
     runtime::RuntimeContext context_;
     CoreSupervisor *peer_;
@@ -90,6 +102,7 @@ private:
     std::chrono::milliseconds interaction_timeout_ = interactionTimeout;
     std::chrono::milliseconds handshake_timeout_ = handshakeTimeout;
     std::chrono::steady_clock::time_point parameters_requested_at_ = {};
+    std::chrono::steady_clock::time_point request_started_at_ = {};
     std::chrono::steady_clock::time_point parameters_snapshot_requested_at_ = {};
 };
 }

@@ -29,6 +29,7 @@ public:
         std::int64_t qpcFrequency,
         double steadyTimeMs,
         std::string device);
+    static void processTrackingPacket(RuntimeState &runtimeState, const RAWINPUT &raw);
 
 private:
     static LRESULT CALLBACK windowProcedure(
@@ -37,6 +38,7 @@ private:
     void handleRawInput(HRAWINPUT input);
     [[nodiscard]] std::string resolveDeviceName(HANDLE device);
     void finishStartup(std::string error);
+    [[nodiscard]] std::string windowsError(const char *operation);
 
     RuntimeState &m_runtimeState;
     std::thread m_thread;

@@ -15,6 +15,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include <charconv>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 
 namespace aime::desktop {
 namespace {
@@ -28,7 +29,17 @@ void makeDirectory(const runtime::RuntimeContext &context, const runtime::fs::pa
 }
 }
 AppController::AppController(QObject *parent) : QObject(parent), supervisor_(new CoreSupervisor(this)),
-    startup_timer_(new QTimer(this)), startup_deadline_(new QTimer(this)), stop_deadline_(new QTimer(this)) {
+    startup_timer_(new QTimer(this)), startup_deadline_(new QTimer(this)), stop_deadline_(new QTimer(this)), input_timer_(new QTimer(this)) {
+    input_timer_->setInterval(250);
+    connect(input_timer_, &QTimer::timeout, this, [this] {
+        if (input_cancel_pending_ && client_ && client_->canWrite()) {
+            if (client_->cancelInputVerification(input_operation_id_)) input_cancel_pending_ = false;
+            return;
+        }
+        if (client_ && client_->canWrite() && !input_operation_id_.isEmpty()
+                && !hasPending(QStringLiteral("get_input_backend_operation")))
+            (void)client_->queryInputBackendOperation(input_operation_id_);
+    });
     startup_timer_->setInterval(200);
     startup_deadline_->setSingleShot(true); stop_deadline_->setSingleShot(true);
     connect(startup_timer_, &QTimer::timeout, this, &AppController::readStartup);
@@ -48,7 +59,7 @@ AppController::AppController(QObject *parent) : QObject(parent), supervisor_(new
     connect(supervisor_, &CoreSupervisor::processExited, this, [this](quint32 code) {
         const bool wasStarting = starting_;
         QString startupError;
-        if (starting_ && context_) {
+        if (context_) {
             try {
                 const auto value = runtime::detail::objectFromFile(context_->state_root / "instance.json");
                 if (value.at("instance_id") == context_->instance_id && value.at("namespace_id") == context_->namespace_id) {
@@ -65,6 +76,7 @@ AppController::AppController(QObject *parent) : QObject(parent), supervisor_(new
         starting_ = false; stopping_ = false; attaching_ = false; restart_pending_ = false;
         if (client_) client_->disconnectCore();
         pending_.clear(); uncertain_ = false; forced_ = false;
+        input_timer_->stop(); input_operation_id_.clear(); input_backend_.clear(); input_cancel_pending_ = false;
         operation_text_ = tr("Core 已退出，退出码 %1%2").arg(code).arg(forced ? tr("（强制终止）") : QString{});
         if (!startupError.isEmpty() || (!requested && (wasStarting || code != 0))) {
             const auto error = startupError.isEmpty() ? QStringLiteral("CORE_PROCESS_EXITED:%1").arg(code) : startupError;
@@ -85,20 +97,35 @@ void AppController::bind(ControlClient &client, const runtime::RuntimeContext &c
     client_ = &client;
     connect(&client, &ControlClient::identityReady, this, &AppController::observePeer);
     connect(&client, &ControlClient::statusReady, this, &AppController::acceptStatus);
+    connect(&client, &ControlClient::inputBackendReady, this, &AppController::acceptInputBackend);
     connect(&client, &ControlClient::commandPending, this, [this](const QString &name) {
         ++pending_[name]; operation_text_ = tr("%1 · Pending，等待 Core ack").arg(name); emit changed();
     });
-    connect(&client, &ControlClient::commandAck, this, [this](const QString &name, const QByteArray &, bool accepted) {
+    connect(&client, &ControlClient::commandAck, this, [this](const QString &name, const QByteArray &response, bool accepted) {
         settle(name, accepted ? tr("Core 已确认") : tr("Core 拒绝请求"));
+        if (name == QStringLiteral("get_input_backend_operation")) uncertain_ = false;
+        if (!accepted && (name == QStringLiteral("set_input_backend") || name == QStringLiteral("verify_current_input")
+                || name == QStringLiteral("get_input_backend_operation") || name == QStringLiteral("cancel_input_verification"))) {
+            const auto value = runtime::detail::objectFromJson(response.toStdString());
+            if (name != QStringLiteral("cancel_input_verification")) {
+                const auto id = std::exchange(input_operation_id_, {});
+                input_timer_->stop(); input_cancel_pending_ = false; emit inputOperationFinished(id);
+            }
+            emit errorOccurred(QString::fromStdString(value.value("error_code", std::string("INPUT_OPERATION_FAILED"))), QStringLiteral("input-control"));
+        }
     });
     connect(&client, &ControlClient::commandCancelled, this, [this](const QString &name, const QString &) {
         settle(name, tr("请求已取消，等待状态确认"));
     });
     connect(&client, &ControlClient::commandUncertain, this, [this](const QString &name) {
         if (const auto it = pending_.find(name); it != pending_.end() && --it->second == 0) pending_.erase(it);
-        uncertain_ = true; operation_text_ = tr("%1 未确认，正在重新读取 Core 状态").arg(name); emit changed();
+        uncertain_ = true;
+        operation_text_ = input_operation_id_.isEmpty() ? tr("%1 未确认，正在重新读取 Core 状态").arg(name)
+            : tr("%1 未确认，正在查询原操作 %2").arg(name, input_operation_id_);
+        emit changed();
     });
     connect(&client, &ControlClient::operationFailed, this, [this](const QString &code) {
+        input_timer_->stop();
         if (!stopping_) failure(code);
     });
 }
@@ -117,7 +144,7 @@ const runtime::RuntimeContext &AppController::context() const {
     return *context_;
 }
 QString AppController::operationText() const { return operation_text_; }
-bool AppController::hasPending() const { return !pending_.empty(); }
+bool AppController::hasPending() const { return !pending_.empty() || inputOperationActive(); }
 void AppController::failure(const QString &code, const QString &explicitStage) {
     const bool cancelStartup = starting_ && ownsCore();
     const auto stage = !explicitStage.isEmpty() ? explicitStage
@@ -158,6 +185,7 @@ void AppController::observePeer(const QByteArray &bytes) {
 void AppController::acceptStatus(const QByteArray &bytes) {
     try {
         const auto value = runtime::detail::objectFromJson(bytes.toStdString());
+        if (value.contains("input_backend")) acceptInputBackend(QByteArray::fromStdString(value.at("input_backend").dump()));
         if (value.contains("target") && value.at("target").is_string())
             target_ = QString::fromStdString(value.at("target").get<std::string>());
         if (value.contains("game_sensitivity") && value.at("game_sensitivity").is_number())
@@ -214,6 +242,7 @@ bool AppController::start() {
         launch.stdout_file = validated.logs_root / ("core-" + id + ".stdout.log");
         launch.stderr_file = validated.logs_root / ("core-" + id + ".stderr.log");
         client_->disconnectCore(); context_ = validated;
+        input_timer_->stop(); input_operation_id_.clear(); input_backend_.clear(); input_cancel_pending_ = false;
         core_ready_ = false; starting_ = true; attaching_ = false; forced_ = false;
         configuration_ready_ = !configuration_required_;
         operation_text_ = tr("正在启动 Core，等待真实初始化阶段");
@@ -246,7 +275,68 @@ void AppController::readStartup() {
 }
 bool AppController::command(const QString &name, const QVariant &value) {
     if (!client_ || isBusy() || !client_->canWrite() || hasPending(name)) return false;
+    if (inputOperationActive() && name != QStringLiteral("pause") && name != QStringLiteral("shutdown")) return false;
     return client_->sendCommand(name, value);
+}
+QByteArray AppController::inputBackendJson() const { return input_backend_; }
+QString AppController::inputOperationId() const { return input_operation_id_; }
+bool AppController::inputOperationActive() const { return !input_operation_id_.isEmpty(); }
+void AppController::acceptInputBackend(const QByteArray &snapshot) {
+    ControlClient::validateInputBackend(snapshot);
+    const auto value = runtime::detail::objectFromJson(snapshot.toStdString());
+    if (!input_backend_.isEmpty()) {
+        const auto previous = runtime::detail::objectFromJson(input_backend_.toStdString());
+        if (value.at("revision").get<std::uint64_t>() < previous.at("revision").get<std::uint64_t>()) return;
+    }
+    input_backend_ = snapshot;
+    const auto &operation = value.at("operation");
+    if (!operation.is_null()) {
+        const auto id = QString::fromStdString(operation.at("operation_id").get<std::string>());
+        const bool running = operation.at("state") == "pending" || operation.at("state") == "running"
+            || operation.at("state") == "cancelling";
+        if (running && (input_operation_id_.isEmpty() || input_operation_id_ == id)) {
+            if (input_operation_id_.isEmpty()) {
+                input_operation_id_ = id;
+                input_operation_kind_ = QString::fromStdString(operation.at("kind").get<std::string>());
+            }
+            if (!input_timer_->isActive()) input_timer_->start();
+        } else if (!running && id == input_operation_id_) {
+            input_operation_id_.clear(); input_timer_->stop(); input_cancel_pending_ = false; uncertain_ = false;
+            emit inputOperationFinished(id);
+        }
+    }
+    emit inputBackendChanged(snapshot); emit changed();
+}
+bool AppController::setInputBackend(const QString &backend, bool confirmed) {
+    if (!client_ || !client_->canWrite() || !client_->supportsInputBackend() || isBusy() || hasPending()
+            || input_backend_.isEmpty()) return false;
+    const auto value = runtime::detail::objectFromJson(input_backend_.toStdString());
+    input_operation_id_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    input_operation_kind_ = QStringLiteral("set_backend");
+    if (!client_->setInputBackend(backend, value.at("revision").get<std::uint64_t>(), input_operation_id_, confirmed)) {
+        input_operation_id_.clear(); return false;
+    }
+    input_timer_->start(); emit changed(); return true;
+}
+bool AppController::verifyCurrentInput(std::uint64_t window, std::uint32_t pid) {
+    if (!client_ || !client_->canWrite() || !client_->supportsInputBackend() || isBusy() || hasPending()
+            || input_backend_.isEmpty() || client_->benchmarkProtected()) return false;
+    const auto status = runtime::detail::objectFromJson(client_->statusJson().toStdString());
+    const auto value = runtime::detail::objectFromJson(input_backend_.toStdString());
+    if (!status.at("paused").get<bool>() || value.at("stage") != "ready") return false;
+    input_operation_id_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    input_operation_kind_ = QStringLiteral("verify_input");
+    if (!client_->verifyCurrentInput(value.at("revision").get<std::uint64_t>(), input_operation_id_, window, pid)) {
+        input_operation_id_.clear(); return false;
+    }
+    input_timer_->start(); emit changed(); return true;
+}
+bool AppController::cancelInputVerification() {
+    if (!client_ || input_operation_kind_ != QStringLiteral("verify_input") || input_operation_id_.isEmpty()) return false;
+    input_cancel_pending_ = true;
+    if (client_->canWrite() && client_->cancelInputVerification(input_operation_id_)) input_cancel_pending_ = false;
+    if (client_->isConnected()) input_timer_->start();
+    return true;
 }
 bool AppController::pause() { return command(QStringLiteral("pause")); }
 void AppController::requireStartupConfiguration(bool required) {
@@ -263,6 +353,7 @@ bool AppController::setPreview(const QString &name, bool enabled) {
 bool AppController::refresh() { return client_ && client_->refreshStatus(); }
 bool AppController::detachCoreForBackground() {
     if (!context_ || starting_ || stopping_ || !client_ || !core_ready_ || !supervisor_->hasProcess()
+            || inputOperationActive()
             || (ownsCore() && (uncertain_ || !pending_.empty()))) return false;
     client_->disconnectCore();
     supervisor_->detach();

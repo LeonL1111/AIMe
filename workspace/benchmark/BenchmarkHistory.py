@@ -26,7 +26,8 @@ if __name__ == '__main__':
 
 import AIMeBenchmark as benchmark
 import BenchmarkContracts as contracts
-from BenchmarkResult import ResultWriter, SessionContractSnapshot, require, require_public_document, validate_source
+from BenchmarkResult import (ResultWriter, SessionContractSnapshot, require, require_public_document,
+                             validate_runtime_metadata, validate_source)
 import RuntimeContext
 import TrackingProfile
 import WorkerBootstrap
@@ -127,6 +128,7 @@ def current_input(inputs, snapshot):
     validate_source(run.get('source'))
     require(run.get('state') in ('complete', 'interrupted', 'failed'), 'BENCH_HISTORY_NOT_FINAL')
     require(isinstance(run.get('legacy_payload'), dict), 'BENCH_HISTORY_RECORDED_RESULT')
+    validate_runtime_metadata(run['legacy_payload'])
     require(all(isinstance(run.get(key), dict) for key in ('metrics', 'verdicts', 'data_sufficiency', 'diagnostics'))
             and 'error' in run, 'BENCH_HISTORY_RECORDED_RESULT')
     evaluation = run.get('evaluation_config')

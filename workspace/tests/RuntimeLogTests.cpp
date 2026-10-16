@@ -46,7 +46,7 @@ std::vector<Json> records(const rt::RuntimeContext &context, std::string *raw = 
             if (!line.empty() && line.back() == '\r') line.pop_back();
             if (raw) *raw += line + '\n';
             const auto value = rt::detail::objectFromJson(line);
-            require(value.at("schema") == "aime.v2.log.v1", "LOG_SCHEMA"); result.push_back(value);
+            require(value.at("schema") == "aime.v2.log.v2" && value.contains("event"), "LOG_SCHEMA"); result.push_back(value);
         }
         require(stream.eof(), "LOG_READ_FAILED");
     }
@@ -202,10 +202,76 @@ void flushDeadlinesAndRetryTickets() {
     for (const auto &value : records(context)) second |= value.at("message") == "after old timed-out barrier";
     require(second, "FLUSH_RECOVERY_RECORD");
 }
+void structuredEventsAndAggregation() {
+    const auto context = fixture("events"); std::stringbuf errorChannel;
+    auto now = std::chrono::steady_clock::time_point{};
+    rt::LogOptions options; options.error_channel = &errorChannel; options.event_clock = [&] { return now; };
+    rt::RuntimeLog log(context, "test", options); log.addSecret("private-event-token");
+    rt::ErrorEvent event;
+    event.event_id = "first-event"; event.module = rt::ErrorModule::Input; event.stage = rt::ErrorStage::Dispatch;
+    event.code = "INPUT_DISPATCH_FAILED"; event.native_domain = rt::NativeErrorDomain::IbInputSimulator;
+    event.native_value = -7; event.backend = rt::InputBackend::Logitech; event.operation_id = "operation-one";
+    event.request_id = "request-one"; event.parent_event_id = "initialization-event";
+    require(log.writeEvent(event), "EVENT_FIRST");
+    event.event_id = "duplicate-event";
+    for (int index = 0; index < 10; ++index) require(log.writeEvent(event), "EVENT_DUPLICATE");
+    require(event.event_id == "first-event" && event.occurrence_count == 11, "EVENT_CANONICAL_ID_NOT_RETURNED");
+    now += std::chrono::milliseconds(4999); require(log.writeEvent(event), "EVENT_BEFORE_DEADLINE");
+    require(log.flush(), "EVENT_FLUSH"); auto values = records(context);
+    require(values.size() == 1 && values.front().at("event").at("occurrence_count") == 1, "EVENT_RATE_LIMIT");
+    now += std::chrono::milliseconds(1); require(log.writeEvent(event), "EVENT_SUMMARY");
+    event.event_id = "recovered-event"; event.state = rt::ErrorState::Ready; event.result = rt::ErrorResult::Succeeded;
+    require(log.writeEvent(event), "EVENT_STATE_CHANGE"); require(log.flush(), "EVENT_STATE_FLUSH");
+    values = records(context); require(values.size() == 3, "EVENT_STATE_DELAYED");
+    const auto &summary = values.at(1).at("event");
+    require(summary.at("event_id") == "first-event" && summary.at("occurrence_count") == 13, "EVENT_SUMMARY_ID_COUNT");
+    require(summary.at("native_domain") == "IbInputSimulator" && summary.at("native_value") == "-7", "EVENT_NATIVE_CHANGED");
+    require(summary.at("request_id") == "request-one" && summary.at("parent_event_id") == "initialization-event", "EVENT_LINK_CHANGED");
+    require(values.at(2).at("event").at("event_id") == "recovered-event", "EVENT_RECOVERY_ID");
+    event.state = rt::ErrorState::Failed; event.result = rt::ErrorResult::Failed;
+    event.native_domain = rt::NativeErrorDomain::NTSTATUS; event.native_value = 3221225781LL;
+    require(rt::parseErrorEvent(rt::serializeErrorEvent(event)).native_value == event.native_value, "EVENT_NATIVE_ROUNDTRIP");
+    auto invalid = event; invalid.event_id = "private-event-token"; require(!log.writeEvent(invalid), "EVENT_SECRET_ACCEPTED");
+    invalid = event; invalid.stage = static_cast<rt::ErrorStage>(999); require(!log.writeEvent(invalid), "EVENT_ENUM_ACCEPTED");
+    invalid = event; invalid.native_domain = rt::NativeErrorDomain::None; require(!log.writeEvent(invalid), "EVENT_NATIVE_DOMAIN_ACCEPTED");
+    invalid = event; invalid.code = "vendor exception C:/Users/private"; require(!log.writeEvent(invalid), "EVENT_TEXT_ACCEPTED");
+    require(log.write(rt::LogLevel::Info, "ordinary", "password=private-value"), "EVENT_ORDINARY"); require(log.flush(), "EVENT_FINAL_FLUSH");
+    std::string raw; values = records(context, &raw);
+    require(values.back().at("event").is_null() && raw.find("private-value") == std::string::npos
+        && raw.find("private-event-token") == std::string::npos, "EVENT_SECRET_LEAK");
+    for (const auto *field : {"extra", "native_value", "state", "occurrence_count"}) {
+        auto bad = Json::parse(rt::serializeErrorEvent(event));
+        if (std::string(field) == "extra") bad[field] = true;
+        else if (std::string(field) == "native_value") bad[field] = 3221225781LL;
+        else if (std::string(field) == "state") bad[field] = "unknown";
+        else bad[field] = 0;
+        bool rejected = false; try { (void)rt::parseErrorEvent(bad.dump()); } catch (const std::exception &) { rejected = true; }
+        require(rejected, "EVENT_MALFORMED_ACCEPTED");
+    }
+}
+void structuredEventCapacityAndRecovery() {
+    const auto context = fixture("event-capacity"); std::stringbuf errorChannel; bool fail = true;
+    rt::LogOptions options; options.error_channel = &errorChannel;
+    options.event_clock = [] { return std::chrono::steady_clock::time_point{}; };
+    options.before_write = [&] { if (fail) throw std::runtime_error("event IO failure"); };
+    rt::RuntimeLog log(context, "test", options);
+    rt::ErrorEvent event; event.event_id = "capacity-event"; event.code = "INPUT_DEVICE_OPEN_FAILED";
+    event.module = rt::ErrorModule::Input; event.native_domain = rt::NativeErrorDomain::Win32; event.native_value = 5;
+    require(!log.writeEvent(event) && log.health().errors > 0, "EVENT_IO_FAILURE_HIDDEN");
+    fail = false; require(log.writeEvent(event), "EVENT_IO_RETRY_SUPPRESSED");
+    for (int index = 0; index < 129; ++index) {
+        event.native_value = 100 + index; event.event_id = "capacity-" + std::to_string(index);
+        require(log.writeEvent(event), "EVENT_CAPACITY_WRITE");
+    }
+    event.native_value = 5; event.event_id = "capacity-revisit"; require(log.writeEvent(event), "EVENT_CAPACITY_EVICTION");
+    require(log.flush(), "EVENT_CAPACITY_FLUSH"); const auto values = records(context);
+    require(values.size() == 131 && values.back().at("event").at("event_id") == "capacity-revisit", "EVENT_CAPACITY_UNBOUNDED");
+}
 int main() {
     try {
         normalizationSecretsAndConsole(); boundedRotationAndTruncation(); queuePressureAndCritical(); ioFailureAndPermission();
         flushDeadlinesAndRetryTickets();
+        structuredEventsAndAggregation(); structuredEventCapacityAndRecovery();
         std::cout << "RuntimeLogTests passed: privacy, UTF8, console, rotation, pressure, critical, IO failure, access and boundary\n";
         return 0;
     } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }

@@ -182,7 +182,20 @@ ConfigurationLoad ConfigurationService::initialize() const {
 }
 ImportedConfiguration ConfigurationService::readV1(const runtime::fs::path &settingsFile) const {
     const auto selected = runtime::checkedAbsolutePath(settingsFile);
-    const auto settings = runtime::detail::objectFromJson(readSelected(selected), "IMPORT");
+    const auto selectedBytes = readSelected(selected);
+    const auto settings = runtime::detail::objectFromJson(selectedBytes, "IMPORT");
+    if (settings.contains("schema") && settings.at("schema") == std::string(desktopSettingsSchema)) {
+        const auto source = SettingsStore(context_, config_).decodeForInheritance(selectedBytes);
+        const auto profileFile = runtime::checkedAbsolutePath(
+            selected.parent_path() / runtime::pathFromUtf8(source.profile.relative_profile_path));
+        if (!runtime::isWithin(profileFile, selected.parent_path())) fail("CONFIG_IMPORT_BOUNDARY");
+        const auto profileBytes = readSelected(profileFile);
+        if (runtime::sha256Text(profileBytes) != source.profile.document_sha256) fail("CONFIG_IMPORT_PROFILE_HASH");
+        const auto profile = aimer::ProfileCodec::decodeCompatible(profileBytes, config_);
+        if (profile.profileSha256 != source.profile.profile_sha256 ||
+            profile.manifestSha256 != source.profile.manifest_sha256) fail("CONFIG_IMPORT_PROFILE_HASH");
+        return {profileBytes, source.values_json};
+    }
     if (settings.contains("schema") || settings.contains("data_contract")) fail("CONFIG_IMPORT_SCHEMA");
     auto values = Json::parse(SettingsStore::defaultValues());
     for (const auto *key : {"target", "game_sensitivity", "tracking_strength", "hotkey_pause", "hotkey_resume",

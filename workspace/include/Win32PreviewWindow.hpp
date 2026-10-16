@@ -7,6 +7,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -23,6 +24,19 @@ struct PreviewFitRect {
     int height{0};
 };
 
+struct PreviewOutputSafety {
+    DesktopRect windowRect{};
+    bool visible{false};
+    bool dragging{false};
+    bool captureKnown{false};
+    bool overlapsCapture{false};
+    std::uint32_t dpi{96};
+
+    [[nodiscard]] bool safe() const noexcept {
+        return !visible || (captureKnown && !dragging && !overlapsCapture);
+    }
+};
+
 class Win32PreviewWindow {
 public:
     Win32PreviewWindow();
@@ -35,7 +49,11 @@ public:
                               bool visible = true);
     [[nodiscard]] bool ensureOutsideCapture(
         DesktopRect captureRegion,
-        bool preferOrderedPlacement = false) noexcept;
+        bool preferOrderedPlacement = false);
+    void setOutputSafetyCallback(
+        std::function<void(const PreviewOutputSafety &)> callback,
+        std::function<DesktopRect()> captureRegionProvider = {});
+    void updateCaptureRegion(DesktopRect captureRegion) noexcept;
     void showNoActivate() noexcept;
     void present(const cv::Mat &bgrImage);
     void processEvents();
@@ -51,13 +69,17 @@ public:
     [[nodiscard]] static std::uint32_t windowExStyleForTesting() noexcept;
     [[nodiscard]] static std::uint32_t bufferCountForTesting() noexcept;
     [[nodiscard]] static std::uint32_t dibBitDepthForTesting() noexcept;
-    [[nodiscard]] static bool hasCaptureClearanceForTesting(
+    [[nodiscard]] static bool hasCaptureClearance(
         DesktopRect windowRect, DesktopRect captureRegion) noexcept;
     [[nodiscard]] static std::optional<DesktopRect> chooseSafePlacementForTesting(
         DesktopRect captureRegion,
         DesktopRect currentWindowRect,
         const std::vector<DesktopRect> &orderedWorkAreas,
         bool preferOrderedPlacement) noexcept;
+    [[nodiscard]] static DesktopRect restoreReachablePlacementForTesting(
+        DesktopRect windowRect, std::uint32_t dpi,
+        const std::vector<DesktopRect> &workAreas,
+        bool monitorRemoved = false) noexcept;
     [[nodiscard]] std::uint64_t presentGenerationForTesting() const noexcept;
     [[nodiscard]] std::uint32_t frontPixelForTesting(int x, int y) const noexcept;
     [[nodiscard]] void *nativeHandleForTesting() const noexcept;

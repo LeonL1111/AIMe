@@ -21,7 +21,7 @@ class ProfileCoordinator final : public QObject {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(ProfileCoordinator)
 public:
-    enum class State { Loading, Idle, Refreshing, Preparing, Applying, Confirming, Basics, Saving, AppliedUnsaved, DraftUnsaved, Conflict, RecoveryRequired };
+    enum class State { Loading, Idle, Refreshing, Preparing, Guarding, Applying, Confirming, Basics, RollingBack, Releasing, Saving, AppliedUnsaved, DraftUnsaved, Conflict, RecoveryRequired };
     Q_ENUM(State)
     explicit ProfileCoordinator(ParameterEditModel &model, const aimer::TrackingConfig &config,
         QObject *parent = nullptr, storage::WriteObserver observer = {});
@@ -110,6 +110,13 @@ private:
     bool apply_basics_ = false;
     bool saving_confirmed_ = false;
     bool snapshot_confirmed_ = false;
+    bool basic_uncertain_ = false;
+    bool configuration_guarded_ = false;
+    bool configuration_uncertain_ = false;
+    bool restoring_basics_ = false;
+    bool mutation_started_ = false;
+    QString rollback_error_;
+    std::string original_preferences_;
     bool post_save_ = false;
     int basic_index_ = 0;
     QString error_;

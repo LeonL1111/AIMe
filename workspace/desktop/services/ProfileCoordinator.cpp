@@ -9,6 +9,7 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 #include "ConfigurationService.hpp"
 #include "JsonSupport.hpp"
 #include "ErrorCode.hpp"
+#include "HotkeyCodec.hpp"
 #include <QDateTime>
 #include <QThread>
 #include <QRunnable>
@@ -18,12 +19,35 @@ https://polyformproject.org/licenses/noncommercial/1.0.0
 namespace aime::desktop {
 namespace {
 using runtime::detail::Json;
-constexpr std::array<const char *, 8> basicKeys = {"target", "game_sensitivity", "tracking_strength",
-    "hotkey_pause", "hotkey_ct_head", "hotkey_t_head", "hotkey_resume", "hotkey_head_body_adaptive"};
+constexpr std::array<const char *, 11> basicKeys = {"target", "game_sensitivity", "tracking_strength",
+    "hotkey_pause", "hotkey_ct_head", "hotkey_t_head", "hotkey_resume", "hotkey_head_body_adaptive",
+    "key_tracking_enabled", "hotkey_tracking_trigger", "hotkey_voice_enabled"};
 constexpr std::array<const char *, 5> clearKeys = {"hotkey_pause", "hotkey_ct_head", "hotkey_t_head", "hotkey_resume", "hotkey_head_body_adaptive"};
-constexpr int basicSteps = static_cast<int>(clearKeys.size() + basicKeys.size());
-const char *keyFor(int index) { return index < static_cast<int>(clearKeys.size()) ? clearKeys.at(index) : basicKeys.at(index - clearKeys.size()); }
-QString commandFor(int index) { return QStringLiteral("set_") + QString::fromLatin1(keyFor(index)); }
+constexpr int basicSteps = 17;
+const char *keyFor(int index) {
+    if (index == 0 || index == 16) return "hotkey_voice_enabled";
+    if (index == 1 || index == 15) return "key_tracking_enabled";
+    return index < 7 ? clearKeys.at(index - 2) : basicKeys.at(index - 7);
+}
+QString commandFor(int index) {
+    return index == 1 || index == 15 ? QStringLiteral("configure_key_tracking")
+        : QStringLiteral("set_") + QString::fromLatin1(keyFor(index));
+}
+Json expectedBasicValue(int index, const Json &desired) {
+    if (index < 2) return false;
+    return index < 7 ? Json("none") : desired.at(keyFor(index));
+}
+bool confirmsBasic(int index, const Json &value, const Json &desired) {
+    const auto expected = expectedBasicValue(index, desired);
+    const auto key = keyFor(index);
+    const bool equal = expected.is_number()
+        ? value.at(key).get<float>() == expected.get<float>() : value.at(key) == expected;
+    if (!equal || ((index == 1 || index == 15) &&
+        value.at("hotkey_tracking_trigger") != (index == 1 ? Json("none") : desired.at("hotkey_tracking_trigger")))) return false;
+    if (index == 15)
+        for (const auto *key : clearKeys) if (value.at(key) != desired.at(key)) return false;
+    return true;
+}
 bool pausedStatus(const QByteArray &response) {
     try { return Json::parse(response.toStdString()).at("paused").get<bool>(); }
     catch (const std::exception &) { return false; }
@@ -60,15 +84,20 @@ void ProfileCoordinator::bind(ControlClient &client, const runtime::RuntimeConte
     connect(&client, &ControlClient::parametersReady, this, &ProfileCoordinator::parameters);
     connect(&client, &ControlClient::statusReady, this, &ProfileCoordinator::status);
     connect(&client, &ControlClient::commandUncertain, this, [this](const QString &command) {
+        if ((state_ == State::Guarding || state_ == State::Releasing) &&
+            command == QStringLiteral("set_configuration_applying")) {
+            configuration_uncertain_ = true;
+            return;
+        }
         if (state_ == State::Applying && command == QStringLiteral("apply_tracking_parameters")) {
             transition(State::Confirming); // ControlClient reads the full revision; never resubmit CAS.
-        } else if (state_ == State::Basics && command == commandFor(basic_index_)) {
-            fail(QStringLiteral("PROFILE_BASIC_UNCERTAIN"));
+        } else if ((state_ == State::Basics || state_ == State::RollingBack) && command == commandFor(basic_index_)) {
+            basic_uncertain_ = true; // ControlClient performs an authoritative status read, never replays the mutation.
         }
     });
     connect(&client, &ControlClient::commandCancelled, this, [this](const QString &command, const QString &) {
         if ((state_ == State::Applying && command == QStringLiteral("apply_tracking_parameters"))
-                || (state_ == State::Basics && command == commandFor(basic_index_)))
+                || ((state_ == State::Basics || state_ == State::RollingBack) && command == commandFor(basic_index_)))
             fail(QStringLiteral("PROFILE_COMMAND_CANCELLED"));
     });
     connect(&client, &ControlClient::operationFailed, this, [this](const QString &) {
@@ -82,7 +111,8 @@ void ProfileCoordinator::bind(ControlClient &client, const runtime::RuntimeConte
 ProfileCoordinator::State ProfileCoordinator::state() const { return state_; }
 bool ProfileCoordinator::isBusy() const {
     return file_running_ || state_ == State::Loading || state_ == State::Refreshing || state_ == State::Preparing
-        || state_ == State::Applying || state_ == State::Confirming || state_ == State::Basics || state_ == State::Saving;
+        || state_ == State::Guarding || state_ == State::Applying || state_ == State::Confirming
+        || state_ == State::Basics || state_ == State::RollingBack || state_ == State::Releasing || state_ == State::Saving;
 }
 bool ProfileCoordinator::isLoaded() const { return loaded_; }
 bool ProfileCoordinator::canApply() const {
@@ -165,6 +195,9 @@ QString ProfileCoordinator::stateText() const {
         return tr("正在校验并准备 Profile");
     case State::Refreshing: return tr("正在读取完整配置，准备单项调整");
     case State::Applying: return tr("Pending · 等待 Core 参数确认");
+    case State::Guarding: return tr("正在确认配置修改期间的辅助输出保护");
+    case State::RollingBack: return tr("正在恢复事务开始前的基础偏好；辅助输出保持保护");
+    case State::Releasing: return tr("完整配置已保存，正在解除事务输出保护");
     case State::Confirming: return tr("正在重读并核对 Core 配置");
     case State::Basics: return tr("Pending · 等待基础设置确认");
     case State::Saving: return tr("Core 已确认 · 正在保存设置");
@@ -179,6 +212,14 @@ void ProfileCoordinator::transition(State state) { state_ = state; emit changed(
 void ProfileCoordinator::fail(const QString &code, State state) {
     QPointer<ProfileCoordinator> guard(this);
     if (file_cancelled_) file_cancelled_->store(true);
+    if (configuration_guarded_ && mutation_started_ && !restoring_basics_ && state != State::AppliedUnsaved
+        && !post_save_ && client_ && client_->canWrite() && !client_->benchmarkProtected()
+        && !original_preferences_.empty()) {
+        restoring_basics_ = true; rollback_error_ = code;
+        submitted_preferences_ = original_preferences_; basic_index_ = 0;
+        basic_uncertain_ = false; deadline_->start(30000); transition(State::RollingBack); sendBasic();
+        return;
+    }
     if (default_adoption_ && state == State::Conflict && !saved_) state = State::RecoveryRequired;
     error_ = code; deadline_->stop(); saving_confirmed_ = false; quick_change_.reset();
     const bool startup = startup_; startup_ = false;
@@ -361,7 +402,12 @@ void ProfileCoordinator::fileFinished(const FileResult &result) {
             fail(QStringLiteral("PROFILE_REVISION_OVERFLOW")); return;
         }
         expected_revision_ = base_revision_ + (changed ? 1 : 0);
-        transition(State::Applying);
+        if (apply_basics_ && client_->supportsKeyTracking()) {
+            transition(State::Guarding);
+            if (!client_->sendCommand(QStringLiteral("set_configuration_applying"), true)) fail(QStringLiteral("PROFILE_GUARD_UNAVAILABLE"));
+            return;
+        }
+        transition(State::Applying); mutation_started_ = true;
         if (!client_->applyParameters(base_revision_, parameters_)) fail(QStringLiteral("PROFILE_CAS_UNAVAILABLE"));
         return;
     }
@@ -382,11 +428,33 @@ bool ProfileCoordinator::begin(const aimer::TrackingConfig::Values &values, cons
             || !config_.validate(values).ok()) return false;
     try { submitted_preferences_ = SettingsStore::validateValues(preferences); }
     catch (const std::exception &) { fail(QStringLiteral("PROFILE_PREFERENCES_INVALID")); return false; }
+    try {
+        auto proposed = Json::parse(submitted_preferences_);
+        HotkeyValues hotkeys;
+        for (std::size_t i = 0; i < hotkeyOptions.size(); ++i)
+            hotkeys[i] = QString::fromStdString(proposed.at(hotkeyOptions[i].field).get<std::string>());
+        hotkeys = normalizeHotkeySet(hotkeys);
+        for (std::size_t i = 0; i < hotkeyOptions.size(); ++i)
+            proposed[hotkeyOptions[i].field] = hotkeys[i].toStdString();
+        if (proposed.at("key_tracking_enabled") == true && proposed.at("hotkey_tracking_trigger") == "none")
+            throw std::runtime_error("HOTKEY_TRIGGER_REQUIRED");
+        if ((!client_->supportsKeyTracking() && (proposed.at("key_tracking_enabled") != false || proposed.at("hotkey_tracking_trigger") != "none"))
+            || (!client_->supportsHotkeyVoice() && proposed.at("hotkey_voice_enabled") != false))
+            throw std::runtime_error("CONTROL_CAPABILITY_UNAVAILABLE");
+        submitted_preferences_ = proposed.dump();
+    } catch (const std::exception &) { fail(QStringLiteral("PROFILE_PREFERENCES_INVALID")); return false; }
+    try {
+        auto original = Json::parse(preferences_);
+        const auto status = Json::parse(client_->statusJson().toStdString());
+        for (const auto *key : basicKeys) if (status.contains(key)) original[key] = status.at(key);
+        original_preferences_ = SettingsStore::validateValues(original.dump());
+    } catch (const std::exception &) { fail(QStringLiteral("PROFILE_STATUS_INCOMPLETE")); return false; }
+    restoring_basics_ = false; mutation_started_ = false; configuration_uncertain_ = false;
     instance_ = model_.currentInstanceId(); base_revision_ = *model_.currentRevision(); expected_revision_ = base_revision_;
     if (!model_.currentValues()) return false;
     original_ = *model_.currentValues(); submitted_ = values; prepared_.reset(); error_.clear(); default_adoption_ = false;
     imported_document_ = profileDocument;
-    apply_basics_ = basics; saving_confirmed_ = false; snapshot_confirmed_ = false; post_save_ = false;
+    apply_basics_ = basics; saving_confirmed_ = false; snapshot_confirmed_ = false; post_save_ = false; basic_uncertain_ = false;
     file_job_ = FileJob::Prepare;
     transition(State::Preparing); deadline_->start(30000); files(FileJob::Prepare); return true;
 }
@@ -415,7 +483,13 @@ bool ProfileCoordinator::applyValues(const aimer::TrackingConfig::Values &values
     try {
         auto preferences = Json::parse(preferences_);
         const auto status = Json::parse(client_->statusJson().toStdString());
-        for (const auto *key : basicKeys) preferences[key] = status.at(key);
+        for (const auto *key : basicKeys) {
+            if (status.contains(key)) preferences[key] = status.at(key);
+            else if (std::string_view(key) == "hotkey_voice_enabled" && !client_->supportsHotkeyVoice()) preferences[key] = false;
+            else if (std::string_view(key) == "key_tracking_enabled" && !client_->supportsKeyTracking()) preferences[key] = false;
+            else if (std::string_view(key) == "hotkey_tracking_trigger" && !client_->supportsKeyTracking()) preferences[key] = "none";
+            else throw std::runtime_error("PROFILE_STATUS_INCOMPLETE");
+        }
         return begin(values, preferences.dump(), false);
     } catch (const std::exception &) { fail(QStringLiteral("PROFILE_STATUS_INCOMPLETE")); return false; }
 }
@@ -512,6 +586,27 @@ bool ProfileCoordinator::configureStartup(const runtime::RuntimeContext &context
     return true;
 }
 void ProfileCoordinator::ack(const QString &command, const QByteArray &response, bool accepted) {
+    if (state_ == State::Guarding && command == QStringLiteral("set_configuration_applying")) {
+        configuration_uncertain_ = false;
+        try {
+            if (!accepted || Json::parse(response.toStdString()).at("configuration_applying") != true)
+                throw std::runtime_error("PROFILE_GUARD_REJECTED");
+            configuration_guarded_ = true; mutation_started_ = true; transition(State::Applying);
+            if (!client_->applyParameters(base_revision_, parameters_)) fail(QStringLiteral("PROFILE_CAS_UNAVAILABLE"));
+        } catch (const std::exception &) { fail(QStringLiteral("PROFILE_GUARD_REJECTED")); }
+        return;
+    }
+    if (state_ == State::Releasing && command == QStringLiteral("set_configuration_applying")) {
+        configuration_uncertain_ = false;
+        try {
+            if (!accepted || Json::parse(response.toStdString()).at("configuration_applying") != false)
+                throw std::runtime_error("PROFILE_RELEASE_REJECTED");
+            configuration_guarded_ = false; mutation_started_ = false; deadline_->stop();
+            const bool startup = startup_; startup_ = false; default_adoption_ = false; transition(State::Idle);
+            if (startup) emit startupFinished(canResume());
+        } catch (const std::exception &) { fail(QStringLiteral("PROFILE_RELEASE_REJECTED")); }
+        return;
+    }
     if (state_ == State::Applying && command == QStringLiteral("apply_tracking_parameters")) {
         try {
             const auto value = Json::parse(response.toStdString());
@@ -521,19 +616,14 @@ void ProfileCoordinator::ack(const QString &command, const QByteArray &response,
                 throw std::runtime_error("PROFILE_ACK_MISMATCH");
             transition(State::Confirming); client_->refreshParameters();
         } catch (const std::exception &) { fail(QStringLiteral("PROFILE_ACK_MISMATCH")); }
-    } else if (state_ == State::Basics && command == commandFor(basic_index_)) {
+    } else if ((state_ == State::Basics || state_ == State::RollingBack) && command == commandFor(basic_index_)) {
         if (!accepted) { fail(QStringLiteral("PROFILE_BASIC_REJECTED")); return; }
         try {
             const auto value = Json::parse(response.toStdString());
             const auto desired = Json::parse(submitted_preferences_);
-            const auto key = keyFor(basic_index_);
-            const auto expected = basic_index_ < static_cast<int>(clearKeys.size()) ? Json("none") : desired.at(key);
-            // Core stores these numeric preferences as float. Compare their original float value.
-            const bool equal = expected.is_number()
-                ? value.at(key).get<float>() == expected.get<float>() : value.at(key) == expected;
+            const bool equal = confirmsBasic(basic_index_, value, desired);
             if (!equal || ((startup_ || default_adoption_) && value.at("paused") != true)) throw std::runtime_error("PROFILE_BASIC_ACK");
-            if (++basic_index_ < basicSteps) sendBasic();
-            else { saving_confirmed_ = true; snapshot_confirmed_ = false; transition(State::Confirming); client_->refreshParameters(); }
+            ++basic_index_; sendBasic();
         } catch (const std::exception &) { fail(QStringLiteral("PROFILE_BASIC_ACK_MISMATCH")); }
     }
 }
@@ -577,9 +667,36 @@ void ProfileCoordinator::parameters(const QByteArray &response) {
     } catch (const std::exception &) { fail(QStringLiteral("PROFILE_CONFIRM_INVALID")); }
 }
 void ProfileCoordinator::sendBasic() {
+    while (basic_index_ < basicSteps && (((basic_index_ == 0 || basic_index_ == 16) && !client_->supportsHotkeyVoice())
+        || ((basic_index_ == 1 || basic_index_ == 15) && !client_->supportsKeyTracking())
+        || (client_->supportsKeyTracking() && ((basic_index_ >= 1 && basic_index_ < 7)
+            || (basic_index_ >= 10 && basic_index_ < 15))))) ++basic_index_;
+    if (basic_index_ == basicSteps) {
+        if (restoring_basics_) {
+            mutation_started_ = false; error_ = rollback_error_; deadline_->stop();
+            const bool startup = startup_; startup_ = false;
+            transition(State::Conflict); emit errorOccurred(error_, QStringLiteral("profile-confirm"));
+            if (startup) emit startupFinished(false);
+            return;
+        }
+        saving_confirmed_ = true; snapshot_confirmed_ = false; transition(State::Confirming); client_->refreshParameters();
+        return;
+    }
     const auto desired = Json::parse(submitted_preferences_);
-    const auto value = basic_index_ < static_cast<int>(clearKeys.size()) ? Json("none") : desired.at(keyFor(basic_index_));
-    const auto variant = value.is_string() ? QVariant(QString::fromStdString(value.get<std::string>())) : QVariant(value.get<double>());
+    const auto value = expectedBasicValue(basic_index_, desired);
+    if (basic_index_ == 1 || basic_index_ == 15) {
+        const auto trigger = basic_index_ == 1 ? QStringLiteral("none")
+            : QString::fromStdString(desired.at("hotkey_tracking_trigger").get<std::string>());
+        Json keys;
+        if (basic_index_ == 15) {
+            for (const auto *key : clearKeys) keys[std::string(key).substr(7)] = desired.at(key);
+        }
+        if (!client_ || !client_->configureKeyTracking(value.get<bool>(), trigger,
+            basic_index_ == 15 ? QByteArray::fromStdString(keys.dump()) : QByteArray{})) fail(QStringLiteral("PROFILE_BASIC_UNAVAILABLE"));
+        return;
+    }
+    const auto variant = value.is_string() ? QVariant(QString::fromStdString(value.get<std::string>()))
+        : value.is_boolean() ? QVariant(value.get<bool>()) : QVariant(value.get<double>());
     if (!client_ || !client_->sendCommand(commandFor(basic_index_), variant)) fail(QStringLiteral("PROFILE_BASIC_UNAVAILABLE"));
 }
 bool ProfileCoordinator::matchingPreferences(const QByteArray &response) const {
@@ -587,6 +704,12 @@ bool ProfileCoordinator::matchingPreferences(const QByteArray &response) const {
         const auto value = Json::parse(response.toStdString());
         const auto desired = Json::parse(submitted_preferences_);
         for (const auto *key : basicKeys) {
+            if (!value.contains(key)) {
+                if ((std::string_view(key) == "hotkey_voice_enabled" && !client_->supportsHotkeyVoice() && desired.at(key) == false)
+                    || (std::string_view(key) == "key_tracking_enabled" && !client_->supportsKeyTracking() && desired.at(key) == false)
+                    || (std::string_view(key) == "hotkey_tracking_trigger" && !client_->supportsKeyTracking() && desired.at(key) == "none")) continue;
+                return false;
+            }
             if (desired.at(key).is_number()) { if (value.at(key).get<float>() != desired.at(key).get<float>()) return false; }
             else if (value.at(key) != desired.at(key)) return false;
         }
@@ -594,11 +717,25 @@ bool ProfileCoordinator::matchingPreferences(const QByteArray &response) const {
     } catch (const std::exception &) { return false; }
 }
 void ProfileCoordinator::status(const QByteArray &response) {
+    if (configuration_uncertain_ && (state_ == State::Guarding || state_ == State::Releasing)) {
+        ack(QStringLiteral("set_configuration_applying"), response, true);
+        return;
+    }
+    if ((state_ == State::Basics || state_ == State::RollingBack) && basic_uncertain_) {
+        basic_uncertain_ = false;
+        ack(commandFor(basic_index_), response, true);
+        return;
+    }
     if (state_ == State::Confirming && saving_confirmed_ && snapshot_confirmed_) {
         if (!matchingRuntime() || !matchingPreferences(response)) {
             fail(QStringLiteral("PROFILE_CONFIGURATION_CHANGED")); return;
         }
         if (post_save_) {
+            if (configuration_guarded_) {
+                post_save_ = false; transition(State::Releasing); deadline_->start(30000);
+                if (!client_->sendCommand(QStringLiteral("set_configuration_applying"), false)) fail(QStringLiteral("PROFILE_RELEASE_UNAVAILABLE"));
+                return;
+            }
             post_save_ = false; const bool startup = startup_; startup_ = false; default_adoption_ = false; deadline_->stop();
             transition(State::Idle);
             if (startup) emit startupFinished(canResume());
